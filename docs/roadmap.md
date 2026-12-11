@@ -48,6 +48,9 @@
 | 已实现 · 官方 HTTP 路由 | 在 `http` 中注册方法和路径，使用路径参数和文本、JSON 响应构造。KV 示例复用官方路由。 | 验证 `HEAD`、`404`、带 `Allow` 的 `405`、分块正文、连接复用和真实增量构建。[路由示例](../examples/http-router-server.xts) · [专项](../bootstrap/verify_http_router.py) |
 | 后续 · HTTP 和网络模块 | 异步主动连接。异步 UDP、独立 DNS、TLS、KCP 和 QUIC 按依赖推进。 | 验证本机互通、错误处理和资源回收。[模块分工](../work/work-17.md#模块划分) |
 | 已实现 · 原生异步函数 | `async fn` 支持直接等待具名函数和 `os.sleep(ms)`。调用可跨 XTS 模块并返回标量，分支和循环体支持直接挂起。 | `xtsc run examples/async-functions.xts` 输出 `42`。专项覆盖跨模块、增量构建、跨挂起局部变量和一万层等待链。 [异步 ADR](adr/0006-native-async-runtime.md) · [专项](../bootstrap/verify_async.py) |
+| 已实现 · 工作池并行 | `task.spawn` 提交具名同步计算，`await` 读取标量结果，句柄离开作用域且完成通知后回收任务帧。 | 双线程同时运行时，事件循环仍可推进定时器。固定并发的百万次提交验证存活帧和 RSS 平稳。入口退出前等待后台工作完成。[示例](../examples/task-spawn.xts) · [专项](../bootstrap/verify_task_spawn.py) |
+| 已实现 · 可迁移定时任务 | `task.spawn` 接受仅以定时器挂起的具名 `async fn`。等待时归还线程，到期后恢复同一帧。 | 确定性测试分别在整程序和分模块构建中占用原 pthread，验证到期后从另一条线程执行续体。[异步 ADR](adr/0006-native-async-runtime.md) · [示例](../examples/task-async.xts) |
+| 待推进 · 工作任务等待 I/O | 把一种真实 I/O 的就绪与超时接到工作池，并明确资源归属和取消顺序。 | 验证挂起释放线程、恢复一次和缓冲区安全回收。[异步 ADR](adr/0006-native-async-runtime.md) |
 
 ### 原生静态泛型
 
@@ -59,11 +62,23 @@
 
 #### 语言与 HTTP 待办
 
-- [ ] 为 `Option` 和 `Result` 增加构造器及上下文推导。覆盖 `none`、`err` 和 `ok` 的未给定实参，保持与已有对象字面量相同的变体语义。
-- [ ] 定义 unit 成功值、模式绑定和错误传播。先在文件与网络的状态型 API 上验证 `Result`，再迁移标准库旧结果。分别验证正常缺失、有效空值、EOF 与 I/O 失败。
-- [ ] 将类型管道扩展到 header、query、guard 和正文。用鉴权失败、解密失败和验证失败测试短路，确认每步只消费上一步的有效输出并遵守请求借用限制。
-- [ ] 在上述管道跑通后讨论装饰器。先明确编译期注册、运行顺序、类型诊断和依赖注入边界，用同一份 HTTP 用例对照显式调用与生成产物。
+普通缺值统一用 `T | null`，调用方可省略的参数继续用 `value?: T`。`Result<T, E>` 用布尔 `ok` 收窄成功或失败。`if const` 支持把临时结果限制在一次分支中。仅需区分缺失和显式 `null` 的接口再用现有 `Option<T>`。结果构造器、unit、模式绑定和错误传播简写等待实际接口需求。 [语言规格](spec.md#原生静态泛型与返回值)
+
+- [x] 用现有语法跑通 header、query、guard 和正文校验。查找返回可空值，鉴权和验证失败由 `Result` 传递，失败阶段短路。 [示例](../examples/http-typed-pipeline.xts) · [验收](../bootstrap/verify_http_request_pipeline.py)
+- [x] 实现独立的 `jwt` 标准库，用 HS256 验证自有服务签发的访问令牌，并接入 HTTP guard。 [JWT 首版](#jwt-首版)
+- [ ] 加入解密管道用例，覆盖解密失败、解密后校验失败和借用边界。
+- [ ] 讨论装饰器的编译期注册、运行顺序、类型诊断和依赖注入边界，用同一份 HTTP 用例对照显式调用与生成产物。
 - [ ] 补一般泛型约束、切片与固定数组的符号元素类型、泛型和普通重载共存、单独特化为函数值及诊断的实例化调用链。视端到端案例再推进泛型异步函数。
+
+##### JWT 首版
+
+`jwt.verifyHs256(token, key, policy)` 返回 `Result<VerifiedClaims, JwtError>`。`jwt` 独立于 HTTP，在 macOS arm64 使用系统 HMAC 与恒定时间摘要比较。验收使用 RFC 向量、Python 独立签发与真实 HTTP 回环。 [JWT 规格](spec.md#217-jwt-验证) · [HTTP 示例](../examples/http-jwt-server.xts) · [专项](../bootstrap/verify_jwt.py)
+
+- 将 token 长度限制在 4 KiB，要求三段无填充 Base64url，以原始编码的 `header.payload` 验证 MAC。固定 `HS256`，拒绝重复字段、无效 UTF-8、其他算法和未支持的 JOSE 头参数。现有 `json.get` 对重复键取最后一项，JWT 验证先检查解码后的字段名是否重复。 [JSON 查找](../stdlib/json.xts) · [JWT 安全最佳实践](https://www.rfc-editor.org/rfc/rfc8725.html#section-3)
+- 访问令牌要求 `exp`、期望的 `iss` 和 `aud`，其中 `aud` 支持单字符串或字符串数组。有 `nbf` 时一并校验。NumericDate 使用有限的秒数，验证接收显式当前时间，测试固定时间与过期边界。验签和声明校验都通过后才交付声明。 [JWT 声明](https://www.rfc-editor.org/rfc/rfc7519.html#section-4.1)
+- 用 RFC 向量和独立实现验收互操作，覆盖篡改、错误密钥、重复字段、错误受众、过期与尚未生效。HTTP guard 读取单个 `Authorization: Bearer`，令牌缺失或无效时返回带 `WWW-Authenticate: Bearer` 的 `401`，认证后权限不足返回 `403`。 [RFC 向量](https://www.rfc-editor.org/rfc/rfc7515.html#appendix-A.1) · [Bearer 错误响应](https://www.rfc-editor.org/rfc/rfc6750.html#section-3)
+
+签发作为后续接口。对接外部身份提供方时补基于公钥的 RS256 或 ES256 验证，以配置的发行者和可信密钥来源为准。 [JWT 密钥与发行者约束](https://www.rfc-editor.org/rfc/rfc8725.html#section-3.8)
 
 ### 0.2.0 前的设计边界
 

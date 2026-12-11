@@ -31,7 +31,7 @@ XTSC_TEST_BUNDLE=target/self-host/next node --test editors/vscode/test/*.test.js
 已验收的构建包可用 `install.py` 安装到当前用户目录。安装器校验资源标记和 `report.json` 中的 stage2 摘要，复制完整包到 `~/.local/share/xtsc/versions/`，切换 `current`，并建立 `~/.local/bin/xtsc`。随后用安装后的路径执行一次包资源检查。
 
 ```sh
-python3 -B bootstrap/install.py --bundle target/self-host/work-2-v69-generics-candidate
+python3 -B bootstrap/install.py --bundle target/self-host/work-18-v76-task-async-candidate
 xtsc --check --json examples/main.xts
 ```
 
@@ -61,6 +61,12 @@ XTSC_CC=/opt/homebrew/opt/llvm/bin/clang python3 -B bootstrap/verify_candidate.p
 指定一个新的输出文件。JSON 记录三份引导报告的摘要、候选源码和产物、参考编译器和验收脚本的摘要、每项门禁的退出码、耗时和日志。功能失败时仍写出报告并返回 1。输入包校验失败时直接返回 1。
 
 完整门禁根据包内资源加入 `strings`、`gc` 和 `http_soak`。文本专项覆盖跨产物静态链接、动态库导出和真实增量缓存。回收专项测量跨模块字符串、集合桶和丢弃 Map 的峰值 RSS，也验证挂起协程里的值在回收后仍可读取。HTTP 专项分别用普通和增量构建运行，逐字节检查响应正文并记录峰值 RSS。
+
+带 `task-spawn.xts` 的候选运行 `verify_task_spawn.py`，覆盖两代编译器、跨模块与冷热分模块构建、参数求值顺序、句柄推导、重复等待及入口收尾。专项用两个占用工作线程的回调验证异步定时器仍能推进。独立运行时传入 `--bundle <候选目录>` 或 `--compiler <开发版 xtsc>`。
+
+支持任务帧回收的候选会额外验证作用域退出、分配失败，以及固定四路并发的 10 万与 100 万次提交。分配计数器只加入临时运行库，`--output <报告路径>` 可保存存活帧和峰值 RSS。对 v73 保留帧基线加 `--compare-retained` 可运行同一负载作对照。
+
+带 `task-async.xts` 的候选还验证工作任务的定时挂起。验收用两条 pthread 的握手占住挂起前的原线程，核对另一条线程在截止时间后恢复同一任务。覆盖跨模块整程序和冷、热增量构建，同一函数直接等待和并行提交，以及未等待的定时器故障由入口返回状态 70。
 
 ### 快速门禁与并行
 
@@ -479,6 +485,16 @@ python3 bootstrap/verify_async_loop.py --sanitize
 原生专项使用两个自举阶段运行异步入口与辅助函数，验证跨模块结果、实参求值顺序、跨挂起点的局部值、一万层等待链、进程退出状态、增量缓存和不支持的产物模式。
 
 验证脚本用 C11 编译运行时与手写的协程状态机。测试覆盖真实单调时间、零时长恢复顺序、队列重投递、取消与重用、拒绝递归运行、销毁后解除关联，以及三轮每轮一万个同时挂起的定时器。第二个用例固定时钟，验证截止时间相同的顺序，以及时钟、分配、等待错误和 `EINTR` 重试。输出的帧大小来自 `sizeof`，统计范围是帧本体。 [原生异步 ADR](../docs/adr/0006-native-async-runtime.md)
+
+### M:N 调度原型
+
+```sh
+python3 -B examples/task-scheduler/run.py
+python3 -B bootstrap/verify_task_scheduler.py
+python3 -B bootstrap/verify_task_scheduler.py --sanitize
+```
+
+C 调度器用共享就绪队列和单调定时器调度显式任务帧。示例通过 C ABI 调用 XTS 计算函数，可以比较 1 个和 4 个工作线程的结果，并观察实际换线程次数。专项独立核对任务恢复的线程身份、并行进度和帧状态。语言级任务创建、结果等待和资源上下文集成由后续阶段接入。[可运行示例](../examples/task-scheduler/README.md) · [异步与调度 ADR](../docs/adr/0006-native-async-runtime.md)
 
 ## XTS interface 结构化组合与继承
 

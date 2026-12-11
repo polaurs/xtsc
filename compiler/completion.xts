@@ -3,7 +3,7 @@ import { matchConcreteArguments } from "./binder.xts";
 import { Bytes, appendByte, byteAt, emptyBytes } from "./buffer.xts";
 import { Lexer, Span, Tokens, dispose, lexForCompletion, quoteBytes, readSource } from "./lexer.xts";
 import { ParsedSource, builtinTypeKind, collectionArity, collectionPair, printScalarSpelling, specializeCollection, parseSource, disposeAst, disposeParsedSource, firstModuleItem, linkAt, namespaceSpecifier, nodeAt, parseClassOutline, parseExportSignatures, parseRecordOutline, tokenAt } from "./parser.xts";
-import { appendRange, asyncIntrinsicDeclaration, cBytes, isJsonStringifyDeclaration, printlnScalar, resolveImportPath, resolveInput, resolveCollectModule, resolveJsonModule, resolveNetModule, resolveOsModule, resolveHttpModule } from "./loader.xts";
+import { appendRange, asyncIntrinsicDeclaration, cBytes, isJsonStringifyDeclaration, isTaskSpawnDeclaration, printlnScalar, resolveImportPath, resolveInput, resolveCollectModule, resolveJsonModule, resolveNetModule, resolveOsModule, resolveHttpModule, resolveTaskModule } from "./loader.xts";
 import { calloc, exit, free, memcmp, putchar, realpath } from "./platform.xts";
 
 type MemberSite = { present: boolean; receiver: Span; rootToken: usize; lastToken: usize; dotToken: usize; prefix: Bytes; };
@@ -241,9 +241,13 @@ fn printNullablePrintlnSignatures(file: ParsedSource, members: Ptr<Member>, star
   });
 }
 
-fn printLibrarySignature(file: ParsedSource, node: usize, asyncModule: i32): void {
+fn printLibrarySignature(file: ParsedSource, node: usize, library: i32): void {
   unsafe(() => {
-    const operation = asyncIntrinsicDeclaration(file, node, asyncModule == 1, asyncModule == 2, asyncModule == 3);
+    if (library == 4 && isTaskSpawnDeclaration(file, node)) {
+      std.print("\"spawn(worker, ...args): Task<T>\"");
+      return;
+    }
+    const operation = asyncIntrinsicDeclaration(file, node, library == 1, library == 2, library == 3);
     if (operation == 24) {
       const signature = nodeAt(file, node).syntax;
       if (signature.kind != "function") { return; }
@@ -276,7 +280,7 @@ fn printLibrarySignature(file: ParsedSource, node: usize, asyncModule: i32): voi
   });
 }
 
-fn printMembers(file: ParsedSource, functions: usize, fields: usize, instance: boolean, jsonModule: boolean, stdModule: boolean, asyncModule: i32, prefix: Bytes): void {
+fn printMembers(file: ParsedSource, functions: usize, fields: usize, instance: boolean, jsonModule: boolean, stdModule: boolean, library: i32, prefix: Bytes): void {
   unsafe(() => {
     if (functions == 0 && fields == 0) { return; }
     const model: Member = { name: prefix, node: 0 };
@@ -300,15 +304,18 @@ fn printMembers(file: ParsedSource, functions: usize, fields: usize, instance: b
         if (nodeAt(file, first.node).syntax.kind == "field") { std.print(",\"kind\":\"field\""); }
         else { std.print(",\"kind\":\"method\""); }
       }
+      if (library == 4 && isTaskSpawnDeclaration(file, first.node)) {
+        std.print(",\"documentation\":\"Schedule a named function with scalar arguments. Async workers may await os.sleep. Await the returned Task to get its result.\"");
+      }
       std.print(",\"signatures\":[");
       if (jsonModule && (index + 1 == count || compareName(first.name, ptrRead(ptrOffset(members, index + 1)).name) != 0)
           && isJsonStringifyDeclaration(file, first.node)) {
         std.print("\"stringify(value): string\"");
-      } else { printLibrarySignature(file, first.node, asyncModule); }
+      } else { printLibrarySignature(file, first.node, library); }
       index++;
       while (index < count && compareName(first.name, ptrRead(ptrOffset(members, index)).name) == 0) {
         const next = ptrRead(ptrOffset(members, index)).node;
-        std.print(","); printLibrarySignature(file, next, asyncModule); index++;
+        std.print(","); printLibrarySignature(file, next, library); index++;
       }
       if (stdModule) {
         let name: Array<u8, 7> = [112, 114, 105, 110, 116, 108, 110];
@@ -338,19 +345,22 @@ fn printNamespace(state: Lexer, site: MemberSite, input: Bytes, stdPath: Bytes):
     const os = resolveOsModule(standard);
     const net = resolveNetModule(standard);
     const http = resolveHttpModule(standard);
-    let asyncModule: i32 = 0;
-    if (compareName(os, target) == 0) { asyncModule = 1; }
-    else if (compareName(net, target) == 0) { asyncModule = 2; }
-    else if (compareName(http, target) == 0) { asyncModule = 3; }
+    const task = resolveTaskModule(standard);
+    let library: i32 = 0;
+    if (compareName(os, target) == 0) { library = 1; }
+    else if (compareName(net, target) == 0) { library = 2; }
+    else if (compareName(http, target) == 0) { library = 3; }
+    else if (compareName(task, target) == 0) { library = 4; }
     free(standard.data);
     free(json.data);
     free(os.data);
     free(net.data);
     free(http.data);
+    free(task.data);
     free(target.data);
     if (contents.error != 0) { return; }
     const file = parseExportSignatures(contents.bytes);
-    printMembers(file, firstModuleItem(file), 0, false, jsonModule, stdModule, asyncModule, site.prefix);
+    printMembers(file, firstModuleItem(file), 0, false, jsonModule, stdModule, library, site.prefix);
     disposeParsedSource(file);
   });
 }

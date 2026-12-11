@@ -25,7 +25,7 @@ fn metadata(req: Request<Slice<u8>>): Response {
 
 fn item(req: Request<Slice<u8>>): Response {
   const id = http.param(req.data, req.param);
-  if (!id.ok) { return http.empty(400); }
+  if !id.ok { return http.empty(400); }
   return http.text(id.text);
 }
 
@@ -35,15 +35,15 @@ fn latestItem(data: Slice<u8>, head: RequestHead, body: Slice<u8>, param: PathPa
 
 fn createItem(req: Request<Slice<u8>>): Response {
   const id = http.param(req.data, req.param);
-  if (!id.ok) { return http.empty(400); }
+  if !id.ok { return http.empty(400); }
   const value = http.bodyText(req.body);
-  if (!value.ok) { return http.empty(400); }
+  if !value.ok { return http.empty(400); }
   return http.text(`${id.text}:${value.text}`, 201);
 }
 
 async fn main(): Promise<i32> {
   const listening = net.listen(net.ipv4(127, 0, 0, 1, 0));
-  if (!listening.ok) { return 1; }
+  if !listening.ok { return 1; }
   const listener = listening.listener;
   std.println(listener.port);
 
@@ -59,7 +59,7 @@ async fn main(): Promise<i32> {
   app = http.route(app, "GET", "/items/latest", latestItem);
   const served = await http.serveRoutes(listener, 2, app);
 
-  if (!net.close(listener).ok) { return 2; }
-  if (!served) { return 3; }
+  if !net.close(listener).ok { return 2; }
+  if !served { return 3; }
   return 0;
 }

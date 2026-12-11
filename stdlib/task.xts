@@ -1,0 +1,2 @@
+// The compiler derives the arguments and Task<T> result from a named worker.
+export declare fn spawn(): void;

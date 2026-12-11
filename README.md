@@ -260,20 +260,18 @@ Declare named generic records and discriminated unions with `type Name<T>`. Give
 Synchronous top-level functions can declare type parameters with `fn identity<T>(value: T): T`. Call `identity<i32>(42)` with explicit arguments or let the compiler infer them from typed values and callback signatures. The HTTP example uses this to type-check a decode and validation pipeline. [Typed HTTP example](examples/http-typed-pipeline.xts)
 
 ```ts
-import { Result } from "result";
-import * as strings from "strings";
+import { parseInt } from "strings";
 
-fn describe(result: Result<i32, u8>): string {
-  switch (result.kind) {
-    case "ok": { return result.value.toString(); }
-    case "err": { return `parse error ${result.error}`; }
+fn describeNumber(text: string): string {
+  if const result = parseInt(text); result.ok {
+    return result.value.toString();
+  } else {
+    return `parse error ${result.error}`;
   }
 }
-
-fn describeNumber(text: string): string { return describe(strings.parseInt(text)); }
 ```
 
-`Option<T>` from the same module uses `some` with `value`, or `none`. Use it when a value can be absent. `Result<T, E>` represents a fallible operation, such as `strings.parseInt`. The HTTP router passes `Request<Slice<u8>>` to its synchronous callback. Application code can pass a decoded body to a helper typed as `Request<Body>`. [Runnable example](examples/generic-results.xts) · [Language spec](docs/spec.md#原生静态泛型与返回值)
+`Option<T>` from the same module uses `some` with `value`, or `none`. Use `T | null` for ordinary absence and `Option<T>` when absence must be distinct from a present `null`. `Result<T, E>` represents a fallible operation, such as `strings.parseInt`. The `ok` flag narrows the result to its value or error. An `if const` binding is visible in the condition and both branches. The HTTP router passes `Request<Slice<u8>>` to its synchronous callback. Application code can pass a decoded body to a helper typed as `Request<Body>`. [Runnable example](examples/generic-results.xts) · [Language spec](docs/spec.md#原生静态泛型与返回值)
 
 ## Function overloads
 
@@ -322,6 +320,30 @@ string when the request body is valid UTF-8. `http.jsonResponse(json.stringify(v
 value with `application/json`. Run `xtsc run examples/http-router-server.xts`
 and use the printed port to try `/hello`, `/data`, or `/items/example`.
 [Router example](examples/http-router-server.xts) · [Router contract](docs/spec.md#http-应用路由)
+
+`http.header(req, name)` and `http.query(req, name)` read a single text value
+from a `Request<T>`. They return `null` for missing, duplicate, or invalid
+values. The typed example calls a guard, validates `limit`, then decodes and
+validates the body before invoking its handler. Run
+`xtsc run examples/http-typed-pipeline.xts` and set `PORT` to the printed loopback port.
+
+```sh
+curl -i -H 'X-Api-Key: demo-key' --data-binary '42' \
+  "http://127.0.0.1:$PORT/guarded-count?limit=50"
+```
+
+[Typed HTTP example](examples/http-typed-pipeline.xts) · [Request accessors](docs/spec.md#http-应用路由)
+
+Use `jwt.verifyHs256(token, key, policy)` to verify a signed JWT and validate
+its issuer, audience and timestamps before using its claims. The loopback
+example protects `GET /private` with `Authorization: Bearer`. Run
+`examples/http-jwt-server.xts` from a private working directory with a `jwt.key`
+file containing exactly 64 UTF-8 bytes. Generate 32 random bytes and store
+their 64 hex digits without a newline. Use those exact file bytes as the
+issuer's HS256 key. Set `iss` to `xts-demo`, `aud` to `xts-http`, `exp` to a
+future Unix timestamp in seconds, and `scope` to `items:read` for the example.
+The verifier suite generates tokens with Python for an end-to-end check.
+[JWT example](examples/http-jwt-server.xts) · [JWT contract](docs/spec.md#217-jwt-验证) · [Verifier](bootstrap/verify_jwt.py)
 
 Run `xtsc run examples/http-health-server.xts` to start a small HTTP/1.1 server. Set `PORT` to the printed loopback port.
 
@@ -406,6 +428,8 @@ Standard library results with two outcomes expose a read-only `ok` discriminant.
 Calendar conversion uses integer Gregorian arithmetic and accepts non-negative Unix timestamps. `DateTime.year` is `usize`, so conversion covers the full `usize` second range. It does not read the process time zone or C `tm`. `unixMillis()` returns `usize` and traps with `integer overflow` if the host wall clock is earlier than the Unix epoch. The current native clock binding uses `clock_gettime` on macOS arm64. Clock reads and calendar conversion require no allocation. ISO and readable formatting use the runtime string arena. The compiler emits only the reached `time` functions.
 
 Import `os` to sleep or launch a process. `os.sleepMillis(milliseconds: usize)` blocks the current thread and retries with the remaining duration after `EINTR`. `await os.sleep(milliseconds)` suspends the current async task. Native clock and blocking sleep errors abort the process.
+
+Import `task` to run work on the runtime's worker pool. Inside `async fn`, `const pending = task.spawn(worker, value)` submits a named XTS function with scalar inputs and returns an inferred `Task<T>`. `await pending` reads its result while keeping the event loop available. An async worker can suspend on `await os.sleep(...)` and release its thread until the timer expires. Try `XTS_TASK_WORKERS=1 xtsc run examples/task-async.xts`. [Task API](docs/spec.md#提交并行计算任务)
 
 Import `fs` for file and directory operations. Paths use UTF-8 byte slices. `fs.readFileInto(path, destination)` fills caller-owned `MutSlice<u8>` storage and returns `FileReadResult` with `bytesRead` and `truncated`. `fs.writeFile(path, data)` returns `FileWriteResult`; it stages a complete file in a private `.xts-io.*` directory, flushes it, restores the complete destination mode, fsyncs it, compares the staged entry with the opened inode and publishes it with one `renameat` call. A guard descriptor keeps that inode alive through the final check. A changed staging entry returns code 12 and leaves the old destination unchanged. Cleanup by name runs only when the parent has no group or other write permission, or has the sticky bit. `fs.fileSize(path)` returns `FileSizeResult`. Reads and size checks open the path once with `O_NONBLOCK|O_CLOEXEC` and verify that descriptor with `fstat`, so a FIFO, device or directory replacement returns code 4 instead of blocking. `fs.listDirectory(path, destination, capacity)` writes complete NUL-separated entry names into caller-owned storage and reports `bytesWritten`, `entryCount` and `truncated`. POSIX names cannot contain NUL, so entry names containing newlines remain recoverable without escaping or ambiguous collisions. `fs.makeDirectory` creates one directory. `fs.removeFile` pins the parent directory, accepts a file or symbolic link, and rejects directories with code 4. `fs.removeDirectory` removes only an empty directory, and `fs.renamePath` atomically replaces a destination on the same filesystem.
 

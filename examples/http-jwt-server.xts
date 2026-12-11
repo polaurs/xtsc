@@ -1,0 +1,77 @@
+import * as fs from "fs";
+import * as http from "http";
+import { Request, RequestHead, Response, RouteMatch, RouteSearch } from "http";
+import * as json from "json";
+import * as jwt from "jwt";
+import { VerifyPolicy } from "jwt";
+import * as net from "net";
+import * as std from "std";
+import * as strings from "strings";
+import * as time from "time";
+
+declare fn clearKey(data: Ptr<u8>, capacity: usize, byte: i32, length: usize): i32 from "memset_s";
+declare fn exit(status: i32): void;
+
+type Routes = (data: Slice<u8>, head: RequestHead, body: Slice<u8>, search: RouteSearch) => RouteMatch;
+
+fn loadKey(): string | null {
+  unsafe(() => {
+    const path: Array<u8, 7> = [106, 119, 116, 46, 107, 101, 121]; // jwt.key
+    let key: Array<u8, 64>;
+    const read = fs.readFileInto(path, addressOf(key[0]), key.length);
+    let value: string | null = null;
+    if (read.ok && !read.truncated && read.bytesRead == key.length) {
+      const text = strings.decodeUtf8(key);
+      if text.ok { value = text.text; }
+    }
+    if (clearKey(addressOf(key[0]), key.length, 0, key.length) != 0) { return null; }
+    return value;
+  });
+}
+
+fn privateRoute(req: Request<Slice<u8>>, keyText: string): Response {
+  const authorization = http.header(req, "Authorization");
+  if (authorization == null) { return http.bearerUnauthorized(false); }
+  const token = http.bearerToken(authorization);
+  if (token == null) { return http.bearerUnauthorized(true); }
+  unsafe(() => {
+    let key: Array<u8, 64>;
+    const encoded = strings.encodeUtf8Into(keyText, addressOf(key[0]), key.length, 0);
+    if (!encoded.ok || encoded.bytesWritten != key.length) { return http.empty(500); }
+    const policy: VerifyPolicy = {
+      issuer: "xts-demo", audience: "xts-http", now: (time.unixMillis() as number) / 1000
+    };
+    const verified = jwt.verifyHs256(token, key, policy);
+    if (clearKey(addressOf(key[0]), key.length, 0, key.length) != 0) { return http.empty(500); }
+    if !verified.ok { return http.bearerUnauthorized(true); }
+    const scope = json.get(verified.value.claims, "scope");
+    if (scope.kind != "ok") { return http.bearerForbidden(); }
+    const value = scope.value;
+    if (value.kind != "string" || value.value.length != 10 || !strings.startsWith(value.value, "items:read")) {
+      return http.bearerForbidden();
+    }
+    return http.text("authorized");
+  });
+}
+
+fn makeRoutes(): Routes {
+  const loaded = loadKey();
+  if (loaded == null) {
+    unsafe(() => { exit(1); });
+    return http.router();
+  }
+  const key: string = loaded;
+  return http.route(http.router(), "GET", "/private", (req: Request<Slice<u8>>) => privateRoute(req, key));
+}
+
+async fn main(): Promise<i32> {
+  const app = makeRoutes();
+  const listening = net.listen(net.ipv4(127, 0, 0, 1, 0));
+  if !listening.ok { return 2; }
+  const listener = listening.listener;
+  std.println(listener.port);
+  const served = await http.serveRoutes(listener, 2, app);
+  if (!net.close(listener).ok) { return 3; }
+  if (!served) { return 4; }
+  return 0;
+}

@@ -17,6 +17,12 @@
     "body": ["import * as ${1:os} from \"os\";", "$0"],
     "description": "Import sleep and process APIs"
   },
+  "XTS task import": {
+    "scope": "static-ts",
+    "prefix": "import-task",
+    "body": ["import * as ${1:task} from \"task\";", "$0"],
+    "description": "Import the XTS task scheduler API"
+  },
   "XTS filesystem import": {
     "scope": "static-ts",
     "prefix": "import-fs",
@@ -51,6 +57,12 @@
     "body": ["if ${1:condition} {", "\t$0", "}"],
     "description": "Insert an if block with an unparenthesized condition"
   },
+  "XTS if binding": {
+    "scope": "static-ts",
+    "prefix": "if-const",
+    "body": ["if const ${1:result} = ${2:operation()}; ${1}.${3:ok} {", "\t${4}", "} else {", "\t$0", "}"],
+    "description": "Bind a value for the condition and both branches"
+  },
   "XTS async function": {
     "scope": "static-ts",
     "prefix": "async-fn",
@@ -79,6 +91,16 @@
     "prefix": "async-workers",
     "body": ["await os.workers(${1:2}, ${2:serve}(${3:listener}));"],
     "description": "Run a fixed number of async workers and wait for them"
+  },
+  "XTS spawn task": {
+    "scope": "static-ts",
+    "prefix": "task-spawn",
+    "body": [
+      "const ${1:handle} = task.spawn(${2:worker}${3:, input});",
+      "const ${4:result} = await ${1:handle};",
+      "$0"
+    ],
+    "description": "Schedule a named synchronous function or async timer worker and await its result"
   },
   "XTS exported function": {
     "scope": "static-ts",

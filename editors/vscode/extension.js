@@ -652,7 +652,7 @@ async function provideCompletionItems(document, position, token) {
 
     const start = new vscode.Position(position.line, edit.start);
     const end = new vscode.Position(position.line, edit.end);
-    return parseCompletionItems(result.stdout).map(({ name, signatures, kind }) => {
+    return parseCompletionItems(result.stdout).map(({ name, signatures, kind, documentation }) => {
       const itemKind = kind === "field" ? vscode.CompletionItemKind.Field :
         kind === "method" ? vscode.CompletionItemKind.Method : vscode.CompletionItemKind.Function;
       const item = new vscode.CompletionItem(name, itemKind);
@@ -663,6 +663,9 @@ async function provideCompletionItems(document, position, token) {
       const [first, ...overloads] = signatures;
       item.detail = overloads.length ? `${first} (+${overloads.length} overloads)` : first;
       item.documentation = new vscode.MarkdownString().appendCodeblock(signatures.join("\n"), LANGUAGE_ID);
+      if (documentation) {
+        item.documentation.appendMarkdown("\n\n").appendText(documentation);
+      }
       return item;
     });
   } catch (error) {

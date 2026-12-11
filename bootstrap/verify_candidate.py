@@ -66,8 +66,13 @@ def bundle_suites(bundle):
         suites = (*suites, "callable_records")
     if (bundle / "sources/examples/generic-results.xts").is_file():
         suites = (*suites, "generics")
-    if (bundle / "sources/examples/http-typed-pipeline.xts").is_file():
+    typed_pipeline = bundle / "sources/examples/http-typed-pipeline.xts"
+    if typed_pipeline.is_file():
         suites = (*suites, "generic_functions")
+        if '"/guarded-count"' in typed_pipeline.read_text(encoding="utf-8"):
+            suites = (*suites, "http_request_pipeline")
+    if (bundle / "sources/examples/if-initializer.xts").is_file():
+        suites = (*suites, "if_initializer")
     if (bundle / "sources/stdlib/os.xts").is_file():
         suites = (*suites, "async")
         if (bundle / "sources/examples/net-async-loopback.xts").is_file():
@@ -82,12 +87,18 @@ def bundle_suites(bundle):
             suites = (*suites, "http_kv_snapshot")
         if (bundle / "sources/examples/http-router-server.xts").is_file():
             suites = (*suites, "http_router")
+        if (bundle / "sources/examples/http-jwt-server.xts").is_file():
+            suites = (*suites, "jwt")
         if (bundle / "sources/src/runtime/http_fetch.c").is_file():
             suites = (*suites, "http_fetch")
     if (bundle / "sources/stdlib/strings.xts").is_file():
         suites = (*suites, "strings")
     if (bundle / "sources/src/runtime/gc.c").is_file():
         suites = (*suites, "gc")
+    if (bundle / "sources/src/runtime/task_scheduler.c").is_file():
+        suites = (*suites, "task_scheduler")
+    if (bundle / "sources/examples/task-spawn.xts").is_file():
+        suites = (*suites, "task_spawn")
     if (bundle / "sources/examples/v-object.xts").is_file():
         suites = (*suites, "v_object")
     if (bundle / "sources/examples/http-alloc-server.xts").is_file():
@@ -166,12 +177,15 @@ def verify_lineage(bundles, identity, seed_origin, seed):
 def snapshot_suite(workspace, candidate, reference, seed_binary):
     source_manifest(candidate / "sources", workspace)
     scripts = workspace / "bootstrap"
-    names = ("bootstrap", "self_host", *(f"verify_{name}" for name in bundle_suites(candidate) + COMPILER_SUITES),
+    suites = bundle_suites(candidate)
+    names = ("bootstrap", "self_host", *(f"verify_{name}" for name in suites + COMPILER_SUITES),
              "verify_bundle_resources", "verify_json_parse")
     for name in names:
         shutil.copy2(ROOT / "bootstrap" / f"{name}.py", scripts)
-    if "async_tcp" in bundle_suites(candidate):
+    if "async_tcp" in suites:
         shutil.copy2(ROOT / "bootstrap/async_tcp_backpressure_probe.c", scripts)
+    if "task_scheduler" in suites:
+        shutil.copy2(ROOT / "bootstrap/task_scheduler_probe.c", scripts)
     editor = workspace / "editors/vscode"
     shutil.copytree(ROOT / "editors/vscode", editor, ignore=shutil.ignore_patterns("node_modules", ".DS_Store"))
     seed = scripts / "seeds" / DEFAULT_SEED / "xtsc"

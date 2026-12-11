@@ -16,12 +16,12 @@ from self_host import bundle_compilers
 LIBRARY = '''import { Option, Result } from "result";
 
 export fn reading(fail: boolean): Envelope<i32, string> {
-  if (fail) { return { outcome: { kind: "err", error: "invalid reading" } }; }
-  return { outcome: { kind: "ok", value: { value: 42 } } };
+  if (fail) { return { outcome: { ok: false, error: "invalid reading" } }; }
+  return { outcome: { ok: true, value: { value: 42 } } };
 }
 
 export fn label(): Result<Box<string>, i32> {
-  return { kind: "ok", value: { value: "reading" } };
+  return { ok: true, value: { value: "reading" } };
 }
 
 export fn lookup(index: i32): Option<i32 | null> {
@@ -52,9 +52,10 @@ class Reader {
 fn length(req: Body<Slice<u8>>): usize { return req.body.length; }
 
 fn describe(result: Result<Box<i32>, string>): string {
-  switch (result.kind) {
-    case "ok": { return result.value.value.toString(); }
-    case "err": { return result.error; }
+  if result.ok {
+    return result.value.value.toString();
+  } else {
+    return result.error;
   }
 }
 
@@ -71,7 +72,7 @@ fn main(): i32 {
   println(describe(passed.outcome));
   println(describe(failed.outcome));
   const text: Result<Box<string>, i32> = label();
-  if (text.kind != "ok") { return 1; }
+  if !text.ok { return 1; }
   println(text.value.value);
   println(describeLookup(lookup(0)));
   println(describeLookup(lookup(1)));
@@ -112,7 +113,16 @@ fn wrong(input: Marker<string>): Marker<i32> { return input; }
 fn wrong(): Option<i32> { return { kind: "some" }; }
 '''),
     "wrong variant payload": ("type_mismatch", OUTCOME + '''
-fn wrong(): Result<i32, string> { return { kind: "err", error: 4 }; }
+fn wrong(): Result<i32, string> { return { ok: false, error: 4 }; }
+'''),
+    "legacy result tag": ("invalid_union_discriminant", OUTCOME + '''
+fn wrong(): Result<i32, string> { return { kind: "ok", value: 4 }; }
+'''),
+    "wrong result arm": ("invalid_union_field", OUTCOME + '''
+fn wrong(input: Result<i32, string>): string {
+  if input.ok { return input.error; }
+  return input.error;
+}
 '''),
     "unproved variant": ("union_narrowing", OUTCOME + '''
 fn wrong(input: Option<i32>): i32 { return input.value; }

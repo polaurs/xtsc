@@ -180,3 +180,45 @@ work-5 后续更新：当前 0.1.7 归档已包含 release/debug 最新构建选
 **待办** 统一记录在路线图，包含 `Option` / `Result` 构造器与上下文推导、unit 和错误传播、header / query / guard / 解密管道、编译期装饰器与依赖注入设计，以及后续泛型边界。 [语言与 HTTP 待办](../docs/roadmap.md#语言与-http-待办)
 
 **自举与交付** v69 和固定 `seed-v3-switch` 引导同一份 105 文件快照。源码树摘要 `dc64c1c96628780294a28142f025150aceaedc2472d4a6daf8d727246e2658b1`，四份 stage2/stage3 摘要均为 `aa1726a3f33dc9fc16d032c8d8eeb10fb9acf0e25afe7e6ba89251afc1bdab2a`。50 项完整门禁耗时 186.777 秒，67 项编辑器测试零跳过。独立复核包含闭包捕获、同实例递归、借用限制、隐藏 C 符号和 ASan/UBSan。隔离 VS Code 1.150.0 验证泛型补全、类型提示、定义导航、格式化和诊断。全局已切换到 v70 和 VS Code 0.1.50。仓库外验证 HTTP 回环及 8 个冷构建对象的全部热命中。 [候选](../target/self-host/work-2-v70-generic-fn-r2-candidate/report.json) · [恢复](../target/self-host/work-2-v70-generic-fn-r2-recovery/report.json) · [门禁](../target/self-host/work-2-v70-generic-fn-r2-acceptance.json) · [编辑器](../target/self-host/work-2-v70-generic-fn-r2-editor.json) · [装机](../target/self-host/work-2-v70-generic-fn-r2-installed.json)
+
+## 2026-12-11 · v72 结果构造器与上下文推导
+
+**基线** 从已全局安装且通过 51 项门禁的 v71 M:N 调度原型快照继续。候选保留原型的运行库和示例。在同一份 108 文件清单上只叠加编译器、`result`、`strings` 和两个相关示例的五项变更。[v71 基线](../target/self-host/work-18-v71-mn-prototype-candidate/report.json)
+
+**范围** `result` 导出 `some`、`none`、`ok`、`err`。泛型调用先收集已知实参，再由期望返回类型补足，最后采用字面量默认类型。`strings.parseInt`、结果示例和 HTTP 管道使用构造器。重载先排除已知实参不兼容的候选，选中后检查泛型函数体。[语言规格](../docs/spec.md#原生静态泛型与返回值) · [用例](../bootstrap/verify_result_constructors.py)
+
+**待办** 下一项是 unit、模式绑定和错误传播。header、query、guard、解密与装饰器沿用路线图。进一步隔离重载试探中的无效泛型签名也已登记。[待办](../docs/roadmap.md#语言与-http-待办)
+
+**存档验收** v72 实验的两条自举链四代一致，52 项门禁通过。构造器专项覆盖嵌套推导、名义类型、增量缓存和 ASan/UBSan。恢复 v71 后，两个 stage 均通过可空类型和可选参数专项。[实验门禁](../target/self-host/work-2-v72-result-acceptance.json) · [编辑器实验](../target/self-host/work-2-v72-result-editor.json)
+
+## 2026-12-11 · v72 布尔结果与 if const
+
+**规范** `Result<T, E>` 用只读布尔 `ok` 收窄到 `value` 或 `error`。普通缺值用 `T | null`，可省略的参数继续用 `value?: T`。`Option<T>` 用于区分缺失与显式 `null`。`if const result = parseInt(text); result.ok { ... } else { ... }` 只计算一次初始化表达式，绑定在条件和两个分支中可见。向下游传递类型时沿用现有静态泛型实例化。 [规格](../docs/spec.md#原生静态泛型与返回值) · [示例](../examples/if-initializer.xts)
+
+**冻结** 在 v71 的 108 文件基础上保留已验收的 M:N 原型，应用本轮八项差异，得到 109 文件快照。正向和固定 seed 包的源码树摘要 `3e96183b6682395db4bf9be215e401177443fb240b5d6a690d7f255ae8ca7640`，四份 stage2/stage3 摘要 `d622b88ed050d3cd2605c44ed3877a40a72f1d6612817b005c492107e5c8c498`。 [候选](../target/self-host/work-2-v72-if-result-candidate/report.json) · [恢复](../target/self-host/work-2-v72-if-result-recovery/report.json)
+
+**复核** 专项覆盖作用域、条件求值次数、布尔收窄、跨 `await` 存活和增量命中。独立探针验证泛型实例、循环跳转、闭包捕获、可空收窄和 `switch (result.ok)`。VS Code 0.1.51 的 69 项回归全部通过，隔离 VS Code 1.150.0 宿主检查打包片段、类型提示、格式化和越界作用域诊断。 [专项](../bootstrap/verify_if_initializer.py) · [VSIX](../dist/static-ts-vscode-0.1.51.vsix) · [宿主验收](../target/self-host/work-2-v72-if-result-editor.json)
+
+**交付** 首轮门禁期间共享验证脚本发生变更，重新从 v71 测试与 v72 VSIX 建立独立输入。独立门禁 52 项通过，耗时 298.584 秒，69 项编辑器测试零跳过，归档内容与门禁的编辑器文件哈希一致。已全局安装并复验 109 个源码资源和 10 个扩展文件。仓库外运行示例得到 `42` 和 `parse error 2`，四个模块对象全部热命中。 [门禁](../target/self-host/work-2-v72-if-result-frozen-acceptance.json) · [装机](../target/self-host/work-2-v72-if-result-installed.json)
+
+## 2026-12-11 · v74 HTTP 首部、查询与守卫
+
+**接口** `http.header(req, name)` 与 `http.query(req, name)` 接收同步借用的 `Request<T>`，按需查找唯一值并返回自持文本。空值使用空字符串，缺失、重复和无效值返回 `null`。`POST /guarded-count` 先检查演示凭据，再校验查询 `limit` 与正文，最后调用接收 `Request<Count>` 的函数。守卫短路业务处理，服务端在调用处理函数前完成原有分帧。 [规格](../docs/spec.md#http-应用路由) · [示例](../examples/http-typed-pipeline.xts)
+
+**基线** 在 v73 的 113 文件上只叠加标准库和示例两个文件，保留 `task.spawn`。以 v73 和固定 seed 引导，源码树摘要 `351124794012501941ff700b56dbbb3486a558e42efd38d01c1ed1ea2cb12f27`，四份 stage2/stage3 摘要为 `babc9eaf713221b3f5cdebf545049eb2b712246f9463ef8769da9bd9e085bcb7`。 [候选](../target/self-host/work-2-v74-http-request-candidate/report.json) · [恢复](../target/self-host/work-2-v74-http-request-recovery/report.json)
+
+**复核** 独立复核检查请求范围、转义解码和重复键处理。专项覆盖应用短路顺序、固定及分块正文、成功连接复用、拒绝后重新连接、空值和缺值、越界元数据及 `Request<i32>`。VS Code 0.1.52 的现有协议可以提供两个新函数的补全。 [专项](../bootstrap/verify_http_request_pipeline.py) · [补全](../editors/vscode/test/self-host-completion.test.js)
+
+**交付** 初次门禁发现泛型验收假定示例中只有一处 `pipe` 调用。修正验收只替换一处调用来检查显式实参与签名不匹配，并从冻结输入重跑。54 项完整门禁用时 174.219 秒，71 项编辑器测试全部通过。全局安装 v74 并逐文件验证 113 个资源，仓库外运行 HTTP 回环和两项补全，八个模块对象全部热命中。 [门禁](../target/self-host/work-2-v74-http-request-final-acceptance.json) · [装机](../target/self-host/work-2-v74-http-request-installed.json)
+
+## 2026-12-11 · v77 路由回调跳转与 HTTP JWT
+
+**定义跳转** 在 v75 复现 `http.route(..., createItem)` 返回空定义。查询处理了调用的 callee，但遗漏类型检查已经绑定的具名函数值。修复依据已选择的回调声明定位，覆盖同文件、导入重载、带括号的成员引用和光标边界。v76 冻结编译器已携带同一修复，本轮保留并补齐 VS Code 回归。 [实现](../compiler/typecheck.xts) · [编辑器回归](../editors/vscode/test/definition.test.js)
+
+**HTTP JWT** `jwt.verifyHs256` 绑定系统 HMAC 与恒定时间比较，固定算法，验证紧凑编码、唯一字段、发行者、受众和 Unix 秒数。HTTP 路由示例读取单个 Bearer 凭据并区分 `401` 与 `403`。`Response` 增加 `challenge`，普通记录字面量填 `0`。首版覆盖验证。 [规格](../docs/spec.md#217-jwt-验证) · [示例](../examples/http-jwt-server.xts)
+
+**复核与冻结** 独立复核发现 `--emit=decl` 会误验依赖里的泛型 JWT 导出。将 `jwt` 识别为内部标准库并纳入缓存身份后，标量包装函数的声明、动态库和独立调用方通过。v77 从已验收的 v76 叠加五个源文件，保留异步任务。116 个源码文件的摘要 `2055004b804e76d8bbaa1a03ff40e8e7bfc7d1a7617f8c738300367f929ec518`。两条引导链四份运行编译器摘要为 `1a5a1c679debc747b9b1c52dfdd89dea70ff7e8e1e1a6309fba90ed346064842`。 [候选](../target/self-host/work-2-v77-http-jwt-r2-candidate/report.json) · [恢复](../target/self-host/work-2-v77-http-jwt-r2-recovery/report.json) · [ABI 与回环](../bootstrap/verify_jwt.py)
+
+**编辑器** 0.1.54 VSIX 摘要 `29e80bd04a4dfff9b1d501690be5492c258bbc490206ea00dc753f3d92bed52d`。隔离 VS Code 1.150.0 真实扩展宿主验收了未保存编辑中的 `createItem`、按期望类型选出的导入重载、命名空间前缀的光标边界及 JWT 补全。 [VSIX](../dist/static-ts-vscode-0.1.54.vsix) · [宿主验收](../target/self-host/work-2-v77-http-jwt-editor.json)
+
+**交付** 55 项门禁用时 216.264 秒。冻结的两代编译器在整程序和真实增量构建中各通过 66 项 HS256 向量、11 项 HTTP 请求及 4 项密钥启动拒绝用例。74 项编辑器测试无跳过。已全局安装 v77 与 VS Code 0.1.54，并逐文件验证 116 个源码资源和 10 个扩展文件。仓库外复验 `createItem`、JWT 回环和 12 个对象的全部热命中。 [门禁](../target/self-host/work-2-v77-http-jwt-acceptance.json) · [装机](../target/self-host/work-2-v77-http-jwt-installed.json)

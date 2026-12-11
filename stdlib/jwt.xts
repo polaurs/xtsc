@@ -1,0 +1,230 @@
+import { Set } from "collect";
+import * as json from "json";
+import { Value } from "json";
+import { Result } from "result";
+import * as strings from "strings";
+
+export type VerifyPolicy = { readonly issuer: string; readonly audience: string; readonly now: number; };
+export type JwtError = { readonly code: u8; };
+export type VerifiedClaims = { readonly claims: Value; };
+
+declare fn commonHmac(algorithm: u32, key: Ptr<u8>, keyLength: usize, message: Ptr<u8>,
+messageLength: usize, mac: Ptr<u8>): void from "CCHmac";
+declare fn compareMac(left: Ptr<u8>, right: Ptr<u8>, length: usize): i32 from "timingsafe_bcmp";
+declare fn clearKey(data: Ptr<u8>, capacity: usize, byte: i32, length: usize): i32 from "memset_s";
+
+fn reject(code: u8): Result<VerifiedClaims, JwtError> {
+  return { ok: false, error: { code: code } };
+}
+
+fn sextet(byte: u8): u32 {
+  if (byte >= 65 && byte <= 90) { return (byte as u32) - 65; }
+  if (byte >= 97 && byte <= 122) { return (byte as u32) - 71; }
+  if (byte >= 48 && byte <= 57) { return (byte as u32) + 4; }
+  if (byte == 45) { return 62; }
+  if (byte == 95) { return 63; }
+  return 64;
+}
+
+// Each compact segment must be nonempty and use canonical Base64url without padding.
+fn decodeSegment(encoded: Slice<u8>, start: usize, end: usize, output: Ptr<u8>, capacity: usize): usize {
+  unsafe(() => {
+    let value: u32 = 0;
+    let bits: u32 = 0;
+    let written: usize = 0;
+    for (let index = start; index < end; index++) {
+      const next = sextet(encoded[index]);
+      if (next == 64) { return 0; }
+      value = (value << 6) | next;
+      bits = bits + 6;
+      if (bits >= 8) {
+        bits = bits - 8;
+        if (written == capacity) { return 0; }
+        ptrWrite(ptrOffset(output, written), (value >> bits) as u8);
+        written++;
+        value = value & ((1 << bits) - 1);
+      }
+    }
+    if (bits == 6 || value != 0) { return 0; }
+    return written;
+  });
+}
+
+fn equalText(left: string, right: string): boolean {
+  return left.length == right.length && strings.startsWith(left, right);
+}
+
+fn validText(text: string): boolean {
+  unsafe(() => {
+    let bytes: Array<u8, 4096>;
+    return strings.encodeUtf8Into(text, addressOf(bytes[0]), bytes.length, 0).ok;
+  });
+}
+
+fn uniqueMembers(value: Value, limit: usize): boolean {
+  if (value.kind != "object" || value.length > limit) { return false; }
+  const seen = new Set<string>();
+  for (let index: usize = 0; index < value.length; index++) {
+    const entry = json.keyAt(value, index);
+    if (entry.kind != "ok") { return false; }
+    const key = entry.value;
+    if (key.kind != "string" || !validText(key.value) || seen.has(key.value)) { return false; }
+    seen.add(key.value);
+  }
+  return true;
+}
+
+fn isJwtType(text: string): boolean {
+  unsafe(() => {
+    const mediaType: Array<u8, 15> = [97, 112, 112, 108, 105, 99, 97, 116, 105, 111, 110, 47, 106, 119, 116];
+    let bytes: Array<u8, 15>;
+    const encoded = strings.encodeUtf8Into(text, addressOf(bytes[0]), bytes.length, 0);
+    if (!encoded.ok || (encoded.bytesWritten != 3 && encoded.bytesWritten != mediaType.length)) { return false; }
+    const start = mediaType.length - encoded.bytesWritten;
+    for (let index: usize = 0; index < encoded.bytesWritten; index++) {
+      let byte = bytes[index];
+      if (byte >= 65 && byte <= 90) { byte = byte + 32; }
+      if (byte != mediaType[start + index]) { return false; }
+    }
+    return true;
+  });
+}
+
+fn validHeader(text: string): boolean {
+  const parsed = json.parse(text);
+  if !parsed.ok { return false; }
+  const header = parsed.value;
+  if (header.kind != "object" || !uniqueMembers(header, 2)) { return false; }
+  const algorithm = json.get(header, "alg");
+  if (algorithm.kind != "ok") { return false; }
+  const name = algorithm.value;
+  if (name.kind != "string" || !equalText(name.value, "HS256")) { return false; }
+  if (header.length == 1) { return true; }
+  const kind = json.get(header, "typ");
+  if (kind.kind != "ok") { return false; }
+  const typeName = kind.value;
+  return typeName.kind == "string" && isJwtType(typeName.value);
+}
+
+fn verifyMac(message: Ptr<u8>, length: usize, key: Slice<u8>, actual: Ptr<u8>): boolean {
+  unsafe(() => {
+    let secret: Array<u8, 1024>;
+    let expected: Array<u8, 32>;
+    for (let index: usize = 0; index < key.length; index++) { secret[index] = key[index]; }
+    commonHmac(2, addressOf(secret[0]), key.length, message, length, addressOf(expected[0])); // kCCHmacAlgSHA256
+    const cleared = clearKey(addressOf(secret[0]), secret.length, 0, secret.length);
+    return compareMac(addressOf(expected[0]), actual, expected.length) == 0 && cleared == 0;
+  });
+}
+
+fn validDate(seconds: number): boolean {
+  return seconds >= -9007199254740991 && seconds <= 9007199254740991;
+}
+
+fn verifyAudience(value: Value, expected: string): u8 {
+  if (value.kind == "string") {
+    if (!validText(value.value)) { return 6; }
+    if (equalText(value.value, expected)) { return 0; }
+    return 8;
+  }
+  if (value.kind != "array" || value.length == 0 || value.length > 64) { return 6; }
+  let found = false;
+  for (let index: usize = 0; index < value.length; index++) {
+    const entry = json.at(value, index);
+    if (entry.kind != "ok") { return 6; }
+    const member = entry.value;
+    if (member.kind != "string" || !validText(member.value)) { return 6; }
+    if (equalText(member.value, expected)) { found = true; }
+  }
+  if (found) { return 0; }
+  return 8;
+}
+
+fn validOptionalString(claims: Value, name: string): boolean {
+  const claim = json.get(claims, name);
+  if (claim.kind == "missing") { return true; }
+  if (claim.kind != "ok") { return false; }
+  const value = claim.value;
+  return value.kind == "string" && validText(value.value);
+}
+
+fn verifyClaims(text: string, policy: VerifyPolicy): Result<VerifiedClaims, JwtError> {
+  const parsed = json.parse(text);
+  if !parsed.ok { return reject(6); }
+  const claims = parsed.value;
+  if (!uniqueMembers(claims, 64)) { return reject(6); }
+
+  const issuer = json.get(claims, "iss");
+  if (issuer.kind != "ok") { return reject(6); }
+  const name = issuer.value;
+  if (name.kind != "string" || !validText(name.value)) { return reject(6); }
+  if (!equalText(name.value, policy.issuer)) { return reject(7); }
+
+  const audience = json.get(claims, "aud");
+  if (audience.kind != "ok") { return reject(6); }
+  const audienceError = verifyAudience(audience.value, policy.audience);
+  if (audienceError != 0) { return reject(audienceError); }
+
+  const expiry = json.get(claims, "exp");
+  if (expiry.kind != "ok") { return reject(6); }
+  const expires = expiry.value;
+  if (expires.kind != "number" || !validDate(expires.value)) { return reject(6); }
+  if (policy.now >= expires.value) { return reject(9); }
+
+  const start = json.get(claims, "nbf");
+  if (start.kind == "error") { return reject(6); }
+  if (start.kind == "ok") {
+    const starts = start.value;
+    if (starts.kind != "number" || !validDate(starts.value)) { return reject(6); }
+    if (policy.now < starts.value) { return reject(10); }
+  }
+  const issued = json.get(claims, "iat");
+  if (issued.kind == "error") { return reject(6); }
+  if (issued.kind == "ok") {
+    const timestamp = issued.value;
+    if (timestamp.kind != "number" || !validDate(timestamp.value)) { return reject(6); }
+  }
+  if (!validOptionalString(claims, "sub") || !validOptionalString(claims, "jti")) { return reject(6); }
+  return { ok: true, value: { claims: claims } };
+}
+
+// The caller supplies a high-entropy HS256 key and the expected token context.
+// Codes: 1 = encoding, 2 = key length, 3 = policy, 4 = JOSE header, 5 = MAC,
+// 6 = claims, 7 = issuer, 8 = audience, 9 = expired, 10 = not yet valid.
+export fn verifyHs256(token: string, key: Slice<u8>, policy: VerifyPolicy): Result<VerifiedClaims, JwtError> {
+  if (key.length < 32 || key.length > 1024) { return reject(2); }
+  if (!validDate(policy.now) || policy.issuer.length == 0 || policy.audience.length == 0
+  || !validText(policy.issuer) || !validText(policy.audience)) { return reject(3); }
+  if (token.length == 0 || token.length > 4096) { return reject(1); }
+
+  unsafe(() => {
+    let encoded: Array<u8, 4096>;
+    const bytes = strings.encodeUtf8Into(token, addressOf(encoded[0]), encoded.length, 0);
+    if (!bytes.ok || bytes.bytesWritten != token.length) { return reject(1); }
+    const length = bytes.bytesWritten;
+    let first: usize = 0;
+    while (first < length && encoded[first] != 46) { first++; }
+    if (first == 0 || first == length) { return reject(1); }
+    let second = first + 1;
+    while (second < length && encoded[second] != 46) { second++; }
+    if (second == first + 1 || second == length || length - second - 1 != 43) { return reject(1); }
+
+    let signature: Array<u8, 32>;
+    if (decodeSegment(encoded, second + 1, length, addressOf(signature[0]), signature.length) != 32) {
+      return reject(1);
+    }
+    let decoded: Array<u8, 3072>;
+    const headerLength = decodeSegment(encoded, 0, first, addressOf(decoded[0]), decoded.length);
+    if (headerLength == 0) { return reject(1); }
+    const header = strings.decodeUtf8(decoded, 0, headerLength);
+    if !header.ok { return reject(1); }
+    if (!validHeader(header.text)) { return reject(4); }
+
+    const payloadLength = decodeSegment(encoded, first + 1, second, addressOf(decoded[0]), decoded.length);
+    if (payloadLength == 0) { return reject(1); }
+    if (!verifyMac(addressOf(encoded[0]), second, key, addressOf(signature[0]))) { return reject(5); }
+    const payload = strings.decodeUtf8(decoded, 0, payloadLength);
+    if !payload.ok { return reject(1); }
+    return verifyClaims(payload.text, policy);
+  });
+}

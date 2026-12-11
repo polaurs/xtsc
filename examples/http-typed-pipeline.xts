@@ -7,22 +7,23 @@ import * as strings from "strings";
 
 type Count = { readonly value: i32; };
 type InputError = { readonly status: u32; readonly message: string; };
+type Principal = { readonly name: string; };
 
 fn decode(body: Slice<u8>): Result<i32, InputError> {
   const text = http.bodyText(body);
-  if (!text.ok) { return { kind: "err", error: { status: 400, message: "invalid UTF-8" } }; }
+  if !text.ok { return { ok: false, error: { status: 400, message: "invalid UTF-8" } }; }
   const parsed = strings.parseInt(text.text);
-  if (parsed.kind == "err") {
-    return { kind: "err", error: { status: 400, message: "expected a decimal integer" } };
+  if !parsed.ok {
+    return { ok: false, error: { status: 400, message: "expected a decimal integer" } };
   }
-  return { kind: "ok", value: parsed.value };
+  return { ok: true, value: parsed.value };
 }
 
 fn validate(value: i32): Result<Count, InputError> {
   if (value <= 0 || value > 1000) {
-    return { kind: "err", error: { status: 400, message: "count must be between 1 and 1000" } };
+    return { ok: false, error: { status: 400, message: "count must be between 1 and 1000" } };
   }
-  return { kind: "ok", value: { value } };
+  return { ok: true, value: { value } };
 }
 
 fn handle(req: Request<Count>): Response {
@@ -32,21 +33,56 @@ fn handle(req: Request<Count>): Response {
 fn pipe<A, B, C, E>(input: A, first: (value: A) => Result<B, E>,
 then: (value: B) => Result<C, E>): Result<C, E> {
   const middle = first(input);
-  if (middle.kind == "err") { return { kind: "err", error: middle.error }; }
+  if !middle.ok { return { ok: false, error: middle.error }; }
   return then(middle.value);
 }
 
 fn postCount(req: Request<Slice<u8>>): Response {
   const checked = pipe(req.body, decode, validate);
-  if (checked.kind == "err") { return http.text(checked.error.message, checked.error.status); }
+  if !checked.ok { return http.text(checked.error.message, checked.error.status); }
   return handle({ data: req.data, head: req.head, body: checked.value, param: req.param });
+}
+
+fn guard(req: Request<Slice<u8>>): Result<Principal, InputError> {
+  // Demo credential for the loopback example.
+  const key = http.header(req, "x-api-key");
+  if (key != null && key.length == 8 && strings.startsWith(key, "demo-key")) {
+    return { ok: true, value: { name: "demo" } };
+  }
+  return { ok: false, error: { status: 403, message: "forbidden" } };
+}
+
+fn readLimit(req: Request<Slice<u8>>): Result<i32, InputError> {
+  const raw = http.query(req, "limit");
+  if (raw != null) {
+    if const parsed = strings.parseInt(raw); parsed.ok {
+      if (parsed.value >= 1 && parsed.value <= 1000) { return { ok: true, value: parsed.value }; }
+    }
+  }
+  return { ok: false, error: { status: 400, message: "expected a single limit between 1 and 1000" } };
+}
+
+fn handleGuarded(req: Request<Count>, principal: Principal, limit: i32): Response {
+  if (req.body.value > limit) { return http.text("count exceeds limit", 400); }
+  return http.text(`accepted ${req.body.value} for ${principal.name} (limit ${limit})`, 201);
+}
+
+fn postGuardedCount(req: Request<Slice<u8>>): Response {
+  const access = guard(req);
+  if !access.ok { return http.text(access.error.message, access.error.status); }
+  const limit = readLimit(req);
+  if !limit.ok { return http.text(limit.error.message, limit.error.status); }
+  const checked = pipe(req.body, decode, validate);
+  if !checked.ok { return http.text(checked.error.message, checked.error.status); }
+  return handleGuarded({ data: req.data, head: req.head, body: checked.value, param: req.param }, access.value, limit.value);
 }
 
 async fn main(): Promise<i32> {
   const listening = net.listen(net.ipv4(127, 0, 0, 1, 0));
   if (!listening.ok) { return 1; }
   const listener = listening.listener;
-  const app = http.route(http.router(), "POST", "/count", postCount);
+  const count = http.route(http.router(), "POST", "/count", postCount);
+  const app = http.route(count, "POST", "/guarded-count", postGuardedCount);
   std.println(listener.port);
   const served = await http.serveRoutes(listener, 2, app);
   if (!net.close(listener).ok) { return 2; }

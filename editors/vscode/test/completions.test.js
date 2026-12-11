@@ -26,3 +26,11 @@ test("accepts grouped overloads and rejects malformed completion output", () => 
   assert.throws(() => parseCompletionItems('{"version":2,"items":[]}'));
   assert.throws(() => parseCompletionItems('{"version":1,"items":[{"name":"x","signatures":[]}]}'));
 });
+
+test("keeps plain-text completion documentation and validates its type", () => {
+  const item = {
+    name: "spawn", signatures: ["spawn(worker, ...args): Task<T>"], documentation: "Schedule a named function.",
+  };
+  assert.deepEqual(parseCompletionItems(JSON.stringify({ version: 1, items: [item] })), [item]);
+  assert.throws(() => parseCompletionItems(JSON.stringify({ version: 1, items: [{ ...item, documentation: {} }] })));
+});

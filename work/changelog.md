@@ -323,3 +323,31 @@ v60 为事件循环入口加入保守回收，回调或协程任务结束后可�
 ### 2026-12-11 · work-2 · 静态泛型函数与 HTTP 类型管道
 
 同步顶层泛型函数支持显式实参和直接调用推导。HTTP 示例以 `pipe` 串联解码与校验，再交给类型化处理函数。两条自举链四代一致，50 项门禁和 67 项编辑器回归通过。已全局安装 v70 和 VS Code 0.1.50。 [工作记录](work-2.md#2026-12-11--v70-静态泛型函数与-http-类型管道) · [待办](../docs/roadmap.md#语言与-http-待办) · [装机](../target/self-host/work-2-v70-generic-fn-r2-installed.json)
+
+### 2026-12-11 · work-18 · M:N 调度原型
+
+固定数量的 pthread 工作线程共享就绪队列和定时器，显式任务帧可以让出、休眠并换线程恢复。XTS 示例经 C ABI 接入，确定性探针验证定时器迁移，四线程计算负载实测加速 3.63 倍。双路径自举、51 项门禁、67 项编辑器测试和仓库外示例通过，已安装 v71 原型资源包。[工作记录](work-18.md#v71-mn-调度原型) · [门禁](../target/self-host/work-18-v71-mn-prototype-acceptance.json) · [装机](../target/self-host/work-18-v71-mn-prototype-installed.json)
+
+### 2026-12-11 · work-2 · v72 布尔结果与 if const
+
+`Result<T, E>` 以布尔 `.ok` 收窄，`if const` 把求值和只读绑定限于当前分支语句。基于 v71 和固定 seed 分别自举，四代一致。52 项完整门禁、69 项编辑器测试和真实隔离宿主通过，已全局安装 v72 与 VS Code 0.1.51。 [工作记录](work-2.md#2026-12-11--v72-布尔结果与-if-const) · [装机](../target/self-host/work-2-v72-if-result-installed.json)
+
+### 2026-12-11 · work-18 · v73 语言级并行计算
+
+新增 `task.spawn` 与可等待的推导句柄，把具名同步计算提交给运行时工作池。双路径自举一致，53 项完整门禁、71 项编辑器测试和真实隔离宿主通过。保留 v72 的 `if const` 和结果类型收窄，已全局安装 v73 和 VS Code 0.1.52。仓库外编译运行任务示例，冷增量编译和热命中均为 4 个模块。[工作记录](work-18.md#v73-语言级并行计算) · [装机验收](../target/self-host/work-18-v73-task-spawn-installed.json)
+
+### 2026-12-11 · work-2 · v74 HTTP 首部、查询与守卫
+
+HTTP 标准库提供 `http.header` 和 `http.query`。`POST /guarded-count` 显式执行守卫、查询校验和正文校验，成功后调用类型化处理函数。双路径自举、54 项门禁和 71 项编辑器回归通过。已全局安装 v74 并在仓库外复验。 [工作记录](work-2.md#2026-12-11--v74-http-首部查询与守卫) · [装机](../target/self-host/work-2-v74-http-request-installed.json)
+
+### 2026-12-11 · work-18 · v75 任务帧随作用域回收
+
+局部句柄和工作线程均交还所有权后即回收帧，保留作用域内重复等待和入口收尾语义。四路并发下累计提交 100 万次的峰值从 100 万个帧、94.05 MiB RSS 降至 5–6 个帧、1.80–1.81 MiB RSS。双路径自举、54 项完整门禁和 71 项编辑器回归通过，已全局安装并复验 v74 HTTP 行为。[工作记录](work-18.md#v75-任务帧随作用域回收) · [装机](../target/self-host/work-18-v75-task-lifetime-installed.json)
+
+### 2026-12-11 · work-18 · v76 可挂起的定时工作任务
+
+具名 `async fn` 可用 `task.spawn` 提交，`await os.sleep` 归还工作线程，到期后可在另一条 pthread 恢复同一帧。冻结包两代验证真实迁移和定时器故障收尾。双路径自举一致，54 项完整门禁、72 项编辑器回归与真实隔离宿主通过，已全局安装 v76 和 VS Code 0.1.53。[工作记录](work-18.md#v76-可挂起的定时工作任务) · [装机](../target/self-host/work-18-v76-task-async-installed.json)
+
+### 2026-12-11 · work-2 · v77 路由回调跳转与 HTTP JWT
+
+定义查询可跳转到用作回调的具名函数。`jwt.verifyHs256` 验证签名与声明，HTTP 示例接入 Bearer。双路径自举、55 项完整门禁、74 项编辑器回归及真实宿主通过。已全局安装 v77 和 VS Code 0.1.54。 [工作记录](work-2.md#2026-12-11--v77-路由回调跳转与-http-jwt) · [装机](../target/self-host/work-2-v77-http-jwt-installed.json)

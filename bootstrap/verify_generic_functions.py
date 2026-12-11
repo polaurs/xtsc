@@ -41,7 +41,7 @@ fn main(): i32 {
 EXPECTED = "42\n42\nstatic\n"
 PIPE_CALL = "pipe(req.body, decode, validate)"
 BAD_PIPE = """fn wrongInput(value: string): Result<Count, InputError> {
-  return { kind: "ok", value: { value: 1 } };
+  return { ok: true, value: { value: 1 } };
 }
 
 """
@@ -144,18 +144,18 @@ def verify(compiler, sources, work, *, http):
 
     example = sources / "examples/http-typed-pipeline.xts"
     program = example.read_text(encoding="utf-8")
-    assert program.count(PIPE_CALL) == 1
+    assert PIPE_CALL in program
     run("fmt", "--check", example)
     server = work / "server"
     run(example, "--release", "--no-cache", *options, "-o", server)
     explicit = work / "explicit.xts"
     explicit_call = "pipe<Slice<u8>, i32, Count, InputError>(req.body, decode, validate)"
-    explicit.write_text(program.replace(PIPE_CALL, explicit_call), encoding="utf-8")
+    explicit.write_text(program.replace(PIPE_CALL, explicit_call, 1), encoding="utf-8")
     run(explicit, "--check", "--json", *options)
 
     invalid = work / "invalid.xts"
     mismatch = program.replace("fn postCount(", BAD_PIPE + "fn postCount(")
-    invalid.write_text(mismatch.replace(PIPE_CALL, "pipe(req.body, decode, wrongInput)"), encoding="utf-8")
+    invalid.write_text(mismatch.replace(PIPE_CALL, "pipe(req.body, decode, wrongInput)", 1), encoding="utf-8")
     result = json.loads(run(invalid, "--check", "--json", *options, expected=1).stdout)
     diagnostic, = result["diagnostics"]
     assert diagnostic["path"] == str(invalid), diagnostic

@@ -1152,12 +1152,36 @@ fn parseIfCondition(parser: Parser, depth: usize): Parsed {
   });
 }
 
+fn startsIfBinding(parser: Parser): boolean {
+  unsafe(() => {
+    const constWord: Array<u8, 5> = [99, 111, 110, 115, 116];
+    if (!wordIs(parser.source, current(parser), constWord) || parser.offset + 2 >= parser.tokens.length) { return false; }
+    if (tokenAt(parser.tokens, parser.offset + 1).kind != 0) { return false; }
+    const following = tokenAt(parser.tokens, parser.offset + 2).kind;
+    return following == 9 || following == 11 || following == 13;
+  });
+}
+
 fn parseIf(parser: Parser, depth: usize, inLoop: boolean): Parsed {
   unsafe(() => {
     const start = current(parser).span;
     let next = parser;
     next.offset++;
-    const condition = parseIfCondition(next, depth);
+    let initializer: usize = 0;
+    let condition: Parsed = { parser: next, index: 0, span: start };
+    if (startsIfBinding(next)) {
+      const binding = parseBinding(next, false, depth);
+      if (binding.parser.error != 0) { return binding; }
+      const declaration = ptrRead(ptrOffset(binding.parser.nodes.data, binding.index)).syntax;
+      if (declaration.kind == "binding" && declaration.initializer == 0) {
+        return fail(binding.parser, tokenAt(parser.tokens, binding.parser.offset - 1).span, 18);
+      }
+      initializer = binding.index + 1;
+      condition = statementExpression(binding.parser, depth);
+      if (condition.parser.error == 0 && current(condition.parser).kind != 3) {
+        return fail(condition.parser, current(condition.parser).span, 12);
+      }
+    } else { condition = parseIfCondition(next, depth); }
     if (condition.parser.error != 0) { return condition; }
     const branch = parseStatement(condition.parser, depth + 1, inLoop);
     if (branch.parser.error != 0) { return branch; }
@@ -1173,10 +1197,18 @@ fn parseIf(parser: Parser, depth: usize, inLoop: boolean): Parsed {
       end = alternative.span;
       elseBranch = alternative.index + 1;
     }
-    return appendNode(next, {
+    const statement = appendNode(next, {
       span: spanThrough(start, end),
       syntax: { kind: "if", condition: condition.index, thenBranch: branch.index, elseBranch: elseBranch },
     });
+    if (statement.parser.error != 0 || initializer == 0) { return statement; }
+    // A binding statement followed by the branch has the same scope and use
+    // rules as a block, including a single evaluation of the initializer.
+    let scope: NodeList = { head: 0, tail: 0 };
+    next = appendLink(statement.parser, initializer - 1, addressOf(scope));
+    if (next.error == 0) { next = appendLink(next, statement.index, addressOf(scope)); }
+    if (next.error != 0) { return fail(next, start, next.error); }
+    return appendNode(next, { span: statement.span, syntax: { kind: "block", statements: scope.head } });
   });
 }
 

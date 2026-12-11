@@ -1,7 +1,7 @@
 import * as std from "std";
 import { Bytes, emptyBytes, appendByte, byteAt } from "./buffer.xts";
 import { Span, Token, Tokens, Lexer, SourceInput, readSource, readStdin, quoteBytes, validUTF8 } from "./lexer.xts";
-import { ParsedSource, nodeAt, tokenAt, parseSource, printSyntaxMessage, syntaxText } from "./parser.xts";
+import { ParsedSource, nodeAt, linkAt, tokenAt, parseSource, printSyntaxMessage, syntaxText } from "./parser.xts";
 import { appendRange, cBytes, resolveInput } from "./loader.xts";
 import { calloc, free, memcmp, realpath, fclose, fflush, fdopen, close, putchar } from "./platform.xts";
 import { ascii, matches, disposeBytes, appendAscii, terminate } from "./driver_bytes.xts";
@@ -194,6 +194,15 @@ fn markSyntaxEdges(file: ParsedSource, edges: Ptr<u8>): void {
       const syntax = node.syntax;
       if (syntax.kind == "function" && syntax.asynchronous) {
         ptrWrite(ptrOffset(edges, syntax.name - 2), 3); // async, fn, name
+        continue;
+      }
+      if (syntax.kind == "block" && syntax.statements != 0 && byteAt(file.lexer.source, node.span.start) == 105) {
+        // A lowered if header starts with the source's `if`, not an opening brace.
+        const binding = nodeAt(file, linkAt(file, syntax.statements).node);
+        const condition = tokenAtOrAfter(tokens, binding.span.end);
+        if (binding.syntax.kind == "binding" && condition != 0 && tokenAt(tokens, condition - 1).kind == 9) {
+          ptrWrite(ptrOffset(edges, condition - 1), 3);
+        }
         continue;
       }
       if (syntax.kind == "if") {

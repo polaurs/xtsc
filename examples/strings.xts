@@ -25,31 +25,31 @@ fn main(): i32 {
   std.println(`trim-empty=[${strings.trim(" \t\n")}]`);
 
   const parsed = strings.parseInt("42");
-  if (parsed.kind != "ok") { return 1; }
+  if !parsed.ok { return 1; }
   std.println(`parse=${parsed.value}`);
 
   const negative = strings.parseInt("-2147483648");
-  if (negative.kind != "ok") { return 1; }
+  if !negative.ok { return 1; }
   if (negative.value != -2147483648) { return 1; }
   std.println("parse-min=true");
 
   const plus = strings.parseInt("+7");
-  if (plus.kind != "ok") { return 1; }
+  if !plus.ok { return 1; }
   if (plus.value != 7) { return 1; }
   std.println("parse-plus=true");
 
   const empty = strings.parseInt("");
-  if (empty.kind != "err") { return 1; }
+  if empty.ok { return 1; }
   if (empty.error != 1) { return 1; }
   std.println(`parse-empty=${empty.error}`);
 
   const invalid = strings.parseInt("12x");
-  if (invalid.kind != "err") { return 1; }
+  if invalid.ok { return 1; }
   if (invalid.error != 2) { return 1; }
   std.println(`parse-invalid=${invalid.error}`);
 
   const overflow = strings.parseInt("2147483648");
-  if (overflow.kind != "err") { return 1; }
+  if overflow.ok { return 1; }
   if (overflow.error != 3) { return 1; }
   std.println(`parse-overflow=${overflow.error}`);
   return 0;

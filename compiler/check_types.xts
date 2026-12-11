@@ -8,7 +8,7 @@ import { calloc, realloc, free, putchar, exit } from "./platform.xts";
 // 0 is unset. IDs 1–8 are void, boolean, number, string, u8, u32, i32 and usize.
 // Interned types start at ID 9. Their kinds are Ptr, Slice, MutSlice, Array, record,
 // union, interface and nominal class reference (9–16), nullable (17), null (18),
-// function (19), v_object (20) and v_value (21).
+// function (19), v_object (20), v_value (21) and a scoped task handle (22).
 export type TypeEntry = {
   kind: usize; element: usize; length: usize; module: usize; node: usize;
   pointerState: i32; layoutState: i32; containsNullable: boolean; containsFunction: boolean; borrowed: boolean; jsonField: usize;
@@ -24,7 +24,7 @@ export type NodeFacts = {
   guardLocal: usize; guardVariant: usize; local: usize; intrinsic: i32;
   field: usize; fieldModule: usize; fieldNode: usize; variant: usize;
   tagOperand: boolean; conversion: usize; nullOperand: usize; unwrap: boolean;
-  boxed: boolean; resolvingAlias: boolean; captures: usize;
+  boxed: boolean; resolvingAlias: boolean; parallelWorker: boolean; captures: usize;
 };
 type FactPage = { start: usize; end: usize; instance: usize; nodes: Ptr<NodeFacts>; };
 type ModuleFacts = { nodes: Ptr<NodeFacts>; length: usize; pages: Ptr<FactPage>; pageCount: usize; pageCapacity: usize; };
@@ -53,7 +53,8 @@ export fn startTypes(graph: Graph, bindings: BoundProject): TypeContext {
     const example: NodeFacts = {
       binding: 0, annotation: 0, inferred: 0, target: 0, declaration: 0,
       guardLocal: 0, guardVariant: 0, local: 0, intrinsic: 0, field: 0, fieldModule: 0, fieldNode: 0,
-      variant: 0, tagOperand: false, conversion: 0, nullOperand: 0, unwrap: false, boxed: false, resolvingAlias: false, captures: 0,
+      variant: 0, tagOperand: false, conversion: 0, nullOperand: 0, unwrap: false,
+      boxed: false, resolvingAlias: false, parallelWorker: false, captures: 0,
     };
     if (ptrIsNull(modules)) { exit(70); }
     for (let index: usize = 0; index < graph.moduleCount; index++) {
@@ -1054,6 +1055,7 @@ export fn printType(ctx: TypeContext, id: usize): void {
       const ty = typeAt(ctx, id);
       if (ty.kind == 20) { std.print("v_object"); return; }
       if (ty.kind == 21) { std.print("v_value"); return; }
+      if (ty.kind == 22) { std.print("Task<"); printType(ctx, ty.element); std.print(">"); return; }
       if (ty.kind == 18) { std.print("null"); return; }
       if (ty.kind == 17) { printType(ctx, ty.element); std.print(" | null"); return; }
       if (ty.kind == 19) {

@@ -42,7 +42,7 @@ NodeNext 的 ESM → CommonJS 具名与 namespace 导入保留合成命名空间
 ### 2.1 静态子集和模块
 
 - 接受 `const`、`let`、直接函数调用、分支、循环和显式返回。`break;` 退出最内层循环，`continue;` 开始最内层循环的下一次迭代。`for` 的 `continue;` 先执行更新表达式。两种语句限于循环体内，首版支持无标签形式。源码模块使用 `.xts`，语法基于 TypeScript。固定宽度整数、切片和原生操作使用编译器识别的类型和函数声明。
-- `if` 可以写成 `if (condition) statement` 或 `if condition { ... }`。省略圆括号时，条件后必须有花括号块。`else if` 使用同样的规则，条件仍要求 `boolean`。
+- `if` 可以写成 `if (condition) statement` 或 `if condition { ... }`。省略圆括号时，条件后必须有花括号块。`else if` 使用同样的规则，条件要求 `boolean`。`if const value = init; condition { ... }` 先求值一次并建立只读绑定。该绑定在条件、成功分支与 `else` 中可见，整条 `if` 结束后恢复外层作用域。初始化表达式和分号必填，条件之后须有花括号块。 [示例](../examples/if-initializer.xts)
 - 未标注类型的 `let` 和 `const` 从初始化表达式单向推导类型，覆盖字面量、数组、函数调用、成员长度和索引结果。标注类型仍优先，并检查初始化表达式能否赋值给该类型。函数参数和返回类型保持显式。数值字面量在没有固定宽度上下文时推导为 `number`，需要原生整数时写显式注解。
 - 同一个 `.xts` 模块可以混写函数实现、原生声明和记录。函数实现写作 `fn name(...): T { ... }`。原生声明写作 `declare fn name(...): T;`。两者都可加 `export` 供其他模块导入。可选的 `from "native_symbol"` 指定链接符号，省略时使用声明的函数名。调用本地或导入的原生声明都要求 `unsafe`。类和接口的方法仍用 `name(...): T`。
 - 同名函数通过不同的参数个数或参数类型重载。调用先匹配参数个数，再按每个实参比较匹配程度，精确类型优于现有隐式转换。若多个候选中有唯一候选在所有参数位置均不劣于其他候选，且对每个其他候选至少有一处更优，即选定该签名。其他多解情形报告歧义并列出候选。返回类型只用于检查调用结果。未标注的整数形式字面量以 `number` 参与匹配。
@@ -65,23 +65,25 @@ NodeNext 的 ESM → CommonJS 具名与 namespace 导入保留合成命名空间
 - `interface Measured { distance: u32; travelled(): u32; }` 声明结构化组合契约。接口可用 `extends Base` 或 `extends Left, Right` 继承一个或多个接口。基列表按从左到右的深度优先顺序展开，父接口字段先于后续基接口字段，派生接口自身字段追加在最后。钻石继承中，同一字段名和完全相同的声明类型只保留一次；完全相同的继承方法签名也只保留一次。派生接口自身不得重新声明继承成员。非接口基、直接重复基、字段或方法冲突、继承环和超过 128 条 `extends` 边的继承链分别使用 `invalid_interface_base`、`duplicate_interface_base`、`interface_member_conflict`、`interface_inheritance_cycle` 和 `interface_inheritance_depth` 诊断。记录按字段名和完全相同的字段类型满足纯字段接口，允许额外字段。接口可以出现在参数、返回值、局部注解和记录字段中。进入接口类型时，值按解析后的规范字段布局复制，字段可重排，额外字段被丢弃。接口字段在接口静态类型上只读；声明可显式写 `readonly`，但不改变布局或继承去重。每个接口，包括基接口，在自身继承解析后必须至少有一个字段；只有方法而没有字段的接口会被拒绝。纯字段接口可用对象字面量构造，普通记录无法提供接口要求的方法签名。方法签名只用于静态见证，接口值的运行时布局仅包含字段；没有 vtable，调用接口值上的方法仍被拒绝。可选字段和 interface 方法上的显式 `this` 参数仍不支持。嵌套 interface 字段要求声明类型完全相同，`Ptr<Concrete>` 不会自动成为 `Ptr<Interface>`。向已有的 `Ptr<Interface>` 写入结构兼容值时，普通和 volatile 写入按接口字段投影。接口签名仅在 XTS 源码模块间通过隐藏原生符号链接。根模块的公开 C ABI 继续拒绝所有接口签名，包括继承后的接口，生成的 C 头和 `.d.xts` 省略依赖模块的隐藏接口函数。
 - 判别联合使用 `type Value = { kind: "int"; value: u32; } | { kind: "none"; };` 声明，并可在首个变体前写 `|`。每个变体恰有一个字符串或布尔字面量字段。各变体沿用同一个判别字段名和字面量类别，标签值互异。构造时由参数、返回值、赋值或显式局部类型提供联合上下文，对象字面量以匹配的字面量选择变体，并完整初始化该变体的载荷。载荷表达式按源码顺序求值。
 - `const` 和函数参数可以通过判别字段与标签的等号或不等号比较收窄，判别字段可放在比较任一侧。布尔标签还可直接写作 `if result.ok` 或 `if !result.ok` 并紧跟块。收窄适用于 `if` 分支、短路表达式及提前返回后的剩余路径，循环体也可以按已有条件规则收窄。只余一个变体时可以读取其载荷。可变绑定可整体替换，读取载荷前可复制到 `const`。联合按值复制，支持跨源码模块导入和嵌套记录。后端用整数标签和共用载荷存储，读取标签字符串使用静态数据，读取布尔标签使用整数比较。涉及联合的签名仅供 XTS 源码调用，生成 C 头时省略，`--emit=decl` 报错。首版泛型联合沿用该规则。递归布局与通用联合待实现。
-- 新的标准库返回值按下文统一使用 `Option<T>` 和 `Result<T, E>`。已有的布尔标签返回值按模块迁移。TCP `ReadResult` 的 `eof`、JSON `LookupResult` 的 `missing` 和 JSON `Value` 的各类型各有领域语义。
-- 判别联合支持穷尽 `switch (value.kind)`。selector、case、`default`、payload 收窄、必然退出和稳定诊断的完整规则见下文“判别联合穷尽 switch”。
-- `as` 是显式、受检的数值值转换。`u8`、`u32`、`i32` 到 `number` 无损，因为三种类型的完整取值均能由 binary64 精确表示。`usize` 到 `number` 仅接受不超过 `2^53` 的值，超过时触发带源位置的 `numeric conversion out of range` trap，避免静默舍入。所有整数类型之间可以转换，目标为无符号类型时源值不得为负，所有目标都检查上限。`number` 到整数要求输入有限、为整数并位于目标范围内；`number` 到 `number` 是恒等转换。布尔、字符串与数值之间，以及数值与原始指针之间不允许 `as`。数值字面量仍可由期望类型确定固定宽度；除此之外不提供隐式数值扩宽。原始指针之间的 `as` 转换要求显式 `unsafe`，调用方负责目标对齐、布局、寿命和有效性。编译器拒绝超出白名单的执行语义，包括 `eval`、动态属性访问、隐式 `any`、非空断言和诊断抑制。当前错误包含源文件位置与原因，稳定诊断编号仍在后续范围。
+- 标准库用 `T | null` 表示普通缺值，用布尔判别联合表示带失败原因的二态结果。TCP `ReadResult` 的 `eof`、JSON `LookupResult` 的 `missing` 和 JSON `Value` 的各类型保留各自的状态标签。
+- 判别联合支持按标签穷尽分支，例如 `switch (value.kind)` 或 `switch (result.ok)`。selector、case、`default`、payload 收窄、必然退出和稳定诊断的完整规则见下文“判别联合穷尽 switch”。
+- `as` 是显式、受检的数值值转换。`u8`、`u32`、`i32` 到 `number` 无损，因为三种类型的完整取值均能由 binary64 精确表示。`usize` 到 `number` 仅接受不超过 `2^53` 的值，超过时触发带源位置的 `numeric conversion out of range` trap，避免静默舍入。所有整数类型之间可以转换，目标为无符号类型时源值不得为负，所有目标都检查上限。`number` 到整数要求输入有限、为整数并位于目标范围内；`number` 到 `number` 是恒等转换。布尔、字符串与数值之间，以及数值与原始指针之间不允许 `as`。数值字面量仍可由期望类型确定固定宽度；除此之外不提供隐式数值扩宽。原始指针之间的 `as` 转换要求显式 `unsafe`，调用方负责目标对齐、布局、寿命和有效性。编译器拒绝超出白名单的执行语义，包括 `eval`、动态属性访问、隐式 `any` 和诊断抑制。当前错误包含源文件位置与原因，稳定诊断编号仍在后续范围。
 - 接口不参与浮点数转换或运行时类型测试。复制接口值等于复制其规范字段布局，额外字段不会泄漏到后续调用。方法契约变化会重新检查具体见证类型，但不改变接口值布局。
 
 #### 原生静态泛型与返回值
 
 `type Box<T> = { readonly value: T; };` 声明具名泛型记录。判别联合使用相同的类型参数列表。类型参数只在声明体中可见，实例化写完整的类型实参，例如 `Box<u32>`。不同实参形成不同的名义类型，即使实参没有出现在字段中。每个实例按定义模块、声明和规范化类型实参复用。实例化按具体字段规则检查布局、只读和借用。仅使用到的实例进入 AOT 布局，判别联合仍以整数标签和载荷存储。泛型实例可跨 XTS 源码模块调用，在 C 头中省略相应签名，`declare fn` 和 `--emit=decl` 拒绝该签名。
 
-从 `result` 具名导入两种标准返回值。用对象字面量在具体的参数、局部类型或返回上下文中构造，用 `switch (value.kind)` 或标签比较收窄。标签和载荷字段都只读。
+普通缺值使用 `T | null`，可省略的尾部参数使用 `value?: T`。需要区分正常缺失与显式空值时，库可以使用 `Option<T>`。必须把失败原因交给调用方时，使用 `Result<T, E>`。两种类型从 `result` 具名导入，用有明确类型上下文的对象字面量构造。`Result` 用布尔 `ok` 收窄，`Option` 继续按 `kind` 收窄。标签和载荷字段都只读。
 
 | 类型 | 变体 | 使用场景 |
 | --- | --- | --- |
 | `Option<T>` | `{ kind: "some", value: T }` 或 `{ kind: "none" }` | 查找等可能正常缺失的值。`{ kind: "some", value: 0 }` 仍有值，`T` 可空时也能区分有值的 `null` 与缺失。 |
-| `Result<T, E>` | `{ kind: "ok", value: T }` 或 `{ kind: "err", error: E }` | 可能失败的操作。错误值保留领域信息。 |
+| `Result<T, E>` | `{ ok: true, value: T }` 或 `{ ok: false, error: E }` | 可能失败的操作。错误值保留领域信息。 |
 
 同时可能失败和缺失的操作可用 `Result<Option<T>, E>`。HTTP 状态码、TCP EOF 和 JSON 值类型保留各自的协议含义。`T | null` 与可省略的尾部函数参数仍使用原有规则。模式绑定、错误传播语法和省略对象字段尚待实现。当前 `Result` 的成功载荷要求有可存储的类型。类字段仍沿用已有的存储限制，不能直接保存判别联合。
+
+`if result.ok` 的成功分支可读 `result.value`，`else` 可读 `result.error`。也可写 `if const result = parseInt(text); result.ok { ... } else { ... }`。带初始化的 `if` 等价于在一个局部块中先声明绑定，再执行普通 `if`。整条语句结束时，绑定和块内的类型收窄都随作用域结束。
 
 [标准类型](../stdlib/result.xts) · [运行示例](../examples/generic-results.xts) · [泛型验收](../bootstrap/verify_generics.py)
 
@@ -314,6 +316,29 @@ async fn delayed(value: i32): Promise<i32> {
 
 `xtsc run examples/async-functions.xts` 等待异步函数并打印 `42`。 [原生示例](../examples/async-functions.xts) · [异步专项](../bootstrap/verify_async.py) · [运行时 ADR](adr/0006-native-async-runtime.md)
 
+#### 提交并行计算任务
+
+```xts
+import * as task from "task";
+
+fn double(value: i32): i32 { return value * 2; }
+
+async fn main(): Promise<i32> {
+  const pending = task.spawn(double, 21);
+  const answer = await pending;
+  if answer != 42 { return 1; }
+  return 0;
+}
+```
+
+- `task.spawn(worker, ...args)` 在调用方从左到右求值参数，将值拷贝进任务帧，并把帧提交给线程池。任务可在调用方执行后续语句时运行。`await pending` 等待结果，期间事件循环可处理其他就绪工作。
+- `worker` 须为具名 XTS 函数，签名具体且无重载歧义。参数须为必填标量，返回标量或 `void`。支持 `boolean`、`number`、`u8`、`u32`、`i32` 和 `usize`。同步工作函数在整个调用期间占用一条线程。
+- 具名异步工作函数用 `Promise<T>` 标注返回值，局部变量限标量，挂起点限 `await os.sleep(milliseconds)`。计时等待期间工作线程可以执行其他任务，到期后任何空闲工作线程都可恢复同一帧。工作函数也可在原事件循环中通过普通 `await worker(...)` 调用。调用阻塞函数会占用当前工作线程。
+- 在 `async fn` 中，提交写成独立语句或直接初始化 `const`。编译器推导 `Task<T>`，局部句柄只用于 `await`，同一句柄可在作用域内重复等待并得到同一结果。句柄在离开作用域时释放，独立提交在提交后立即释放句柄。调度器在完成通知后交还任务帧的所有权，两方都释放后回收帧和结果。入口退出时等待已提交任务完成。
+- 第一次提交时启动线程池。默认线程数为在线 CPU 数量，上限为 8。`XTS_TASK_WORKERS` 可设为 1 到 64。无效配置及任务运行时初始化、提交或等待失败会报告错误并以状态 70 退出。
+
+[同步示例](../examples/task-spawn.xts) · [异步定时器示例](../examples/task-async.xts) · [专项](../bootstrap/verify_task_spawn.py)
+
 ### 2.12 异步 TCP 收发
 
 macOS arm64 支持在已建立的 IPv4 或 IPv6 `TcpStream` 上直接等待 `net.readAsync(stream, buffer)` 与 `net.writeAsync(stream, buffer)`。监听和主动连接使用 2.8 节的同步入口，异步接受连接见 2.13 节。`buffer` 必须是当前异步函数的固定 `Array<u8, N>` 局部变量，读取要求 `let`，写入可用 `let` 或 `const`。编译器把缓冲区放在所属协程帧，等待期间地址稳定。
@@ -354,6 +379,15 @@ macOS arm64 支持在已建立的 IPv4 或 IPv6 `TcpStream` 上直接等待 `net
 
 路由处理函数也可接收一个 `req: Request<Slice<u8>>`。它包装同一份只读 `req.data`、`req.head`、`req.body` 和 `req.param`，借用在同步处理函数返回时结束。`Request<T>` 的 `T` 是正文类型，应用可在同步转换中把已解码的正文传给接收 `Request<Body>` 的函数。验证由解码或校验函数显式完成。读取原始正文可直接写 `http.bodyText(req.body)`。[请求对象用例](../examples/http-router-server.xts)
 
+`http.header(req, name)` 和 `http.query(req, name)` 适用于 `Request<T>`，返回 `string | null`。查到一个有效的值时，返回独立于请求缓冲区的 UTF-8 解码字符串。值为空时返回 `""`。所查项缺失、重复或无法解码时返回 `null`。查找按需执行，范围受首部的 4 KiB 上限约束。
+
+- `header` 按 ASCII 大小写无关规则匹配字段名，移除字段值两端的空格和制表符。重复字段按无效值处理，适合读取必须唯一的凭据或参数。 [HTTP 字段规则](https://www.rfc-editor.org/rfc/rfc9110.html#name-fields)
+- `query` 按原始 `&` 和每项首个 `=` 切分，随后解码 `%HH`，把原始 `+` 转成空格。解码后的键区分大小写，无等号的键取空值。重复项按解码后的键判断。 [表单查询解码](https://url.spec.whatwg.org/#urlencoded-parsing)
+
+类型管道示例用同步 `guard(req)` 检查单值请求头并返回 `Result<Principal, InputError>`。守卫通过后校验查询参数，再解码和验证正文，最后调用接收 `Request<Count>` 的处理函数。失败阶段直接返回响应。路由调用前，服务端已按现有读取预算接收并分帧正文。 [端到端示例](../examples/http-typed-pipeline.xts) · [回环验收](../bootstrap/verify_http_request_pipeline.py)
+
+`http.bearerToken(authorization)` 从请求头值解析单个 Bearer 凭据。方案名按 ASCII 大小写无关规则匹配，方案名后允许一个或多个空格，格式无效返回 `null`。`http.bearerUnauthorized(false)` 返回带 `WWW-Authenticate: Bearer` 的 `401`，传入 `true` 时附带 `error="invalid_token"`。`http.bearerForbidden()` 返回带 `error="insufficient_scope"` 的 `403`。直接构造 `Response` 记录时，普通响应设置 `challenge: 0`。 [Bearer 规范](https://www.rfc-editor.org/rfc/rfc6750.html#section-3) · [JWT 路由示例](../examples/http-jwt-server.xts)
+
 路由模式是最长 1 KiB 的 ASCII 原始路径，区分大小写。模式可用末尾的 `/:name` 捕获单个非空路径段。请求的查询串不参与匹配，参数保留 `%HH` 原拼写。相同方法下，匹配的最后一次注册优先。`HEAD` 先查显式路由，再查 `GET`，并只发响应首部。路径无匹配返回 `404`，路径匹配而方法不支持时返回 `405`，`Allow` 由匹配的 `GET`、`HEAD`、`POST`、`PUT`、`PATCH`、`DELETE`、`OPTIONS` 生成。非这七种方法的注册或无效路径模式会使 `serveRoutes` 返回 `false`，并且不会接受连接。路由闭包按注册顺序逆序匹配，比较直接读取请求字节，不为路径匹配创建字符串。[路由验收](../bootstrap/verify_http_router.py)
 
 #### HTTP 服务端与客户端入口
@@ -374,7 +408,7 @@ macOS arm64 支持在已建立的 IPv4 或 IPv6 `TcpStream` 上直接等待 `net
 
 `substring(text, start, end)` 先把两个边界钳制到 `[0, text.length]`，负值按 `0` 处理，`start` 大于 `end` 时交换，再返回选中的码元。越界边界返回空串或整段文本，不触发运行时错误。`trim`、`trimStart` 和 `trimEnd` 删除两端的 ECMAScript 空白，包括 ASCII 空白、`U+00A0`、`U+1680`、`U+2000` 到 `U+200A`、`U+2028`、`U+2029`、`U+202F`、`U+205F`、`U+3000` 和 `U+FEFF`。返回文本使用入口分配区，调用方不需要复制。
 
-`parseInt(text)` 返回 `Result<i32, u8>`。输入只接受可选的正负号和十进制数字，必须消费全部输入。前后空白、进制前缀、小数点和尾随字符都算非法输入。成功得到 `{ kind: "ok", value: i32 }`。失败得到 `{ kind: "err", error: u8 }`，`error` 为 `1` 表示没有数字，`2` 表示包含非法字符，`3` 表示超出 `i32` 范围。`-2147483648` 和 `2147483647` 都在范围内。
+`parseInt(text)` 返回 `Result<i32, u8>`。输入只接受可选的正负号和十进制数字，必须消费全部输入。前后空白、进制前缀、小数点和尾随字符都算非法输入。成功得到 `{ ok: true, value: i32 }`。失败得到 `{ ok: false, error: u8 }`，`error` 为 `1` 表示没有数字，`2` 表示包含非法字符，`3` 表示超出 `i32` 范围。`-2147483648` 和 `2147483647` 都在范围内。
 
 `decodeUtf8(data)` 解码完整的 `Slice<u8>`，`decodeUtf8(data, start, end)` 解码半开字节区间 `[start, end)`。成功得到 `{ ok: true, text: string }`。空区间得到空串，内嵌 NUL 保留。非法 UTF-8 或无效范围返回 `{ ok: false }`。解码结果持有自己的字符串数据，可在输入切片的借用结束后继续使用。[模块接口](../stdlib/strings.xts) · [验收脚本](../bootstrap/verify_strings.py)
 
@@ -402,6 +436,16 @@ const present = Object.hasOwn(obj, "pending");
 - 编译器按需链接对象运行时。四个自有字段内联保存，扩容后用哈希索引定位属性。键和字符串值由运行时保留。动态对象沿用现有分配区。在异步入口运行的同步代码中，对象和循环引用由现有 GC 管理。动态对象和动态值的直接 C ABI、可空存储及跨 `await` 保存均超出本版范围。
 - 对象字面量的标识符键与点号访问可直接使用静态 UTF-16 键及编译期哈希。在同步代码中，如果 `const` 字面量含 1–4 个不同字段，且所有使用都只通过点号访问已有字段，编译器可将对象替换为各字段的局部 `v_value`，保留求值顺序、受检转换和字符串寿命。引用会逃逸、通过下标访问或新增字段时，编译器生成常规动态对象操作。[性能语料](../bootstrap/bench_v_object.py)
 - 后续 ECMAScript 能力包括删除与键枚举、属性描述符、原型、Symbol 键、动态数组和函数属性，以及与 JS/npm 的互操作。[可运行示例](../examples/v-object.xts) · [运行库](../src/runtime/v_object.c) · [专项验收](../bootstrap/verify_v_object.py)
+
+### 2.17 JWT 验证
+
+`jwt.verifyHs256(token: string, key: Slice<u8>, policy: VerifyPolicy)` 返回 `Result<VerifiedClaims, JwtError>`。`policy` 提供期望的 `issuer`、`audience` 和 Unix 秒数 `now`，校验成功后可从 `result.value.claims` 读取 `json.Value` 对象。调用方提供 32 到 1,024 字节的高熵密钥。在 macOS arm64 上，验证调用系统 `CCHmac`，用 `timingsafe_bcmp` 比较摘要，再由 `memset_s` 清除密钥副本。 [模块实现](../stdlib/jwt.xts) · [HS256 规范](https://www.rfc-editor.org/rfc/rfc7518.html#section-3.2)
+
+输入上限为 4,096 字节，使用三段规范、无填充的 Base64url。MAC 覆盖原始编码的 `header.payload`。JOSE 首部只接受 `alg: "HS256"` 和可选的 JWT `typ`，`typ` 匹配 `JWT` 或 `application/jwt` 时忽略 ASCII 大小写。首部和声明对象的重复字段按解码后的名称检测。签名通过后才解析声明并检查策略。 [JWS 紧凑序列化](https://www.rfc-editor.org/rfc/rfc7515.html#section-3.1) · [JWT 最佳实践](https://www.rfc-editor.org/rfc/rfc8725.html#section-3)
+
+访问令牌要求匹配 `iss` 和 `aud`，并提供 `exp`。`aud` 可为单字符串或字符串数组。顶层声明和受众数组上限各为 64 项。`now < exp` 时令牌未过期。若提供 `nbf`，要求 `now >= nbf`。`iat`、`sub` 和 `jti` 若提供则校验类型。日期使用有限的 `number` 秒数，允许小数，并限制在 `±(2^53 - 1)`。 [JWT 声明](https://www.rfc-editor.org/rfc/rfc7519.html#section-4.1)
+
+失败时 `result.error.code` 依次表示 1 编码无效，2 密钥长度无效，3 校验策略无效，4 JOSE 首部无效，5 MAC 不匹配，6 声明无效，7 发行者不匹配，8 受众不匹配，9 已过期，10 尚未生效。HTTP 示例把这些失败统一映射成 `401`，通过验签且具备 `items:read` 权限时返回 `200`。 [HTTP 示例](../examples/http-jwt-server.xts) · [专项验收](../bootstrap/verify_jwt.py)
 
 ## 3. 编译器和构建
 

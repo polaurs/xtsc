@@ -27,6 +27,8 @@ test("the grammar and snippet expose the XTS async entry point", () => {
   assert.equal(snippets["XTS async main"].prefix, "async-main");
   assert.equal(snippets["XTS async function"].prefix, "async-fn");
   assert.equal(snippets["XTS async workers"].prefix, "async-workers");
+  assert.equal(snippets["XTS task import"].prefix, "import-task");
+  assert.equal(snippets["XTS spawn task"].prefix, "task-spawn");
   assert.deepEqual(snippets["XTS async main"].body, [
     'import * as os from "os";', "",
     "async fn main(): Promise<void> {", "\tawait os.sleep(${1:10});", "\t$0", "}",
@@ -35,6 +37,81 @@ test("the grammar and snippet expose the XTS async entry point", () => {
 
 const bundle = process.env.XTSC_TEST_BUNDLE;
 const hasAsyncModule = bundle && fs.existsSync(path.resolve(bundle, "sources/stdlib/os.xts"));
+const hasTaskModule = bundle && fs.existsSync(path.resolve(bundle, "sources/stdlib/task.xts"));
+const hasTaskTimers = bundle && fs.existsSync(path.resolve(bundle, "sources/examples/task-async.xts"));
+
+if (hasTaskModule) {
+  test("task spawn describes the API and infers the handle and result types", t => {
+    const work = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "xts-editor-task-")));
+    t.after(() => fs.rmSync(work, { recursive: true, force: true }));
+    const input = path.join(work, "main.xts");
+    const importLine = 'import * as jobs from "task";\n';
+    const source = importLine + "async fn main(): Promise<void> {\n  jobs.sp";
+    fs.writeFileSync(input, importLine + [
+      "fn double(value: i32): i32 { return value * 2; }",
+      "async fn main(): Promise<void> {",
+      "  const handle = jobs.spawn(double, 21);",
+      "  const result = await handle;",
+      "}",
+    ].join("\n") + "\n");
+    for (const stage of ["stage2", "stage3"]) {
+      const compiler = path.resolve(bundle, stage, "xtsc");
+      const result = spawnSync(compiler, buildCompletionArguments(input, Buffer.byteLength(source)),
+        { cwd: work, input: source, encoding: "utf8", timeout: 10000 });
+      assert.ifError(result.error);
+      assert.equal(result.status, 0, result.stderr || result.stdout);
+      const [spawn, ...other] = parseCompletionItems(result.stdout);
+      assert.deepEqual(other, []);
+      assert.equal(spawn?.name, "spawn");
+      assert.deepEqual(spawn.signatures, ["spawn(worker, ...args): Task<T>"]);
+      assert.match(spawn.documentation, hasTaskTimers ? /Async workers may await os\.sleep/ : /Use await on the returned handle/);
+      const check = spawnSync(compiler, [input, "--check", "--json"],
+        { cwd: work, encoding: "utf8", timeout: 10000 });
+      assert.ifError(check.error);
+      assert.equal(check.status, 0, check.stderr || check.stdout);
+      assert.deepEqual(JSON.parse(check.stdout).hints.map(hint => hint.label), [": Task<i32>", ": i32"]);
+    }
+  });
+}
+if (hasTaskTimers) {
+  test("spawned async timer workers infer Task and diagnose other awaits", t => {
+    const work = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "xts-editor-task-timer-")));
+    t.after(() => fs.rmSync(work, { recursive: true, force: true }));
+    const file = path.join(work, "main.xts");
+    const program = [
+      'import * as task from "task";',
+      'import { sleep } from "os";',
+      "async fn helper(): Promise<void> {}",
+      "async fn worker(value: i32): Promise<i32> {",
+      "  await sleep(1);",
+      "  return value * 2;",
+      "}",
+      "async fn main(): Promise<void> {",
+      "  const pending = task.spawn(worker, 21);",
+      "  const answer = await pending;",
+      "}",
+      "",
+    ].join("\n");
+    for (const stage of ["stage2", "stage3"]) {
+      const compiler = path.resolve(bundle, stage, "xtsc");
+      fs.writeFileSync(file, program);
+      const check = spawnSync(compiler, [file, "--check", "--json"],
+        { cwd: work, encoding: "utf8", timeout: 10000 });
+      assert.ifError(check.error);
+      assert.equal(check.status, 0, check.stderr || check.stdout);
+      const hints = JSON.parse(check.stdout).hints.filter(hint => hint.path === file);
+      assert.deepEqual(hints.map(hint => hint.label), [": Task<i32>", ": i32"]);
+      fs.writeFileSync(file, program.replace("await sleep(1);", "await helper();"));
+      const error = spawnSync(compiler, [file, "--check", "--json"],
+        { cwd: work, encoding: "utf8", timeout: 10000 });
+      assert.ifError(error.error);
+      assert.equal(error.status, 1, error.stderr || error.stdout);
+      const [diagnostic] = JSON.parse(error.stdout).diagnostics;
+      assert.equal(diagnostic.code, "invalid_task_worker_body");
+      assert.equal(diagnostic.line, 9);
+    }
+  });
+}
 // Older bundles still run the editor suite against their own frozen feature set.
 if (hasAsyncModule || process.env.XTSC_TEST_ASYNC === "1") {
   test("the async entry point checks, formats and completes against the candidate", t => {

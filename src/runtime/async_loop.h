@@ -9,6 +9,7 @@ typedef struct xts_async_loop xts_async_loop;
 typedef struct xts_async_job xts_async_job;
 typedef void (*xts_async_resume)(xts_async_loop *, xts_async_job *);
 typedef struct xts_async_task xts_async_task;
+typedef struct xts_parallel_scope xts_parallel_scope;
 struct pollfd;
 
 // Generated code zero-initializes a job and sets resume. A linked job must stay
@@ -56,6 +57,7 @@ struct xts_async_loop {
   size_t watch_count, watch_capacity;
   bool running;
   xts_async_task *children;
+  xts_parallel_scope *parallel;
   void *http_state;
   void (*release_http)(xts_async_loop *);
   const char *failure;

@@ -13,6 +13,7 @@ const { parseDefinitionTargets } = require("../definitions");
 const bundle = process.env.XTSC_TEST_BUNDLE;
 const hasGenerics = bundle && fs.existsSync(path.resolve(bundle, "sources/examples/generic-results.xts"));
 const hasGenericFunctions = bundle && fs.existsSync(path.resolve(bundle, "sources/examples/http-typed-pipeline.xts"));
+const hasBooleanResult = hasGenerics && fs.readFileSync(path.resolve(bundle, "sources/stdlib/result.xts"), "utf8").includes("readonly ok: true");
 
 test("generic record declarations highlight type parameters and have an insertion snippet", () => {
   const grammar = require("../syntaxes/static-ts.tmLanguage.json");
@@ -54,9 +55,10 @@ test("both self-hosted stages format and check concrete generic instances", { sk
   const directory = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "xts-editor-generics-")));
   t.after(() => fs.rmSync(directory, { recursive: true, force: true }));
   const input = path.join(directory, "generics.xts");
+  const successTag = hasBooleanResult ? "ok: true" : 'kind: "ok"';
   const source = 'import { Option, Result } from "result";\n\n' +
     'type Box<T, E> = { readonly result: Result<Option<T>, E>; };\n\n' +
-    'fn make(): Box<i32, string> { return { result: { kind: "ok", value: { kind: "none" } } }; }\n' +
+    `fn make(): Box<i32, string> { return { result: { ${successTag}, value: { kind: "none" } } }; }\n` +
     'fn main(): void { const box = make(); const result = box.result; }\n';
   for (const stage of ["stage2", "stage3"]) {
     const compiler = path.resolve(bundle, stage, "xtsc");

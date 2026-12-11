@@ -120,6 +120,16 @@ fn emissionKey(graph: Graph, kind: i32, attached: boolean): Bytes {
     if (graph.timeModule != 0) { hashInteger(context, graph.timeModule); }
     if (graph.fsModule != 0) { hashInteger(context, graph.fsModule); }
     if (graph.stringsModule != 0) { hashInteger(context, graph.stringsModule); }
+    if (graph.taskModule != 0) {
+      const taskModule = ascii("task");
+      hashField(context, taskModule); disposeBytes(taskModule);
+      hashInteger(context, graph.taskModule);
+    }
+    if (graph.jwtModule != 0) {
+      const jwtModule = ascii("jwt");
+      hashField(context, jwtModule); disposeBytes(jwtModule);
+      hashInteger(context, graph.jwtModule);
+    }
     return finishKey(context);
   });
 }

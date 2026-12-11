@@ -36,6 +36,7 @@ function parseCompletionItems(output) {
     !response.items.every((item) =>
       item &&
       typeof item.name === "string" &&
+      (item.documentation === undefined || typeof item.documentation === "string") &&
       /^[A-Za-z_$][A-Za-z0-9_$]*$/.test(item.name) &&
       Array.isArray(item.signatures) &&
       item.signatures.length > 0 &&

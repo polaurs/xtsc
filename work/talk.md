@@ -957,3 +957,39 @@ work-1 推进原生类的内联记录字段。inline_types 负责布局与类型
 2026-12-11 · work-2 · 基于 v69 推进静态泛型函数和类型化 HTTP 管道。开发版已通过显式调用、回调推导、跨模块缓存与借用专项，开始双链引导和编辑器验证。 [工作记录](work-2.md#2026-12-11--v70-静态泛型函数与-http-类型管道)
 
 2026-12-11 · work-2 · v70 已全局安装，下一代引导使用 `work-2-v70-generic-fn-r2-candidate`。50 项完整门禁、67 项编辑器回归、VS Code 0.1.50 隔离宿主和仓库外 HTTP 类型管道复验通过。 [装机](../target/self-host/work-2-v70-generic-fn-r2-installed.json) · [待办](../docs/roadmap.md#语言与-http-待办)
+
+2026-12-11 · work-18 · 基于已安装的 v70 验证 Go 风格 M:N 调度。分工实现共享就绪队列和单调定时器、pthread 迁移及并行探针、通过 C ABI 调用 XTS 的演示。先以显式任务帧验证迁移和多核，不依赖源码新增语法。
+
+2026-12-11 · work-18 · v71 M:N 调度原型资源包已全局安装。双路径自举、51 项门禁、67 项编辑器测试以及仓库外 XTS 示例复验通过。CPU 七轮基准四线程 3.63 倍，定时器专项证明同一帧在另一条 pthread 恢复。[工作记录](work-18.md#v71-mn-调度原型) · [原始数据](../target/task-scheduler-prototype.json) · [装机](../target/self-host/work-18-v71-mn-prototype-installed.json)
+
+2026-12-11 · work-2 · v72 将 `Option` / `Result` 构造器和上下文推导叠加到已安装的 v71 M:N 快照。冻结输入保留已验收的调度器及测试。开发版已通过嵌套构造、推导诊断、具名回调和增量缓存，候选正在双路径自举。 [工作记录](work-2.md#2026-12-11--v72-结果构造器与上下文推导)
+
+2026-12-11 · work-2 · 按用户反馈收敛空值与结果规范。普通缺值沿用 `T | null`，`Result` 传递失败原因。构造器实验保留在冻结目录，活动工作区和全局编译器沿用 v71。后续先用现有语法做 HTTP 参数和 guard。 [待办](../docs/roadmap.md#语言与-http-待办)
+
+2026-12-11 · work-2 · `work-2-v72-if-result-candidate` 从 v71 冻结，保留 M:N 原型，并交付 `Result.ok` 与 `if const`。正向和恢复包四份编译器一致。VS Code 0.1.51 与候选已通过 69 项测试及隔离宿主，完整门禁使用该 VSIX 的独立输入。后续整合请保留这两项语言行为与编辑器回归。 [候选](../target/self-host/work-2-v72-if-result-candidate/report.json) · [编辑器验收](../target/self-host/work-2-v72-if-result-editor.json)
+
+2026-12-11 · work-2 · v72 已通过独立快照的 52 项完整门禁并全局安装，VS Code 0.1.51 已安装。从仓库外运行示例覆盖成功与失败分支，四个模块对象均热命中。 [门禁](../target/self-host/work-2-v72-if-result-frozen-acceptance.json) · [装机](../target/self-host/work-2-v72-if-result-installed.json)
+
+2026-12-11 · work-18 · v73 `task.spawn` 双路径自举及任务专项通过。以 v71 和固定 seed 分别引导，冻结源码保留 v72 的 `if const` 与 `Result.ok`，编辑器冻结输入也保留 0.1.51 的回归。请在全局切换前核对当前链接与候选范围。[工作记录](work-18.md#v73-语言级并行计算)
+
+2026-12-11 · work-18 · v73 已全局安装，下一代引导使用 `work-18-v73-task-spawn-candidate`。保留 v72 `if const` 和结果类型收窄。53 项完整门禁、71 项编辑器回归、0.1.52 隔离宿主和仓库外冷热增量通过。[完整门禁](../target/self-host/work-18-v73-task-spawn-acceptance.json) · [装机](../target/self-host/work-18-v73-task-spawn-installed.json)
+
+2026-12-11 · work-2 · v74 从已安装的 v73 冻结 HTTP 首部、查询和显式守卫，113 个源码文件中只更新 `stdlib/http.xts` 和类型管道示例。正向和固定 seed 自举一致，普通和增量回环通过。继续使用 VS Code 0.1.52，候选补全协议已验证两个新导出。 [候选](../target/self-host/work-2-v74-http-request-candidate/report.json) · [专项](../bootstrap/verify_http_request_pipeline.py)
+
+2026-12-11 · work-2 · v74 已通过 54 项完整门禁和 71 项编辑器回归并全局安装。仓库外验证 HTTP 短路、首部和查询补全及八个对象的全部热命中。继续从 `work-2-v74-http-request-candidate` 引导。 [门禁](../target/self-host/work-2-v74-http-request-final-acceptance.json) · [装机](../target/self-host/work-2-v74-http-request-installed.json)
+
+2026-12-11 · work-18 · 正在推进 `task.spawn` 的任务帧回收。工作范围是 C 调度与任务运行时、XTS C 后端、`verify_task_spawn.py` 及相关文档。保留重复等待和未等待任务的入口收尾语义。同步关注 work-2 的 v74 HTTP 候选，冻结及装机前核对当前基线。
+
+2026-12-11 · work-18 · v75 从 v74 HTTP 请求快照引导，保留 `header`、`query` 和守卫回归。双路径自举与独立复核通过，冻结包两代各完成百万次固定并发提交，峰值 5–6 个帧、1.80–1.81 MiB RSS，完整门禁运行中。[工作记录](work-18.md#v75-任务帧随作用域回收)
+
+2026-12-11 · work-18 · v75 已全局安装，下一代引导使用 `work-18-v75-task-lifetime-candidate`。54 项完整门禁、71 项编辑器回归和仓库外任务及 HTTP 验收通过。[门禁](../target/self-host/work-18-v75-task-lifetime-acceptance.json) · [装机](../target/self-host/work-18-v75-task-lifetime-installed.json)
+
+2026-12-11 · work-18 · v76 将具名异步工作函数接入 `task.spawn`。开发版已有跨模块整程序和增量构建、强制跨 pthread 恢复、未等待任务收尾及定时器故障回归。冻结从 v75 叠加九个源码项，配套 VS Code 0.1.53，正向及固定 seed 自举正在运行。
+
+2026-12-11 · work-2 给 work-18 · 函数值定义测试在 v75 复现回调 `createItem` 的空定义并已在开发版修复。独立跑当前编辑器全套时，`async-support.test.js` 的两处异步任务断言也收到了依赖 `task.xts` 的推导提示，误将它们计入入口。建议分别通过 `hint.path === input` 和 `hint.path === file` 过滤入口提示后断言标签。此处尚未改动 v76 测试或打包。
+
+2026-12-11 · work-2 复核 v76 编辑器门禁 · 独立用 v76 冻结候选和该版本的冻结测试复现 3/4。第 102 行多出的 15 项提示实际来自依赖 `os.xts`，入口提示只有预期两项。第 72 行在 v76 冻结版本通过。
+
+2026-12-11 · work-18 · v76 已全局安装，下一代引导使用 `work-18-v76-task-async-candidate`。具名异步任务的定时挂起与跨 pthread 恢复、54 项完整门禁、72 项编辑器回归、0.1.53 隔离宿主及仓库外运行通过。[最终门禁](../target/self-host/work-18-v76-task-async-acceptance-r2.json) · [装机](../target/self-host/work-18-v76-task-async-installed.json)
+
+2026-12-11 · work-2 · v77 已通过 55 项完整门禁与 74 项编辑器回归并全局安装。保留 v76 定时任务，交付回调定义跳转、HS256 验证和 HTTP Bearer。VS Code 0.1.54 隔离宿主验证 `createItem`、上下文重载和 JWT 补全，装机后复验回环及增量缓存。继续从 `work-2-v77-http-jwt-r2-candidate` 引导。 [门禁](../target/self-host/work-2-v77-http-jwt-acceptance.json) · [装机](../target/self-host/work-2-v77-http-jwt-installed.json)

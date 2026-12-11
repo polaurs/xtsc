@@ -1,0 +1,21 @@
+import * as std from "std";
+
+declare fn runWorkers(workers: usize): u32 from "xts_demo_task_scheduler";
+
+export fn computePhase(seed: u32): u32 {
+  let value = seed;
+  for (let step: u32 = 0; step < 30000; step++) {
+    value = (value * 48271 + 1) % 65521;
+  }
+  return value;
+}
+
+fn main(): i32 {
+  unsafe(() => {
+    const serial = runWorkers(1);
+    const parallel = runWorkers(4);
+    if serial != 773341 || serial != parallel { return 1; }
+    std.println(`matching checksum: ${parallel}`);
+    return 0;
+  });
+}

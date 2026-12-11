@@ -116,7 +116,7 @@ if (bundle && fs.existsSync(path.resolve(bundle, "sources/src/runtime/http_fetch
   });
 }
 
-test("native definitions select the resolved overload from an unsaved entry", { skip: !bundle }, (t) => {
+test("native definitions select resolved function calls and values from an unsaved entry", { skip: !bundle }, (t) => {
   const directory = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "xts-editor-definition-")));
   t.after(() => fs.rmSync(directory, { recursive: true, force: true }));
 
@@ -126,11 +126,17 @@ test("native definitions select the resolved overload from an unsaved entry", { 
     'import * as ns from "./选项";',
     'import { pick } from "./选项";',
     "/* 中😀 */ fn local(): i32 { return 41; }",
+    "fn apply(callback: (value: u32) => u32, value: u32): u32 { return callback(value); }",
+    "fn invoke(callback: () => i32): i32 { return callback(); }",
     "fn main(): void {",
     "  const n: i32 = local();",
     "  const u: u32 = 42;",
     "  const a = ns.pick(u);",
     "  const b = pick(n);",
+    "  const c = apply((ns.pick), u);",
+    "  const callback: (value: i32) => i32 = pick;",
+    "  const d = invoke(local);",
+    "  const ambiguous = ns.pick;",
     "}",
     "",
   ].join("\n");
@@ -163,10 +169,37 @@ test("native definitions select the resolved overload from an unsaved entry", { 
     assert.deepEqual(query(compiler, "i32 = loc"), [range(entry, source, "*/ fn ", "local")]);
     assert.deepEqual(query(compiler, "ns.pi"), [range(dependency, imported, "*/ export fn ", "pick")]);
     assert.deepEqual(query(compiler, "const b = pi"), [range(dependency, imported, "export fn ", "pick")]);
+    assert.deepEqual(query(compiler, "apply((ns.pi"), [range(dependency, imported, "*/ export fn ", "pick")]);
+    assert.deepEqual(query(compiler, "=> i32 = pi"), [range(dependency, imported, "export fn ", "pick")]);
+    assert.deepEqual(query(compiler, "invoke(loc"), [range(entry, source, "*/ fn ", "local")]);
     assert.deepEqual(query(compiler, "const a = n"), []);
     assert.deepEqual(query(compiler, "ns.pick("), []);
+    assert.deepEqual(query(compiler, "apply((n"), []);
+    assert.deepEqual(query(compiler, "ambiguous = ns.pi"), []);
   }
 });
+
+if (bundle && fs.existsSync(path.resolve(bundle, "sources/examples/http-router-server.xts"))) {
+  test("the HTTP route callback navigates to the handler in the entry file", () => {
+    const entry = fs.realpathSync(path.resolve(bundle, "sources/examples/http-router-server.xts"));
+    const source = fs.readFileSync(entry);
+    const declaration = source.indexOf("fn createItem(");
+    const reference = source.indexOf("createItem);");
+    assert.notEqual(declaration, -1);
+    assert.notEqual(reference, -1);
+    const start = declaration + "fn ".length;
+    const expected = [{ path: entry, start, end: start + "createItem".length }];
+
+    for (const stage of ["stage2", "stage3"]) {
+      const compiler = path.resolve(bundle, stage, "xtsc");
+      const args = buildEditorQueryArguments("--definition", entry, reference + 2);
+      const result = spawnSync(compiler, args, { cwd: path.dirname(entry), input: source, encoding: "utf8", timeout: 10000 });
+      assert.ifError(result.error);
+      assert.equal(result.status, 0, result.stderr || result.stdout);
+      assert.deepEqual(parseDefinitionTargets(result.stdout), expected);
+    }
+  });
+}
 
 if (bundle && fs.existsSync(path.resolve(bundle, "sources/stdlib/os.xts"))) {
   test("native definitions find the standard timer declaration in awaited calls", (t) => {

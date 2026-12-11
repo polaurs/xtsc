@@ -26,6 +26,20 @@ Use `if-bare` to insert `if condition { ... }`. The compiler also accepts
 `if (condition)`. An unparenthesized header requires a block, including in
 an `else if` chain. Format Document preserves the choice of header syntax.
 
+Use `if-const` to evaluate an expression once and bind its result for the
+condition and both branches. A semicolon separates the initializer from the
+condition. For a `Result<T, E>`, the compiler narrows to `value` in the
+`result.ok` branch and to `error` in the `else` branch. The binding ends with
+the conditional.
+
+```ts
+if const result = strings.parseInt(text); result.ok {
+  std.println(result.value);
+} else {
+  std.println(result.error);
+}
+```
+
 The grammar and snippets recognize `interface` declarations, including
 single-base and multi-base `extends`. An interface can declare fields and
 read-only method signatures for structural composition. A base list is
@@ -206,12 +220,19 @@ with `os.workers`. Completion shows `net.acceptAsync` and both forms of
 `net.readAsync`, including the one with a read timeout. Existing `await`
 highlighting and formatting also apply inside `while` and `for` bodies.
 
+Use `import-task` to import the task module and type `task.` to see
+`spawn(worker, ...args): Task<T>`. The `task-spawn` snippet submits a named
+function with scalar arguments and awaits the inferred handle. An async
+worker can use scalar locals and `await os.sleep(...)`, which lets the pool
+run other work during the wait. The caller can continue before awaiting the handle.
+
 ## Go to Definition
 
-Use Cmd+click on macOS, Ctrl+click on Windows and Linux, or the Go to Definition
-command on a function call. With an `xtsc` that supports `--definition`, the
-extension goes to the exact declaration selected by the compiler, including an
-overload in an imported module. The current editor buffer can be unsaved.
+Use Cmd+click on macOS, Ctrl+click on Windows and Linux, or Go to Definition on a
+function name in a call or callback argument. With an `xtsc` that supports
+navigation for function values, `createItem` in `http.route(app, "POST",
+"/items/:id", createItem)` opens the handler declaration. Navigation uses the
+exact overload selected by the compiler. The current editor buffer can be unsaved.
 Save edited dependency files to make their current declarations available for
 navigation.
 

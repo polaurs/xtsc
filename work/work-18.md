@@ -161,3 +161,49 @@ macOS arm64，Clang 22.1.6 `-O2`。v66 与 r2 轮换七次，逐次核对校验�
 2026-12-11 已全局安装 v68 r2。48 项完整门禁和 63 项编辑器测试全部通过。回归覆盖哈希碰撞、换序布局、扩容、字符串逃逸及 GC 保活。仓库外核对 102 个安装资源，动态示例输出 `42 XTS 完成`，局部对象峰值 RSS 为 1.64 MiB，冷分模块构建编译两个模块对象，热构建命中两个。生成的局部数值循环直接使用局部槽。[完整门禁](../target/self-host/work-18-v68-v-object-r2-acceptance.json) · [装机验收](../target/self-host/work-18-v68-v-object-r2-installed.json)
 
 随后全局切换到 v69 泛型候选。v69 冻结源码包含同一份 r2 动态对象优化。仓库外使用全局 v69 重跑 20 万次局部读写用例，校验和一致，峰值 RSS 为 1.66 MiB，生成 C 直接访问局部槽。[v69 工作记录](work-2.md#2026-12-11--v69-原生静态泛型与统一返回值) · [v69 完整门禁](../target/self-host/work-2-v69-generics-acceptance.json)
+
+## v71 M:N 调度原型
+
+以 v70 为基线，新增固定数量的 pthread 工作线程、共享 FIFO 和单调定时器堆。一次作用域运行接受一批调用方持有的帧。回调返回后，调度器处理完成、让出或休眠，帧恢复时可换线程。两个调度作用域争用同一帧时拒绝第二次提交。部分线程启动失败时回收已建线程，用户回调尚未开始执行。[运行时](../src/runtime/task_scheduler.c) · [异步 ADR](../docs/adr/0006-native-async-runtime.md#mn-调度原型)
+
+XTS 示例每批运行 24 个任务，各任务的数值计算由 XTS 导出函数提供，C 适配器保存三段任务状态和统计实际 pthread 身份。1 线程和 4 线程的校验和都为 `773341`。专项强制占住原工作线程，验证定时器到期后从另一条线程继续。ASan/UBSan、ThreadSanitizer 和部分线程创建故障注入通过。语言级任务句柄、编译器生成的跨线程帧、I/O 完成及取消是下一段的集成范围。[示例](../examples/task-scheduler/README.md) · [专项](../bootstrap/verify_task_scheduler.py)
+
+Clang 22.1.6 `-O2` 的七次交错采样中，64 个任务各执行 8 个计算阶段，共 67,108,864 次迭代。1、2、4 个工作线程的中位耗时分别为 130.81、66.94、36.04 ms，四线程为 3.63 倍。另测 4 线程同时挂起 10,000 个 500 ms 定时器，峰值 RSS 为 2.625 MiB，p99 超期 1.770 ms。这两项测量使用手写 C 帧，XTS 示例单独验证跨 ABI 执行和校验和。[原始报告](../target/task-scheduler-prototype.json) · [Sanitizer 报告](../target/task-scheduler-prototype-sanitized.json)
+
+双路径以 v70 和固定 seed 引导同一份 108 文件输入。源码树 SHA-256 为 `c7810397789ffd01de693c54bda6d4a136a4606f9128832a180ca6faaa46a009`，四份 stage2/stage3 为 `aa1726a3f33dc9fc16d032c8d8eeb10fb9acf0e25afe7e6ba89251afc1bdab2a`，编译器机器码沿用 v70。用冻结候选的 stage2 与恢复包的 stage3 重跑 XTS 样例，分别观察到 24 和 23 个任务切换线程，两次均核对校验和。测试源码和运行库摘要与原型测量报告匹配。[候选](../target/self-host/work-18-v71-mn-prototype-candidate/report.json) · [恢复](../target/self-host/work-18-v71-mn-prototype-recovery/report.json)
+
+2026-12-11 全局安装 `work-18-v71-mn-prototype-candidate-c7810397789f`。51 项完整门禁耗时 237.879 秒，67 项编辑器测试通过。已逐文件核对 108 个安装资源，并从仓库外运行安装资源上的 XTS 示例。1 个工作线程时 0 个任务迁移，4 个工作线程的一次运行中 24 个任务迁移，两次校验和均为 `773341`。[门禁](../target/self-host/work-18-v71-mn-prototype-acceptance.json) · [装机](../target/self-host/work-18-v71-mn-prototype-installed.json)
+
+## v73 语言级并行计算
+
+`task.spawn(worker, ...args)` 在异步函数中把按值求值的标量参数提交到 pthread 池。编译器推导局部 `Task<T>` 并生成执行同步函数的任务帧。`await` 通过原事件循环读取结果，重复等待读取同一份结果。入口收尾会等待已提交任务。首版回调运行到返回，任务帧随异步入口一起释放。待继续处理长驻入口的任务帧回收及工作线程上的可挂起帧。[规格](../docs/spec.md#提交并行计算任务) · [示例](../examples/task-spawn.xts)
+
+v73 从 v72 冻结源码叠加 13 个任务相关文件，保留 `if const` 和 `Result` 的布尔 `.ok` 收窄，通过 v71 和固定 `seed-v3-switch` 分别引导。113 个源文件的源码树 SHA-256 为 `d58598764d3325b14065cedd9477884d604a169ca931e2cd785dd26066f7c7cb`，四份 stage2/stage3 SHA-256 均为 `babc9eaf713221b3f5cdebf545049eb2b712246f9463ef8769da9bd9e085bcb7`。[候选](../target/self-host/work-18-v73-task-spawn-candidate/report.json) · [恢复](../target/self-host/work-18-v73-task-spawn-recovery/report.json)
+
+独立复核覆盖完成状态的 release/acquire、通知和帧的存活、线程启动失败以及循环关闭顺序。整程序和分模块的 C 运行时通过 ASan/UBSan 与 ThreadSanitizer。候选两代均通过任务专项，覆盖跨模块普通与增量构建、推导提示、两条真实 pthread 同时工作、两条线程都被占用时的定时器进度和未等待任务收尾。[专项](../bootstrap/verify_task_spawn.py)
+
+在 macOS arm64 的开发版实验中，同一个 Release 可执行文件运行 32 个计算任务，共 67,108,864 次整数迭代。七次交错采样均校对同一个校验和。1、2、4 条线程的端到端中位耗时分别为 240.93、126.81、74.63 ms，四线程为单线程的 3.23 倍。此结果对应计算密集负载。[原始数据](../target/work-18-task-dev/task-spawn-cpu-benchmark.json)
+
+完整门禁 53 项通过，6 路并行耗时 253.895 秒。编辑器 71 项全过，真实隔离 VS Code 1.150.0 宿主验证 `task.` 别名补全、`Task<i32>` 推导、格式化保存、参数诊断及保留的 `if const` 片段。已从 v72 切换到全局 v73 与 VS Code 0.1.52，逐项核对 113 个安装源码和 10 个扩展文件。仓库外示例输出 `500000500000`，增量构建冷编译 4 个模块，热命中 4 个。v72 代表例继续输出 `42` 与 `parse error 2`。[完整门禁](../target/self-host/work-18-v73-task-spawn-acceptance.json) · [编辑器验收](../target/self-host/work-18-v73-task-spawn-editor.json) · [装机验收](../target/self-host/work-18-v73-task-spawn-installed.json) · [VSIX](../dist/static-ts-vscode-0.1.52.vsix)
+
+## v75 任务帧随作用域回收
+
+从 v74 HTTP 请求候选冻结的 113 个文件出发，只叠加 `compiler/codegen.xts` 与任务运行时、调度器的四个 C 文件。编译器在正常离开作用域、提前返回和循环跳转时释放任务句柄，独立提交后立即释放句柄。调度器在用完帧并发布完成通知后释放自己的所有权，最后一方释放时回收帧。异步入口仍会等待未显式等待的任务完成，失败时也会收回尚存的句柄。保留作用域内重复 `await` 的语义。[规格](../docs/spec.md#提交并行计算任务) · [运行时](../src/runtime/parallel_task.c)
+
+从 v74 和固定 `seed-v3-switch` 分别引导，源码树 SHA-256 为 `e13739daa3d0e80ee2285180c3c23a6cb9bc1e0b58be839a68527bc8fd353405`，四份 stage2/stage3 SHA-256 均为 `8dee89b73be6a971258894fb487bc80d534f21579de3f05d2d7363ee6d87879c`。[候选](../target/self-host/work-18-v75-task-lifetime-candidate/report.json) · [恢复](../target/self-host/work-18-v75-task-lifetime-recovery/report.json)
+
+同一份固定四路并发的负载中，v73 提交 10 万次保留 10 万个帧，峰值 RSS 约 11.0 MiB，提交 100 万次保留 100 万个帧，峰值 RSS 为 94.05 MiB。v75 的 10 万次提交峰值为 5 个帧和 1.77–1.80 MiB，100 万次提交峰值为 5–6 个帧和 1.80–1.81 MiB。两代编译器均校对结果和退出时零存活帧。专项另验提前返回、循环跳转、句柄遮蔽、分模块和分配失败。作用域、负载及真正的多线程收尾用例共通过 18 轮 ASan/UBSan 或 TSan 检查。独立复核覆盖调度失败、循环收尾顺序及保留重复等待。[v73 对照](../target/work-18-task-dev/task-frame-retained.json) · [v75 数据](../target/self-host/work-18-v75-task-lifetime-memory.json) · [Sanitizer](../target/work-18-task-dev/task-frame-sanitizers.json)
+
+v75 已全局安装。54 项完整门禁在 6 路并行下耗时 192.781 秒，VS Code 0.1.52 的 71 项回归零跳过。安装后核对 113 个资源，仓库外运行任务示例得到 `500000500000`，冷编译四个模块，热构建全部命中。安装包两代的普通和增量 HTTP 构建均通过首部、查询、守卫及类型化正文回环。[完整门禁](../target/self-host/work-18-v75-task-lifetime-acceptance.json) · [装机](../target/self-host/work-18-v75-task-lifetime-installed.json)
+
+## v76 可挂起的定时工作任务
+
+`task.spawn` 接受具名 `async fn`。标量参数按值传递，帧保存挂起位置和跨挂起的标量局部。当前支持 `await os.sleep(...)`，定时截止由持久工作池的单调时钟堆处理。工作线程在等待期间可以执行其他任务，截止后任一空闲线程都可恢复。普通 `await worker(...)` 继续走事件循环。调度器登记定时器失败时收尾已接受任务，入口可在关闭工作池后报告独立提交的失败。[规格](../docs/spec.md#提交并行计算任务) · [示例](../examples/task-async.xts) · [ADR](../docs/adr/0006-native-async-runtime.md#可挂起的工作任务)
+
+v75 和固定 `seed-v3-switch` 分别引导同一 114 文件快照。源码树 SHA-256 为 `4918bfe76e2b6a887a9fe55bc3b098575c0d129b710b33819e55b353537cfdce`，四份 stage2/stage3 SHA-256 均为 `97a04744ca3f2b255267257f6cafd242779200162cfa2d31d484224be37cb68d`。独立冻结的源与测试覆盖本轮任务变更。[候选](../target/self-host/work-18-v76-task-async-candidate/report.json) · [恢复](../target/self-host/work-18-v76-task-async-recovery/report.json)
+
+专项用三个任务和两个工作线程握手，强制原 pthread 在目标挂起后执行阻塞探针，验证另一条线程在截止时间后继续同一 XTS 任务。两代编译器均通过整程序、冷热分模块、重复等待、同函数直接等待和未等待任务失败返回 70 的回归。旧同步四路百万任务仍只出现 5–6 个峰值存活帧。本轮独立复核还覆盖队列及计时堆故障回收、生成 C 的 ASan/UBSan 和 TSan。VS Code 1.150.0 隔离宿主使用冻结输入打包的 0.1.53，通过补全、提示、格式化保存和诊断。[任务专项](../bootstrap/verify_task_spawn.py) · [帧数据](../target/self-host/work-18-v76-task-async-memory.json) · [编辑器验收](../target/self-host/work-18-v76-task-async-editor.json)
+
+单个工作线程使用 v76 stage2 的 Release 程序，三次各提交 10,000 个等待 500 ms 的异步任务。每次都记录到 10,000 个同时在途的定时任务，分别用时 506.092、506.007、509.772 ms，峰值 RSS 2.94–2.97 MiB。测量从首次提交前到入口完成收尾，C 探针逐次校对完成总数。[负载与原始数据](../target/work-18-task-async-codegen/soak/task-timer-soak.json)
+
+首轮完整门禁的编辑器断言收进了依赖模块的类型提示。按当前文件筛选后，使用相同候选和匹配 VSIX 的冻结输入复验，54 项完整门禁在 6 路并行下耗时 225.281 秒，72 项编辑器回归全部通过。已全局安装 v76 与 VS Code 0.1.53，核对 114 个源码资源与 10 个扩展文件。仓库外用一个工作线程运行示例输出 `42`，冷编译与热命中各四个模块对象，补全包含异步定时任务说明。[最终门禁](../target/self-host/work-18-v76-task-async-acceptance-r2.json) · [装机](../target/self-host/work-18-v76-task-async-installed.json) · [VSIX](../dist/static-ts-vscode-0.1.53.vsix)

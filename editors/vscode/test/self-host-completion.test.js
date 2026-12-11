@@ -14,6 +14,9 @@ const hasAsyncServer = bundle && fs.existsSync(path.resolve(bundle, "sources/exa
 const hasHttp = bundle && fs.existsSync(path.resolve(bundle, "sources/examples/http-health-server.xts"));
 const hasHttpBody = bundle && fs.existsSync(path.resolve(bundle, "sources/examples/http-kv-server.xts"));
 const hasHttpRouter = bundle && fs.existsSync(path.resolve(bundle, "sources/examples/http-router-server.xts"));
+const hasJwt = bundle && fs.existsSync(path.resolve(bundle, "sources/stdlib/jwt.xts"));
+const httpModule = bundle && path.resolve(bundle, "sources/stdlib/http.xts");
+const hasRequestLookups = hasHttpRouter && fs.readFileSync(httpModule, "utf8").includes("export fn header<T>(");
 const hasBorrowedRecords = bundle && fs.existsSync(path.resolve(bundle, "sources/examples/borrowed-request.xts"));
 const hasGenericRequests = bundle && fs.existsSync(path.resolve(bundle, "sources/examples/generic-results.xts"));
 const hasKvSnapshot = bundle && fs.existsSync(path.resolve(bundle, "sources/examples/http-kv-snapshot.xts"));
@@ -52,6 +55,15 @@ if (bundle && fs.existsSync(path.resolve(bundle, "sources/src/runtime/http_fetch
           "jsonResponse(encoded: string): Response", "jsonResponse(encoded: string, status: u32): Response",
         ]);
         assert.deepEqual(items.get("bodyText"), ["bodyText(body: Slice<u8>): DecodeUtf8Result"]);
+        if (hasJwt) {
+          assert.deepEqual(items.get("bearerToken"), ["bearerToken(authorization: string): string | null"]);
+          assert.deepEqual(items.get("bearerUnauthorized"), ["bearerUnauthorized(invalidToken: boolean): Response"]);
+          assert.deepEqual(items.get("bearerForbidden"), ["bearerForbidden(): Response"]);
+        }
+        if (hasRequestLookups) {
+          assert.deepEqual(items.get("header"), ["header<T>(req: Request<T>, name: string): string | null"]);
+          assert.deepEqual(items.get("query"), ["query<T>(req: Request<T>, name: string): string | null"]);
+        }
         assert.match(items.get("route")[0], /^route\(routes: .*handler: .*param: PathParam\) => Response\)/);
         if (hasBorrowedRecords) {
           assert.match(items.get("route")[1], hasGenericRequests
@@ -60,6 +72,25 @@ if (bundle && fs.existsSync(path.resolve(bundle, "sources/src/runtime/http_fetch
         }
         assert.match(items.get("serveRoutes")[0], /^serveRoutes\(listener: TcpListener, workers: u32, routes: .*: Promise<boolean>$/);
       }
+    }
+  });
+}
+
+if (hasJwt) {
+  test("native JWT completes its HS256 verifier for namespace aliases", (t) => {
+    const directory = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "xts-editor-jwt-")));
+    t.after(() => fs.rmSync(directory, { recursive: true, force: true }));
+    const input = path.join(directory, "main.xts");
+    const source = 'import * as tokens from "jwt";\nfn main(): void { tokens.';
+    fs.writeFileSync(input, "fn main(): void {}\n");
+    for (const stage of ["stage2", "stage3"]) {
+      const compiler = path.resolve(bundle, stage, "xtsc");
+      const result = spawnSync(compiler, buildCompletionArguments(input, Buffer.byteLength(source)),
+        { cwd: directory, input: source, encoding: "utf8", timeout: 10000 });
+      assert.ifError(result.error);
+      assert.equal(result.status, 0, result.stderr || result.stdout);
+      const items = new Map(parseCompletionItems(result.stdout).map(item => [item.name, item.signatures]));
+      assert.deepEqual(items.get("verifyHs256"), ["verifyHs256(token: string, key: Slice<u8>, policy: VerifyPolicy): Result<VerifiedClaims, JwtError>"]);
     }
   });
 }

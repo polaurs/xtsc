@@ -68,8 +68,8 @@ export fn parseInt(text: string): Result<i32, u8> {
   let value: i32 = 0;
   let code: u8 = 0;
   unsafe(() => { code = nativeParseInt(text, addressOf(value)); });
-  if (code == 0) { return { kind: "ok", value: value }; }
-  return { kind: "err", error: code };
+  if (code == 0) { return { ok: true, value: value }; }
+  return { ok: false, error: code };
 }
 
 export type DecodeUtf8Result =

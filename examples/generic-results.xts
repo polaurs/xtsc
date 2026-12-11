@@ -5,15 +5,13 @@ type Reading<T> = { readonly value: T; };
 type InputError = { readonly message: string; };
 
 fn checkReading(input: i32): Result<Reading<i32>, InputError> {
-  if (input < 0) { return { kind: "err", error: { message: "negative reading" } }; }
-  return { kind: "ok", value: { value: input } };
+  if (input < 0) { return { ok: false, error: { message: "negative reading" } }; }
+  return { ok: true, value: { value: input } };
 }
 
 fn describe(result: Result<Reading<i32>, InputError>): string {
-  switch (result.kind) {
-    case "ok": { return result.value.value.toString(); }
-    case "err": { return result.error.message; }
-  }
+  if result.ok { return result.value.value.toString(); }
+  return result.error.message;
 }
 
 fn lookup(available: boolean): Option<i32> {

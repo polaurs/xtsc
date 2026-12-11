@@ -1,8 +1,8 @@
 import * as std from "std";
 import { Bytes, byteAt, emptyBytes } from "./buffer.xts";
 import { Span, printSpan, printDiagnosticSpan, quoteBytes } from "./lexer.xts";
-import { ParsedSource, nodeAt, linkAt, tokenAt, firstModuleItem, hasParameterType, builtinTypeKind } from "./parser.xts";
-import { Graph, moduleAt, loadFromArguments, loadProjectOverlay, disposeGraph, beginDiagnostic, endDiagnostic, printMessage, printlnScalar, isJsonStringifyDeclaration, asyncIntrinsicDeclaration, isHttpBodyView, asyncSuspension, statementSuspends } from "./loader.xts";
+import { ParsedSource, nodeAt, nodeCount, linkAt, tokenAt, firstModuleItem, hasParameterType, builtinTypeKind } from "./parser.xts";
+import { Graph, moduleAt, loadFromArguments, loadProjectOverlay, disposeGraph, beginDiagnostic, endDiagnostic, printMessage, printlnScalar, isJsonStringifyDeclaration, asyncIntrinsicDeclaration, isHttpBodyView, isTaskSpawnDeclaration, asyncSuspension, statementSuspends } from "./loader.xts";
 import { Resolution, bindProject, disposeBindings, nameBytes, equalNames, sameParameters, nextTypeTemplate } from "./binder.xts";
 import { TypeContext, TypeEntry, TypeMember, AliasIssue, FunctionInstance, startTypes, disposeTypes, factsAt, addCapture, bindingAt, declarationAt, typeAt, aggregateVariants, aggregateType, recordFields, annotationType, fieldAnnotation, compositeType, functionType, functionParameter, orderLayouts, checkTypeAliases, containsPointer, borrowedRecord, printType, CollectionTypes, nativeCollectionTypes, isBuiltinCollection, isJsonValue, interfaceMemberAt, appendInterfaceMember, linkInterfaceMember, setInterfaceShape, interfaceFieldNamed, instantiateFunction, functionInstanceAt, functionInstanceFor, activateFunctionInstance } from "./check_types.xts";
 import { malloc, calloc, realloc, free, exit } from "./platform.xts";
@@ -541,7 +541,7 @@ fn resolveLocal(state: Checker, name: Bytes): LocalBinding {
 fn captureTypeAllowed(types: Ptr<TypeContext>, id: usize): boolean {
   unsafe(() => {
     const kind = typeAt(ptrRead(types), id).kind;
-    if (kind == 20 || kind == 21) { return false; }
+    if (kind >= 20 && kind <= 22) { return false; }
     return kind == 18 || functionComponentLegal(types, id, false);
   });
 }
@@ -1276,6 +1276,9 @@ fn expression(context: Ptr<Checker>, node: usize, want: usize, depth: usize, pub
         const binding = bindingAt(ptrRead(state.types), state.module, node);
         if (binding.kind == 2) { return checkFunctionValue(state, node, binding, want, publish); }
         return rejected(3, node);
+      }
+      if (local.typeId >= 9 && typeAt(ptrRead(state.types), local.typeId).kind == 22) {
+        return rejected(143, node);
       }
       if (resolved.arrow != state.arrow) {
         if (!captureTypeAllowed(state.types, local.typeId)) { return rejected(101, node); }
@@ -2280,6 +2283,9 @@ fn checkBoundCall(context: Ptr<Checker>, node: usize, args: usize, resolved: Res
       const entry = declarationAt(types, resolved.origin, handle);
       const target = nodeAt(file, entry.node).syntax;
       if (target.kind == "function") {
+        if (resolved.origin == types.graph.taskModule && isTaskSpawnDeclaration(file, entry.node)) {
+          return rejected(141, node);
+        }
         if (resolved.origin == types.graph.osModule) {
           const operation = asyncIntrinsicDeclaration(file, entry.node, true, false, false);
           if (operation == 26 || operation == 28) {
@@ -2846,7 +2852,10 @@ fn checkBinding(context: Ptr<Checker>, index: usize, name: usize, annotation: us
     let borrowedFrom: usize = 0;
     if (annotation != 0) { id = annotationType(state.types, state.module, annotation - 1); }
     if (initializer != 0) {
-      const value = checkAwaitValue(context, initializer - 1, id, asyncBody);
+      let value = checkTaskSpawn(context, initializer - 1, annotation == 0 && !mutable);
+      if (value.typeId == 0 && value.error == 0) {
+        value = checkAwaitValue(context, initializer - 1, id, asyncBody);
+      }
       if (value.error != 0) { return value; }
       id = value.typeId;
       if (id >= 9 && typeAt(ptrRead(state.types), id).kind == 11) { borrowedFrom = value.local; }
@@ -2988,6 +2997,63 @@ fn directAwaitBinding(state: Checker, operand: usize, calleeNode: usize): Resolu
   });
 }
 
+// Task handles are intentionally confined to direct const initializers and
+// await operands. Ordinary expression checking cannot pass them into generics.
+fn checkTaskSpawn(context: Ptr<Checker>, expression: usize, permitted: boolean): Checked {
+  unsafe(() => {
+    const state = ptrRead(context);
+    const types = ptrRead(state.types);
+    if (types.graph.taskModule == 0) { return accepted(0); }
+    const node = ungroupIndex(state.file, expression);
+    const call = nodeAt(state.file, node).syntax;
+    if (call.kind != "call") { return accepted(0); }
+    const marker = directAwaitBinding(state, node, call.callee);
+    if (marker.kind != 2 || marker.origin != types.graph.taskModule) { return accepted(0); }
+    const module = moduleAt(types.graph, marker.origin);
+    if (!isTaskSpawnDeclaration(module.file, declarationAt(types, marker.origin, marker.declarations).node)) {
+      return accepted(0);
+    }
+    if (!permitted || !state.asynchronous) { return rejected(141, node); }
+    if (call.typeArguments != 0) { return rejected(140, node); }
+    if (call.arguments == 0) { return rejected(11, node); }
+    const callback = linkAt(state.file, call.arguments);
+    const functionNode = ungroupIndex(state.file, callback.node);
+    const binding = directAwaitBinding(state, functionNode, functionNode);
+    if (binding.kind != 2) { return rejected(142, callback.node); }
+    const candidate = declarationAt(types, binding.origin, binding.declarations);
+    let next = candidate.next;
+    if (binding.exportsOnly) { next = candidate.nextExport; }
+    if (next != 0) { return rejected(142, callback.node); }
+    const file = moduleAt(types.graph, binding.origin).file;
+    const signature = nodeAt(file, candidate.node).syntax;
+    if (signature.kind != "function" || signature.body == 0 || signature.typeParameters != 0
+        || (signature.asynchronous && asyncEntryName(binding.origin, file, signature.name))) {
+      return rejected(142, callback.node);
+    }
+    const result = returnType(state.types, binding.origin, signature.returnType);
+    if (result != 1 && !asyncScalar(result)) { return rejected(142, callback.node); }
+    let param = signature.parameters;
+    while (param != 0) {
+      const parameter = nodeAt(file, linkAt(file, param).node).syntax;
+      if (parameter.kind != "parameter" || parameter.optional
+          || !asyncScalar(parameterType(state.types, binding.origin, file, param))) {
+        return rejected(142, callback.node);
+      }
+      param = linkAt(file, param).next;
+    }
+    let invocation = checkInvocation(context, node, binding.origin, candidate.node, callback.next,
+      0, true, signature.asynchronous, nullPtr() as Ptr<Argument>);
+    if (invocation.error != 0) {
+      if (invocation.argument != 0) { invocation.argument++; }
+      return invocation;
+    }
+    const handle = compositeType(state.types, 22, result, 0);
+    publishAsyncCall(state, node, binding.origin, candidate.node, 48, handle);
+    if (expression != node) { publishValue(state, expression, handle, 0); }
+    return accepted(handle);
+  });
+}
+
 fn checkAsyncGroupChild(context: Ptr<Checker>, expression: usize, depth: usize, publish: boolean): Checked {
   unsafe(() => {
     const state = ptrRead(context);
@@ -3045,7 +3111,18 @@ fn checkAwaitCall(context: Ptr<Checker>, index: usize, expression: usize): Check
   unsafe(() => {
     const state = ptrRead(context);
     const operand = ungroupIndex(state.file, expression);
-    const syntax = nodeAt(state.file, operand).syntax;
+    const source = nodeAt(state.file, operand);
+    const syntax = source.syntax;
+    if (syntax.kind == "identifier") {
+      const local = lookupLocal(state, nameBytes(state.file, source.span));
+      const layout = typeAt(ptrRead(state.types), local.typeId);
+      if (layout.kind == 22) {
+        publishValue(state, operand, local.typeId, local.declaration);
+        publishIntrinsic(state, operand, 49);
+        if (expression != operand) { publishValue(state, expression, local.typeId, local.declaration); }
+        return accepted(layout.element);
+      }
+    }
     if (syntax.kind != "call") { return rejected(108, index); }
     const binding = directAwaitBinding(state, operand, syntax.callee);
     if (binding.kind != 2) { return rejected(108, index); }
@@ -3270,6 +3347,9 @@ fn checkStatement(context: Ptr<Checker>, index: usize, asyncBody: boolean): Chec
       return checkBinding(context, index, syntax.name, syntax.typeNode, syntax.initializer, syntax.mutable, asyncBody);
     }
     if (syntax.kind == "expression_statement") {
+      const task = checkTaskSpawn(context, syntax.expression, true);
+      if (task.error != 0) { return task; }
+      if (task.typeId != 0) { return accepted(1); }
       const value = checkExpr(context, syntax.expression, 0, 0, true);
       if (value.error != 0) { return value; }
       return accepted(1);
@@ -3450,6 +3530,7 @@ fn asyncLocalType(types: Ptr<TypeContext>, id: usize): boolean {
     const layout = typeAt(state, id);
     if (layout.kind == 12) { return layout.element == 5; }
     if (layout.kind == 19) { return true; }
+    if (layout.kind == 22) { return true; }
     if (validHttpFetchResult(types, id)) { return true; }
     return tcpAggregateKind(state, id) != 0 && scalarTcpLayout(state, id, 0);
   });
@@ -3657,6 +3738,10 @@ fn errorCode(code: i32): string {
   if (code == 138) { return "cannot_infer_type_arguments"; }
   if (code == 139) { return "conflicting_type_arguments"; }
   if (code == 140) { return "invalid_type_arguments"; }
+  if (code == 141) { return "invalid_task_spawn_context"; }
+  if (code == 142) { return "invalid_task_spawn_target"; }
+  if (code == 143) { return "invalid_task_handle_usage"; }
+  if (code == 144) { return "invalid_task_worker_body"; }
   return "unsupported_expression";
 }
 
@@ -3784,6 +3869,10 @@ fn errorMessage(code: i32): string {
   if (code == 138) { return "cannot infer all type arguments from the call; provide them explicitly"; }
   if (code == 139) { return "arguments require different types for the same type parameter"; }
   if (code == 140) { return "explicit type arguments must match a generic function declaration"; }
+  if (code == 141) { return "task.spawn requires an async function and a const initializer or standalone statement"; }
+  if (code == 142) { return "task.spawn requires one named worker function with scalar parameters and a scalar or void result"; }
+  if (code == 143) { return "a task handle can only be used as an await operand"; }
+  if (code == 144) { return "an async task worker can await only os.sleep and must use scalar locals without nested spawn or closures"; }
   return "expression or statement is outside this checker slice";
 }
 
@@ -4479,6 +4568,60 @@ fn checkFunctionInstances(types: Ptr<TypeContext>): i32 {
   });
 }
 
+fn taskWorkerBodyAllowed(types: TypeContext, module: usize, file: ParsedSource, body: usize): boolean {
+  unsafe(() => {
+    // The parser emits body descendants before their containing block. Facts
+    // are complete by this point, including bindings and resolved await calls.
+    const start = nodeAt(file, body).span.start;
+    let node = body;
+    while (node != 0) {
+      node--;
+      const source = nodeAt(file, node);
+      if (source.span.start < start) { break; }
+      const syntax = source.syntax;
+      if (syntax.kind == "await") {
+        const operand = ungroupIndex(file, syntax.expression);
+        if (ptrRead(factsAt(types, module, operand)).intrinsic != 23) { return false; }
+      } else if (syntax.kind == "binding") {
+        let id = ptrRead(factsAt(types, module, node)).inferred;
+        if (syntax.typeNode != 0) { id = ptrRead(factsAt(types, module, syntax.typeNode - 1)).annotation; }
+        if (!asyncScalar(id)) { return false; }
+      } else if (syntax.kind == "arrow") { return false; }
+      else if (syntax.kind == "call" && ptrRead(factsAt(types, module, node)).intrinsic == 48) { return false; }
+    }
+    return true;
+  });
+}
+
+fn checkTaskWorkers(types: TypeContext): i32 {
+  unsafe(() => {
+    if (types.graph.taskModule == 0) { return 0; }
+    for (let module: usize = 1; module <= types.graph.moduleCount; module++) {
+      const file = moduleAt(types.graph, module).file;
+      const count = nodeCount(file);
+      for (let node: usize = 0; node < count; node++) {
+        const call = ptrRead(factsAt(types, module, node));
+        if (call.intrinsic != 48) { continue; }
+        const target = moduleAt(types.graph, call.target).file;
+        const worker = nodeAt(target, call.declaration).syntax;
+        if (worker.kind != "function" || !worker.asynchronous) { continue; }
+        const slot = factsAt(types, call.target, call.declaration);
+        let facts = ptrRead(slot);
+        if (facts.parallelWorker) { continue; }
+        if (!taskWorkerBodyAllowed(types, call.target, target, worker.body - 1)) {
+          const spawn = nodeAt(file, node).syntax;
+          if (spawn.kind != "call") { exit(70); return 1; }
+          writeTypeError(types, module, rejected(144, linkAt(file, spawn.arguments).node));
+          return 1;
+        }
+        facts.parallelWorker = true;
+        ptrWrite(slot, facts);
+      }
+    }
+    return 0;
+  });
+}
+
 export fn checkProjectTypes(types: Ptr<TypeContext>): i32 {
   unsafe(() => {
     const graph = ptrRead(types).graph;
@@ -4520,7 +4663,8 @@ export fn checkProjectTypes(types: Ptr<TypeContext>): i32 {
       const result = checkModule(types, module);
       if (result.error != 0) { writeTypeError(ptrRead(types), module, result); return 1; }
     }
-    return checkFunctionInstances(types);
+    if (checkFunctionInstances(types) != 0) { return 1; }
+    return checkTaskWorkers(ptrRead(types));
   });
 }
 
@@ -4547,17 +4691,19 @@ fn writeDefinition(types: TypeContext, cursor: usize): void {
   unsafe(() => {
     const file = moduleAt(types.graph, 1).file;
     for (let index: usize = 0; index < file.ast.parser.nodes.length; index++) {
-      const call = nodeAt(file, index);
-      const syntax = call.syntax;
-      if (syntax.kind != "call" || cursor < call.span.start || cursor >= call.span.end) { continue; }
-      const callee = nodeAt(file, ungroupIndex(file, syntax.callee));
-      const name = callee.syntax;
-      let span = callee.span;
+      let reference = nodeAt(file, index);
+      if (cursor < reference.span.start || cursor >= reference.span.end) { continue; }
+      const binding = ptrRead(factsAt(types, 1, index));
+      if (binding.target == 0 || binding.annotation == 0) { continue; }
+      const syntax = reference.syntax;
+      if (syntax.kind == "call") {
+        reference = nodeAt(file, ungroupIndex(file, syntax.callee));
+      } else if (typeAt(types, binding.annotation).kind != 19) { continue; }
+      const name = reference.syntax;
+      let span = reference.span;
       if (name.kind == "member") { span = name.name; }
       else if (name.kind != "identifier") { continue; }
       if (cursor < span.start || cursor >= span.end) { continue; }
-      const binding = ptrRead(factsAt(types, 1, index));
-      if (binding.target == 0 || binding.annotation == 0) { return; }
       const target = moduleAt(types.graph, binding.target);
       const declaration = nodeAt(target.file, binding.declaration).syntax;
       if (declaration.kind != "function") { return; }

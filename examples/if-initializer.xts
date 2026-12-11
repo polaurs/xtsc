@@ -1,0 +1,16 @@
+import { println } from "std";
+import { parseInt } from "strings";
+
+fn show(text: string): void {
+  if const parsed = parseInt(text); parsed.ok {
+    println(parsed.value);
+  } else {
+    println(`parse error ${parsed.error}`);
+  }
+}
+
+fn main(): i32 {
+  show("42");
+  show("12x");
+  return 0;
+}
