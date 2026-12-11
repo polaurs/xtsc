@@ -1,0 +1,14 @@
+export fn total(count1:number,count2:i32): number {
+  let i32n = 32;
+  let n = 0;
+  unsafe(() => {
+    n = (count2 as number);
+  });
+  return count1 + n;
+}
+
+import {println} from "std";
+
+fn main(){
+  println(total(1,2));
+}

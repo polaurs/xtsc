@@ -1,0 +1,70 @@
+// Container text is owned by the current outermost XTS entry. A lookup always
+// validates its input, including Value records constructed by application code.
+export type Value =
+| { kind: "null"; }
+| { kind: "boolean"; value: boolean; }
+| { kind: "number"; value: number; }
+| { kind: "string"; value: string; }
+| { kind: "array"; raw: string; length: usize; }
+| { kind: "object"; raw: string; length: usize; };
+
+export type ParseResult =
+| { readonly ok: true; value: Value; }
+| { readonly ok: false; offset: usize; };
+
+export type LookupResult =
+| { kind: "ok"; value: Value; }
+| { kind: "missing"; }
+| { kind: "error"; offset: usize; };
+
+// The compiler specializes calls bound to this declaration for the argument type.
+export fn stringify(value: number): string { return value.toString(); }
+
+// The JSON module's private intrinsic decodes one selected value. Tags and
+// modes match runtime/json_parse.c. Offsets count UTF-16 code units from zero.
+fn readJson(mode: u32, text: string, key: string, index: usize, position: Ptr<usize>,
+numeric: Ptr<number>, payload: Ptr<string>): u32 { return 0; }
+
+fn read(mode: u32, text: string, key: string, index: usize): LookupResult {
+  let position: usize = 0;
+  let numeric: number = 0;
+  let payload: string = "";
+  let tag: u32 = 0;
+  unsafe(() => {
+    tag = readJson(mode, text, key, index, addressOf(position), addressOf(numeric), addressOf(payload));
+  });
+  if (tag == 0) { return { kind: "error", offset: position }; }
+  if (tag == 1) { return { kind: "missing" }; }
+  if (tag == 2) { return { kind: "ok", value: { kind: "null" } }; }
+  if (tag == 3 || tag == 4) { return { kind: "ok", value: { kind: "boolean", value: tag == 4 } }; }
+  if (tag == 5) { return { kind: "ok", value: { kind: "number", value: numeric } }; }
+  if (tag == 6) { return { kind: "ok", value: { kind: "string", value: payload } }; }
+  if (tag == 7) {
+    return { kind: "ok", value: { kind: "array", raw: payload, length: position } };
+  }
+  return { kind: "ok", value: { kind: "object", raw: payload, length: position } };
+}
+
+export fn parse(text: string): ParseResult {
+  const result = read(0, text, "", 0);
+  if (result.kind == "ok") { return { ok: true, value: result.value }; }
+  if (result.kind == "error") { return { ok: false, offset: result.offset }; }
+  return { ok: false, offset: 0 };
+}
+
+// Duplicate keys are resolved in source order. The last matching member wins.
+export fn get(value: Value, key: string): LookupResult {
+  if (value.kind == "object") { return read(1, value.raw, key, 0); }
+  return { kind: "error", offset: 0 };
+}
+
+export fn at(value: Value, index: usize): LookupResult {
+  if (value.kind == "array") { return read(2, value.raw, "", index); }
+  return { kind: "error", offset: 0 };
+}
+
+// Enumerates member names in source order, including repeated keys.
+export fn keyAt(value: Value, index: usize): LookupResult {
+  if (value.kind == "object") { return read(3, value.raw, "", index); }
+  return { kind: "error", offset: 0 };
+}

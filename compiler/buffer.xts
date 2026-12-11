@@ -1,0 +1,44 @@
+import { realloc, exit } from "./platform.xts";
+
+export type Bytes = { data: Ptr<u8>; length: usize; capacity: usize; };
+
+export fn emptyBytes(): Bytes {
+  unsafe(() => {
+    return { data: nullPtr(), length: 0, capacity: 0 };
+  });
+}
+
+export fn appendByte(buffer: Bytes, value: u8): Bytes {
+  let result = buffer;
+  unsafe(() => {
+    if (result.length == result.capacity) {
+      let capacity: usize = 64;
+      if (result.capacity > 0) { capacity = result.capacity * 2; }
+      let data = realloc(result.data, capacity);
+      if (ptrIsNull(data)) { exit(70); return result; }
+      result.data = data;
+      result.capacity = capacity;
+    }
+    ptrWrite(ptrOffset(result.data, result.length), value);
+  });
+  result.length++;
+  return result;
+}
+
+export fn byteAt(buffer: Bytes, index: usize): u8 {
+  unsafe(() => {
+    if (index >= buffer.length) { exit(70); return 0; }
+    return ptrRead(ptrOffset(buffer.data, index));
+  });
+}
+
+export fn hashBytes(bytes: Bytes): usize {
+  unsafe(() => {
+    let hash: usize = 5381;
+    for (let index: usize = 0; index < bytes.length; index++) {
+      hash = (hash * 33 + (byteAt(bytes, index) as usize)) % 4294967296;
+    }
+    return hash;
+  });
+}
+

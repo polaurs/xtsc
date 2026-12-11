@@ -1,0 +1,14 @@
+{
+  "version": 1,
+  "compilerSha256": "18a11fd64e8b989dee647d8da9107dd64e45fa90ea0fadfc20347e1a1b67cd73",
+  "lexerSourceSha256": "9a810d41c4bf84ce93119c4f22e5b82683332eb08f3db7f12d75be3997d0fb4c",
+  "generatedCSha256": "5ea825c7c53160be85a48c79ccbe14ec23bcd135466a3c59297f7c484c090144",
+  "cases": 301,
+  "sanitizers": true,
+  "success": true,
+  "compilerSources": {
+    "compiler/buffer.tsr": "6c9c40c0f15f75d739bedbee0897135ddf30f7a3e504e42c79d82d763da1ead2",
+    "compiler/lexer.tsr": "9a810d41c4bf84ce93119c4f22e5b82683332eb08f3db7f12d75be3997d0fb4c",
+    "compiler/platform.tsh": "3a70e43c12cb23155b3652e0963f933fccccb21cfb3246265eabf81ab9e174ba"
+  }
+}

@@ -1,0 +1,605 @@
+import { Bytes, emptyBytes, appendByte, byteAt } from "./buffer.xts";
+import { appendRange, cBytes } from "./loader.xts";
+import { ascii, matches, terminate, disposeBytes, environment } from "./driver_bytes.xts";
+import { readSource } from "./lexer.xts";
+import { calloc, close, free, realpath, memcmp, fclose, fread, ferror, exit } from "./platform.xts";
+import { creat, openReadOnly } from "./driver_posix.xts";
+import { fgetattrlist, fwrite, readFile, fdStream, streamLength, newHash, hashBytes, hashField, hashCompiler, finishKey } from "./driver_cache.xts";
+
+declare fn access(path: Ptr<u8>, mode: i32): i32;
+declare fn getdelim(data: Ptr<Ptr<u8>>, capacity: Ptr<usize>, delimiter: i32, stream: Ptr<u8>): usize;
+declare fn strcspn(data: Ptr<u8>, rejected: Ptr<u8>): usize;
+declare fn memmove(destination: Ptr<u8>, source: Ptr<u8>, length: usize): Ptr<u8>;
+
+fn range(bytes: Bytes, start: usize, end: usize): Bytes {
+  unsafe(() => { return { data: ptrOffset(bytes.data, start), length: end - start, capacity: 0 }; });
+}
+
+fn find(bytes: Bytes, start: usize, token: u8): usize {
+  unsafe(() => {
+    let index = start;
+    while (index < bytes.length && byteAt(bytes, index) != token) { index++; }
+    return index;
+  });
+}
+
+fn matchesAt(bytes: Bytes, offset: usize, prefix: Bytes): boolean {
+  unsafe(() => {
+    return offset <= bytes.length && prefix.length <= bytes.length - offset
+        && memcmp(ptrOffset(bytes.data, offset), prefix.data, prefix.length) == 0;
+  });
+}
+
+fn equal(left: Bytes, right: Bytes): boolean {
+  unsafe(() => { return left.length == right.length && matchesAt(left, 0, right); });
+}
+
+fn macho(path: Bytes): boolean {
+  unsafe(() => {
+    const descriptor = openReadOnly(path.data, 16777220); // O_CLOEXEC | O_NONBLOCK
+    const file = fdStream(descriptor, "rb");
+    if (ptrIsNull(file)) { return false; }
+    let word: u32 = 0;
+    const count = fread(addressOf(word) as Ptr<u8>, 1, 4, file);
+    fclose(file);
+    return count == 4 && (word == 4277009103 || word == 3199925962 || word == 3216703178);
+  });
+}
+
+fn executablePath(command: Bytes): Bytes {
+  unsafe(() => {
+    if (find(command, 0, 47) != command.length) {
+      return terminate(appendRange(emptyBytes(), command, 0, command.length));
+    }
+    const path = environment("PATH");
+    let start: usize = 0;
+    while (start <= path.length) {
+      const end = find(path, start, 58);
+      let candidate = appendRange(emptyBytes(), path, start, end);
+      if (start != end) { candidate = appendByte(candidate, 47); }
+      candidate = terminate(appendRange(candidate, command, 0, command.length));
+      if (access(candidate.data, 1) == 0) { return candidate; } // X_OK
+      disposeBytes(candidate);
+      start = end + 1;
+    }
+    return emptyBytes();
+  });
+}
+
+export fn directCompiler(command: Bytes): Bytes {
+  unsafe(() => {
+    let basename = command.length;
+    while (basename != 0 && byteAt(command, basename - 1) != 47) { basename--; }
+    const name = range(command, basename, command.length);
+    const versioned = ascii("clang-");
+    let clang = matches(name, "clang");
+    if (name.length > versioned.length && matchesAt(name, 0, versioned)) {
+      clang = true;
+      for (let index = versioned.length; index < name.length; index++) {
+        const byte = byteAt(name, index);
+        if (byte < 48 || byte > 57) { clang = false; break; }
+      }
+    }
+    disposeBytes(versioned);
+    if (!clang) { return emptyBytes(); }
+    if (environment("CCC_OVERRIDE_OPTIONS").length != 0 || environment("COMPILER_PATH").length != 0
+        || environment("DYLD_PRINT_LIBRARIES").length != 0 || environment("DYLD_INSERT_LIBRARIES").length != 0
+        || environment("DYLD_LIBRARY_PATH").length != 0 || environment("DYLD_FRAMEWORK_PATH").length != 0
+        || environment("DYLD_FALLBACK_LIBRARY_PATH").length != 0 || environment("DYLD_FALLBACK_FRAMEWORK_PATH").length != 0
+        || environment("DYLD_VERSIONED_LIBRARY_PATH").length != 0 || environment("DYLD_VERSIONED_FRAMEWORK_PATH").length != 0
+        || environment("DYLD_IMAGE_SUFFIX").length != 0 || environment("DYLD_ROOT_PATH").length != 0) { return emptyBytes(); }
+    const path = executablePath(command);
+    let result = emptyBytes();
+    if (path.length != 0 && macho(path)) {
+      const canonical = realpath(path.data, nullPtr());
+      if (!ptrIsNull(canonical)) {
+        const terminated = cBytes(canonical);
+        // The system shim interprets its invocation name as the Xcode tool name.
+        if (matches(terminated, "/usr/bin/clang") && !matches(name, "clang")) { free(canonical); }
+        else { result = { data: canonical, length: terminated.length, capacity: terminated.length + 1 }; }
+      }
+    }
+    disposeBytes(path);
+    return result;
+  });
+}
+
+fn fileIdentity(context: Ptr<u8>, path: Bytes): boolean {
+  unsafe(() => {
+    const owned = terminate(appendRange(emptyBytes(), path, 0, path.length));
+    const descriptor = openReadOnly(owned.data, 16777220);
+    disposeBytes(owned);
+    if (descriptor < 0) { return false; }
+    // Device, vnode type, mtime, ctime, file ID and data size, all rounded to 4-byte alignment.
+    let attrs: Array<u32, 6> = [5, 33557514, 0, 0, 512, 0];
+    let result: Array<u32, 15>;
+    const found = fgetattrlist(descriptor, addressOf(attrs[0]) as Ptr<u8>, addressOf(result[0]) as Ptr<u8>, 60, 0);
+    close(descriptor);
+    if (found != 0 || result[0] != 60 || result[2] != 1) { return false; }
+    hashBytes(context, addressOf(result[0]) as Ptr<u8>, 60);
+    return true;
+  });
+}
+
+fn commandIsCompiler(line: Bytes, compiler: Bytes): boolean {
+  unsafe(() => {
+    const end = find(line, 2, 34);
+    const cc1 = ascii(" \"-cc1\" ");
+    const valid = end < line.length && matchesAt(line, end + 1, cc1);
+    disposeBytes(cc1);
+    if (!valid) { return false; }
+    const executable = terminate(appendRange(emptyBytes(), line, 2, end));
+    const canonical = realpath(executable.data, nullPtr());
+    disposeBytes(executable);
+    if (ptrIsNull(canonical)) { return false; }
+    const same = equal(cBytes(canonical), compiler);
+    free(canonical);
+    return same;
+  });
+}
+
+fn space(value: u8): boolean { return value == 32 || (value >= 9 && value <= 13); }
+
+fn sdkConfiguration(path: Bytes, context: Ptr<u8>): boolean {
+  unsafe(() => {
+    const name = terminate(appendRange(emptyBytes(), path, 0, path.length));
+    const input = readSource(name.data);
+    disposeBytes(name);
+    if (input.error != 0) { return false; }
+    const bytes = input.bytes;
+    const flag = ascii("-isysroot");
+    let index = flag.length;
+    let valid = matchesAt(bytes, 0, flag) && index < bytes.length && space(byteAt(bytes, index));
+    if (valid) {
+      while (index < bytes.length && space(byteAt(bytes, index))) { index++; }
+      valid = index < bytes.length && byteAt(bytes, index) == 47;
+      while (index < bytes.length && !space(byteAt(bytes, index))) {
+        const byte = byteAt(bytes, index);
+        if (byte == 34 || byte == 39 || byte == 92 || byte == 0) { valid = false; }
+        index++;
+      }
+      while (index < bytes.length && space(byteAt(bytes, index))) { index++; }
+      valid = valid && index == bytes.length;
+    }
+    if (valid) { hashField(context, bytes); }
+    disposeBytes(flag); disposeBytes(bytes);
+    return valid;
+  });
+}
+
+fn hashLibrary(context: Ptr<u8>, line: Bytes, pidEnd: usize, system: Bytes, library: Bytes): boolean {
+  unsafe(() => {
+    // Drop the process ID, retain the actual loader UUID and absolute loaded path.
+    const nameEnd = find(line, pidEnd, 62);
+    if (nameEnd >= line.length || line.length - nameEnd < 3 || byteAt(line, nameEnd + 1) != 32
+        || byteAt(line, nameEnd + 2) != 47) { return false; }
+    const path = range(line, nameEnd + 2, line.length);
+    hashField(context, range(line, pidEnd, line.length));
+    if (matchesAt(path, 0, system) || matchesAt(path, 0, library)) { return true; }
+    return fileIdentity(context, path);
+  });
+}
+
+type Command = { data: Ptr<u8>; values: Ptr<Ptr<u8>>; count: usize; };
+export type LinkPlan = { receipt: Bytes; command: Command; input: usize; output: usize; };
+
+fn emptyCommand(): Command {
+  unsafe(() => { return { data: nullPtr(), values: nullPtr() as Ptr<Ptr<u8>>, count: 0 }; });
+}
+
+export fn emptyLinkPlan(): LinkPlan {
+  unsafe(() => { return { receipt: emptyBytes(), command: emptyCommand(), input: 0, output: 0 }; });
+}
+
+fn disposeCommand(command: Command): void {
+  unsafe(() => { free(command.data); free(command.values as Ptr<u8>); });
+}
+
+export fn disposeLinkPlan(plan: LinkPlan): void {
+  unsafe(() => { disposeBytes(plan.receipt); disposeCommand(plan.command); });
+}
+
+// Parse the quoted argv printed by Clang -###. Only the quoting used in these
+// jobs is accepted. No shell interprets the resulting arguments.
+fn decodeCommand(line: Bytes): Command {
+  unsafe(() => {
+    const data = calloc(line.length, 1);
+    const values = calloc(line.length / 3 + 1, sizeOf(data)) as Ptr<Ptr<u8>>;
+    if (ptrIsNull(data) || ptrIsNull(values)) { exit(70); }
+    let command: Command = { data: data, values: values, count: 0 };
+    let cursor: usize = 0;
+    let output: usize = 0;
+    let valid = true;
+    while (cursor < line.length && valid) {
+      while (cursor < line.length && byteAt(line, cursor) == 32) { cursor++; }
+      if (cursor == line.length) { break; }
+      if (byteAt(line, cursor) != 34) { valid = false; break; }
+      ptrWrite(ptrOffset(values, command.count), ptrOffset(data, output));
+      command.count++;
+      cursor++;
+      let closed = false;
+      while (cursor < line.length) {
+        let byte = byteAt(line, cursor);
+        cursor++;
+        if (byte == 34) { closed = true; break; }
+        if (byte == 92) {
+          if (cursor == line.length) { break; }
+          byte = byteAt(line, cursor);
+          if (byte != 34 && byte != 92) { break; }
+          cursor++;
+        }
+        if (byte < 32 || byte == 127) { break; }
+        ptrWrite(ptrOffset(data, output), byte);
+        output++;
+      }
+      valid = closed && (cursor == line.length || byteAt(line, cursor) == 32);
+      output++; // Each token ends at a zero byte from calloc.
+    }
+    if (valid) { return command; }
+    disposeCommand(command);
+    return emptyCommand();
+  });
+}
+
+fn commandArg(command: Command, index: usize): Bytes {
+  unsafe(() => { return cBytes(ptrRead(ptrOffset(command.values, index))); });
+}
+
+fn outputOperand(command: Command): usize {
+  unsafe(() => {
+    let slot: usize = 0;
+    for (let index: usize = 1; index < command.count; index++) {
+      if (!matches(commandArg(command, index), "-o")) { continue; }
+      if (slot != 0 || index + 1 == command.count) { return 0; }
+      slot = index + 1;
+      index++;
+    }
+    return slot;
+  });
+}
+
+fn linkInputs(command: Command, object: Bytes): LinkPlan {
+  unsafe(() => {
+    let result = emptyLinkPlan();
+    if (command.count == 0) { return result; }
+    const linker = commandArg(command, 0);
+    if (linker.length < 4 || byteAt(linker, 0) != 47 || !matches(range(linker, linker.length - 3, linker.length), "/ld")
+        || !macho(linker)) { return result; }
+    result.output = outputOperand(command);
+    if (result.output == 0 || !matches(commandArg(command, result.output), "/dev/null")) { return result; }
+    for (let index: usize = 1; index < command.count; index++) {
+      if (!equal(commandArg(command, index), object)) { continue; }
+      if (result.input != 0 || index == result.output) { return emptyLinkPlan(); }
+      result.input = index;
+    }
+    if (result.input != 0) { result.command = command; }
+    return result;
+  });
+}
+
+fn contains(line: Bytes, text: Bytes): boolean {
+  unsafe(() => {
+    for (let index: usize = 0; index + text.length <= line.length; index++) {
+      if (matchesAt(line, index, text)) { return true; }
+    }
+    return false;
+  });
+}
+
+// Match the Clang executable and its loaded libraries even when we also ask the
+// driver to plan a link. The temporary object name is not part of the receipt.
+fn readClangPlan(receipt: Bytes, compiler: Bytes, linked: boolean): LinkPlan {
+  unsafe(() => {
+    const input = readSource(receipt.data);
+    if (input.error != 0) { return emptyLinkPlan(); }
+    const context = newHash();
+    const dyld = ascii("dyld[");
+    const config = ascii("Configuration file: ");
+    const job = ascii(" \"");
+    const system = ascii("/System/Library/");
+    const library = ascii("/usr/lib/");
+    const warning = ascii("warning:");
+    const error = ascii("error:");
+    let jobs: usize = 0;
+    let libraries: usize = 0;
+    let valid = fileIdentity(context, compiler);
+    let compile = emptyCommand();
+    let plan = emptyLinkPlan();
+    let object = emptyBytes();
+    let start: usize = 0;
+    while (valid && start < input.bytes.length) {
+      const end = find(input.bytes, start, 10);
+      const line = range(input.bytes, start, end);
+      if (matchesAt(line, 0, dyld)) {
+        const pidEnd = find(line, dyld.length, 93);
+        // Recent dyld also logs bare status messages such as "move loaded to delayed".
+        if (pidEnd + 3 < line.length && byteAt(line, pidEnd + 3) == 60) {
+          valid = hashLibrary(context, line, pidEnd, system, library);
+          libraries++;
+        }
+      } else {
+        if (matchesAt(line, 0, job)) {
+          if (jobs == 0) {
+            valid = commandIsCompiler(line, compiler);
+            if (valid && linked) {
+              compile = decodeCommand(line);
+              const output = outputOperand(compile);
+              valid = output != 0 && matches(commandArg(compile, compile.count - 1), "/dev/null");
+              if (valid) {
+                object = commandArg(compile, output);
+                valid = object.length != 0 && byteAt(object, 0) == 47 && !matches(object, "/dev/null");
+                for (let i: usize = 0; i < compile.count; i++) {
+                  if (i == output) { hashField(context, emptyBytes()); }
+                  else { hashField(context, commandArg(compile, i)); }
+                }
+              }
+            } else { hashField(context, line); }
+          } else if (jobs == 1 && linked) {
+            const command = decodeCommand(line);
+            plan = linkInputs(command, object);
+            valid = plan.command.count != 0;
+            if (!valid) { disposeCommand(command); }
+          } else { valid = false; }
+          jobs++;
+        } else {
+          if (matchesAt(line, 0, config)) { valid = sdkConfiguration(range(line, config.length, line.length), context); }
+          if (linked && (contains(line, warning) || contains(line, error))) { valid = false; }
+          hashField(context, line);
+        }
+      }
+      start = end + 1;
+    }
+    disposeBytes(dyld); disposeBytes(config); disposeBytes(job); disposeBytes(system);
+    disposeBytes(library); disposeBytes(warning); disposeBytes(error); disposeBytes(input.bytes);
+    disposeCommand(compile);
+    let expected: usize = 1;
+    if (linked) { expected = 2; }
+    if (!valid || jobs != expected || libraries == 0) {
+      free(context);
+      disposeLinkPlan(plan);
+      return emptyLinkPlan();
+    }
+    plan.receipt = finishKey(context);
+    return plan;
+  });
+}
+
+export fn clangReceipt(receipt: Bytes, compiler: Bytes): Bytes {
+  unsafe(() => { return readClangPlan(receipt, compiler, false).receipt; });
+}
+
+export fn clangLinkPlan(receipt: Bytes, compiler: Bytes): LinkPlan {
+  unsafe(() => { return readClangPlan(receipt, compiler, true); });
+}
+
+fn quotedPath(path: Bytes): Bytes {
+  unsafe(() => {
+    let out = appendByte(emptyBytes(), 34);
+    for (let index: usize = 0; index < path.length; index++) {
+      const byte = byteAt(path, index);
+      if (byte < 32 || byte == 127) { disposeBytes(out); return emptyBytes(); }
+      if (byte > 127) {
+        out = appendByte(out, 92);
+        out = appendByte(appendByte(appendByte(out, 48 + byte / 64), 48 + (byte / 8) % 8), 48 + byte % 8);
+      } else {
+        if (byte == 34 || byte == 92) { out = appendByte(out, 92); }
+        out = appendByte(out, byte);
+      }
+    }
+    return appendByte(out, 34);
+  });
+}
+
+fn writeHashed(output: Ptr<u8>, context: Ptr<u8>, bytes: Bytes): boolean {
+  unsafe(() => {
+    if (!ptrIsNull(context)) { hashBytes(context, bytes.data, bytes.length); }
+    return fwrite(bytes.data, 1, bytes.length, output) == bytes.length;
+  });
+}
+
+fn markerOffset(line: Bytes): usize {
+  unsafe(() => {
+    if (line.length < 5 || byteAt(line, 0) != 35 || byteAt(line, 1) != 32) { return line.length; }
+    let offset: usize = 2;
+    while (offset < line.length && byteAt(line, offset) >= 48 && byteAt(line, offset) <= 57) { offset++; }
+    if (offset > 2 && offset + 1 < line.length && byteAt(line, offset) == 32) { return offset + 1; }
+    return line.length;
+  });
+}
+
+fn copyPreprocessed(input: Ptr<u8>, output: Ptr<u8>, context: Ptr<u8>, physical: Bytes): boolean {
+  unsafe(() => {
+    const stable = ascii("\"./compiler.c\"");
+    let buffer = nullPtr();
+    let capacity: usize = 0;
+    let mainSeen = false;
+    let valid = true;
+    while (valid) {
+      const length = getdelim(addressOf(buffer), addressOf(capacity), 10, input);
+      if (length >= 9223372036854775808) { break; }
+      const line: Bytes = { data: buffer, length: length, capacity: 0 };
+      const marker = markerOffset(line);
+      if (matchesAt(line, marker, physical)) {
+        mainSeen = true;
+        valid = writeHashed(output, context, range(line, 0, marker)) && writeHashed(output, context, stable)
+            && writeHashed(output, context, range(line, marker + physical.length, length));
+      } else { valid = writeHashed(output, context, line); }
+    }
+    free(buffer); disposeBytes(stable);
+    return valid && mainSeen && ferror(input) == 0;
+  });
+}
+
+fn normalizeSnapshot(raw: Bytes, normalized: Bytes, generated: Bytes, context: Ptr<u8>): boolean {
+  unsafe(() => {
+    const physical = quotedPath(generated);
+    if (physical.length == 0) { return false; }
+    const input = readFile(raw);
+    const output = fdStream(creat(normalized.data, 384), "wb");
+    let valid = false;
+    if (!ptrIsNull(input) && !ptrIsNull(output)) {
+      valid = copyPreprocessed(input, output, context, physical);
+    }
+    if (!ptrIsNull(input)) { fclose(input); }
+    if (!ptrIsNull(output) && fclose(output) != 0) { valid = false; }
+    disposeBytes(physical);
+    return valid;
+  });
+}
+
+// The exact normalized bytes used for the key are the bytes passed to Clang on a miss.
+export fn snapshotObjectInput(raw: Bytes, normalized: Bytes, generated: Bytes, receipt: Bytes): Bytes {
+  unsafe(() => {
+    if (receipt.length == 0) { return emptyBytes(); }
+    const context = newHash();
+    const protocol = ascii("xtsc-object-cache-v1");
+    hashField(context, protocol); disposeBytes(protocol);
+    if (!hashCompiler(context)) { free(context); return emptyBytes(); }
+    hashField(context, receipt);
+    if (!normalizeSnapshot(raw, normalized, generated, context)) { free(context); return emptyBytes(); }
+    return finishKey(context);
+  });
+}
+
+export fn readSnapshot(path: Bytes): Bytes {
+  unsafe(() => {
+    const input = readFile(path);
+    if (ptrIsNull(input)) { return emptyBytes(); }
+    const length = streamLength(input);
+    const data = calloc(length + 1, 1);
+    if (length != 0 && ptrIsNull(data)) { exit(70); }
+    const received = fread(data, 1, length, input);
+    const closed = fclose(input);
+    if (length == 0 || received != length || closed != 0) { free(data); return emptyBytes(); }
+    return { data: data, length: length, capacity: length + 1 };
+  });
+}
+
+fn scanByte(file: Bytes, start: usize, rejected: Ptr<u8>): usize {
+  unsafe(() => {
+    const end = start + strcspn(ptrOffset(file.data, start), rejected);
+    // The buffer has a trailing NUL. An earlier NUL is an ordinary input byte.
+    if (end < file.length && byteAt(file, end) == 0) { return find(file, end + 1, ptrRead(rejected)); }
+    return end;
+  });
+}
+
+fn orderedUnitMarker(line: Bytes, cursor: usize, suffix: Bytes, unit: usize): boolean {
+  unsafe(() => {
+    let index = cursor;
+    let number: usize = 0;
+    while (index < line.length) {
+      const byte = byteAt(line, index);
+      if (byte < 48 || byte > 57) { break; }
+      const digit = (byte as usize) - 48;
+      if (digit > unit || number > (unit - digit) / 10) { return false; }
+      number = number * 10 + digit;
+      index++;
+    }
+    return number == unit && line.length - index == suffix.length && matchesAt(line, index, suffix);
+  });
+}
+
+// Compact only the runs separated by rewritten paths. Bytes from the next
+// unprocessed run remain in place so unit offsets can be recorded in one scan.
+fn normalizeSplit(file: Bytes, physical: Bytes, stable: Bytes, offsets: Ptr<usize>, count: usize): usize {
+  unsafe(() => {
+    const prefix = ascii("# 1 \"xts-unit-");
+    const suffix = ascii(".c\"");
+    let hash: Array<u8, 2> = [35, 0];
+    let newline: Array<u8, 2> = [10, 0];
+    let part: usize = 0;
+    let keptFrom: usize = 0;
+    let written: usize = 0;
+    let start = scanByte(file, 0, addressOf(hash[0]));
+    let mainSeen = false;
+    let valid = true;
+    while (valid && start < file.length) {
+      if (start != 0 && byteAt(file, start - 1) != 10) {
+        start = scanByte(file, start + 1, addressOf(hash[0]));
+        continue;
+      }
+      const end = scanByte(file, start, addressOf(newline[0]));
+      const line = range(file, start, end);
+      const marker = markerOffset(line);
+      if (matchesAt(line, marker, physical)) {
+        const change = start + marker;
+        const length = change - keptFrom;
+        if (written != keptFrom) { memmove(ptrOffset(file.data, written), ptrOffset(file.data, keptFrom), length); }
+        written = written + length;
+        memmove(ptrOffset(file.data, written), stable.data, stable.length);
+        written = written + stable.length;
+        keptFrom = change + physical.length;
+        mainSeen = true;
+      } else if (matchesAt(line, 0, prefix)) {
+        valid = part < count && orderedUnitMarker(line, prefix.length, suffix, part + 1);
+        if (valid) {
+          ptrWrite(ptrOffset(offsets, part), written + (start - keptFrom));
+          part++;
+        }
+      }
+      start = end;
+      if (end < file.length) { start = scanByte(file, end + 1, addressOf(hash[0])); }
+    }
+    disposeBytes(prefix); disposeBytes(suffix);
+    if (!valid || !mainSeen || part != count) { return 0; }
+    const tail = file.length - keptFrom;
+    if (written != keptFrom) { memmove(ptrOffset(file.data, written), ptrOffset(file.data, keptFrom), tail); }
+    const length = written + tail;
+    ptrWrite(ptrOffset(offsets, count), length);
+    return length;
+  });
+}
+
+export fn readSplitSnapshot(raw: Bytes, generated: Bytes, offsets: Ptr<usize>, count: usize): Bytes {
+  unsafe(() => {
+    const physical = quotedPath(generated);
+    const stable = ascii("\"./compiler.c\"");
+    let file = emptyBytes();
+    // The staging path is longer than the stable line marker, so the pass can
+    // compact in place without touching any later input bytes.
+    if (physical.length >= stable.length) {
+      file = readSnapshot(raw);
+      if (file.length != 0) {
+        file.length = normalizeSplit(file, physical, stable, offsets, count);
+        if (file.length == 0) { disposeBytes(file); file = emptyBytes(); }
+      }
+    }
+    disposeBytes(physical); disposeBytes(stable);
+    return file;
+  });
+}
+
+export fn splitPrefixKey(file: Bytes, prefix: usize, receipt: Bytes): Bytes {
+  unsafe(() => {
+    if (receipt.length == 0) { return emptyBytes(); }
+    const context = newHash();
+    const protocol = ascii("xtsc-split-object-v2");
+    hashField(context, protocol); disposeBytes(protocol);
+    if (!hashCompiler(context)) { free(context); return emptyBytes(); }
+    hashField(context, receipt);
+    hashField(context, range(file, 0, prefix));
+    return finishKey(context);
+  });
+}
+
+export fn splitUnitKey(file: Bytes, start: usize, end: usize, common: Bytes): Bytes {
+  unsafe(() => {
+    if (common.length == 0) { return emptyBytes(); }
+    const context = newHash();
+    hashField(context, common);
+    hashField(context, range(file, start, end));
+    return finishKey(context);
+  });
+}
+
+export fn writeSplitUnit(path: Bytes, file: Bytes, prefix: usize, start: usize, end: usize): boolean {
+  unsafe(() => {
+    const output = fdStream(creat(path.data, 384), "wb");
+    if (ptrIsNull(output)) { return false; }
+    const first = fwrite(file.data, 1, prefix, output);
+    const second = fwrite(ptrOffset(file.data, start), 1, end - start, output);
+    const closed = fclose(output);
+    return first == prefix && second == end - start && closed == 0;
+  });
+}

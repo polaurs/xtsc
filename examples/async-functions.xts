@@ -1,0 +1,12 @@
+import * as os from "os";
+import * as std from "std";
+
+async fn delayedAdd(value: u32, increment: u32): Promise<u32> {
+  await os.sleep(10);
+  return value + increment;
+}
+
+async fn main(): Promise<void> {
+  const value = await delayedAdd(20, 22);
+  std.println(value);
+}

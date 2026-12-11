@@ -1,0 +1,21 @@
+import * as std from "std";
+
+export fn score(base: u32): u32 {
+  return base * 2;
+}
+
+fn main(): i32 {
+  const ready = true;
+  let message = "inferred=";
+  let values = [10, 20, 30];
+  let first = values[0];
+  let result = score(21);
+  if (!ready) {
+    return 1;
+  }
+  std.print(message);
+  std.print(result);
+  std.print(":");
+  std.println(first);
+  return 0;
+}

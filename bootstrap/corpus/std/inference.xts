@@ -1,0 +1,10 @@
+import * as std from "std";
+
+function score(base: u32): u32 { return base * 2; }
+function main(): i32 {
+  const value = score(21);
+  const message = "你好😀";
+  std.print(value);
+  std.print(message);
+  return 0;
+}

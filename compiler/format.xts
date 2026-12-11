@@ -1,0 +1,1271 @@
+import * as std from "std";
+import { Bytes, emptyBytes, appendByte, byteAt } from "./buffer.xts";
+import { Span, Token, Tokens, Lexer, SourceInput, readSource, readStdin, quoteBytes, validUTF8 } from "./lexer.xts";
+import { ParsedSource, nodeAt, tokenAt, parseSource, printSyntaxMessage, syntaxText } from "./parser.xts";
+import { appendRange, cBytes, resolveInput } from "./loader.xts";
+import { calloc, free, memcmp, realpath, fclose, fflush, fdopen, close, putchar } from "./platform.xts";
+import { ascii, matches, disposeBytes, appendAscii, terminate } from "./driver_bytes.xts";
+import { unlink, rename } from "./driver_posix.xts";
+
+declare fn fwrite(data: Ptr<u8>, size: usize, count: usize, stream: Ptr<u8>): usize;
+declare fn write(descriptor: i32, data: Ptr<u8>, length: usize): usize;
+declare fn mkstemp(template: Ptr<u8>): i32;
+declare fn probeWrite(path: Ptr<u8>, flags: i32): i32 from "open";
+declare fn stat(path: Ptr<u8>, metadata: Ptr<u8>): i32;
+declare fn fchmod(descriptor: i32, mode: u32): i32;
+declare fn fsync(descriptor: i32): i32;
+
+type SpacingEdit = { start: usize; end: usize; space: boolean; code: i32; };
+type InlineSpacing = { edits: Ptr<SpacingEdit>; count: usize; error: i32; };
+
+type LayoutLine = {
+  offset: usize;
+  end: usize;
+  protected: boolean;
+  expectedIndent: usize;
+  blank: boolean;
+  firstEdit: usize;
+  endEdit: usize;
+};
+
+export type Layout = {
+  lines: Ptr<LayoutLine>;
+  edits: Ptr<SpacingEdit>;
+  count: usize;
+  error: i32;
+  span: Span;
+  lexerError: i32;
+};
+
+export type FormatResult = {
+  output: Bytes;
+  error: i32;
+  span: Span;
+  lexerError: i32;
+};
+
+export type LintIssue = {
+  line: usize;
+  column: usize;
+  endLine: usize;
+  endColumn: usize;
+  code: i32;
+};
+
+export type LintResult = {
+  issues: Ptr<LintIssue>;
+  count: usize;
+  error: i32;
+  span: Span;
+  lexerError: i32;
+};
+
+fn blankSpan(): Span {
+  return { start: 0, end: 0, line: 1, column: 1 };
+}
+
+fn lineCount(source: Bytes): usize {
+  let count: usize = 1;
+  unsafe(() => {
+    for (let index: usize = 0; index < source.length; index++) {
+      if (byteAt(source, index) == 10) { count++; }
+    }
+  });
+  return count;
+}
+
+fn lineOf(source: Bytes, offset: usize): usize {
+  let line: usize = 0;
+  unsafe(() => {
+    const end = offset;
+    for (let index: usize = 0; index < end && index < source.length; index++) {
+      if (byteAt(source, index) == 10) { line++; }
+    }
+  });
+  return line;
+}
+
+fn markProtectedRange(source: Bytes, protectedLines: Ptr<u8>, count: usize, start: usize, end: usize): void {
+  unsafe(() => {
+    if (count == 0 || start >= end || start >= source.length) { return; }
+    const stop = end;
+    let line = lineOf(source, start);
+    let offset = start;
+    while (offset < stop && offset < source.length) {
+      if (line >= count) { break; }
+      ptrWrite(ptrOffset(protectedLines, line), 1);
+      if (byteAt(source, offset) == 10) { line++; }
+      offset++;
+    }
+  });
+}
+
+fn markBlockComments(source: Bytes, protectedLines: Ptr<u8>, count: usize, tokens: Ptr<Token>, length: usize): void {
+  unsafe(() => {
+    let cursor: usize = 0;
+    for (let index: usize = 0; index < length; index++) {
+      const token = ptrRead(ptrOffset(tokens, index));
+      const gapEnd = token.span.start;
+      let scan = cursor;
+      while (scan + 1 < gapEnd) {
+        if (byteAt(source, scan) == 47 && byteAt(source, scan + 1) == 47) {
+          while (scan < gapEnd && byteAt(source, scan) != 10) { scan++; }
+          if (scan < gapEnd) { scan++; }
+          continue;
+        }
+        if (byteAt(source, scan) == 47 && byteAt(source, scan + 1) == 42) {
+          let close = scan + 2;
+          while (close + 1 < source.length
+              && !(byteAt(source, close) == 42 && byteAt(source, close + 1) == 47)) {
+            close++;
+          }
+          if (close + 1 < source.length) {
+            markProtectedRange(source, protectedLines, count, scan, close + 2);
+            scan = close + 2;
+          } else {
+            markProtectedRange(source, protectedLines, count, scan, source.length);
+            scan = gapEnd;
+          }
+        } else {
+          scan++;
+        }
+      }
+      if (token.span.end > cursor) { cursor = token.span.end; }
+    }
+    let scan = cursor;
+    while (scan + 1 < source.length) {
+      if (byteAt(source, scan) == 47 && byteAt(source, scan + 1) == 47) {
+        while (scan < source.length && byteAt(source, scan) != 10) { scan++; }
+        if (scan < source.length) { scan++; }
+        continue;
+      }
+      if (byteAt(source, scan) == 47 && byteAt(source, scan + 1) == 42) {
+        let close = scan + 2;
+        while (close + 1 < source.length
+            && !(byteAt(source, close) == 42 && byteAt(source, close + 1) == 47)) {
+          close++;
+        }
+        let end = source.length;
+        if (close + 1 < source.length) { end = close + 2; }
+        markProtectedRange(source, protectedLines, count, scan, end);
+        scan = end;
+      } else {
+        scan++;
+      }
+    }
+  });
+}
+
+fn markProtectedLines(source: Bytes, file: ParsedSource, protectedLines: Ptr<u8>, count: usize): void {
+  unsafe(() => {
+    for (let index: usize = 0; index < file.lexer.tokens.length; index++) {
+      const token = ptrRead(ptrOffset(file.lexer.tokens.data, index));
+      if (token.kind == 35) { // TemplateText
+        let end = token.span.end;
+        // Indenting a delimiter at the start of the next line would add template text.
+        if (end > token.span.start && end < source.length && byteAt(source, end - 1) == 10) { end++; }
+        markProtectedRange(source, protectedLines, count, token.span.start, end);
+      }
+    }
+    markBlockComments(source, protectedLines, count, file.lexer.tokens.data, file.lexer.tokens.length);
+  });
+}
+
+fn tokenAtOrAfter(tokens: Tokens, offset: usize): usize {
+  unsafe(() => {
+    let first: usize = 0;
+    let end = tokens.length;
+    while (first < end) {
+      const middle = first + (end - first) / 2;
+      if (tokenAt(tokens, middle).span.start < offset) { first = middle + 1; }
+      else { end = middle; }
+    }
+    return first;
+  });
+}
+
+// Edge i denotes the gap after token i: 1 inserts operator spacing, 2 removes
+// the gap, and 3 inserts keyword spacing.
+fn markSyntaxEdges(file: ParsedSource, edges: Ptr<u8>): void {
+  unsafe(() => {
+    const tokens = file.lexer.tokens;
+    for (let index: usize = 0; index < file.ast.parser.nodes.length; index++) {
+      const node = nodeAt(file, index);
+      const syntax = node.syntax;
+      if (syntax.kind == "function" && syntax.asynchronous) {
+        ptrWrite(ptrOffset(edges, syntax.name - 2), 3); // async, fn, name
+        continue;
+      }
+      if (syntax.kind == "if") {
+        const keyword = tokenAtOrAfter(tokens, node.span.start);
+        const head = tokenAt(tokens, keyword + 1);
+        if (head.kind != 5 || nodeAt(file, syntax.condition).span.start == head.span.start) {
+          const block = tokenAtOrAfter(tokens, nodeAt(file, syntax.thenBranch).span.start);
+          ptrWrite(ptrOffset(edges, keyword), 3);
+          ptrWrite(ptrOffset(edges, block - 1), 3);
+        }
+        continue;
+      }
+      let operator = node.span;
+      if (syntax.kind == "binary") { operator = syntax.operator; }
+      else if (syntax.kind == "non_null") { operator = syntax.operator; }
+      else if (syntax.kind == "nullable_type") {
+        const child = nodeAt(file, syntax.child);
+        if (child.span.end == node.span.end) { continue; } // Implicit nullable type of an optional parameter.
+        operator.start = child.span.end;
+      } else if (syntax.kind != "await") { continue; }
+      const first = tokenAtOrAfter(tokens, operator.start);
+      if (syntax.kind == "nullable_type") {
+        if (first >= tokens.length || tokenAt(tokens, first).kind != 39) { continue; }
+        operator.end = tokenAt(tokens, first).span.end;
+      }
+      if (syntax.kind == "non_null") {
+        if (first > 0) { ptrWrite(ptrOffset(edges, first - 1), 2); }
+        continue;
+      }
+      if (syntax.kind == "await") {
+        if (first + 1 < tokens.length) { ptrWrite(ptrOffset(edges, first), 3); }
+        continue;
+      }
+      if (first > 0) { ptrWrite(ptrOffset(edges, first - 1), 1); }
+      let last = first;
+      // A contiguous << or >> spans two lexer tokens.
+      while (last + 1 < tokens.length && tokenAt(tokens, last).span.end < operator.end) { last++; }
+      if (last + 1 < tokens.length) { ptrWrite(ptrOffset(edges, last), 1); }
+    }
+  });
+}
+
+fn needsSpacingEdit(source: Bytes, start: usize, end: usize, space: boolean): boolean {
+  unsafe(() => {
+    if (start > end || (!space && start == end)) { return false; }
+    if (space && end - start == 1 && byteAt(source, start) == 32) { return false; }
+    for (let index = start; index < end; index++) {
+      const byte = byteAt(source, index);
+      if (byte != 32 && byte != 9) { return false; }
+    }
+    return true;
+  });
+}
+
+// These tokens already passed the parser. The rules apply to horizontal trivia only.
+fn punctuationSpacing(left: i32, right: i32): u8 {
+  if (right == 10 || right == 11 || right == 44) { return 2; } // Comma, colon, question mark.
+  if ((left == 3 && right == 4) || (left == 10 && (right == 6 || right == 8))) { return 2; }
+  if (left == 4 && right == 4) { return 0; }
+  if (left == 3 || left == 10 || left == 11 || left == 14 || right == 4 || right == 14) { return 1; }
+  // A block can follow a name, the closing parenthesis or a generic return type.
+  if (right == 3 && (left == 0 || left == 6 || left == 22)) { return 1; }
+  return 0;
+}
+
+fn collectInlineSpacing(source: Bytes, file: ParsedSource, protectedLines: Ptr<u8>): InlineSpacing {
+  unsafe(() => {
+    const tokens = file.lexer.tokens;
+    const edges = calloc(tokens.length, 1) as Ptr<u8>;
+    const example: SpacingEdit = { start: 0, end: 0, space: true, code: 4 };
+    const edits = calloc(tokens.length, sizeOf(example)) as Ptr<SpacingEdit>;
+    if (ptrIsNull(edges) || ptrIsNull(edits)) {
+      free(edges);
+      free(edits as Ptr<u8>);
+      return { edits: nullPtr() as Ptr<SpacingEdit>, count: 0, error: 70 };
+    }
+    markSyntaxEdges(file, edges);
+    let count: usize = 0;
+    for (let index: usize = 0; index + 1 < tokens.length; index++) {
+      const left = tokenAt(tokens, index);
+      const right = tokenAt(tokens, index + 1);
+      if (right.kind == 33 || ptrRead(ptrOffset(protectedLines, right.span.line - 1)) != 0) { continue; }
+      let rule = ptrRead(ptrOffset(edges, index));
+      if (rule == 0 && (left.kind == 13 || right.kind == 13)) { rule = 1; }
+      let code: i32 = 4;
+      if (rule == 0) { rule = punctuationSpacing(left.kind, right.kind); code = 7; }
+      else if (rule == 2) { code = 6; }
+      else if (rule == 3) { code = 7; }
+      if (rule != 0
+          && needsSpacingEdit(source, left.span.end, right.span.start, rule != 2)) {
+        ptrWrite(ptrOffset(edits, count), { start: left.span.end, end: right.span.start, space: rule != 2, code: code });
+        count++;
+      }
+    }
+    free(edges);
+    return { edits: edits, count: count, error: 0 };
+  });
+}
+
+fn disposeSyntax(file: ParsedSource): void {
+  unsafe(() => {
+    for (let index: usize = 0; index < file.lexer.tokens.length; index++) {
+      const token = ptrRead(ptrOffset(file.lexer.tokens.data, index));
+      free(token.text.data);
+    }
+    free(file.lexer.tokens.data as Ptr<u8>);
+    free(file.ast.parser.nodes.data as Ptr<u8>);
+    free(file.ast.parser.links.data as Ptr<u8>);
+  });
+}
+
+fn blankLayout(span: Span, error: i32, lexerError: i32): Layout {
+  unsafe(() => {
+    return { lines: nullPtr() as Ptr<LayoutLine>, edits: nullPtr() as Ptr<SpacingEdit>,
+      count: 0, error: error, span: span, lexerError: lexerError };
+  });
+}
+
+fn blankLine(source: Bytes, start: usize, end: usize): boolean {
+  unsafe(() => {
+    for (let index: usize = start; index < end; index++) {
+      if (byteAt(source, index) > 32) { return false; }
+    }
+    return true;
+  });
+}
+
+fn positionSpan(source: Bytes, start: usize, end: usize): Span {
+  unsafe(() => {
+    let safeStart = start;
+    let safeEnd = end;
+    if (safeStart > source.length) { safeStart = source.length; }
+    let minimumEnd = safeStart + 1;
+    if (source.length == 0) { minimumEnd = 0; }
+    if (minimumEnd > source.length) { minimumEnd = source.length; }
+    if (safeEnd < minimumEnd) { safeEnd = minimumEnd; }
+    if (safeEnd > source.length) { safeEnd = source.length; }
+    const line = lineOf(source, safeStart) + 1;
+    let lineStart: usize = safeStart;
+    while (lineStart > 0 && byteAt(source, lineStart - 1) != 10) { lineStart--; }
+    let column: usize = 1;
+    for (let index: usize = lineStart; index < safeStart; index++) {
+      const byte = byteAt(source, index);
+      if (byte < 128 || byte >= 192) { column++; }
+    }
+    return { start: safeStart, end: safeEnd, line: line, column: column };
+  });
+}
+
+fn endPosition(source: Bytes, span: Span): Span {
+  unsafe(() => {
+    let end = span.end;
+    if (end > source.length) { end = source.length; }
+    let line: usize = 1;
+    let lineStart: usize = 0;
+    for (let index: usize = 0; index < end; index++) {
+      if (byteAt(source, index) == 10) { line++; lineStart = index + 1; }
+    }
+    let column: usize = 1;
+    for (let index: usize = lineStart; index < end; index++) {
+      const byte = byteAt(source, index);
+      if (byte < 128 || byte >= 192) { column++; }
+    }
+    let result = span;
+    result.line = line;
+    result.column = column;
+    return result;
+  });
+}
+
+fn layoutSource(source: Bytes): Layout {
+  unsafe(() => {
+    const file = parseSource(source, true);
+    if (file.status != 0) {
+      let span = file.ast.span;
+      if (file.lexer.error != 0) { span = file.lexer.errorSpan; }
+      const result = blankLayout(span, file.status, file.lexer.error);
+      disposeSyntax(file);
+      return result;
+    }
+
+    const totalLines = lineCount(source);
+    let activeLines = totalLines;
+    if (source.length != 0 && byteAt(source, source.length - 1) == 10) { activeLines--; }
+    const protectedLines = calloc(totalLines, 1) as Ptr<u8>;
+    const depthSlot: i32 = 0;
+    const depthByLine = calloc(totalLines, sizeOf(depthSlot)) as Ptr<i32>;
+    const leadingCloseByLine = calloc(totalLines, sizeOf(activeLines)) as Ptr<usize>;
+    const seenNonCloseByLine = calloc(totalLines, 1) as Ptr<u8>;
+    const lineExample: LayoutLine = {
+      offset: 0, end: 0, protected: false, expectedIndent: 0, blank: false, firstEdit: 0, endEdit: 0
+    };
+    const lines = calloc(totalLines, sizeOf(lineExample)) as Ptr<LayoutLine>;
+    if (ptrIsNull(protectedLines) || ptrIsNull(depthByLine) || ptrIsNull(leadingCloseByLine)
+        || ptrIsNull(seenNonCloseByLine) || ptrIsNull(lines)) {
+      free(protectedLines as Ptr<u8>);
+      free(depthByLine as Ptr<u8>);
+      free(leadingCloseByLine as Ptr<u8>);
+      free(seenNonCloseByLine as Ptr<u8>);
+      free(lines as Ptr<u8>);
+      const result = blankLayout(file.ast.span, 70, 0);
+      disposeSyntax(file);
+      return result;
+    }
+
+    markProtectedLines(source, file, protectedLines, totalLines);
+    const spacing = collectInlineSpacing(source, file, protectedLines);
+    for (let index: usize = 0; index < file.lexer.tokens.length; index++) {
+      const token = ptrRead(ptrOffset(file.lexer.tokens.data, index));
+      if (token.kind == 33) { continue; } // Eof
+      const line = token.span.line - 1;
+      if (line >= totalLines) { continue; }
+      if (ptrRead(ptrOffset(seenNonCloseByLine, line)) == 0) {
+        if (token.kind == 4) { // CloseBrace
+          ptrWrite(ptrOffset(leadingCloseByLine, line), ptrRead(ptrOffset(leadingCloseByLine, line)) + 1);
+        } else {
+          ptrWrite(ptrOffset(seenNonCloseByLine, line), 1);
+        }
+      }
+      const delta = ptrRead(ptrOffset(depthByLine, line));
+      if (token.kind == 3) { ptrWrite(ptrOffset(depthByLine, line), delta + 1); } // OpenBrace
+      else if (token.kind == 4) { ptrWrite(ptrOffset(depthByLine, line), delta - 1); } // CloseBrace
+    }
+
+    let depth: i32 = 0;
+    let offset: usize = 0;
+    let editIndex: usize = 0;
+    let error = spacing.error;
+    for (let index: usize = 0; error == 0 && index < activeLines; index++) {
+      let end = offset;
+      while (end < source.length && byteAt(source, end) != 10) { end++; }
+      let bodyEnd = end;
+      if (bodyEnd > offset && byteAt(source, bodyEnd - 1) == 13) { bodyEnd--; }
+      const closes = ptrRead(ptrOffset(leadingCloseByLine, index));
+      let expected: usize = 0;
+      if (depth > 0) {
+        const adjusted = depth - (closes as i32);
+        if (adjusted > 0) { expected = adjusted as usize; }
+      }
+      const firstEdit = editIndex;
+      while (editIndex < spacing.count && ptrRead(ptrOffset(spacing.edits, editIndex)).start < bodyEnd) { editIndex++; }
+      ptrWrite(ptrOffset(lines, index), {
+        offset: offset,
+        end: bodyEnd,
+        protected: ptrRead(ptrOffset(protectedLines, index)) != 0,
+        expectedIndent: expected,
+        blank: blankLine(source, offset, bodyEnd),
+        firstEdit: firstEdit,
+        endEdit: editIndex,
+      });
+      depth = depth + ptrRead(ptrOffset(depthByLine, index));
+      if (depth < 0) { error = 2; break; }
+      offset = end;
+      if (offset < source.length) { offset++; }
+    }
+    free(protectedLines as Ptr<u8>);
+    free(depthByLine as Ptr<u8>);
+    free(leadingCloseByLine as Ptr<u8>);
+    free(seenNonCloseByLine as Ptr<u8>);
+    const span = file.ast.span;
+    disposeSyntax(file);
+    return { lines: lines, edits: spacing.edits, count: activeLines, error: error, span: span, lexerError: 0 };
+  });
+}
+
+fn disposeLayout(layout: Layout): void {
+  unsafe(() => { free(layout.lines as Ptr<u8>); free(layout.edits as Ptr<u8>); });
+}
+
+fn leadingWhitespace(source: Bytes, line: LayoutLine): usize {
+  let count: usize = 0;
+  unsafe(() => {
+    while (line.offset + count < line.end) {
+      const byte = byteAt(source, line.offset + count);
+      if (byte != 32 && byte != 9) { break; }
+      count++;
+    }
+  });
+  return count;
+}
+
+fn nonClosingEnd(source: Bytes, line: LayoutLine): usize {
+  let end = line.end;
+  unsafe(() => {
+    while (end > line.offset + leadingWhitespace(source, line)) {
+      const byte = byteAt(source, end - 1);
+      if (byte != 32 && byte != 9) { break; }
+      end--;
+    }
+  });
+  return end;
+}
+
+fn appendSpaces(output: Bytes, count: usize): Bytes {
+  let result = output;
+  unsafe(() => {
+    for (let index: usize = 0; index < count; index++) {
+      result = appendByte(result, 32);
+    }
+  });
+  return result;
+}
+
+export fn formatSource(source: Bytes): FormatResult {
+  unsafe(() => {
+    const layout = layoutSource(source);
+    if (layout.error != 0) {
+      disposeLayout(layout);
+      return { output: emptyBytes(), error: layout.error, span: layout.span, lexerError: layout.lexerError };
+    }
+    let output = emptyBytes();
+    let pendingBlank = false;
+    for (let index: usize = 0; index < layout.count; index++) {
+      const line = ptrRead(ptrOffset(layout.lines, index));
+      if (line.blank && !line.protected) {
+        if (output.length != 0) { pendingBlank = true; }
+        continue;
+      }
+      if (pendingBlank) {
+        output = appendByte(output, 10);
+        pendingBlank = false;
+      }
+      if (line.protected) {
+        output = appendRange(output, source, line.offset, line.end);
+      } else {
+        output = appendSpaces(output, line.expectedIndent * 2);
+        let start = line.offset + leadingWhitespace(source, line);
+        const end = nonClosingEnd(source, line);
+        for (let editIndex = line.firstEdit; editIndex < line.endEdit; editIndex++) {
+          const edit = ptrRead(ptrOffset(layout.edits, editIndex));
+          output = appendRange(output, source, start, edit.start);
+          if (edit.space) { output = appendByte(output, 32); }
+          start = edit.end;
+        }
+        if (start < end) { output = appendRange(output, source, start, end); }
+      }
+      output = appendByte(output, 10);
+    }
+    disposeLayout(layout);
+    return { output: output, error: 0, span: layout.span, lexerError: 0 };
+  });
+}
+
+fn columnWithinLine(source: Bytes, lineStart: usize, offset: usize): usize {
+  let column: usize = 1;
+  unsafe(() => {
+    for (let index: usize = lineStart; index < offset; index++) {
+      const byte = byteAt(source, index);
+      if (byte < 128 || byte >= 192) { column++; }
+    }
+  });
+  return column;
+}
+
+fn issueForLine(
+  source: Bytes, issues: Ptr<LintIssue>, count: usize,
+  lineIndex: usize, line: LayoutLine, code: i32
+): usize {
+  unsafe(() => {
+    const leading = leadingWhitespace(source, line);
+    const contentStart = line.offset + leading;
+    let contentEnd = line.offset;
+    for (let index = line.offset; index < line.end; index++) {
+      const byte = byteAt(source, index);
+      if (byte != 32 && byte != 9) { contentEnd = index + 1; }
+    }
+    if (contentEnd < contentStart) { contentEnd = contentStart; }
+    let endLine = lineIndex + 1;
+    let endColumn = columnWithinLine(source, line.offset, contentEnd);
+    // A zero-width lint span covers the next byte, matching positionSpan's minimum range.
+    if (contentStart == contentEnd && line.end < source.length) {
+      if (byteAt(source, line.end) == 10) {
+        endLine = lineIndex + 2;
+        endColumn = 1;
+      } else {
+        endColumn = endColumn + 1;
+      }
+    }
+    ptrWrite(ptrOffset(issues, count), {
+      line: lineIndex + 1,
+      column: columnWithinLine(source, line.offset, contentStart),
+      endLine: endLine,
+      endColumn: endColumn,
+      code: code,
+    });
+    return count + 1;
+  });
+}
+
+fn insertIssue(source: Bytes, issues: Ptr<LintIssue>, count: usize, start: usize, end: usize, code: i32): usize {
+  unsafe(() => {
+    let next = count + 1;
+    const span = positionSpan(source, start, end);
+    const finalPosition = endPosition(source, span);
+    let index = count;
+    while (index > 0) {
+      const previous = ptrRead(ptrOffset(issues, index - 1));
+      const ordered = previous.line < span.line
+          || (previous.line == span.line && previous.column < span.column)
+          || (previous.line == span.line && previous.column == span.column && previous.code < code);
+      if (ordered) { break; }
+      ptrWrite(ptrOffset(issues, index), previous);
+      index--;
+    }
+    ptrWrite(ptrOffset(issues, index), {
+      line: span.line,
+      column: span.column,
+      endLine: finalPosition.line,
+      endColumn: finalPosition.column,
+      code: code,
+    });
+    return next;
+  });
+}
+
+fn codeText(code: i32): string {
+  if (code == 0) { return "lint/blank-line"; }
+  if (code == 1) { return "lint/final-newline"; }
+  if (code == 2) { return "lint/indentation"; }
+  if (code == 3) { return "lint/line-ending"; }
+  if (code == 4 || code == 6) { return "lint/operator-spacing"; }
+  if (code == 7) { return "lint/punctuation-spacing"; }
+  return "lint/trailing-whitespace";
+}
+
+fn messageText(code: i32): string {
+  if (code == 0) { return "remove redundant blank line"; }
+  if (code == 1) { return "end the file with one newline"; }
+  if (code == 2) { return "use two spaces per block indentation level"; }
+  if (code == 3) { return "use LF line endings"; }
+  if (code == 4) { return "use one space on each side of inline operators"; }
+  if (code == 6) { return "place the non-null assertion directly after its operand"; }
+  if (code == 7) { return "normalize inline punctuation spacing"; }
+  return "remove trailing whitespace";
+}
+
+export fn lintSource(source: Bytes): LintResult {
+  unsafe(() => {
+    const total = lineCount(source);
+    const issueExample: LintIssue = {
+      line: 0, column: 0, endLine: 0, endColumn: 0, code: 0
+    };
+    // Indentation, operator spacing, punctuation spacing and trailing whitespace can apply to one line.
+    const issues = calloc(total * 4 + 2, sizeOf(issueExample)) as Ptr<LintIssue>;
+    if (ptrIsNull(issues)) {
+      return { issues: nullPtr() as Ptr<LintIssue>, count: 0, error: 70,
+        span: blankSpan(), lexerError: 0 };
+    }
+    if (source.length == 0) {
+      return { issues: issues, count: 0, error: 0, span: blankSpan(), lexerError: 0 };
+    }
+    const layout = layoutSource(source);
+    if (layout.error != 0) {
+      disposeLayout(layout);
+      return { issues: issues, count: 0, error: layout.error,
+        span: layout.span, lexerError: layout.lexerError };
+    }
+
+    let seenContent = false;
+    let afterBlank = false;
+    let lastContent: usize = 0;
+    let hasContent = false;
+    for (let index: usize = 0; index < layout.count; index++) {
+      const line = ptrRead(ptrOffset(layout.lines, index));
+      if (!line.blank) { lastContent = index; hasContent = true; }
+    }
+
+    let count: usize = 0;
+    for (let index: usize = 0; index < layout.count; index++) {
+      const line = ptrRead(ptrOffset(layout.lines, index));
+      if (line.blank && !line.protected) {
+        if (!seenContent || afterBlank || (hasContent && index > lastContent)) {
+          count = issueForLine(source, issues, count, index, line, 0);
+        }
+        afterBlank = true;
+        continue;
+      }
+      seenContent = true;
+      afterBlank = false;
+      if (!line.protected) {
+        const leading = leadingWhitespace(source, line);
+        const end = nonClosingEnd(source, line);
+        const expected = line.expectedIndent * 2;
+        let canonicalPrefix = leading == expected;
+        if (canonicalPrefix) {
+          for (let byteIndex: usize = 0; byteIndex < leading; byteIndex++) {
+            if (byteAt(source, line.offset + byteIndex) != 32) {
+              canonicalPrefix = false;
+              break;
+            }
+          }
+        }
+        if (!canonicalPrefix) {
+          count = issueForLine(source, issues, count, index, line, 2);
+        }
+        let operatorCode: i32 = 0;
+        let punctuation = false;
+        for (let editIndex = line.firstEdit; editIndex < line.endEdit; editIndex++) {
+          const code = ptrRead(ptrOffset(layout.edits, editIndex)).code;
+          if (code == 7) { punctuation = true; }
+          else if (operatorCode == 0) { operatorCode = code; }
+        }
+        if (operatorCode != 0) { count = issueForLine(source, issues, count, index, line, operatorCode); }
+        if (punctuation) { count = issueForLine(source, issues, count, index, line, 7); }
+        if (end != line.end) {
+          count = issueForLine(source, issues, count, index, line, 5);
+        }
+      }
+    }
+
+    let carriageReturn = source.length + 1;
+    for (let index: usize = 0; index + 1 < source.length; index++) {
+      if (byteAt(source, index) == 13 && byteAt(source, index + 1) == 10) {
+        carriageReturn = index;
+        break;
+      }
+    }
+    if (carriageReturn < source.length) {
+      count = insertIssue(source, issues, count, carriageReturn, carriageReturn + 1, 3);
+    }
+
+    if (source.length != 0 && byteAt(source, source.length - 1) != 10) {
+      const last = ptrRead(ptrOffset(layout.lines, layout.count - 1));
+      count = insertIssue(source, issues, count, last.offset, last.end, 1);
+    }
+    disposeLayout(layout);
+    return { issues: issues, count: count, error: 0, span: layout.span, lexerError: 0 };
+  });
+}
+
+export fn disposeFormat(result: FormatResult): void {
+  unsafe(() => { disposeBytes(result.output); });
+}
+
+export fn disposeLint(result: LintResult): void {
+  unsafe(() => { free(result.issues as Ptr<u8>); });
+}
+
+fn writeBytes(descriptor: i32, bytes: Bytes): void {
+  unsafe(() => {
+    if (bytes.length != 0) { write(descriptor, bytes.data, bytes.length); }
+  });
+}
+
+fn printErrorText(text: string): void {
+  unsafe(() => {
+    const bytes = ascii(text);
+    write(2, bytes.data, bytes.length);
+    disposeBytes(bytes);
+  });
+}
+
+fn printErrorBytes(bytes: Bytes): void {
+  unsafe(() => {
+    if (bytes.length != 0) { write(2, bytes.data, bytes.length); }
+  });
+}
+
+fn printErrorNumber(value: usize): void {
+  unsafe(() => {
+    if (value >= 10) { printErrorNumber(value / 10); }
+    let digit: u8 = 48 + (value % 10) as u8;
+    write(2, addressOf(digit), 1);
+  });
+}
+
+fn printErrorCharacter(value: i32): void {
+  unsafe(() => {
+    if (value >= 128) {
+      let high: u8 = (192 + value / 64) as u8;
+      let low: u8 = (128 + value % 64) as u8;
+      write(2, addressOf(high), 1);
+      write(2, addressOf(low), 1);
+    } else {
+      let byte: u8 = value as u8;
+      write(2, addressOf(byte), 1);
+    }
+  });
+}
+
+fn printSyntaxTextError(file: ParsedSource): void {
+  unsafe(() => {
+    const state = file.lexer;
+    if (state.error == 0) {
+      printErrorText(syntaxText(file));
+    }
+    else if (state.error == 1) { printErrorText("unterminated string literal"); }
+    else if (state.error == 2) { printErrorText("unterminated escape sequence"); }
+    else if (state.error == 3 || state.error == 6) {
+      if (state.error == 3) {
+        printErrorText("unsupported escape sequence `");
+        let slash: u8 = 92;
+        write(2, addressOf(slash), 1);
+      }
+      else { printErrorText("unexpected character `"); }
+      printErrorCharacter(state.errorByte as i32);
+      printErrorText("`");
+    }
+    else if (state.error == 4) { printErrorText("unterminated block comment"); }
+    else if (state.error == 7) { printErrorText("unterminated template literal"); }
+    else if (state.error == 8) { printErrorText("unterminated template interpolation"); }
+    else if (state.error == 9) { printErrorText("template nesting exceeds 128 levels"); }
+    else {
+      printErrorText("invalid numeric literal `");
+      const token = ptrRead(ptrOffset(state.tokens.data, state.tokens.length - 1));
+      for (let index: usize = 0; index + 1 < token.text.length; index++) {
+        printErrorCharacter(byteAt(token.text, index) as i32);
+      }
+      printErrorText("`");
+    }
+  });
+}
+
+fn printSyntaxError(path: Bytes, source: Bytes, span: Span): void {
+  unsafe(() => {
+    printErrorBytes(path);
+    printErrorText(":");
+    printErrorNumber(span.line);
+    printErrorText(":");
+    printErrorNumber(span.column);
+    printErrorText(": error: ");
+    const parsed = parseForCommand(source);
+    printSyntaxTextError(parsed);
+    printErrorText("\n");
+    disposeSyntax(parsed);
+    let lineStart: usize = span.start;
+    while (lineStart > 0 && byteAt(source, lineStart - 1) != 10) { lineStart--; }
+    let lineEnd = lineStart;
+    while (lineEnd < source.length && byteAt(source, lineEnd) != 10) { lineEnd++; }
+    let contentEnd = lineEnd;
+    if (contentEnd > lineStart && byteAt(source, contentEnd - 1) == 13) { contentEnd--; }
+    printErrorText("  ");
+    if (lineStart < contentEnd) {
+      let text: Bytes = { data: ptrOffset(source.data, lineStart), length: contentEnd - lineStart, capacity: 0 };
+      printErrorBytes(text);
+    }
+    printErrorText("\n  ");
+    let caretColumn: usize = 0;
+    if (span.column > 1) { caretColumn = span.column - 1; }
+    for (let index: usize = 0; index < caretColumn; index++) { printErrorText(" "); }
+    printErrorText("^\n");
+  });
+}
+
+fn printPath(path: Bytes): void {
+  unsafe(() => {
+    for (let index: usize = 0; index < path.length; index++) { putchar(byteAt(path, index) as i32); }
+  });
+}
+
+fn validCommandArguments(count: usize): boolean {
+  unsafe(() => {
+    for (let index: usize = 2; index < count; index++) {
+      if (!validUTF8(cBytes(argument(index)))) {
+        printErrorText("compiler arguments must be valid UTF-8\n");
+        return false;
+      }
+    }
+    return true;
+  });
+}
+
+fn sourcePath(input: Bytes): Ptr<u8> {
+  unsafe(() => {
+    let requested = input;
+    if (input.length == 0) { requested = ascii("."); }
+    const resolved = resolveInput(requested);
+    if (input.length == 0) { disposeBytes(requested); }
+    if (!ptrIsNull(resolved.path.data)) { return resolved.path.data; }
+    printErrorText("cannot open `");
+    printErrorBytes(input);
+    if (resolved.invalidExtension) {
+      printErrorText("`: XTS source files must use the `.xts` extension\n");
+    } else {
+      printErrorText("`: file does not exist\n");
+    }
+    return nullPtr();
+  });
+}
+
+// Lint reports the caller's path in absolute form, as the Rust CLI does.
+// An extensionless argument can resolve a different filename for reading.
+fn lintDiagnosticPath(input: Bytes): Ptr<u8> {
+  unsafe(() => {
+    const canonical = realpath(input.data, nullPtr());
+    if (!ptrIsNull(canonical)) { return canonical; }
+    let display = emptyBytes();
+    if (input.length == 0 || byteAt(input, 0) != 47) {
+      const dot = ascii(".");
+      const directory = realpath(dot.data, nullPtr());
+      disposeBytes(dot);
+      if (!ptrIsNull(directory)) {
+        const current = cBytes(directory);
+        display = appendRange(display, current, 0, current.length);
+        if (byteAt(current, current.length - 1) != 47) {
+          display = appendByte(display, 47);
+        }
+        free(directory);
+      }
+    }
+    return terminate(appendRange(display, input, 0, input.length)).data;
+  });
+}
+
+fn equalBytes(left: Bytes, right: Bytes): boolean {
+  unsafe(() => {
+    return left.length == right.length
+      && (left.length == 0 || memcmp(left.data, right.data, left.length) == 0);
+  });
+}
+
+fn temporarySibling(path: Ptr<u8>): Bytes {
+  unsafe(() => {
+    const source = cBytes(path);
+    let directoryEnd = source.length;
+    while (directoryEnd > 0 && byteAt(source, directoryEnd - 1) != 47) { directoryEnd--; }
+    return terminate(appendAscii(
+      appendRange(emptyBytes(), source, 0, directoryEnd),
+      ".xtsc-fmt.XXXXXX"
+    ));
+  });
+}
+
+fn writeFile(path: Ptr<u8>, bytes: Bytes): boolean {
+  unsafe(() => {
+    // Opening the existing file for write mirrors the seed's permission preflight.
+    // A same-directory temporary prevents a hard-linked source from being truncated.
+    const writable = probeWrite(path, 1); // O_WRONLY
+    if (writable < 0) { return false; }
+    close(writable);
+
+    const temporary = temporarySibling(path);
+    const descriptor = mkstemp(temporary.data);
+    if (descriptor < 0) {
+      disposeBytes(temporary);
+      return false;
+    }
+
+    let metadata = calloc(256, 1);
+    if (ptrIsNull(metadata) || stat(path, metadata) != 0) {
+      free(metadata);
+      close(descriptor);
+      unlink(temporary.data);
+      disposeBytes(temporary);
+      return false;
+    }
+    // Darwin arm64 struct stat places mode_t immediately after dev_t.
+    // Read the low mode bits while treating nlink_t as the upper half of u32.
+    const mode = ptrRead(ptrOffset(metadata, 4) as Ptr<u32>) % 4096;
+    free(metadata);
+
+    const binary = ascii("wb");
+    const stream = fdopen(descriptor, binary.data);
+    disposeBytes(binary);
+    if (ptrIsNull(stream)) {
+      close(descriptor);
+      unlink(temporary.data);
+      disposeBytes(temporary);
+      return false;
+    }
+
+    const written = bytes.length == 0 || fwrite(bytes.data, 1, bytes.length, stream) == bytes.length;
+    const flushed = fflush(stream) == 0;
+    const permissioned = fchmod(descriptor, mode) == 0;
+    const synced = fsync(descriptor) == 0;
+    const closed = fclose(stream) == 0;
+    if (!written || !flushed || !permissioned || !synced || !closed) {
+      unlink(temporary.data);
+      disposeBytes(temporary);
+      return false;
+    }
+
+    const replaced = rename(temporary.data, path) == 0;
+    if (!replaced) { unlink(temporary.data); }
+    disposeBytes(temporary);
+    return replaced;
+  });
+}
+
+fn printAbsolutePath(path: Ptr<u8>): void {
+  unsafe(() => {
+    const bytes = cBytes(path);
+    quoteBytes(bytes, 0, bytes.length);
+  });
+}
+
+fn printLintJson(path: Ptr<u8>, source: Bytes, result: LintResult, parsed: ParsedSource): void {
+  unsafe(() => {
+    let errorSpan = result.span;
+    if (parsed.lexer.error != 0) { errorSpan = parsed.lexer.errorSpan; }
+    const finalError = endPosition(source, errorSpan);
+    std.print("{\n  \"version\": 1,\n  \"success\": ");
+    if (result.error != 0 || result.count != 0) { std.print("false"); } else { std.print("true"); }
+    std.print(",\n  \"diagnostics\": [\n");
+    let emitted: usize = 0;
+    if (result.error != 0) {
+      std.print("    {\"path\": "); printAbsolutePath(path);
+      std.print(", \"line\": "); std.print(errorSpan.line);
+      std.print(", \"column\": "); std.print(errorSpan.column);
+      std.print(", \"endLine\": "); std.print(finalError.line);
+      std.print(", \"endColumn\": "); std.print(finalError.column);
+      std.print(", \"severity\": \"error\", \"code\": \"parse\", \"message\": ");
+      printSyntaxMessage(parsed); std.print("}");
+      emitted++;
+    }
+    for (let index: usize = 0; index < result.count; index++) {
+      const current = ptrRead(ptrOffset(result.issues, index));
+      if (emitted != 0) { std.print(",\n"); }
+      std.print("    {\"path\": "); printAbsolutePath(path);
+      std.print(", \"line\": "); std.print(current.line);
+      std.print(", \"column\": "); std.print(current.column);
+      std.print(", \"endLine\": "); std.print(current.endLine);
+      std.print(", \"endColumn\": "); std.print(current.endColumn);
+      std.print(", \"severity\": \"warning\", \"code\": \"");
+      std.print(codeText(current.code)); std.print("\", \"message\": \"");
+      std.print(messageText(current.code)); std.print("\"}");
+      emitted++;
+    }
+    if (emitted != 0) { std.print("\n"); }
+    std.print("  ],\n  \"hints\": []\n}\n");
+    disposeSyntax(parsed);
+  });
+}
+
+fn parseForCommand(source: Bytes): ParsedSource {
+  unsafe(() => { return parseSource(source, true); });
+}
+
+export fn runFormatCommand(): i32 {
+  unsafe(() => {
+    const count = argumentCount();
+    if (!validCommandArguments(count)) { return 1; }
+    let stdin = false;
+    let check = false;
+    let input: Bytes = emptyBytes();
+    for (let index: usize = 2; index < count; index++) {
+      const value = cBytes(argument(index));
+      if (matches(value, "--stdin")) { stdin = true; }
+      else if (matches(value, "--check")) { check = true; }
+      else if (matches(value, "-h") || matches(value, "--help")) {
+        std.print("xtsc fmt - format XTS source\n\nUsage: xtsc fmt <input.xts>\n       xtsc fmt --stdin\n       xtsc fmt --check <input.xts>\n");
+        return 0;
+      }
+      else if (value.length != 0 && byteAt(value, 0) == 45) {
+        printErrorText("usage: xtsc fmt [--check | --stdin] <input.xts>\n");
+        printErrorText("unknown `fmt` option `");
+        printErrorBytes(value);
+        printErrorText("`\n");
+        return 2;
+      }
+      else if (!ptrIsNull(input.data)) {
+        printErrorText("usage: xtsc fmt [--check | --stdin] <input.xts>\n");
+        printErrorText("unexpected extra input `");
+        printErrorBytes(value);
+        printErrorText("`\n");
+        return 2;
+      }
+      else { input = value; }
+    }
+    if (stdin && check) {
+      printErrorText("usage: xtsc fmt [--check | --stdin] <input.xts>\n");
+      printErrorText("`fmt --stdin` cannot be combined with `--check`\n");
+      return 2;
+    }
+    if (stdin && !ptrIsNull(input.data)) {
+      printErrorText("usage: xtsc fmt [--check | --stdin] <input.xts>\n");
+      printErrorText("`fmt --stdin` does not accept an input file\n");
+      return 2;
+    }
+    if (!stdin && ptrIsNull(input.data)) {
+      printErrorText("usage: xtsc fmt [--check | --stdin] <input.xts>\n");
+      return 2;
+    }
+
+    let source: SourceInput = { bytes: emptyBytes(), error: 0 };
+    let diagnosticPath: Bytes = input;
+    let ownsDiagnosticPath = false;
+    let resolved = nullPtr() as Ptr<u8>;
+    if (stdin) {
+      source = readStdin();
+      diagnosticPath = ascii("<stdin>");
+      ownsDiagnosticPath = true;
+    } else {
+      resolved = sourcePath(input);
+      if (ptrIsNull(resolved)) { return 1; }
+      source = readSource(resolved);
+    }
+    if (source.error != 0) {
+      printErrorText("error: cannot read input source\n");
+      if (!ptrIsNull(resolved)) { free(resolved); }
+      if (ownsDiagnosticPath) { disposeBytes(diagnosticPath); }
+      return 1;
+    }
+    const formatted = formatSource(source.bytes);
+    if (formatted.error != 0) {
+      if (formatted.error == 70) {
+        printErrorText("error: cannot allocate formatting state\n");
+      } else {
+        printSyntaxError(diagnosticPath, source.bytes, formatted.span);
+      }
+      disposeFormat(formatted);
+      free(source.bytes.data);
+      if (!ptrIsNull(resolved)) { free(resolved); }
+      if (ownsDiagnosticPath) { disposeBytes(diagnosticPath); }
+      return 1;
+    }
+    if (stdin) {
+      writeBytes(1, formatted.output);
+      disposeFormat(formatted);
+      free(source.bytes.data);
+      if (ownsDiagnosticPath) { disposeBytes(diagnosticPath); }
+      return 0;
+    }
+    const changed = !equalBytes(source.bytes, formatted.output);
+    if (check) {
+      let prefix = "formatted ";
+      if (changed) { prefix = "would format "; }
+      std.print(prefix); printPath(input); std.print("\n");
+      let status: i32 = 0;
+      if (changed) { status = 1; }
+      disposeFormat(formatted);
+      free(source.bytes.data);
+      free(resolved);
+      if (ownsDiagnosticPath) { disposeBytes(diagnosticPath); }
+      return status;
+    }
+    if (changed && !writeFile(resolved, formatted.output)) {
+      printErrorText("error: cannot write output file\n");
+      disposeFormat(formatted);
+      free(source.bytes.data);
+      free(resolved);
+      if (ownsDiagnosticPath) { disposeBytes(diagnosticPath); }
+      return 1;
+    }
+    std.print("formatted "); printPath(input); std.print("\n");
+    disposeFormat(formatted);
+    free(source.bytes.data);
+    free(resolved);
+    if (ownsDiagnosticPath) { disposeBytes(diagnosticPath); }
+    return 0;
+  });
+}
+
+export fn runLintCommand(): i32 {
+  unsafe(() => {
+    const count = argumentCount();
+    if (!validCommandArguments(count)) { return 1; }
+    let json = false;
+    let input: Bytes = emptyBytes();
+    for (let index: usize = 2; index < count; index++) {
+      const value = cBytes(argument(index));
+      if (matches(value, "--json")) { json = true; }
+      else if (matches(value, "-h") || matches(value, "--help")) {
+        std.print("xtsc lint - report canonical formatting issues\n\nUsage: xtsc lint [--json] <input.xts>\n");
+        return 0;
+      }
+      else if (value.length != 0 && byteAt(value, 0) == 45) {
+        printErrorText("usage: xtsc lint [--json] <input.xts>\n");
+        printErrorText("unknown `lint` option `");
+        printErrorBytes(value);
+        printErrorText("`\n");
+        return 2;
+      }
+      else if (!ptrIsNull(input.data)) {
+        printErrorText("usage: xtsc lint [--json] <input.xts>\n");
+        printErrorText("unexpected extra input `");
+        printErrorBytes(value);
+        printErrorText("`\n");
+        return 2;
+      }
+      else { input = value; }
+    }
+    if (ptrIsNull(input.data)) {
+      printErrorText("usage: xtsc lint [--json] <input.xts>\n");
+      return 2;
+    }
+    const resolved = sourcePath(input);
+    if (ptrIsNull(resolved)) { return 1; }
+    const source = readSource(resolved);
+    if (source.error != 0) {
+      printErrorText("error: cannot read input source\n");
+      free(resolved);
+      return 1;
+    }
+    if (json) {
+      const displayPath = lintDiagnosticPath(input);
+      const parsed = parseForCommand(source.bytes);
+      if (parsed.status != 0) {
+        const result: LintResult = { issues: nullPtr() as Ptr<LintIssue>, count: 0,
+          error: parsed.status, span: parsed.ast.span, lexerError: parsed.lexer.error };
+        printLintJson(displayPath, source.bytes, result, parsed);
+        free(displayPath);
+        free(source.bytes.data);
+        free(resolved);
+        return 1;
+      }
+      disposeSyntax(parsed);
+      const result = lintSource(source.bytes);
+      printLintJsonForResult(displayPath, source.bytes, result);
+      free(displayPath);
+      let status: i32 = 0;
+      if (result.error != 0 || result.count != 0) { status = 1; }
+      disposeLint(result);
+      free(source.bytes.data);
+      free(resolved);
+      return status;
+    }
+
+    const result = lintSource(source.bytes);
+    if (result.error != 0) {
+      if (result.error == 70) {
+        printErrorText("error: cannot allocate lint state\n");
+      } else {
+        printSyntaxError(input, source.bytes, result.span);
+      }
+      disposeLint(result);
+      free(source.bytes.data);
+      free(resolved);
+      return 1;
+    }
+    for (let index: usize = 0; index < result.count; index++) {
+      const current = ptrRead(ptrOffset(result.issues, index));
+      printPath(input); std.print(":");
+      std.print(current.line); std.print(":");
+      std.print(current.column); std.print(": warning: ");
+      std.print(messageText(current.code)); std.print(" [");
+      std.print(codeText(current.code)); std.print("]\n");
+    }
+    let status: i32 = 0;
+    if (result.count != 0) { status = 1; }
+    disposeLint(result);
+    free(source.bytes.data);
+    free(resolved);
+    return status;
+  });
+}
+
+fn printLintJsonForResult(path: Ptr<u8>, source: Bytes, result: LintResult): void {
+  unsafe(() => {
+    std.print("{\n  \"version\": 1,\n  \"success\": ");
+    if (result.count != 0 || result.error != 0) { std.print("false"); } else { std.print("true"); }
+    std.print(",\n  \"diagnostics\": [\n");
+    let emitted: usize = 0;
+    if (result.error != 0) {
+      const span = endPosition(source, result.span);
+      std.print("    {\"path\": "); printAbsolutePath(path);
+      std.print(", \"line\": "); std.print(result.span.line);
+      std.print(", \"column\": "); std.print(result.span.column);
+      std.print(", \"endLine\": "); std.print(span.line);
+      std.print(", \"endColumn\": "); std.print(span.column);
+      if (result.error == 70) {
+        std.print(", \"severity\": \"error\", \"code\": \"internal\", \"message\": \"cannot allocate lint state\"}");
+      } else {
+        std.print(", \"severity\": \"error\", \"code\": \"parse\", \"message\": \"invalid syntax\"}");
+      }
+      emitted++;
+    }
+    for (let index: usize = 0; index < result.count; index++) {
+      const current = ptrRead(ptrOffset(result.issues, index));
+      if (emitted != 0) { std.print(",\n"); }
+      std.print("    {\"path\": "); printAbsolutePath(path);
+      std.print(", \"line\": "); std.print(current.line);
+      std.print(", \"column\": "); std.print(current.column);
+      std.print(", \"endLine\": "); std.print(current.endLine);
+      std.print(", \"endColumn\": "); std.print(current.endColumn);
+      std.print(", \"severity\": \"warning\", \"code\": \"");
+      std.print(codeText(current.code)); std.print("\", \"message\": \"");
+      std.print(messageText(current.code)); std.print("\"}");
+      emitted++;
+    }
+    if (emitted != 0) { std.print("\n"); }
+    std.print("  ],\n  \"hints\": []\n}\n");
+  });
+}
+

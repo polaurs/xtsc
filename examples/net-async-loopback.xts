@@ -1,0 +1,54 @@
+import * as net from "net";
+import { TcpStream } from "net";
+import * as os from "os";
+import * as std from "std";
+
+async fn serve(stream: TcpStream): Promise<void> {
+  let request: Array<u8, 1>;
+  std.println("waiting for ping");
+  const read = await net.readAsync(stream, request);
+  if (read.kind != "ok" || read.bytesRead != 1 || request[0] != 42) {
+    net.close(stream);
+    return;
+  }
+  std.println("received ping");
+  const reply: Array<u8, 1> = [43];
+  const written = await net.writeAsync(stream, reply);
+  if (!written.ok || written.bytesWritten != 1) { net.close(stream); }
+}
+
+async fn pingAfterTimer(stream: TcpStream): Promise<void> {
+  await os.sleep(10);
+  std.println("timer fired");
+  const ping: Array<u8, 1> = [42];
+  const written = await net.writeAsync(stream, ping);
+  if (!written.ok || written.bytesWritten != 1) {
+    net.close(stream);
+    return;
+  }
+  let reply: Array<u8, 1>;
+  const read = await net.readAsync(stream, reply);
+  if (read.kind != "ok" || read.bytesRead != 1 || reply[0] != 43) {
+    net.close(stream);
+    return;
+  }
+  std.println("received pong");
+}
+
+async fn main(): Promise<i32> {
+  const listening = net.listen(net.ipv4(127, 0, 0, 1, 0));
+  if (!listening.ok) { return 1; }
+  const listener = listening.listener;
+  const connected = net.connect(net.ipv4(127, 0, 0, 1, listener.port));
+  if (!connected.ok) { return 2; }
+  const accepted = net.accept(listener);
+  if (!accepted.ok) { return 3; }
+  net.close(listener);
+  const client = connected.stream;
+  const server = accepted.stream;
+  await os.join(serve(server), pingAfterTimer(client));
+  const clientClosed = net.close(client).ok;
+  const serverClosed = net.close(server).ok;
+  if (!clientClosed || !serverClosed) { return 4; }
+  return 0;
+}

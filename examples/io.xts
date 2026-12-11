@@ -1,0 +1,29 @@
+import * as std from "std";
+import * as fs from "fs";
+import { FileReadResult, FileSizeResult, FileWriteResult } from "fs";
+
+// MutSlice storage enters from a native caller. This helper shows the read API's
+// complete result without allocating a destination in XTS.
+fn readIntoExample(path: Slice<u8>, destination: MutSlice<u8>): FileReadResult {
+  return fs.readFileInto(path, destination);
+}
+
+fn main(): i32 {
+  const path: Array<u8, 14> = [
+  105, 111, 45, 101, 120, 97, 109, 112, 108, 101, 46, 116, 109, 112
+  ];
+  const payload: Array<u8, 6> = [0, 1, 127, 128, 255, 10];
+  const written: FileWriteResult = fs.writeFile(path, payload);
+  if !written.ok {
+    std.println(`write error=${written.code}`);
+    return 1;
+  }
+  const sized: FileSizeResult = fs.fileSize(path);
+  if !sized.ok {
+    std.println(`size error=${sized.code}`);
+    return 1;
+  }
+  std.println(`written=${written.bytesWritten} size=${sized.size}`);
+  if (written.bytesWritten == payload.length && sized.size == payload.length) { return 0; }
+  return 1;
+}

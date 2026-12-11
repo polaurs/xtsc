@@ -1,0 +1,41 @@
+import * as http from "http";
+import { RequestHead, ServerResponse } from "http";
+import * as net from "net";
+import * as std from "std";
+
+fn response(status: u32, text: string, echo: boolean, allowPost: boolean): ServerResponse {
+  return { status: status, text: text, echo: echo, allowPost: allowPost };
+}
+
+fn route(data: Slice<u8>, head: RequestHead): ServerResponse {
+  const get: Array<u8, 3> = [71, 69, 84];
+  const post: Array<u8, 4> = [80, 79, 83, 84];
+  const health: Array<u8, 7> = [47, 104, 101, 97, 108, 116, 104];
+  const hello: Array<u8, 6> = [47, 104, 101, 108, 108, 111];
+  const echo: Array<u8, 5> = [47, 101, 99, 104, 111];
+  const isGet = http.methodEquals(data, head, get);
+  const isPost = http.methodEquals(data, head, post);
+  if (http.targetEquals(data, head, echo)) {
+    if (!isPost) { return response(405, "", false, true); }
+    return response(200, "", true, false);
+  }
+  if (isGet && head.contentLength != 0) { return response(400, "", false, false); }
+  const isHello = http.targetEquals(data, head, hello);
+  if (isHello || http.targetEquals(data, head, health)) {
+    if (!isGet) { return response(405, "", false, false); }
+    if (isHello) { return response(200, "你好，XTS！\n", false, false); }
+    return response(200, "", false, false);
+  }
+  if (!isGet && !isPost) { return response(405, "", false, false); }
+  return response(404, "", false, false);
+}
+
+async fn main(): Promise<i32> {
+  const listening = net.listen(net.ipv4(127, 0, 0, 1, 0));
+  if (!listening.ok) { return 1; }
+  const listener = listening.listener;
+  std.println(listener.port);
+  await http.createServer(listener, 2, route);
+  if (!net.close(listener).ok) { return 2; }
+  return 0;
+}

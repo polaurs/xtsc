@@ -1,0 +1,32 @@
+import * as std from "std";
+
+class Counter {
+  value: number;
+
+  constructor(start: number) {
+    this.value = start;
+  }
+
+  increment(): void {
+    this.value = this.value + 1;
+  }
+}
+
+fn makeCounter(start: number): Counter {
+  return new Counter(start);
+}
+
+fn advance(counter: Counter): void {
+  counter.increment();
+}
+
+fn main(): i32 {
+  const first = makeCounter(41);
+  const alias = first;
+  const other = makeCounter(41);
+  advance(alias);
+  std.println(first.value);
+  std.println(other.value);
+  if (first.value != 42 || other.value != 41) { return 1; }
+  return 0;
+}

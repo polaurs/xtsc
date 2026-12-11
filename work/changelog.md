@@ -1,0 +1,325 @@
+# XTS 协作记录
+
+新对话从这里查看已认领的工作。开工时选一个唯一的短 ID，创建 `work/<id>.md`，写明目标、计划改动的文件、验收方式和依赖，再在下方追加一条记录。项目长期状态见 [XTS 项目状态](../docs/status.md)。
+
+人类补充信息见 [work/plan.md](plan.md)。认领、交接和集成前请重读该文件。
+
+各对话更新自己的工作文件，在认领、暂停、交接或验收完成时追加一条简短记录。准备改动共享文件前，先查看其他工作的文件范围。范围重叠时，由相关对话协调修改顺序。这里记录交接信息，具体实现和验收结果留在对应的工作文件。
+
+本轮集成顺序、共享文件交接与独立复核在 [协作讨论](talk.md) 记录。work-1 汇总验收并更新项目状态页的候选快照。
+
+## 工作记录
+
+| 日期 | 工作 ID | 状态 | 内容 |
+| --- | --- | --- | --- |
+| 2026-11-27 | [native-build-01a211f1](work-1.md) | 暂停 | Apple 工具链查询与 C 生成并行。候选自举已通过，驱动回归和仓库内交错基准待验收。 |
+| 2026-11-27 | [work-1](work-1.md) | 验收中 | 接续原生增量构建，涉及 `compiler/driver.xts`、`compiler/driver_posix.xts`、`bootstrap/verify_driver.py` 和 `bootstrap/benchmark.py`。 |
+| 2026-11-27 | [work-3](work-3.md) | 已完成 | `interface` 与结构化组合进入当前工作树和 `work-3-interface-current` 双阶段候选。解析、类型检查、规范布局投影、隐藏跨模块链接和公开 ABI 拒绝通过独立复核及全套当前源码门禁。 |
+| 2026-11-27 | [work-4](work-4.md) | 已完成 | `std` 数学函数、示例、编辑器补全和修正后的双自举链验收已完成；独立复核 work-1 的驱动并发与包内资源选择，并确认 work-5 的数学修正。 |
+| 2026-11-27 | [work-2](work-2.md) | 进行中 | 整数位运算和移位，覆盖 Rust 与 XTS 的词法、parser、检查和 C 生成；不与 `work-4` 的标准库范围重叠。 |
+| 2026-11-27 | [work-1](work-1.md) | 本轮已验收 | 工具链查询与 C 生成并行的候选通过双路径自举、驱动与 ABI 回归。交错基准通过产物对照，性能目标继续推进。 |
+| 2026-11-27 | [work-5](work-5.md) | 已认领 | 独立复核 `std` 数学函数、双自举链、驱动/ABI 回归和编辑器补全；不改其他工作的认领文件。 |
+| 2026-11-27 | [work-6](work-6.md) | 已完成 | `std` UTC 时间：墙钟、单调时钟、睡眠和日期换算；联合包与恢复包四代编译器及独立复核通过。 |
+| 2026-11-27 | [work-1](work-1.md) | 统筹中 | 已核对驱动和数学包谱系，在协作讨论登记工作区写入顺序、复核人和集成验收。 |
+| 2026-11-27 | [work-1](work-1.md) | 集成通过 | 驱动与修正后的数学库通过独立快照双路径自举。项目状态已切换到 `std-math-fixed`，验收使用包内资源。 |
+| 2026-11-27 | [work-5](work-5.md) | 已完成 | 数学库 `abs(i32)` 溢出边界和包内资源验收已修正；两条构建链、驱动、ABI 与 13 项编辑器协议测试通过，work-4 独立复核通过。 |
+| 2026-11-27 | [work-1](work-1.md) | 联合验收通过 | 数学和 UTC 进入同一个自举包。双路径产物一致，驱动、ABI、两套标准库用例和编辑器回归通过。 |
+| 2026-11-27 | [work-4](work-4.md) | 独立复核通过 | UTC `DateTime.year` 确认为 `usize`；最大秒值、纪元前墙钟溢出和 `EINTR` 睡眠已纳入可重复验收，联合包与恢复包四代编译器均通过。 |
+| 2026-11-27 | [work-7](work-7.md) | 已完成 | `std` UTC 反向换算、字段校验和 ISO 8601 格式化；`work-1-prune-std` 双路径自举、独立复核和 85 项 codegen 全绿。 |
+| 2026-11-27 | [work-1](work-1.md) | 扫描验收通过 | 预处理路径归一化与模块边界合并扫描。双路径自举、产物差分和 21 次交错基准通过，项目状态引用 `work-1-snapshot-scan`。 |
+| 2026-11-27 | [work-2](work-2.md) | 功能完成待复核 | 整数位运算专项通过；新增 Rust seed `fmt`/`lint`、VS Code 格式化提供器和 lint 诊断，全量 Rust 门禁通过，`0.1.7` VSIX 已隔离安装。 |
+| 2026-11-27 | [work-5](work-5.md) | 已完成 | 修复 `DateTime` 编辑器错误：重建过期的 release 编译器，补充“类型不是函数”的诊断，并让 VS Code 选择最新的 release/debug 构建；0.1.7 VSIX 已安装。 |
+| 2026-11-27 | [work-1](work-1.md) | 联合验收通过 | 内置 std 裁剪、位运算和 UTC 往返进入集成包。双路径自举、原生回归和同源码体积对照通过。 |
+| 2026-11-27 | [work-5](work-5.md) | 独立复核通过 | work-2 位运算固定包通过类型统一、32 位左移、边界 trap、驱动/ABI/数学回归；可交 work-1 集成。 |
+| 2026-11-27 | [work-1](work-1.md#原生构建阶段与链接复核) | 实验验收 | 完成原生分阶段剖析与链接复核。提前扫描预处理快照通过双链和产物对照，交错基准未见稳定收益，沿用现有调度。 |
+| 2026-11-27 | [work-1](work-1.md#自举包资源定位) | 集成通过 | 双路径自举包现可在任意工作目录定位包内标准库和运行库。共享驱动保留 work-2 源码工具接线。 |
+| 2026-11-27 | [work-4](work-4.md) | 独立复核通过 | UTC ISO 扩展年份和内置 `std` 可达函数裁剪均通过；固定两条自举链、四代编译器、全量 C 语料、驱动/ABI/时间/数学和编辑器协议一致。 |
+| 2026-11-27 | [work-4](work-4.md) | 已完成 | `verify_codegen` 已改用 `--check --json`；`verify_typecheck` 已拆分构建用 `--bootstrap` 与 Rust 基线 `--reference`，自举检查器通过 119 项差分。 |
+| 2026-11-27 | [work-5](work-5.md#formatlint-独立复核与修复) | 独立复核通过 | `fmt`/`lint` 的注释、空文件、CRLF、原子写入、UTF-8 模板和参数退出码已修正；VS Code 增加版本闸门与可见错误，`0.1.8` VSIX 已安装。修正版经原复核代理在冻结输入上重跑 13/13 项专项探针和全量门禁后通过。 |
+| 2026-11-27 | [work-1](work-1.md#工具链查询与模块图加载并行) | 实验验收 | 提前系统 Clang 查询通过双路径自举、驱动和 ABI 复核。两轮交错构建收益不稳定，错误返回变慢，继续使用原调度。 |
+| 2026-11-27 | [work-8](work-8.md) | 独立复核待修 | XTS 格式化 v3 双链和基础用例通过，复核发现组合 lint 告警容量可能越界，需覆盖组合条件并复核。 |
+| 2026-11-27 | [work-1](work-1.md#精确整数字面量词法) | 联合验收通过 | 整数扫描快路径与 work-8 的 XTS fmt/lint 纳入 `work-1-integer-format`。双路径、驱动、ABI、资源和编辑器协议均通过。 |
+| 2026-11-27 | [work-1](work-1.md#热构建源码图快路径) | 实验验收通过 | 源码图快路径通过双路径、并发失效和 ABI 回归，验证阶段 p50 降至 4.6 ms。两轮整次构建 p95 无稳定收益，保留当前基线。 |
+| 2026-11-27 | [work-1](work-1.md#52-模块链接回放上限) | 实验验收 | 量化链接回放上限，无改动最快路径 p95 为 187.7 ms。固定工具链的依赖归属竞态仍需解决。 |
+| 2026-11-27 | [work-1](work-1.md#静态接口集成) | 联合验收通过 | work-3 静态接口经双路径、独立复核、投影与 ABI 回归后进入本机集成包。 |
+| 2026-11-27 | [work-8](work-8.md) | 已完成 | XTS 原生 `fmt`/`lint` 经组合告警、CRLF、原子写和错误路径修复后进入 `work-1-interface-replay`；双阶段格式、驱动、ABI、数学、UTC、85 项 C 生成、资源定位和 19 项编辑器协议通过。 |
+| 2026-11-27 | [work-5](work-5.md#标准库根模块自检与自举类型调用诊断) | 待独立复核 | Rust 与 XTS 编译器把标准库根文件识别为 `std` 自身，消除编辑器中的 `writeStdout` 假错误；自举 binder 对类型当函数调用报告 `type_not_callable`。固定候选完成三阶段自编，116 项类型检查、32 项绑定、loader、包资源和 19 项编辑器协议通过。 |
+| 2026-11-27 | [work-1](work-1.md#发布候选本机门禁) | 本机集成通过 | 联合诊断包经两条引导链和 21 项本机门禁，已成为本机集成基线。同一 Apple Clang 的两种入口完成两轮真实 52 模块对照。 |
+| 2026-11-27 | [work-1](work-1.md#typescript-兼容示例归档) | 示例已归档 | 保存 15 个 TypeScript 兼容用例、三个运行对照和本地包夹具，提供可重复的双工具链检查与示例索引。 |
+| 2026-11-30 | [work-9](work-9.md) | 已完成 | 标准库根识别延后到依赖加载后并加入大小预筛选；候选与恢复包摘要一致，21/21 门禁通过，不可读正文探针在 Rust、stage2、stage3 均通过。 |
+| 2026-11-30 | [work-1](work-1.md#2026-11-30--typescript-自动转换与运行) | 已验收 | TS→XTS 转换和原生 run 已实现，原有探针 7/15 项完成 Node/原生运行对照。工具回归 50/50，通过三轮独立复核和 16 项定向复测。 |
+| 2026-11-30 | [work-2](work-2.md#lint-行索引独立候选) | 复核未通过 | 行索引性能收益成立，但固定包把空行 `lint/blank-line` 的结束坐标压成零宽；只能保留为性能证据，修复已进入后续格式版本。 |
+| 2026-11-30 | [work-1](work-1.md#2026-11-30--typescript-模块与泛型) | 已验收 | TypeScript 默认/重命名导入导出、再导出、命名空间类型和泛型函数单态化通过 75/75 回归及三轮独立复核。固定探针 9/15 与 Node 执行一致，默认命令优先已验收自举包。 |
+| 2026-11-30 | [work-12](work-12.md) | 已完成 | 字段级 `readonly` 覆盖记录、联合、值类和 interface；构造器内直接赋值允许、`++/--` 与构造后写入拒绝，布局和 ABI 不变。最终 v9 双链、21 项门禁和独立复核通过。 |
+| 2026-11-30 | [work-3](work-3.md) | 已完成 | `interface extends` 单基/多基、DFS 规范布局、钻石去重、跨模块投影、方法见证和 ABI 拒绝通过双链与独立复核。修复方法名见证、声明顺序深度缓存和深链栈耗尽；v5 冻结候选 21/21 门禁通过。 |
+| 2026-11-30 | [readonly-audit](readonly-audit.md) | 已完成 | 修复构造器内 `readonly` 字段 `++/--` 绕过、只读联合诊断、`.d.xts` 修饰符丢失和联合内 interface ABI 漏检。v9 双链、两份独立 21 项门禁、162 项定向矩阵和 `0.1.10` VSIX 通过。 |
+| 2026-11-30 | [work-4](work-4.md#最终-v8-集成候选) | 已淘汰 | v8 修复构造器 `readonly` 自增绕过并通过冻结套件 21/21，但独立复核发现 `.d.xts` 丢失 `readonly`、联合中 interface 未按 C ABI 拒绝，需以 v9 取代。 |
+| 2026-11-30 | [work-4](work-4.md#2026-11-30--v9-readonly-声明与接口-abi-收口) | 已完成 | v9 当前本机集成：40 文件 sourceTree `38577001…2bfb`，四份 stage2/stage3 `bda26161…67e6`。`work-4-final-v9-*` 和 `work-3-v9-*` 均为 21/21，独立复核 162 项定向断言通过。 |
+| 2026-11-30 | [work-1](work-1.md#2026-11-30--typescript-闭包与函数值) | 已验收 | TS 闭包、函数值、共享可写捕获、迭代环境和结构回调通过 v9 的 108/108 回归与多轮独立复核。两代内存专项通过，固定探针 10/15 与 Node 一致。 |
+| 2026-11-30 | [work-13](work-13.md) | 已完成 | 判别联合穷尽 `switch`：Rust/XTS 双实现、跨模块收窄、稳定诊断 79–84、编译器自身迁移和 `seed-v3-switch` 已完成。候选/恢复包 stage2/stage3 一致，22/22 门禁通过。 |
+| 2026-11-30 | [work-4](work-4.md#2026-11-30--v10-interfaceabi-修复与-switch-联合候选) | 本机门禁通过，待独立审计 | v10 纳入 interface 嵌套可变字段修复、深层 union interface ABI 拒绝、共享 DAG memo 和 switch。41 文件 sourceTree `d1fca4aa…2897`；`seed-v3-switch` 桥接 stage2 `11ec1c7a…72e9` 构建最终正向包，固定 seed 独立构建恢复包，四份 stage2/stage3 均为 `0a69bac1…20cb`，完整 22/22 通过。 |
+| 2026-11-30 | [work-3](work-3.md#v12-最终集成) | 已完成 | v12 合并 switch、interface、readonly 与非递归类型摘要。41 文件 sourceTree `eaa26b1c…eeab`，四份 stage2/stage3 均为 `bcf1ba5f…2659`，22/22 门禁通过；switch 36/36、VS Code 25/25，`0.1.11` VSIX 已隔离安装。 |
+| 2026-11-30 | [work-5](work-5.md#2026-11-30--深层-record-导出栈安全) | 独立复核通过 | 修复 `c_abi.xts` 的 `typeDigest` 和 `markType` 递归栈。新增 10,000 层 alias-free record 的 `decl/header` 回归，旧 v10 稳定 SIGSEGV，新 stage1 通过。固定 41 文件候选与恢复包源码树为 `eda130b6…9481`，四份 stage2/stage3 为 `2f8bb5c9…9255`，22/22 聚合报告为 `9be88e60…f841`。独立代理重跑 22 项并确认深层导出无阻断。 |
+| 2026-11-30 | [work-3](work-3.md#v14-最终集成) | 已完成 | v14 纳入系统文件 I/O、switch selector 诊断和 10k record 导出栈安全。42 文件 sourceTree `8dc57edb…74b6`，四份 stage2/stage3 均为 `2f8bb5c9…9255`，23/23 门禁通过；TypeScript 146/146、Rust 126/126、VS Code 25/25，I/O 在三代编译器上通过；`0.1.12` VSIX 已隔离安装。 |
+| 2026-11-30 | [work-14](work-14.md) | 进行中 | 标准库目录与文件系统变更 API：目录枚举、建目录、删文件、删空目录、重命名；包系统前置能力。 |
+| 2026-11-30 | [work-4](work-4.md) | 集成中 | 修复 I/O 临时路径替换、读取竞态和 SIGINT/SIGTERM/SIGHUP 发布事务；将 work-14 文件系统 API 一并送入下一候选。 |
+| 2026-11-30 | [work-1](work-1.md#2026-11-30--typescript-数组与连接栈安全) | 已验收 | TS 数组、空洞、缺失值、回调与动态返回语义通过 147/147 回归，固定探针 11/15 与 Node 一致。堆上显式连接遍历支持 10,000 层，两代内存与独立复核通过。 |
+| 2026-11-30 | [work-14](work-14.md) | 已完成 | 标准库目录与文件系统变更 API（枚举/建目录/删文件/删空目录/重命名）随 v15 集成，24/24 门禁含新增 `fs` 项；同时修复 `writeFile` 临时名路径预算、验证脚本 `-O` 伪通过与 reference fail-open。 |
+| 2026-11-30 | [work-8](work-8.md#2026-11-30-当前收口) | 已完成 | XTS 原生 `fmt`/`lint` 在 v15 四代上通过格式、27 路径差分和 25 项 VS Code 协议测试；扩展 `0.1.13` 增加默认 formatter 与标题栏 Format/Lint，VSIX 已隔离安装。 |
+| 2026-11-30 | [work-15](work-15.md) | 进行中 | 量化 VS Code 检查延迟：debug 误选会把 `compiler/driver.xts` 放大到约 1 秒；正在修正选择规则、日志开销并推进常驻检查会话。 |
+| 2026-11-30 | [work-5](work-5.md#2026-11-30--v15-冻结版本全局安装) | 已完成 | 新增可校验的 `bootstrap/install.py`，将 v15 冻结包安装到 `~/.local/share/xtsc/versions/work-3-v15-candidate-3bfb49eecc30`，并以 `~/.local/bin/xtsc` 暴露 stage2。安装后从工作区外检查成功，原生示例输出 `global-ok`。 |
+| 2026-11-30 | [work-1](work-1.md#2026-11-30--typescript-项目配置与模块别名) | 已验收 | tsconfig 自动发现、JSONC/extends、模块别名与 NodeNext 条件解析通过 186/186 回归和 28/28 stage3 专项。修复 noCheck 常量、自身绑定、可写参数和 symlink 声明统一，多轮独立复核通过。 |
+| 2026-11-30 | [work-15](work-15.md) | 编辑器侧完成 | XTS 扩展改为 release 优先，成功检查只记录耗时与计数、不再倾倒完整 JSON；25/25 Node 测试通过，`0.1.14` VSIX 已打包并隔离安装。 |
+| 2026-11-30 | [work-15](work-15.md#2026-11-30-最终验收) | 已完成 | Rust seed 常驻 `check-server` 复用模块 AST 和未变函数检查；51 样本中编辑器大文件热检查 p50 25.6 ms、小文件 1.5 ms，保存 check+lint 27.8 ms。204 个样本 JSON 零差异，133 项 Rust 测试、36 项扩展测试和 Clippy 通过；独立复核修复函数位移提示坐标陈旧、请求竞态、不完整回退和进程清理。`0.1.18` VSIX 已隔离安装，真实 VS Code 日志确认 `transport: server`。XTS 自举服务移植待后续。 |
+| 2026-11-30 | [work-16](work-16.md) | 已完成 | 明确 `as` 精确数值转换矩阵：`u8/u32/i32` 无损转 `number`，`usize` 仅 `<= 2^53`，整数间与 `number` 到整数均检查范围。修复 C11 pedantic 下的 statement expression，87 项 C 语料、stage2/stage3 parity 和 130 项 Rust 回归通过。当时受 work-15 的 3 个并发 warning 阻塞，最终 work-15 已修复，全仓 Clippy 通过。 |
+| 2026-11-30 | [process-api-audit](process-api-audit.md) | 审计完成待修 | 发现 stdout 预关闭时捕获失效、pipe 未设 CLOEXEC 导致并发继承，以及后台后代持有 stdout 时阻塞到 EOF 三个阻断项；现有 process 门禁未覆盖这些场景。 |
+| 2026-11-30 | [work-3](work-3.md#v17-最终集成) | 已完成 | v17 成为当前基线：45 文件 `sourceTreeSha256 50be72b5…ddbc`，四份 stage2/stage3 `6b050979…e422`。候选/恢复包 stage2/stage3、系统 I/O、文件系统、process、驱动发布事务和编辑器协议通过；最终聚合 `work-3-v17-final-v3.json` 为 25/25，SHA-256 `718fc63d…e27b`，编辑器 36/36 零跳过。独立复核确认无 P0/P1，非沙箱 I/O 覆盖 4755/2755 和跨组权限。 |
+### 2026-11-30 · work-1 · TypeScript 模块与全局命令验收
+
+模块初始化、导出实时绑定、默认快照及 NodeNext ESM → CommonJS 成员快照已落地。对象简写统一解析实际值绑定，覆盖类型导入、import 就绪状态和快照读取。星号导出按运行时来源检查冲突，跨文件脚本全局值要求显式模块绑定。
+
+最终工具快照为 `work-1-module-acceptance-v7`，绑定 v17。完整回归 272/272、stage3 专项 86/86、独立执行对照 58/58、安装检查 18 项均通过，ASan/UBSan 正常结束 live=0。已安装全局 `ts2xts`，版本 `0.1.0-a6350a2cd3e30b8a`，仓库外 7 项验证通过。后续按 `work/plan.md` 在每轮完成后更新全局安装。 [工作记录](work-1.md#2026-11-30--typescript-模块初始化与绑定) · [验收报告](../target/self-host/work-1-typescript-modules-acceptance.json)
+
+### 2026-12-01 · work-1 · 项目路线图
+
+已从首页和项目状态页链接[路线图](../docs/roadmap.md)，列出 v17 已验收的范围、四个待支持的固定 TS 用例、独立宿主发布条件和增量构建目标。
+
+### 2026-12-01 · work-1 · 顶层 TS 重载与真实包基线验收
+
+固定探针 12/15，v17 全量 286/286、stage3 专项 42/42。已安装全局版本，4 项仓库外验证通过。[验收报告](../target/self-host/work-1-overloads-final/acceptance.json) · [路线图](../docs/roadmap.md)
+
+2026-12-01 · work-1 · 标准库显式克隆入口定名为 `std.clone(p)`，待引用对象能力就绪后实现。[克隆语义](../docs/spec.md#24-引用对象的显式克隆设计待实现)
+
+### 2026-12-01 · work-1 · 移除值类并安装 v18
+
+Rust 和 XTS 同步移除了 `@value`、构造器和实例方法专用实现。字段记录、结构化接口和普通函数继续可用。双链自举一致，本机门禁 25/25、独立复核 316/316、TS 回归 286/286。三项用户工具已安装，并在仓库外完成验证。[工作记录](work-1.md#2026-12-01--移除-value) · [安装验证](../target/self-host/work-1-v18-installed-r2.json)
+
+### 2026-12-02 · work-1 · TS 普通类可原生运行
+
+`ts2xts` 支持具名普通类、基本类型实例字段、构造器、直接方法及共享身份。固定语料提升到 13/15，完整回归 308/308，stage3 专项 39/39。全局已安装 `0.1.0-c598934bce2f241e`，仓库外 5 项验收通过。[工作记录](work-1.md#2026-12-02--typescript-普通类) · [验收](../target/self-host/work-1-classes-acceptance/acceptance.json)
+
+### 2026-12-02 · work-1 · VS Code 语法变更交付步骤
+
+语法变更同步扩展并验收、打包、安装的步骤已写入协作计划。扩展 0.1.20 补充普通类的 `.ts` 编辑与编译说明。最终扩展回归 36/36 通过，VSIX 已安装到用户目录。仓库外用全局 `ts2xts` 和 `xtsc` 生成并检查普通类示例，已安装扩展的诊断解析器成功处理了生成文件和原生类声明诊断。[协作计划](plan.md#语法变更交付步骤) · [VSIX](../dist/static-ts-vscode-0.1.20.vsix)
+
+### 2026-12-02 · work-1 · 原生 XTS 优先
+
+新语言特性先验收 `.xts` 实现和编辑器支持，再评估 TypeScript 迁移。普通类的下一个交付是 `xtsc` 直接运行 `.xts` 的 `Counter`。[路线图](../docs/roadmap.md#原生-xts-语言主线)
+
+同日按人类补充暂停迁移排期。原生语法交付步骤已移除逐项评估迁移的要求，Node 行为对照归入未来的迁移验收。[交付步骤](plan.md#语法变更交付步骤) · [技术规格](../docs/spec.md#6-验收)
+
+work-1 完成原生设计盘点。复测接口投影和三种编译器的常驻协议入口，校正编辑器文档中对固定种子的描述，记录 0.2.0 前的对象与工具链边界，以及发布后复审的语法妥协。[收敛记录](../docs/roadmap.md#020-前的设计边界)
+
+### 2026-12-02 · work-1 · 原生引用类
+
+v19 原生编译器和 VS Code 0.1.21 已安装。XTS 源码可构造具名类、共享实例、直接调用方法并跨模块返回。双链自举一致，本机 26/26 项通过。仓库外运行及真实编辑器验收见[安装报告](../target/self-host/work-1-v19-class-installed.json)。[原生示例](../examples/Counter.xts) · [技术规格](../docs/spec.md#21-静态子集和模块)
+
+### 2026-12-02 · work-1 · 原生 JSON 标准模块
+
+v20 和扩展 0.1.22 已安装。类、记录及标量容器可显式序列化，动态 JSON 支持解析、按键/下标读取和回写。双路径自举一致，27/27 项候选验收、20/20 项独立复核和真实编辑器补全、诊断、格式化均通过。[OC 示例](../examples/json.xts) · [安装验收](../target/self-host/work-1-v20-json-installed.json)
+
+### 2026-12-02 · work-1 · 类字符串字段与组合设计
+
+全局 v21 和 VS Code 0.1.23 已安装。类可保存动态字符串、通过别名重新赋值并直接序列化。冻结候选 27/27，仓库外与真实扩展宿主验证通过。记录内嵌、类引用与可选成员转发的边界记入拟议 ADR。[Player 示例](../examples/Player.xts) · [具名组合设计](../docs/adr/0004-composition.md) · [安装报告](../target/self-host/work-1-v21-fields-installed.json)
+
+### 2026-12-02 · work-1 · 类内联具名记录
+
+全局 v22 和 VS Code 0.1.24 已安装。类字段可按值保存数值或布尔叶子的多层记录，以具名路径修改。完整候选门禁 27/27，真实编辑器中 `this.position.` 给出 `x`、`y`。仓库外普通和 release 增量运行得到同一嵌套 JSON。[原生示例](../examples/player-position.xts) · [安装验收](../target/self-host/work-1-v22-inline-installed.json)
+
+### 2026-12-03 · work-1 · 构造字段标记与公共集合草案
+
+全局 v23 已安装。构造检查的标记从每个 AST 节点一字节压至一位。完成 v22 与两种位集的两轮时延、进程 RSS 和专用分配对照。本机候选门禁 27/27。原生 Map/Set 进入公共契约设计阶段。[集合 ADR](../docs/adr/0005-collections.md) · [测量与复现](../bootstrap/README.md#构造字段标记) · [安装记录](../target/self-host/work-1-v23-field-marks-installed.json)
+
+### 2026-12-03 · work-1 · 原生整数 Map
+
+`Map<i32, i32>` 随 `collections` 模块和原生示例交付，支持只读大小、可收窄的查找结果以及扩容后有效的引用别名。v24 r2 完成双路径自举与全局安装，28/28 项本机门禁、42/42 项编辑器回归通过。真实 VS Code 宿主已验证扩展 0.1.25。[示例](../examples/map.xts) · [工作记录](work-1.md#2026-12-03--原生整数-map) · [安装验收](../target/self-host/work-1-v24-map-installed.json)
+
+### 2026-12-03 · work-1 · 原生空值规格
+
+确定原生 XTS 以 `null` 表示空值，记录必传可空参数、可省略参数和 Map 缺键的目标行为。v24 的整数 Map 继续使用 `MapLookup`。[空值规格](../docs/spec.md#27-原生空值与可选参数)
+
+### 2026-12-03 · work-1 · 原生可空值、可选参数和 35 种 Map
+
+原生可空参数区分必传与尾部可省略，缺省取 `null`。Map 的五种键与七种值在编译期组合，`get` 返回 `V | null`。字符串按 UTF-16 内容匹配，已验证借用缓冲释放后的查询与读回。v25 与 v26 r2 均完成全局安装和独立复核，当前为 v26 r2 与 VS Code 0.1.27。[示例](../examples/typed-map.xts) · [可空示例](../examples/nullable.xts) · [当前装机验收](../target/self-host/work-1-v26-typed-map-installed.json)
+
+### 2026-12-03 · work-1 · 后缀非空断言和可空 println
+
+全局 v27 r2 支持 `value!` 和直接打印可空标量。缺键时，`std.println(map.get(key))` 打印 null，`map.get(key)!` 在断言行触发运行时错误。VS Code 0.1.28 已验证类型提示、成员补全和格式化。[示例](../examples/non-null.xts) · [装机验收](../target/self-host/work-1-v27-non-null-installed.json)
+
+### 2026-12-03 · work-1 · 原生 Set
+
+全局 v28 已交付五种键型的 Set。重复加入保持原大小，通过别名可共享修改。VS Code 0.1.29 支持具体键型成员补全和 `set` 片段。[示例](../examples/set.xts) · [装机验收](../target/self-host/work-1-v28-set-installed.json)
+
+### 2026-12-03 · work-1 · Set 和 Map 查询优化
+
+v29 连续存储哈希元数据，大表按四槽筛选，字符串按 64 位块混合。交错复测显示 Set.has 的整数大表耗时降低 34%，短字符串大表降低 26%。已完成全局安装。[实测](../target/benchmarks/v28-set-has/release-comparison.json) · [装机](../target/self-host/work-1-v29-set-has-installed.json)
+
+### 2026-12-04 · work-1 · 窄整数 Set 查询优化
+
+全局 v30 对 `Set<i32>`、`Set<u32>` 和 `Set<u8>` 使用紧凑的键桶。131,072 键的整数查询中位数从 41.95 ms 降至 22.76 ms。双路径自举、29 项候选门禁、Python 对照和 ASan/UBSan 通过。全局标准库使用 `collect`，VS Code 0.1.30 已安装并经真实宿主验证。[交错测量](../target/benchmarks/v29-integer-has/set32-release-comparison.json) · [装机报告](../target/self-host/work-1-v30-set32-installed.json)
+
+### 2026-12-07 · work-1 · 数字 toString 的临时 Set 键
+
+v31 已全局安装。原生字符串 Set 的 `add` 可短暂借用直接数字 `toString()` 的结果，插入新键才复制保存。双路径自举、29 项候选门禁和仓库外安装验证通过。[门禁](../target/self-host/work-1-v31-set-key-acceptance.json) · [装机](../target/self-host/work-1-v31-set-key-installed.json)
+
+### 2026-12-07 · work-1 · 局部字符串 Set 回收
+
+v32 已全局安装。对引用用途可证明局限在作用域内的 `const Set<string>`，在退出时释放桶和保存的键。50 万个单键 Set 的峰值内存从 110.92 MiB 降至 1.69 MiB。双路径自举、29 项门禁、栈寿命检查及缓存切换验收通过。[实测](../target/benchmarks/v32-set-scopes/comparison.json) · [装机](../target/self-host/work-1-v32-set-scopes-installed.json)
+
+### 2026-12-07 · work-1 · 原生 fn 和显式 TypeScript 输入
+
+v33 使用 `fn` 声明原生函数。`xtsc --source=ts` 通过 `ts2xts` 转换现有 TypeScript 子集，再用同一份编译器检查、构建或运行。双路径自举一致，29 项门禁和 309 项转换回归通过。已全局安装 v33、配套适配器和 VS Code 0.1.31，并在仓库外及真实扩展宿主复验。[装机验收](../target/self-host/work-1-v33-source-fn-installed.json)
+
+### 2026-12-07 · work-1 · 行内标点格式化
+
+v34 已全局安装。补齐逗号、冒号、可选参数、箭头和花括号的行内间距。29 项门禁与真实 VS Code 格式化命令验收通过。[装机验收](../target/self-host/work-1-v34-format-spacing-installed.json)
+
+### 2026-12-08 · work-1 · 字符串 Map 分配与转换
+
+v35 已全局安装。局部 Map 回收、直接数字字符串借用和两位十进制转换把 500 万次插入的 Release 循环中位数从 236.3 ms 降至 133.9 ms，峰值 RSS 从 612.6 MiB 降至 1.78 MiB。双路径自举、29 项门禁及仓库外完整负载通过。[基准](../target/benchmarks/v35-map-strings/release-comparison.json) · [装机](../target/self-host/work-1-v35-map-strings-installed.json)
+
+### 2026-12-08 · work-1 · 局部对象与字符串回收
+
+v36 已全局安装。编译器为可证明局部使用的小对象及临时字符串选择作用域内的存储。100 万次小对象与字符串处理的峰值 RSS 从 46.89 MiB 降至 1.64 MiB。双路径自举、29 项候选门禁及仓库外验证通过。[实测](../target/benchmarks/v36-local-storage/comparison.json) · [装机](../target/self-host/work-1-v36-local-storage-installed.json)
+
+### 2026-12-08 · work-1 · 短字符串 Map 键
+
+v37 r2 已全局安装。最多四个 UTF-16 码元的键直接保存在槽内。5000 万次插入并读回校验的 Release 中位数从 912.34 降至 752.01 ms，同批 Bun 为 943.56 ms。双路径自举、29 项门禁和同路径运行库替换后的缓存验收通过。[基准](../target/benchmarks/v37-map-number/release-r2.json) · [装机](../target/self-host/work-1-v37-map-inline-key-r2-installed.json)
+
+### 2026-12-08 · work-1 · 同步 IPv4 TCP
+
+v38 新增 `net` 标准模块。macOS arm64 支持同步 TCP 监听、连接、接受连接、字节收发、EOF 和关闭。双路径自举、30 项候选门禁以及 C 回调重入和分模块缓存验收通过。全局安装 v38 与 VS Code 0.1.32，并在仓库外复验回环与编辑器补全。[示例](../examples/net-loopback.xts) · [门禁](../target/self-host/work-1-v38-net-verified.json) · [装机](../target/self-host/work-1-v38-net-installed.json)
+
+### 2026-12-08 · work-1 · 函数定义跳转
+
+v39 和 VS Code 0.1.33 支持从函数调用定位已选的声明名，覆盖未保存的当前文件和跨文件重载。双路径自举、30 项门禁及真实 VS Code 跳转验收通过，已全局安装。[门禁](../target/self-host/work-1-v39-definition-acceptance.json) · [装机](../target/self-host/work-1-v39-definition-installed.json)
+
+### 2026-12-08 · work-1 · 原生函数值
+
+v40 支持无捕获箭头、具名函数作值、带签名的回调参数及跨模块返回函数值。双路径自举、31 项门禁和 52 项编辑器测试通过。已全局安装 v40 与 VS Code 0.1.34，并从仓库外验收运行和编辑器支持。[示例](../examples/callbacks.xts) · [门禁](../target/self-host/work-1-v40-function-values-acceptance.json) · [装机](../target/self-host/work-1-v40-function-values-installed.json)
+
+### 2026-12-08 · work-1 · 原生闭包
+
+v41 支持闭包捕获共享绑定、写入外层变量并在创建函数返回后继续调用。双路径自举、31 项门禁和 52 项编辑器测试通过。全局安装 v41 和 VS Code 0.1.35，并完成仓库外验收。[示例](../examples/closures.xts) · [装机](../target/self-host/work-1-v41-closures-installed.json)
+
+### 2026-12-08 · work-1 · IPv4 UDP
+
+v42 的 `net` 支持同步 IPv4 UDP 绑定、按报文收发、来源与截断信息。32 项候选门禁和 52 项编辑器回归通过。全局安装后在仓库外运行了闭包、TCP 和 UDP，并核对真实 VS Code 的补全。[门禁](../target/self-host/work-1-v42-udp-acceptance.json) · [装机](../target/self-host/work-1-v42-udp-installed.json)
+
+### 2026-12-09 · work-3 · 原生异步
+
+完成基于事件循环的定时器原型和手写无栈帧验证。普通、ASan/UBSan 与独立故障注入通过，同步示例产物字节一致。原生语法接线待集成。 [工作记录](work-3.md#2026-12-09--原生异步与定时器)
+
+### 2026-12-09 · work-1 · IPv6 TCP
+
+v43 r2 新增 IPv6 端点及 TCP 监听、连接重载。依次验证 `::1` 的双向收发与 EOF、IPv4 TCP、IPv4 UDP。双路径自举、33 项候选门禁和 52 项编辑器回归通过。已全局安装，从仓库外复验三个示例和真实 VS Code 的 `net.` 补全。[门禁](../target/self-host/work-1-v43-ipv6-r2-acceptance.json) · [装机](../target/self-host/work-1-v43-ipv6-r2-installed.json)
+
+### 2026-12-09 · work-3 · 原生定时器语法
+
+v44 接通 `async fn main` 与 `await os.sleep(...)`。普通及分模块原生运行、两条自举链和编辑器通过验收，沙箱限制导致的三项回环测试在沙箱外复验通过。全局已切换 v44 和 VS Code 0.1.37。 [工作记录](work-3.md#2026-12-09--原生定时器语法接线) · [装机验收](../target/self-host/work-3-v44-async-installed.json)
+
+### 2026-12-09 · work-1 · IPv6 UDP
+
+v45 的 `net` 支持同步 IPv6 UDP。来源地址按值返回，`sendTo` 可直接用于回包。两条引导链产物一致，35 项门禁和 54 项编辑器回归通过。已全局安装并从仓库外复验两种地址族的 UDP/TCP、异步定时器与真实 VS Code 补全。[示例](../examples/net-udp-ipv6-loopback.xts) · [门禁](../target/self-host/work-1-v45-udp6-acceptance.json) · [装机](../target/self-host/work-1-v45-udp6-installed.json)
+
+### 2026-12-09 · work-3 · 具名异步函数
+
+v46 支持等待具名 `async fn`、绑定等待结果、`return await` 和跨模块调用。两条自举链产物一致，35 项门禁和 54 项编辑器测试通过。全局已安装 v46 和 VS Code 0.1.38，仓库外普通和增量运行异步辅助函数示例均输出 `42`。[工作记录](work-3.md#2026-12-09--具名异步函数) · [门禁](../target/self-host/work-3-v46-async-functions-r3-acceptance.json) · [装机](../target/self-host/work-3-v46-async-functions-r3-installed.json)
+
+### 2026-12-09 · work-1 · 异步 TCP 收发
+
+v47 r2 为已建立 TCP 流增加 `readAsync`、`writeAsync`，并以 `os.join` 同时等待两个异步函数。IPv4/IPv6 回环和发送背压专项验证网络等待期间定时器照常触发。36 项门禁和 54 项编辑器测试通过，已全局安装并验收真实 VS Code 补全。[示例](../examples/net-async-loopback.xts) · [门禁](../target/self-host/work-1-v47-async-tcp-r2-acceptance.json) · [装机](../target/self-host/work-1-v47-async-tcp-r2-installed.json)
+
+### 2026-12-09 · work-1 · 异步 TCP 服务端
+
+v48 r2 新增 `acceptAsync`、循环内 `await`、固定 worker 上限和读超时。多客户端验证了满载排队和空闲连接超时，健康连接仍正常回包。37 项门禁和 54 项编辑器测试通过，已全局安装编译器与 VS Code 0.1.39。[装机](../target/self-host/work-1-v48-async-server-r2-installed.json)
+
+### 2026-12-09 · work-1 · HTTP/1.1 健康端点
+
+v49 从已验收的 v48 r2 异步 TCP 服务端引导。新增 `http` 的首部解析和 `GET /health` 示例，支持分段输入、总读取截止时间与部分写入续传。38 项门禁和 54 项编辑器用例通过，已全局安装。[门禁](../target/self-host/work-1-v49-http-health-acceptance.json) · [装机](../target/self-host/work-1-v49-http-health-installed.json)
+
+### 2026-12-09 · work-1 · 定时器声明跳转
+
+v50 修复 `await os.sleep(...)` 的声明跳转。双路径自举、55 项编辑器用例及异步网络专项通过，已全局安装并通过真实 VS Code 跳转验收。[专项](../target/self-host/work-1-v50-timer-definition-regression.json) · [装机](../target/self-host/work-1-v50-timer-definition-installed.json)
+
+### 2026-12-10 · work-1 · HTTP 路由和二进制回显
+
+v51 首次交付可复用的首部解析与编码、`GET /health`、中文 `GET /hello`，验收并安装后继续 v52 固定长度 `POST /echo`。首部和正文共享两秒读取预算，回显上限 16 KiB。两阶段均验证慢客户端并发与强制短写。v52 已全局安装，并从仓库外复验三个路由。[专项](../target/self-host/work-1-v52-http-echo-regression.json) · [装机](../target/self-host/work-1-v52-http-echo-installed.json)
+
+### 2026-12-10 · work-1 · HTTP/1.1 持久连接
+
+v53 在同一连接按序响应最多 16 个请求，保留读缓冲中未消费的字节。通过复用、流水线、空闲与半包超时、7 字节短写和异步 TCP 回归。已全局安装并从仓库外验证 curl 复用同一连接。[专项](../target/self-host/work-1-v53-http-keepalive-regression.json) · [装机](../target/self-host/work-1-v53-http-keepalive-installed.json)
+
+### 2026-12-10 · work-3 · time 与 os
+
+v54 将墙钟、单调时钟和 UTC 日期 API 移到 `time`，将阻塞休眠、文件、目录和进程 API 移到 `os`，协程通过 `await os.sleep` 等待。38 项候选门禁、56 项编辑器测试、独立复核和仓库外验收通过。已全局安装 v54 和 VS Code 0.1.40。[工作记录](work-3.md#2026-12-10--time-与-os-模块拆分) · [门禁](../target/self-host/work-3-v54-time-os-acceptance.json) · [装机](../target/self-host/work-3-v54-time-os-installed.json)
+
+### 2026-12-10 · work-1 · 异步 TCP 写入截止
+
+v55 增加四参数 `net.writeAsync`。HTTP 响应头、正文和短写续传共用两秒写预算。真实回环发送阻塞后，超时关闭慢读连接并释放 worker。通过双路径自举及冻结专项，已安装全局并验证 VS Code 补全和跳转。[专项](../target/self-host/work-1-v55-write-deadline-regression.json) · [装机](../target/self-host/work-1-v55-write-deadline-installed.json)
+
+### 2026-12-10 · work-3 · 文件系统模块
+
+v56 将 8 个文件和目录接口及 5 个结果类型迁到 `fs`。从 v55 和固定 seed 分别引导，四份 stage2/stage3 一致。独立复核、38 项候选门禁和 56 项编辑器测试通过。已全局安装 v56 和 VS Code 0.1.42，仓库外普通与增量运行目录示例均输出 `fs-ok`。[工作记录](work-3.md#2026-12-10--文件系统模块-fs) · [验收](../target/self-host/work-3-v56-fs-acceptance.json) · [装机](../target/self-host/work-3-v56-fs-installed.json)
+
+### 2026-12-10 · work-1 · HTTP 公共接口
+
+v57 新增使用同步处理回调的异步 `http.createServer`，以及返回 HTTP 状态和 UTF-8 正文的同步 `http.fetch`。VS Code 0.1.43 增加 `import-http` 片段，两个真实 API 的补全和声明跳转已装机验收。[专项](../target/self-host/work-1-v57-http-api-regression.json) · [装机](../target/self-host/work-1-v57-http-api-installed.json)
+
+v58 的 `http.fetch` 支持直接 `await`，等待时由同一事件循环处理定时器和并发请求。VS Code 0.1.44 显示两个 `Promise<FetchResult>` 重载。39 项门禁、58 项编辑器用例以及仓库外装机复验通过。[门禁](../target/self-host/work-1-v58-async-fetch-acceptance.json) · [装机](../target/self-host/work-1-v58-async-fetch-installed.json)
+
+### 2026-12-10 · work-17 · 全量复盘
+
+核对了 v29 至 v58 的交付、全局安装与 v58 的 39 项门禁，并确认工作区源码与已安装的 v58 r2 一致。实测发现长驻入口的分配区要到入口返回才释放：200 万个跨函数返回的字符串使峰值 RSS 达到 228.69 MiB，仅在函数内使用时为 1.69 MiB。建议先为回调和协程任务增加回收点，再用真实服务带动字符串、动态数组和集合遍历，随后推进用户泛型、门禁分层和发布闭环。工作目录仍不是 Git 仓库，初始化前需人类确认。 [复盘与建议](work-17.md#2026-12-10--全量复盘与下一步建议)
+
+### 2026-12-10 · work-3 · 布尔判别标签和无括号 if
+
+v59 r2 将 18 个标准库二态结果迁到 `.ok`，支持 `if result.ok { ... }`、提前返回收窄和布尔标签的穷尽 `switch`。双路径自举、独立复核、39 项门禁和 59 项编辑器测试通过。已全局安装编译器和 VS Code 0.1.45，并从仓库外验证文件与异步 HTTP 示例。[示例](../examples/io.xts) · [验收](../target/self-host/work-3-v59-ok-if-r2-acceptance.json) · [装机](../target/self-host/work-3-v59-ok-if-r2-installed.json)
+
+### 2026-12-10 · work-1 · HTTP 分块上传
+
+`POST /echo` 支持 HTTP/1.1 分块上传，保留 16 KiB 解码正文上限。独立候选沿用 v59 r2，双路径自举、39 项门禁与 59 项编辑器测试通过。已全局安装并复验慢上传、短写、持久连接和流水线边界。[验收](../target/self-host/work-1-http-chunked-acceptance.json) · [装机](../target/self-host/work-1-http-chunked-installed.json)
+
+### 2026-12-10 · work-18 · 长驻回收、strings 与门禁分层
+
+v60 为事件循环入口加入保守回收，回调或协程任务结束后可回收不可达的字符串、对象和集合分配。200 万次跨函数字符串分配的峰值 RSS 从 68.9 MiB 降到 7.4 MiB，4 万次请求的分配型 HTTP 服务稳定在 7.19 MiB。`strings` 模块提供查找、裁剪、切片和严格整数解析。门禁新增 `--quick` 与 `--jobs`，快速门禁并行约 44 秒，完整门禁并行约 4 分钟且与串行结果一致。双路径自举一致，39 项门禁和 59 项编辑器测试通过，已全局安装 v60 r10。[工作记录](work-18.md) · [候选验收](../target/self-host/work-18-v60-gc-r10-acceptance-r2.json)
+
+### 2026-12-10 · work-18 · v61 回收和链接修复
+
+分模块构建共享回收器，集合桶进入回收预算，局部 Map 恢复同步快路径，`strings` 可跨原生库链接。完整门禁加入 `strings`、`gc` 和 `http_soak`，42 项门禁和 59 项编辑器测试通过。双路径自举一致，已全局安装 v61。 [工作记录](work-18.md#v61-审查修复) · [最终验收](../target/self-host/work-18-v61-acceptance-r2.json) · [装机验收](../target/self-host/work-18-v61-installed.json)
+
+### 2026-12-11 · work-18 · v62 HTTP 正文与内存键值服务
+
+`http.createServerWithBody` 支持定长与分块请求的 16 KiB 正文借用，`strings.decodeUtf8` 将字节复制为可独立持有的字符串。内存键值示例提供 `PUT` 和 `GET`。双路径自举一致，43 项门禁与 61 项编辑器测试通过。已全局安装 v62 并在仓库外复验实际增量和 HTTP 回环。[工作记录](work-18.md#v62-http-正文与键值服务) · [候选验收](../target/self-host/work-18-v62-acceptance.json) · [装机验收](../target/self-host/work-18-v62-installed.json)
+
+### 2026-12-11 · work-18 · v63 键值快照与重启恢复
+
+现有 KV 服务通过 `--snapshot` 原子保存和恢复 `kv.json`。实际写失败后原快照字节和内存值保持，重启可读回旧值。双路径自举、44 项门禁与 61 项编辑器测试通过，已全局安装并从仓库外复验。[工作记录](work-18.md#v63-键值快照与重启恢复) · [门禁](../target/self-host/work-18-v63-acceptance-r2.json) · [装机](../target/self-host/work-18-v63-installed.json)
+
+### 2026-12-11 · work-18 · v64 官方 HTTP 路由
+
+`http` 提供方法与路径注册、单段参数、UTF-8 正文、文本与 JSON 响应、HEAD 回退和带 Allow 的 405。KV 迁到官方路由，重启恢复验收继续通过。双路径自举、45 项门禁和 61 项编辑器测试通过，全局安装后仓库外复验普通与增量构建。[工作记录](work-18.md#v64-官方-http-路由) · [门禁](../target/self-host/work-18-v64-acceptance.json) · [装机](../target/self-host/work-18-v64-installed.json)
+
+### 2026-12-11 · work-18 · v65 字段简写和 HTTP 请求对象
+
+支持 `item({ head, body })` 形式的同名字段简写和同步参数中的只读切片记录。官方 HTTP 路由新增 `req: Request` 回调签名。双路径自举、46 项门禁、61 项编辑器回归均通过，已全局安装 v65 和 VS Code 0.1.46。[工作记录](work-18.md#v65-字段简写和-http-请求对象) · [门禁](../target/self-host/work-18-v65-acceptance.json) · [装机](../target/self-host/work-18-v65-installed.json)
+
+### 2026-12-11 · work-18 · v66 原生动态对象
+
+原生 `v_object` 支持自有属性读写、共享身份、`Object.hasOwn`、严格相等及 `v_value` 受检提取。双路径自举、47 项门禁、63 项编辑器回归和独立 VS Code 宿主复验通过，已全局安装 v66 和 VS Code 0.1.47。Release 基准中，动态对象固定字段读改写约为静态类型的 13.6 倍耗时，局部构造和读回约 27 倍。[工作记录](work-18.md#v66-原生动态对象) · [门禁](../target/self-host/work-18-v66-acceptance-r2.json) · [基准](../target/self-host/work-18-v66-v-object-benchmark.json) · [装机](../target/self-host/work-18-v66-installed.json)
+
+### 2026-12-11 · work-18 · v67 具名函数类型与只读函数字段
+
+命名同步函数类型并用只读函数字段保存回调。KV 的内存与快照实现共用通过 `Store` 注入的路由。以动态对象 v66 和固定 seed 双路径自举，48 项门禁与 63 项编辑器测试通过，已全局安装 v67 和 VS Code 0.1.48。[工作记录](work-18.md#v67-具名函数类型与只读函数字段) · [门禁](../target/self-host/work-18-v67-acceptance.json) · [装机](../target/self-host/work-18-v67-installed.json)
+
+### 2026-12-11 · work-18 · v68 r2 动态对象性能
+
+编译期准备静态键，优化可证明不逃逸的小对象为局部字段，按值类型省去数值路径的字符串保留调用。对照 v66，800 万次局部读改写从 283.854 ms 降至 20.555 ms，20 万次构造并读取的峰值 RSS 从 64.62 MiB 降至 1.66 MiB。真实跨模块固定键操作加速 2.25–2.43 倍。已通过 48 项门禁和 63 项编辑器回归并全局安装。[工作记录](work-18.md#v68-动态对象性能) · [门禁](../target/self-host/work-18-v68-v-object-r2-acceptance.json) · [装机](../target/self-host/work-18-v68-v-object-r2-installed.json)
+
+### 2026-12-11 · work-2 · 原生静态泛型与统一返回值
+
+具名记录与判别联合支持显式静态实例化。交付 `Request<T>`、`Option<T>`、`Result<T, E>`，迁移 `strings.parseInt` 并补齐类字段 `readonly` 回归。v68 与固定 seed 的冻结包四代一致，49 项门禁与 65 项编辑器测试通过。已全局安装 v69 和 VS Code 0.1.49。 [工作记录](work-2.md#2026-12-11--v69-原生静态泛型与统一返回值) · [装机](../target/self-host/work-2-v69-generics-installed.json)
+
+### 2026-12-11 · work-2 · 静态泛型函数与 HTTP 类型管道
+
+同步顶层泛型函数支持显式实参和直接调用推导。HTTP 示例以 `pipe` 串联解码与校验，再交给类型化处理函数。两条自举链四代一致，50 项门禁和 67 项编辑器回归通过。已全局安装 v70 和 VS Code 0.1.50。 [工作记录](work-2.md#2026-12-11--v70-静态泛型函数与-http-类型管道) · [待办](../docs/roadmap.md#语言与-http-待办) · [装机](../target/self-host/work-2-v70-generic-fn-r2-installed.json)

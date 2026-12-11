@@ -1,0 +1,8 @@
+import * as std from "std";
+
+fn main(): i32 {
+  const maximum: u32 = 4294967295;
+  const next: u32 = maximum + 1;
+  std.print(next);
+  return 0;
+}

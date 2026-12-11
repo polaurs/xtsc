@@ -1,0 +1,14 @@
+export fn result(n: number): number {
+  let total = 0;
+  let i = 0;
+  while (i <= n) {
+    total = total + i;
+    i = i + 1;
+  }
+  return total * 2;
+}
+
+import * as std from "std";
+fn main() {
+  std.print(result(10));
+}

@@ -1,0 +1,195 @@
+import { calloc, close, free } from "./platform.xts";
+
+// Darwin arm64 process and filesystem bindings for the bootstrap driver.
+export declare fn getenv(name: Ptr<u8>): Ptr<u8>;
+export declare fn mkdtemp(path: Ptr<u8>): Ptr<u8>;
+export declare fn creat(path: Ptr<u8>, mode: u32): i32;
+export declare fn unlink(path: Ptr<u8>): i32;
+export declare fn rmdir(path: Ptr<u8>): i32;
+export declare fn rename(source: Ptr<u8>, destination: Ptr<u8>): i32;
+export declare fn openReadOnly(path: Ptr<u8>, flags: i32): i32 from "open";
+declare fn flock(descriptor: i32, flags: i32): i32;
+declare fn linkat(fromDirectory: i32, source: Ptr<u8>, toDirectory: i32, destination: Ptr<u8>, flags: i32): i32;
+
+declare fn posix_spawnp(process: Ptr<i32>, file: Ptr<u8>, actions: Ptr<u8>, attributes: Ptr<u8>,
+    arguments: Ptr<Ptr<u8>>, environment: Ptr<Ptr<u8>>): i32;
+declare fn posix_spawn_file_actions_init(actions: Ptr<Ptr<u8>>): i32;
+declare fn posix_spawn_file_actions_destroy(actions: Ptr<Ptr<u8>>): i32;
+declare fn posix_spawn_file_actions_adddup2(actions: Ptr<Ptr<u8>>, source: i32, target: i32): i32;
+declare fn posix_spawn_file_actions_addclose(actions: Ptr<Ptr<u8>>, descriptor: i32): i32;
+declare fn posix_spawn_file_actions_addinherit_np(actions: Ptr<Ptr<u8>>, descriptor: i32): i32;
+declare fn pipe(descriptors: Ptr<i32>): i32;
+declare fn waitpid(process: i32, status: Ptr<i32>, options: i32): i32;
+declare fn processEnvironment(): Ptr<Ptr<Ptr<u8>>> from "_NSGetEnviron";
+declare fn errorAddress(): Ptr<i32> from "__error";
+declare fn getrlimit(resource: i32, limit: Ptr<u8>): i32;
+declare fn pthreadSigmask(how: i32, set: Ptr<u32>, previous: Ptr<u32>): i32 from "pthread_sigmask";
+
+export type Child = { status: i32; error: i32; };
+export type Spawned = { process: i32; error: i32; };
+export type InheritedFiles = { data: Ptr<i32>; count: usize; };
+export type PipedOutput = { task: Spawned; descriptor: i32; };
+type ResourceLimit = { current: usize; maximum: usize; };
+
+export fn inheritedFileCeiling(): usize {
+  unsafe(() => {
+    let limit: ResourceLimit = { current: 0, maximum: 0 };
+    if (getrlimit(8, addressOf(limit) as Ptr<u8>) != 0) { return 0; } // RLIMIT_NOFILE
+    // Leave room for the linker to read objects and SDK stubs concurrently.
+    if (limit.current <= 64) { return 0; }
+    const ceiling = limit.current - 64;
+    if (ceiling > 256) { return 256; }
+    return ceiling;
+  });
+}
+
+export fn lockDirectory(path: Ptr<u8>): i32 {
+  unsafe(() => {
+    const descriptor = openReadOnly(path, 0);
+    if (descriptor < 0) { return -1; }
+    while (flock(descriptor, 2) != 0) { // LOCK_EX
+      if (ptrRead(errorAddress()) != 4) { close(descriptor); return -1; } // EINTR
+    }
+    return descriptor;
+  });
+}
+
+// Graceful termination signals are deferred while a header and its main artifact
+// are published as one logical transaction. SIGKILL cannot be deferred.
+export fn blockPublishSignals(previous: Ptr<u32>): boolean {
+  unsafe(() => {
+    // Darwin sigset_t is a u32. Bits cover SIGHUP, SIGINT and SIGTERM.
+    const sighup: u32 = (1 as u32) << (0 as u32);
+    const sigint: u32 = (1 as u32) << (1 as u32);
+    const sigterm: u32 = (1 as u32) << (14 as u32);
+    const sigBlock: i32 = 1;
+    let blocked: Array<u32, 1> = [sighup | sigint | sigterm];
+    return pthreadSigmask(sigBlock, addressOf(blocked[0]), previous) == 0;
+  });
+}
+
+export fn restorePublishSignals(previous: Ptr<u32>): boolean {
+  unsafe(() => {
+    const sigSetMask: i32 = 3;
+    return pthreadSigmask(sigSetMask, previous, nullPtr() as Ptr<u32>) == 0;
+  });
+}
+
+// Preserve symlinks as symlinks. Darwin's AT_FDCWD is -2.
+export fn backupFile(source: Ptr<u8>, destination: Ptr<u8>): i32 {
+  unsafe(() => {
+    if (linkat(-2, source, -2, destination, 0) == 0) { return 1; }
+    if (ptrRead(errorAddress()) == 2) { return 0; } // ENOENT
+    return -1;
+  });
+}
+
+fn spawn(arguments: Ptr<Ptr<u8>>, actions: Ptr<u8>, suppliedEnvironment: Ptr<Ptr<u8>>): Spawned {
+  unsafe(() => {
+    let process: i32 = 0;
+    let environment = suppliedEnvironment;
+    if (ptrIsNull(environment)) { environment = ptrRead(processEnvironment()); }
+    const error = posix_spawnp(addressOf(process), ptrRead(arguments), actions, nullPtr(), arguments, environment);
+    if (error != 0) { return { process: 0, error: error }; }
+    return { process: process, error: error };
+  });
+}
+
+export fn waitChild(child: Spawned): Child {
+  unsafe(() => {
+    if (child.process <= 0) { return { status: 0, error: child.error }; }
+    let status: i32 = 0;
+    while (waitpid(child.process, addressOf(status), 0) < 0) {
+      const error = ptrRead(errorAddress());
+      if (error != 4) { return { status: 0, error: error }; } // EINTR
+    }
+    const signal = status % 128;
+    if (signal != 0) { return { status: 128 + signal, error: 0 }; }
+    return { status: (status / 256) % 256, error: child.error };
+  });
+}
+
+export fn spawnProcess(arguments: Ptr<Ptr<u8>>, environment: Ptr<Ptr<u8>>): Spawned {
+  unsafe(() => { return spawn(arguments, nullPtr(), environment); });
+}
+
+export fn runProcess(arguments: Ptr<Ptr<u8>>): Child {
+  unsafe(() => { return waitChild(spawnProcess(arguments, nullPtr() as Ptr<Ptr<u8>>)); });
+}
+
+export fn spawnInherited(arguments: Ptr<Ptr<u8>>, files: InheritedFiles, log: i32, environment: Ptr<Ptr<u8>>): Spawned {
+  unsafe(() => {
+    let actions = nullPtr();
+    let error = posix_spawn_file_actions_init(addressOf(actions));
+    if (error != 0) { return { process: 0, error: error }; }
+    for (let i: usize = 0; error == 0 && i < files.count; i++) {
+      const descriptor = ptrRead(ptrOffset(files.data, i));
+      // Darwin's dup2(fd, fd) leaves FD_CLOEXEC set. Inherit the read-only
+      // object explicitly so other children and the parent keep their flags.
+      error = posix_spawn_file_actions_addinherit_np(addressOf(actions), descriptor);
+    }
+    if (error == 0) { error = posix_spawn_file_actions_adddup2(addressOf(actions), log, 2); }
+    if (error == 0 && log > 2) { error = posix_spawn_file_actions_addclose(addressOf(actions), log); }
+    let child: Spawned = { process: 0, error: error };
+    if (error == 0) { child = spawn(arguments, addressOf(actions) as Ptr<u8>, environment); }
+    posix_spawn_file_actions_destroy(addressOf(actions));
+    return child;
+  });
+}
+
+export fn spawnCaptured(arguments: Ptr<Ptr<u8>>, descriptor: i32,
+    suppliedEnvironment: Ptr<Ptr<u8>>, extraEnvironment: Ptr<u8>): Spawned {
+  unsafe(() => {
+    let actions = nullPtr();
+    const initialized = posix_spawn_file_actions_init(addressOf(actions));
+    if (initialized != 0) { return { process: 0, error: initialized }; }
+    let error = posix_spawn_file_actions_adddup2(addressOf(actions), descriptor, 1);
+    if (error == 0) { error = posix_spawn_file_actions_adddup2(addressOf(actions), 1, 2); }
+    if (error == 0 && descriptor > 2) { error = posix_spawn_file_actions_addclose(addressOf(actions), descriptor); }
+    let environment = suppliedEnvironment;
+    if (ptrIsNull(environment)) { environment = ptrRead(processEnvironment()); }
+    let copied = false;
+    if (error == 0 && !ptrIsNull(extraEnvironment)) {
+      let count: usize = 0;
+      while (!ptrIsNull(ptrRead(ptrOffset(environment, count)))) { count++; }
+      const buffer = calloc(count + 2, sizeOf(extraEnvironment)) as Ptr<Ptr<u8>>;
+      if (ptrIsNull(buffer)) { error = 12; }
+      else {
+        for (let i: usize = 0; i < count; i++) { ptrWrite(ptrOffset(buffer, i), ptrRead(ptrOffset(environment, i))); }
+        ptrWrite(ptrOffset(buffer, count), extraEnvironment);
+        environment = buffer;
+        copied = true;
+      }
+    }
+    let child: Spawned = { process: 0, error: error };
+    if (error == 0) { child = spawn(arguments, addressOf(actions) as Ptr<u8>, environment); }
+    if (copied) { free(environment as Ptr<u8>); }
+    posix_spawn_file_actions_destroy(addressOf(actions));
+    return child;
+  });
+}
+
+// Drain the returned descriptor before waiting for the child. Discovery output
+// can include arbitrary environment values, so it stays in memory.
+export fn spawnPipedStdout(arguments: Ptr<Ptr<u8>>, log: i32, closeInChild: i32): PipedOutput {
+  unsafe(() => {
+    let output: PipedOutput = { task: { process: 0, error: 0 }, descriptor: -1 };
+    let descriptors: Array<i32, 2>;
+    if (log <= 2 || pipe(addressOf(descriptors[0])) != 0) { return output; }
+    let actions = nullPtr();
+    if (descriptors[0] > 2 && descriptors[1] > 2 && posix_spawn_file_actions_init(addressOf(actions)) == 0) {
+      let error = posix_spawn_file_actions_adddup2(addressOf(actions), descriptors[1], 1);
+      if (error == 0) { error = posix_spawn_file_actions_addclose(addressOf(actions), descriptors[0]); }
+      if (error == 0) { error = posix_spawn_file_actions_addclose(addressOf(actions), descriptors[1]); }
+      if (error == 0) { error = posix_spawn_file_actions_adddup2(addressOf(actions), log, 2); }
+      if (error == 0) { error = posix_spawn_file_actions_addclose(addressOf(actions), log); }
+      if (error == 0 && closeInChild > 2) { error = posix_spawn_file_actions_addclose(addressOf(actions), closeInChild); }
+      if (error == 0) { output.task = spawn(arguments, addressOf(actions) as Ptr<u8>, nullPtr() as Ptr<Ptr<u8>>); }
+      posix_spawn_file_actions_destroy(addressOf(actions));
+    }
+    close(descriptors[1]);
+    if (output.task.process != 0) { output.descriptor = descriptors[0]; }
+    else { close(descriptors[0]); }
+    return output;
+  });
+}

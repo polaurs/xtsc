@@ -1,0 +1,340 @@
+{
+  "$schema": "https://raw.githubusercontent.com/martinring/tmlanguage/master/tmlanguage.json",
+  "name": "XTS",
+  "scopeName": "source.static-ts",
+  "patterns": [
+    {
+      "include": "#comments"
+    },
+    {
+      "include": "#strings"
+    },
+    {
+      "include": "#generic-function-declaration"
+    },
+    {
+      "include": "#function-declaration"
+    },
+    {
+      "include": "#function-arrow"
+    },
+    {
+      "include": "#generic-record-declaration"
+    },
+    {
+      "include": "#record-declaration"
+    },
+    {
+      "include": "#constructed-type"
+    },
+    {
+      "include": "#generic-function-call"
+    },
+    {
+      "include": "#builtins"
+    },
+    {
+      "include": "#types"
+    },
+    {
+      "name": "support.type.promise.static-ts",
+      "match": "\\bPromise\\b(?=\\s*<)"
+    },
+    {
+      "name": "support.type.outcome.static-ts",
+      "match": "\\b(?:Option|Result)\\b(?=\\s*<)"
+    },
+    {
+      "include": "#keywords"
+    },
+    {
+      "include": "#constants"
+    },
+    {
+      "include": "#numbers"
+    },
+    {
+      "include": "#operators"
+    },
+    {
+      "include": "#punctuation"
+    }
+  ],
+  "repository": {
+    "comments": {
+      "patterns": [
+        {
+          "name": "comment.line.double-slash.static-ts",
+          "match": "//.*$"
+        },
+        {
+          "name": "comment.block.static-ts",
+          "begin": "/\\*",
+          "end": "\\*/",
+          "beginCaptures": {
+            "0": {
+              "name": "punctuation.definition.comment.begin.static-ts"
+            }
+          },
+          "endCaptures": {
+            "0": {
+              "name": "punctuation.definition.comment.end.static-ts"
+            }
+          }
+        }
+      ]
+    },
+    "strings": {
+      "patterns": [
+        {
+          "include": "#template-string"
+        },
+        {
+          "name": "string.quoted.double.static-ts",
+          "begin": "\"",
+          "end": "\"",
+          "beginCaptures": {
+            "0": {
+              "name": "punctuation.definition.string.begin.static-ts"
+            }
+          },
+          "endCaptures": {
+            "0": {
+              "name": "punctuation.definition.string.end.static-ts"
+            }
+          },
+          "patterns": [
+            {
+              "name": "constant.character.escape.static-ts",
+              "match": "\\\\."
+            }
+          ]
+        },
+        {
+          "name": "string.quoted.single.static-ts",
+          "begin": "'",
+          "end": "'",
+          "beginCaptures": {
+            "0": {
+              "name": "punctuation.definition.string.begin.static-ts"
+            }
+          },
+          "endCaptures": {
+            "0": {
+              "name": "punctuation.definition.string.end.static-ts"
+            }
+          },
+          "patterns": [
+            {
+              "name": "constant.character.escape.static-ts",
+              "match": "\\\\."
+            }
+          ]
+        }
+      ]
+    },
+    "template-string": {
+      "name": "string.template.static-ts",
+      "begin": "`",
+      "end": "`",
+      "patterns": [
+        { "name": "constant.character.escape.static-ts", "match": "\\\\." },
+        {
+          "begin": "\\$\\{",
+          "end": "\\}",
+          "beginCaptures": { "0": { "name": "punctuation.section.embedded.begin.static-ts" } },
+          "endCaptures": { "0": { "name": "punctuation.section.embedded.end.static-ts" } },
+          "contentName": "meta.embedded.expression.static-ts",
+          "patterns": [
+            { "include": "#interpolation-braces" },
+            { "include": "$self" }
+          ]
+        }
+      ]
+    },
+    "interpolation-braces": {
+      "begin": "\\{",
+      "end": "\\}",
+      "patterns": [
+        { "include": "#interpolation-braces" },
+        { "include": "$self" }
+      ]
+    },
+    "generic-function-declaration": {
+      "begin": "\\b(fn)(\\s+)([A-Za-z_$][A-Za-z0-9_$]*)(\\s*)(<)",
+      "end": ">|(?=[({;])",
+      "beginCaptures": {
+        "1": { "name": "storage.type.function.static-ts" },
+        "3": { "name": "entity.name.function.static-ts" },
+        "5": { "name": "punctuation.definition.typeparameters.begin.static-ts" }
+      },
+      "endCaptures": {
+        "0": { "name": "punctuation.definition.typeparameters.end.static-ts" }
+      },
+      "patterns": [
+        { "include": "#type-parameter-names" }
+      ]
+    },
+    "function-declaration": {
+      "match": "\\b(fn)(\\s+)([A-Za-z_$][A-Za-z0-9_$]*)",
+      "captures": {
+        "1": {
+          "name": "storage.type.function.static-ts"
+        },
+        "3": {
+          "name": "entity.name.function.static-ts"
+        }
+      }
+    },
+    "function-arrow": {
+      "name": "storage.type.function.arrow.static-ts",
+      "match": "=>"
+    },
+    "generic-function-call": {
+      "begin": "(?<![\\w$])([A-Za-z_$][A-Za-z0-9_$]*)(<)(?=[ \\t]*[A-Za-z_$(][A-Za-z_$0-9 \\t,<>()|:=]*>[ \\t]*\\()",
+      "end": "(?<!=)>|(?=[;{}])",
+      "beginCaptures": {
+        "1": { "name": "entity.name.function.call.static-ts" },
+        "2": { "name": "punctuation.definition.typearguments.begin.static-ts" }
+      },
+      "endCaptures": {
+        "0": { "name": "punctuation.definition.typearguments.end.static-ts" }
+      },
+      "patterns": [
+        { "include": "#type-arguments" }
+      ]
+    },
+    "type-arguments": {
+      "patterns": [
+        { "include": "#comments" },
+        { "include": "#function-arrow" },
+        { "include": "#types" },
+        { "include": "#constants" },
+        { "include": "#numbers" },
+        { "include": "#punctuation" },
+        {
+          "begin": "<",
+          "end": "(?<!=)>|(?=[;{}])",
+          "beginCaptures": { "0": { "name": "punctuation.definition.typearguments.begin.static-ts" } },
+          "endCaptures": { "0": { "name": "punctuation.definition.typearguments.end.static-ts" } },
+          "patterns": [{ "include": "#type-arguments" }]
+        }
+      ]
+    },
+    "constructed-type": {
+      "match": "\\b(new)(\\s+)([A-Za-z_$][A-Za-z0-9_$]*)(?=\\s*[<(])",
+      "captures": {
+        "1": { "name": "keyword.other.static-ts" },
+        "3": { "name": "entity.name.type.static-ts" }
+      }
+    },
+    "builtins": {
+      "name": "support.function.builtin.static-ts",
+      "match": "\\b(?:ptrWriteVolatile|ptrReadVolatile|ptrIsNull|ptrOffset|addressOf|ptrWrite|ptrRead|argumentCount|argument|nullPtr|sizeOf)\\b"
+    },
+    "types": {
+      "name": "support.type.primitive.static-ts",
+      "match": "\\b(?:boolean|number|string|u8|u32|i32|usize|Ptr|Slice|MutSlice|Array|void|v_object|v_value)\\b"
+    },
+    "keywords": {
+      "patterns": [
+        {
+          "name": "storage.modifier.async.static-ts",
+          "match": "\\basync\\b(?=\\s+fn\\b)"
+        },
+        {
+          "name": "keyword.control.await.static-ts",
+          "match": "(?<![\\w$.])\\bawait\\b(?=\\s|\\()"
+        },
+        {
+          "name": "keyword.control.switch.static-ts",
+          "match": "\\b(?:switch|case|default)\\b"
+        },
+        {
+          "name": "keyword.control.static-ts",
+          "match": "\\b(?:if|else|while|for|return|break|continue)\\b"
+        },
+        {
+          "name": "storage.type.static-ts",
+          "match": "\\b(?:let|const)\\b"
+        },
+        {
+          "name": "storage.modifier.optional.static-ts",
+          "match": "\\?(?=\\s*:)"
+        },
+        {
+          "name": "storage.modifier.readonly.static-ts",
+          "match": "\\breadonly\\b(?=\\s+[A-Za-z_$][A-Za-z0-9_$]*\\s*:)"
+        },
+        {
+          "name": "storage.modifier.static-ts",
+          "match": "\\b(?:export|declare|unsafe)\\b"
+        },
+        {
+          "name": "keyword.other.static-ts",
+          "match": "\\b(?:asm|fn|interface|extends|class|constructor|new|this)\\b"
+        },
+        {
+          "name": "keyword.control.import.static-ts",
+          "match": "\\b(?:import|from)\\b"
+        },
+        {
+          "name": "keyword.operator.expression.static-ts",
+          "match": "\\bas\\b"
+        }
+      ]
+    },
+    "constants": {
+      "patterns": [
+        { "name": "constant.language.null.static-ts", "match": "\\bnull\\b" },
+        { "name": "constant.language.undefined.static-ts", "match": "(?<![\\w$.])\\bundefined\\b" },
+        { "name": "constant.language.boolean.static-ts", "match": "\\b(?:true|false)\\b" }
+      ]
+    },
+    "numbers": {
+      "name": "constant.numeric.static-ts",
+      "match": "(?<!\\w)(?:0[xX][0-9A-Fa-f_]+|0[bB][01_]+|0[oO][0-7_]+|(?:\\d[\\d_]*\\.?[\\d_]*|\\.\\d[\\d_]*)(?:[eE][+-]?[\\d_]+)?)(?!\\w)"
+    },
+    "operators": {
+      "name": "keyword.operator.static-ts",
+      "match": "===|!==|==|!=|<=|>=|<<|>>|&&|\\|\\||\\+\\+|--|[=+\\-*/%!<>|&^~]"
+    },
+    "punctuation": {
+      "name": "punctuation.separator.static-ts",
+      "match": "[{}()\\[\\];,.:]"
+    },
+    "generic-record-declaration": {
+      "begin": "\\b(type)(\\s+)([A-Za-z_$][A-Za-z0-9_$]*)(\\s*)(<)",
+      "end": ">|(?=[={;])",
+      "beginCaptures": {
+        "1": { "name": "storage.type.static-ts" },
+        "3": { "name": "entity.name.type.static-ts" },
+        "5": { "name": "punctuation.definition.typeparameters.begin.static-ts" }
+      },
+      "endCaptures": {
+        "0": { "name": "punctuation.definition.typeparameters.end.static-ts" }
+      },
+      "patterns": [
+        { "include": "#type-parameter-names" }
+      ]
+    },
+    "type-parameter-names": {
+      "patterns": [
+        { "include": "#comments" },
+        { "name": "entity.name.type.parameter.static-ts", "match": "[A-Za-z_$][A-Za-z0-9_$]*" },
+        { "include": "#punctuation" }
+      ]
+    },
+    "record-declaration": {
+      "match": "\\b(type|interface|class)(\\s+)([A-Za-z_$][A-Za-z0-9_$]*)",
+      "captures": {
+        "1": {
+          "name": "storage.type.static-ts"
+        },
+        "3": {
+          "name": "entity.name.type.static-ts"
+        }
+      }
+    }
+  }
+}

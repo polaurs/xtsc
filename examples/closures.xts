@@ -1,0 +1,17 @@
+import * as std from "std";
+
+fn makeCounter(start: i32): () => i32 {
+  let count = start;
+  return () => {
+    count++;
+    return count;
+  };
+}
+
+fn main(): void {
+  const next = makeCounter(40);
+  const other = makeCounter(9);
+  std.println(next());
+  std.println(next());
+  std.println(other());
+}

@@ -1,0 +1,11 @@
+/target/
+/dist/
+*.dSYM/
+__pycache__/
+/tools/typescript/node_modules/
+.DS_Store
+/.xts-io.*/
+/io-example.tmp
+/main
+/run
+/examples/http-router-server

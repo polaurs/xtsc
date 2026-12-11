@@ -1,0 +1,8 @@
+function add(left: u32, right: u32): u32 { return left + right; }
+function main(): i32 {
+  let value = add(20, 22);
+  let message = "中文与😀\n";
+  printU32(value);
+  printString(message);
+  return 0;
+}

@@ -1,0 +1,86 @@
+import * as std from "std";
+import * as fs from "fs";
+import { DirEntryListResult, FileWriteResult, FsResult } from "fs";
+
+fn matches(data: Slice<u8>, length: usize, expected: Slice<u8>): boolean {
+  if (length != expected.length) { return false; }
+  for (let index: usize = 0; index < length; index++) {
+    if (data[index] != expected[index]) { return false; }
+  }
+  return true;
+}
+
+fn main(): i32 {
+  const directory: Array<u8, 14> = [
+  102, 115, 45, 101, 120, 97, 109, 112, 108, 101, 45, 100, 105, 114
+  ];
+  const first: Array<u8, 22> = [
+  102, 115, 45, 101, 120, 97, 109, 112, 108, 101, 45, 100, 105, 114, 47, 111, 110, 101, 46, 116, 120, 116
+  ];
+  const second: Array<u8, 22> = [
+  102, 115, 45, 101, 120, 97, 109, 112, 108, 101, 45, 100, 105, 114, 47, 116, 119, 111, 46, 116, 120, 116
+  ];
+  const firstName: Array<u8, 7> = [111, 110, 101, 46, 116, 120, 116];
+  const secondName: Array<u8, 7> = [116, 119, 111, 46, 116, 120, 116];
+  const payload: Array<u8, 2> = [65, 66];
+
+  const staleFile: FsResult = fs.removeFile(first);
+  const staleSecond: FsResult = fs.removeFile(second);
+  const staleDirectory: FsResult = fs.removeDirectory(directory);
+  const made: FsResult = fs.makeDirectory(directory);
+  if (!made.ok) {
+    const code: u8 = made.code;
+    std.println(`mkdir error=${code}`);
+    return 1;
+  }
+  const written: FileWriteResult = fs.writeFile(first, payload);
+  if (!written.ok) {
+    const code: u8 = written.code;
+    std.println(`write error=${code}`);
+    return 1;
+  }
+
+  let names: Array<u8, 64> = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0];
+  let pending: DirEntryListResult = { ok: false, code: 7 };
+  unsafe(() => {
+    pending = fs.listDirectory(directory, addressOf(names[0]), names.length);
+  });
+  const listed: DirEntryListResult = pending;
+  if (!listed.ok) {
+    const code: u8 = listed.code;
+    std.println(`list error=${code}`);
+    return 1;
+  }
+  if (listed.entryCount != 1 || listed.bytesWritten != 7 || listed.truncated) {
+    std.println(`list summary entries=${listed.entryCount} bytes=${listed.bytesWritten}`);
+    return 1;
+  }
+  if (!matches(names, listed.bytesWritten, firstName)) {
+    std.println("unexpected first listing");
+    return 1;
+  }
+
+  const renamed: FsResult = fs.renamePath(first, second);
+  if (!renamed.ok) {
+    const code: u8 = renamed.code;
+    std.println(`rename error=${code}`);
+    return 1;
+  }
+  unsafe(() => {
+    pending = fs.listDirectory(directory, addressOf(names[0]), names.length);
+  });
+  const reListed: DirEntryListResult = pending;
+  if (!reListed.ok || !matches(names, reListed.bytesWritten, secondName)) {
+    std.println("unexpected second listing");
+    return 1;
+  }
+
+  const removed: FsResult = fs.removeFile(second);
+  const cleaned: FsResult = fs.removeDirectory(directory);
+  if (!removed.ok || !cleaned.ok) {
+    std.println("cleanup failed");
+    return 1;
+  }
+  std.println("fs-ok");
+  return 0;
+}

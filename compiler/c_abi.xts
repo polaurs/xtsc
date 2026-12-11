@@ -1,0 +1,848 @@
+import * as std from "std";
+import { Bytes, byteAt } from "./buffer.xts";
+import { nameBytes, equalNames } from "./binder.xts";
+import { ParsedSource, builtinTypeKind, firstModuleItem, linkAt, nodeAt, tokenAt } from "./parser.xts";
+import { Graph, moduleAt, isInternalLibrary } from "./loader.xts";
+import { TypeContext, TypeEntry, factsAt, typeAt, fieldAnnotation, aggregateVariants, recordFields, printType, borrowedRecord } from "./check_types.xts";
+import { printCType } from "./c_scalar.xts";
+import { putchar, calloc, free, exit } from "./platform.xts";
+
+type Hash = { hi: usize; lo: usize; };
+type TypeHashFrame = { id: usize; nominal: boolean; stage: i32; field: usize; value: Hash; };
+type TypeHashState = {
+  values: Ptr<Hash>; phases: Ptr<u8>; frames: Ptr<TypeHashFrame>; slots: usize;
+};
+
+fn basis(): Hash { return { hi: 3421674724, lo: 2216829733 }; }
+
+// FNV-1a, with two 32-bit limbs so the intermediate arithmetic stays within checked usize.
+fn hashByte(hash: Hash, byte: usize): Hash {
+  let lo = hash.lo;
+  let mask: usize = 1;
+  for (let i: usize = 0; i < 8; i++) {
+    if ((byte / mask) % 2 != 0) {
+      if ((lo / mask) % 2 == 0) { lo = lo + mask; } else { lo = lo - mask; }
+    }
+    mask = mask * 2;
+  }
+  const product = lo * 435;
+  return { hi: (hash.hi * 435 + product / 4294967296 + lo * 256) % 4294967296, lo: product % 4294967296 };
+}
+
+fn hashRange(hash: Hash, bytes: Bytes, start: usize): Hash {
+  unsafe(() => {
+    let value = hash;
+    for (let i = start; i < bytes.length; i++) { value = hashByte(value, byteAt(bytes, i) as usize); }
+    return hashByte(value, 0);
+  });
+}
+
+fn hashWord(hash: Hash, word: usize): Hash {
+  unsafe(() => {
+    let value = hash;
+    let place: usize = 1;
+    for (let index: usize = 0; index < 8; index++) {
+      value = hashByte(value, (word / place) % 256);
+      if (index < 7) { place = place * 256; }
+    }
+    return value;
+  });
+}
+
+fn hashDigest(hash: Hash, digest: Hash): Hash {
+  return hashWord(hashWord(hash, digest.hi), digest.lo);
+}
+
+fn printHashPart(word: usize): void {
+  unsafe(() => {
+    let place: usize = 268435456;
+    while (place != 0) {
+      const digit = (word / place) % 16;
+      if (digit < 10) { putchar((48 + digit) as i32); } else { putchar((87 + digit) as i32); }
+      place = place / 16;
+    }
+  });
+}
+
+fn printHash(hash: Hash): void { printHashPart(hash.hi); printHashPart(hash.lo); }
+
+fn commonDirectoryEnd(root: Bytes, path: Bytes): usize {
+  unsafe(() => {
+    let common: usize = 0;
+    let cursor: usize = 0;
+    while (cursor < root.length && cursor < path.length && byteAt(root, cursor) == byteAt(path, cursor)) {
+      if (byteAt(root, cursor) == 47) { common = cursor + 1; }
+      cursor++;
+    }
+    return common;
+  });
+}
+
+// Emit a relocatable C string literal, including filenames with quotes or control bytes.
+export fn printModulePath(graph: Graph, module: usize): void {
+  unsafe(() => {
+    const root = moduleAt(graph, 1).path;
+    const path = moduleAt(graph, module).path;
+    const common = commonDirectoryEnd(root, path);
+    putchar(34);
+    for (let i = common; i < root.length; i++) {
+      if (byteAt(root, i) == 47) { std.print("../"); }
+    }
+    for (let i = common; i < path.length; i++) {
+      const byte = byteAt(path, i) as i32;
+      if (byte >= 32 && byte < 127 && byte != 34 && byte != 63 && byte != 92) { putchar(byte); }
+      else {
+        putchar(92); putchar(48 + byte / 64); putchar(48 + (byte / 8) % 8); putchar(48 + byte % 8);
+      }
+    }
+    putchar(34);
+  });
+}
+
+fn hashModule(initial: Hash, graph: Graph, module: usize): Hash {
+  unsafe(() => {
+    const root = moduleAt(graph, 1).path;
+    const path = moduleAt(graph, module).path;
+    const common = commonDirectoryEnd(root, path);
+    let hash = initial;
+    for (let i = common; i < root.length; i++) {
+      if (byteAt(root, i) == 47) { hash = hashByte(hashByte(hashByte(hash, 46), 46), 47); }
+    }
+    return hashRange(hash, path, common);
+  });
+}
+
+fn tokenName(file: ParsedSource, name: usize): Bytes {
+  unsafe(() => { return nameBytes(file, tokenAt(file.lexer.tokens, name).span); });
+}
+
+fn recordName(types: TypeContext, id: usize): Bytes {
+  unsafe(() => {
+    const ty = typeAt(types, id);
+    const file = moduleAt(types.graph, ty.module).file;
+    const declaration = nodeAt(file, ty.node).syntax;
+    if (declaration.kind == "type_declaration") { return tokenName(file, declaration.name); }
+    if (declaration.kind == "interface_declaration") { return tokenName(file, declaration.name); }
+    if (declaration.kind == "class_declaration") { return tokenName(file, declaration.name); }
+    return nameBytes(file, nodeAt(file, ty.node).span);
+  });
+}
+
+export fn isGenericAggregate(type: TypeEntry): boolean {
+  return (type.kind == 13 || type.kind == 14) && type.length != 0;
+}
+
+// Interner keys refer to earlier type IDs. Hash those keys once so a repeated
+// nested argument cannot make split-unit C identifiers exponentially long.
+export fn startTypeNames(types: TypeContext): Ptr<u8> {
+  unsafe(() => {
+    const slots = types.count + 9;
+    let needed = types.instanceCount != 0;
+    for (let id: usize = 9; id < slots && !needed; id++) { needed = isGenericAggregate(typeAt(types, id)); }
+    if (!needed) { return nullPtr(); }
+    const names = calloc(slots, sizeOf(basis())) as Ptr<Hash>;
+    if (ptrIsNull(names)) { exit(70); }
+    for (let id: usize = 0; id < slots; id++) {
+      const type = typeAt(types, id);
+      let key = hashByte(basis(), type.kind);
+      if (type.kind >= 13 && type.kind <= 16) {
+        key = hashRange(hashModule(key, types.graph, type.module), recordName(types, id), 0);
+        if (type.kind == 16) {
+          const file = moduleAt(types.graph, type.module).file;
+          const declaration = nodeAt(file, type.node).syntax;
+          if (declaration.kind == "class_declaration") {
+            let cursor = declaration.typeArguments;
+            while (cursor != 0) {
+              const entry = linkAt(file, cursor);
+              const argument = nodeAt(file, entry.node).syntax;
+              if (argument.kind == "type") { key = hashByte(key, builtinTypeKind(file, argument.name)); }
+              cursor = entry.next;
+            }
+          }
+        }
+      }
+      if ((type.kind >= 9 && type.kind <= 12) || type.kind == 17 || type.kind == 19) {
+        key = hashDigest(key, ptrRead(ptrOffset(names, type.element)));
+        if (type.kind == 12) { key = hashWord(key, type.length); }
+      }
+      if (isGenericAggregate(type) || type.kind == 19) {
+        key = hashWord(key, type.length);
+        for (let index: usize = 0; index < type.length; index++) {
+          const argument = ptrRead(ptrOffset(type.parameters, index));
+          key = hashDigest(key, ptrRead(ptrOffset(names, argument)));
+        }
+      }
+      ptrWrite(ptrOffset(names, id), key);
+    }
+    return names as Ptr<u8>;
+  });
+}
+
+export fn printTypeNameKey(names: Ptr<u8>, id: usize): void {
+  unsafe(() => { printHash(ptrRead(ptrOffset(names as Ptr<Hash>, id))); });
+}
+
+fn annotation(types: TypeContext, module: usize, node: usize): usize {
+  unsafe(() => { return ptrRead(factsAt(types, module, node)).annotation; });
+}
+
+fn typeHashSlot(id: usize, nominal: boolean): usize {
+  let slot = id * 2;
+  if (nominal) { slot = slot + 1; }
+  return slot;
+}
+
+fn startTypeHashes(types: TypeContext): TypeHashState {
+  unsafe(() => {
+    const slots = types.count + 9;
+    const states = slots * 2;
+    const sample: TypeHashFrame = { id: 0, nominal: false, stage: 0, field: 0, value: basis() };
+    const values = calloc(states, sizeOf(basis())) as Ptr<Hash>;
+    const phases = calloc(states, 1);
+    const frames = calloc(states, sizeOf(sample)) as Ptr<TypeHashFrame>;
+    if (ptrIsNull(values) || ptrIsNull(phases) || ptrIsNull(frames)) { exit(70); }
+    return { values: values, phases: phases, frames: frames, slots: slots };
+  });
+}
+
+fn disposeTypeHashes(state: TypeHashState): void {
+  unsafe(() => {
+    free(state.values as Ptr<u8>);
+    free(state.phases);
+    free(state.frames as Ptr<u8>);
+  });
+}
+
+fn cycleDigest(types: TypeContext, id: usize, nominal: boolean): Hash {
+  unsafe(() => {
+    const type = typeAt(types, id);
+    let cycle = hashByte(hashByte(basis(), 2), type.kind);
+    if (type.kind >= 13 && type.kind <= 15) {
+      if (nominal) { cycle = hashModule(cycle, types.graph, type.module); }
+      cycle = hashRange(cycle, recordName(types, id), 0);
+    }
+    return hashByte(cycle, 3);
+  });
+}
+
+fn storeDigest(state: TypeHashState, id: usize, nominal: boolean, value: Hash): void {
+  unsafe(() => {
+    const slot = typeHashSlot(id, nominal);
+    ptrWrite(ptrOffset(state.values, slot), value);
+    ptrWrite(ptrOffset(state.phases, slot), 2);
+  });
+}
+
+// Frame stages: 0 start, 1 fields, 2 pointer child, 3 field child, and 4 finish
+// a pointer after its child digest. Iteration keeps the compiler stack bounded
+// by source nesting rather than the depth of a legal alias-free type chain.
+fn typeDigest(types: TypeContext, id: usize, nominal: boolean, state: TypeHashState): Hash {
+  unsafe(() => {
+    if (id < 9) { return hashByte(basis(), id); }
+    let slot = typeHashSlot(id, nominal);
+    if (slot >= state.slots * 2) { return hashByte(basis(), 1); }
+    let phase = ptrRead(ptrOffset(state.phases, slot));
+    if (phase == 2) { return ptrRead(ptrOffset(state.values, slot)); }
+    if (phase == 1) { return cycleDigest(types, id, nominal); }
+
+    let depth: usize = 1;
+    let pending = false;
+    let result = basis();
+    let initial: TypeHashFrame = { id: id, nominal: nominal, stage: 0, field: 0, value: basis() };
+    ptrWrite(state.frames, initial);
+    while (depth > 0) {
+      if (pending) {
+        if (depth == 0) { return result; }
+        const parentSlot = ptrOffset(state.frames, depth - 1);
+        let parent = ptrRead(parentSlot);
+        if (parent.stage == 2) {
+          parent.value = hashDigest(parent.value, result);
+          parent.stage = 4;
+        } else if (parent.stage == 3) {
+          parent.value = hashDigest(parent.value, result);
+          parent.stage = 1;
+        } else {
+          exit(70);
+          return basis();
+        }
+        ptrWrite(parentSlot, parent);
+        pending = false;
+        continue;
+      }
+
+      const frameSlot = ptrOffset(state.frames, depth - 1);
+      let frame = ptrRead(frameSlot);
+      const type = typeAt(types, frame.id);
+      if (frame.stage == 0) {
+        slot = typeHashSlot(frame.id, frame.nominal);
+        phase = ptrRead(ptrOffset(state.phases, slot));
+        if (phase == 2) {
+          result = ptrRead(ptrOffset(state.values, slot));
+          depth--;
+          pending = true;
+          continue;
+        }
+        if (phase == 1) {
+          result = cycleDigest(types, frame.id, frame.nominal);
+          depth--;
+          pending = true;
+          continue;
+        }
+        ptrWrite(ptrOffset(state.phases, slot), 1);
+        frame.value = hashByte(basis(), type.kind);
+        if (type.kind >= 9 && type.kind <= 11) {
+          frame.stage = 2;
+          ptrWrite(frameSlot, frame);
+          const child: TypeHashFrame = {
+            id: type.element, nominal: frame.nominal, stage: 0, field: 0, value: basis(),
+          };
+          ptrWrite(ptrOffset(state.frames, depth), child);
+          depth++;
+          continue;
+        }
+        if (type.kind == 12) {
+          frame.value = hashWord(frame.value, type.element);
+          frame.value = hashWord(frame.value, type.length);
+          storeDigest(state, frame.id, frame.nominal, frame.value);
+          result = frame.value;
+          depth--;
+          pending = true;
+          continue;
+        }
+        if (type.kind >= 13 && type.kind <= 15) {
+          const file = moduleAt(types.graph, type.module).file;
+          if (frame.nominal) { frame.value = hashModule(frame.value, types.graph, type.module); }
+          frame.value = hashRange(frame.value, recordName(types, frame.id), 0);
+          frame.field = recordFields(file, aggregateVariants(types, type));
+          frame.stage = 1;
+          ptrWrite(frameSlot, frame);
+          continue;
+        }
+        storeDigest(state, frame.id, frame.nominal, frame.value);
+        result = frame.value;
+        depth--;
+        pending = true;
+        continue;
+      }
+
+      if (frame.stage == 1) {
+        if (frame.field == 0) {
+          frame.value = hashByte(frame.value, 0);
+          storeDigest(state, frame.id, frame.nominal, frame.value);
+          result = frame.value;
+          depth--;
+          pending = true;
+          continue;
+        }
+        const file = moduleAt(types.graph, type.module).file;
+        const entry = linkAt(file, frame.field);
+        const syntax = nodeAt(file, entry.node).syntax;
+        frame.field = entry.next;
+        if (syntax.kind == "field") {
+          frame.value = hashRange(frame.value, tokenName(file, syntax.name), 0);
+          frame.stage = 3;
+          ptrWrite(frameSlot, frame);
+          const child: TypeHashFrame = {
+            id: fieldAnnotation(types, type, type.module, syntax.value), nominal: frame.nominal,
+            stage: 0, field: 0, value: basis(),
+          };
+          ptrWrite(ptrOffset(state.frames, depth), child);
+          depth++;
+        } else {
+          ptrWrite(frameSlot, frame);
+        }
+        continue;
+      }
+
+      if (frame.stage == 4) {
+        storeDigest(state, frame.id, frame.nominal, frame.value);
+        result = frame.value;
+        depth--;
+        pending = true;
+        continue;
+      }
+
+      exit(70);
+      return basis();
+    }
+    return result;
+  });
+}
+
+fn hashType(hash: Hash, types: TypeContext, id: usize, nominal: boolean,
+    state: TypeHashState): Hash {
+  unsafe(() => {
+    if (id < 9) { return hashByte(hash, typeAt(types, id).kind); }
+    return hashDigest(hash, typeDigest(types, id, nominal, state));
+  });
+}
+
+fn printIdentifier(name: Bytes, cIdentifier: boolean): void {
+  unsafe(() => {
+    for (let i: usize = 0; i < name.length; i++) {
+      const byte = byteAt(name, i);
+      if (cIdentifier && byte == 36) { std.print("_d"); }
+      else if (cIdentifier && byte == 95) { std.print("__"); }
+      else { putchar(byte as i32); }
+    }
+  });
+}
+
+export fn printCIdentifier(name: Bytes): void {
+  unsafe(() => { printIdentifier(name, true); });
+}
+
+export fn printFieldName(file: ParsedSource, field: usize): void {
+  unsafe(() => {
+    const syntax = nodeAt(file, linkAt(file, field).node).syntax;
+    if (syntax.kind == "field") { std.print("f_"); printIdentifier(tokenName(file, syntax.name), true); }
+  });
+}
+
+fn printExportNameWithHashes(types: TypeContext, module: usize, node: usize,
+    state: TypeHashState): void {
+  unsafe(() => {
+    const file = moduleAt(types.graph, module).file;
+    const functionNode = nodeAt(file, node).syntax;
+    if (functionNode.kind == "function") {
+      const name = tokenName(file, functionNode.name);
+      let hash = hashRange(hashModule(basis(), types.graph, module), name, 0);
+      let parameter = functionNode.parameters;
+      while (parameter != 0) {
+        const entry = linkAt(file, parameter);
+        const syntax = nodeAt(file, entry.node).syntax;
+        if (syntax.kind == "parameter") {
+          hash = hashType(hash, types, annotation(types, module, syntax.typeNode), true, state);
+        }
+        parameter = entry.next;
+      }
+      hash = hashByte(hash, 0);
+      if (functionNode.returnType != 0) {
+        hash = hashType(hash, types, annotation(types, module, functionNode.returnType - 1),
+          true, state);
+      }
+      else { hash = hashByte(hash, 1); }
+      std.print("xts_api_"); printIdentifier(name, true); std.print("_"); printHash(hash);
+    }
+  });
+}
+
+export fn printExportName(types: TypeContext, module: usize, node: usize): void {
+  unsafe(() => {
+    const state = startTypeHashes(types);
+    printExportNameWithHashes(types, module, node, state);
+    disposeTypeHashes(state);
+  });
+}
+
+// 0 supported, 1 unsupported, 2 union, 3 interface, 4 managed class, 5 nullable,
+// 6 function value, 7 async declaration, 8 borrowed record, 9 dynamic value,
+// 10 generic instance.
+fn mergeTypeStatus(left: i32, right: i32): i32 {
+  if (left == 10 || right == 10) { return 10; }
+  if (left == 9 || right == 9) { return 9; }
+  if (left == 8 || right == 8) { return 8; }
+  if (left == 6 || right == 6) { return 6; }
+  if (left == 5 || right == 5) { return 5; }
+  if (left == 4 || right == 4) { return 4; }
+  if (left == 3 || right == 3) { return 3; }
+  if (left == 2 || right == 2) { return 2; }
+  if (left == 1 || right == 1) { return 1; }
+  return 0;
+}
+
+// Encode a type plus pointer and union-context bits in one queue slot. The seen
+// array makes shared subtrees linear and terminates cycles without a recursion limit.
+fn enqueueType(id: usize, parameter: boolean, unionContext: boolean,
+    queue: Ptr<usize>, seen: Ptr<u8>, tail: usize, slots: usize): usize {
+  unsafe(() => {
+    if (id >= slots) { return tail; }
+    let encoded = id * 4;
+    if (parameter) { encoded = encoded + 2; }
+    if (unionContext) { encoded = encoded + 1; }
+    const mark = ptrOffset(seen, encoded);
+    if (ptrRead(mark) != 0) { return tail; }
+    ptrWrite(mark, 1);
+    ptrWrite(ptrOffset(queue, tail), encoded);
+    return tail + 1;
+  });
+}
+
+fn typeStatus(types: TypeContext, id: usize, parameter: boolean): i32 {
+  unsafe(() => {
+    const slots = types.count + 9;
+    const states = slots * 4;
+    const queue = calloc(states, sizeOf(states)) as Ptr<usize>;
+    const seen = calloc(states, 1);
+    if (ptrIsNull(queue) || ptrIsNull(seen)) { exit(70); }
+    let head: usize = 0;
+    let tail = enqueueType(id, parameter, false, queue, seen, 0, slots);
+    let status: i32 = 0;
+    while (head < tail) {
+      const encoded = ptrRead(ptrOffset(queue, head));
+      head++;
+      const current = encoded / 4;
+      const type = typeAt(types, current);
+      const pointer = encoded % 4 >= 2;
+      const unionContext = encoded % 2 == 1;
+      if (isGenericAggregate(type)) { status = 10; break; }
+      if (type.kind == 20 || type.kind == 21) { status = 9; break; }
+      if (type.kind == 13 && borrowedRecord(types, current)) { status = 8; break; }
+      if (type.kind == 19) { status = 6; break; }
+      if (type.kind == 17 || type.kind == 18) { status = 5; break; }
+      if (type.kind == 16) { status = 4; break; }
+      if (type.kind == 15) {
+        status = 3;
+        break;
+      }
+      if (type.kind == 14) {
+        status = mergeTypeStatus(status, 2);
+        const file = moduleAt(types.graph, type.module).file;
+        let variant = aggregateVariants(types, type);
+        while (variant != 0) {
+          let field = recordFields(file, variant);
+          while (field != 0) {
+            const entry = linkAt(file, field);
+            const syntax = nodeAt(file, entry.node).syntax;
+            if (syntax.kind == "field") {
+              tail = enqueueType(fieldAnnotation(types, type, type.module, syntax.value), false, true,
+                queue, seen, tail, slots);
+            }
+            field = entry.next;
+          }
+          variant = linkAt(file, variant).next;
+        }
+      } else if (type.kind == 9) {
+        tail = enqueueType(type.element, true, unionContext, queue, seen, tail, slots);
+      } else if (type.kind == 13) {
+        const file = moduleAt(types.graph, type.module).file;
+        let field = recordFields(file, aggregateVariants(types, type));
+        while (field != 0) {
+          const entry = linkAt(file, field);
+          const syntax = nodeAt(file, entry.node).syntax;
+          if (syntax.kind == "field") {
+            tail = enqueueType(fieldAnnotation(types, type, type.module, syntax.value), false, unionContext,
+              queue, seen, tail, slots);
+          }
+          field = entry.next;
+        }
+      } else if ((type.kind == 10 || type.kind == 11) && pointer
+          && type.element >= 2 && type.element <= 8) {
+        status = mergeTypeStatus(status, 0);
+      } else if (type.kind >= 1 && type.kind <= 8 && (type.kind != 4 || pointer)) {
+        status = mergeTypeStatus(status, 0);
+      } else {
+        if (!unionContext) { status = mergeTypeStatus(status, 1); }
+      }
+    }
+    free(queue as Ptr<u8>);
+    free(seen);
+    return status;
+  });
+}
+
+export fn signatureStatus(types: TypeContext, module: usize, node: usize): i32 {
+  unsafe(() => {
+    const file = moduleAt(types.graph, module).file;
+    const syntax = nodeAt(file, node).syntax;
+    if (syntax.kind != "function" || syntax.typeParameters != 0) { return 1; }
+    if (syntax.asynchronous) { return 7; }
+    let status: i32 = 0;
+    if (syntax.returnType != 0) {
+      status = mergeTypeStatus(status,
+        typeStatus(types, annotation(types, module, syntax.returnType - 1), false));
+    }
+    let parameter = syntax.parameters;
+    while (parameter != 0) {
+      const entry = linkAt(file, parameter);
+      const param = nodeAt(file, entry.node).syntax;
+      if (param.kind == "parameter") {
+        status = mergeTypeStatus(status,
+          typeStatus(types, annotation(types, module, param.typeNode), true));
+      }
+      parameter = entry.next;
+    }
+    return status;
+  });
+}
+
+fn markType(types: TypeContext, marked: Ptr<u8>, queue: Ptr<usize>, id: usize): void {
+  unsafe(() => {
+    const slots = types.count + 9;
+    if (id >= slots || ptrRead(ptrOffset(marked, id)) != 0) { return; }
+    ptrWrite(ptrOffset(marked, id), 1);
+    let tail: usize = 0;
+    ptrWrite(ptrOffset(queue, tail), id);
+    tail++;
+    while (tail != 0) {
+      tail--;
+      const current = ptrRead(ptrOffset(queue, tail));
+      const type = typeAt(types, current);
+      if (type.kind >= 9 && type.kind <= 11 && type.element < slots
+          && ptrRead(ptrOffset(marked, type.element)) == 0) {
+        ptrWrite(ptrOffset(marked, type.element), 1);
+        ptrWrite(ptrOffset(queue, tail), type.element);
+        tail++;
+      }
+      if (type.kind == 13) {
+        const file = moduleAt(types.graph, type.module).file;
+        let field = recordFields(file, aggregateVariants(types, type));
+        while (field != 0) {
+          const entry = linkAt(file, field);
+          const syntax = nodeAt(file, entry.node).syntax;
+          if (syntax.kind == "field") {
+            const child = fieldAnnotation(types, type, type.module, syntax.value);
+            if (child < slots && ptrRead(ptrOffset(marked, child)) == 0) {
+              ptrWrite(ptrOffset(marked, child), 1);
+              ptrWrite(ptrOffset(queue, tail), child);
+              tail++;
+            }
+          }
+          field = entry.next;
+        }
+      }
+    }
+  });
+}
+
+export fn collectExportTypes(types: TypeContext, marked: Ptr<u8>): usize {
+  unsafe(() => {
+    const slots = types.count + 9;
+    const queue = calloc(slots, sizeOf(slots)) as Ptr<usize>;
+    if (ptrIsNull(queue)) { exit(70); }
+    let count: usize = 0;
+    for (let module: usize = 1; module <= types.graph.moduleCount; module++) {
+      if (isInternalLibrary(types.graph, module)) { continue; }
+      const file = moduleAt(types.graph, module).file;
+      let cursor = firstModuleItem(file);
+      while (cursor != 0) {
+        const entry = linkAt(file, cursor);
+        const syntax = nodeAt(file, entry.node).syntax;
+        cursor = entry.next;
+        if (syntax.kind != "function" || syntax.body == 0 || !syntax.exported || signatureStatus(types, module, entry.node) != 0) { continue; }
+        count++;
+        if (syntax.returnType != 0) { markType(types, marked, queue, annotation(types, module, syntax.returnType - 1)); }
+        let parameter = syntax.parameters;
+        while (parameter != 0) {
+          const argument = linkAt(file, parameter);
+          const param = nodeAt(file, argument.node).syntax;
+          if (param.kind == "parameter") { markType(types, marked, queue, annotation(types, module, param.typeNode)); }
+          parameter = argument.next;
+        }
+      }
+    }
+    free(queue as Ptr<u8>);
+    return count;
+  });
+}
+
+export fn hasAmbiguousRecordNames(types: TypeContext, marked: Ptr<u8>): boolean {
+  unsafe(() => {
+    for (let id: usize = 9; id < types.count + 9; id++) {
+      if (ptrRead(ptrOffset(marked, id)) == 0 || typeAt(types, id).kind != 13) { continue; }
+      const name = recordName(types, id);
+      for (let other: usize = 9; other < id; other++) {
+        if (ptrRead(ptrOffset(marked, other)) != 0 && typeAt(types, other).kind == 13
+            && equalNames(name, recordName(types, other))) { return true; }
+      }
+    }
+    return false;
+  });
+}
+
+fn sameParameters(types: TypeContext, module: usize, first: usize, other: usize, second: usize): boolean {
+  unsafe(() => {
+    const left = moduleAt(types.graph, module).file;
+    const right = moduleAt(types.graph, other).file;
+    let a = first;
+    let b = second;
+    while (a != 0 && b != 0) {
+      const lhs = linkAt(left, a);
+      const rhs = linkAt(right, b);
+      const x = nodeAt(left, lhs.node).syntax;
+      const y = nodeAt(right, rhs.node).syntax;
+      if (x.kind != "parameter" || y.kind != "parameter") { return false; }
+      if (annotation(types, module, x.typeNode) != annotation(types, other, y.typeNode)) { return false; }
+      a = lhs.next;
+      b = rhs.next;
+    }
+    return a == b;
+  });
+}
+
+export type DeclarationConflict = { module: usize; node: usize; };
+
+// A single .d.xts merges exports from all loaded modules into one declaration scope.
+export fn declarationConflict(types: TypeContext, marked: Ptr<u8>): DeclarationConflict {
+  unsafe(() => {
+    for (let module: usize = 1; module <= types.graph.moduleCount; module++) {
+      if (isInternalLibrary(types.graph, module)) { continue; }
+      const file = moduleAt(types.graph, module).file;
+      let cursor = firstModuleItem(file);
+      while (cursor != 0) {
+        const entry = linkAt(file, cursor);
+        const syntax = nodeAt(file, entry.node).syntax;
+        cursor = entry.next;
+        if (syntax.kind != "function" || syntax.body == 0 || !syntax.exported
+            || signatureStatus(types, module, entry.node) != 0) { continue; }
+        const name = tokenName(file, syntax.name);
+        for (let id: usize = 9; id < types.count + 9; id++) {
+          if (ptrRead(ptrOffset(marked, id)) != 0 && typeAt(types, id).kind == 13 && equalNames(name, recordName(types, id))) {
+            return { module: module, node: entry.node };
+          }
+        }
+        for (let other: usize = 1; other < module; other++) {
+          if (isInternalLibrary(types.graph, other)) { continue; }
+          const previous = moduleAt(types.graph, other).file;
+          let item = firstModuleItem(previous);
+          while (item != 0) {
+            const link = linkAt(previous, item);
+            const decl = nodeAt(previous, link.node).syntax;
+            item = link.next;
+            if (decl.kind == "function" && decl.body != 0 && decl.exported && equalNames(name, tokenName(previous, decl.name))
+                && sameParameters(types, module, syntax.parameters, other, decl.parameters)
+                && signatureStatus(types, other, link.node) == 0) {
+              return { module: module, node: entry.node };
+            }
+          }
+        }
+      }
+    }
+    return { module: 0, node: 0 };
+  });
+}
+
+fn printTypeHash(types: TypeContext, id: usize, state: TypeHashState): void {
+  unsafe(() => { printHash(typeDigest(types, id, false, state)); });
+}
+
+fn printHeaderType(types: TypeContext, id: usize, state: TypeHashState): void {
+  unsafe(() => {
+    const type = typeAt(types, id);
+    if (type.kind == 9) { printHeaderType(types, type.element, state); std.print(" *"); }
+    else if (type.kind == 10 || type.kind == 11) {
+      if (type.kind == 10) { std.print("xts_api_slice_"); }
+      else { std.print("xts_api_mut_slice_"); }
+      printType(types, type.element);
+    }
+    else if (type.kind == 13) { std.print("xts_api_record_"); printTypeHash(types, id, state); }
+    else { printCType(id); }
+  });
+}
+
+fn printLayoutStart(types: TypeContext, id: usize, state: TypeHashState): void {
+  unsafe(() => {
+    std.print("#ifndef XTSC_LAYOUT_"); printTypeHash(types, id, state);
+    std.print("\n#define XTSC_LAYOUT_"); printTypeHash(types, id, state);
+    std.print("\ntypedef struct {\n");
+  });
+}
+
+fn printLayouts(types: TypeContext, marked: Ptr<u8>, declaration: boolean,
+    state: TypeHashState): void {
+  unsafe(() => {
+    if (!declaration) {
+      if (ptrRead(ptrOffset(marked, 4)) != 0) {
+        std.print("#ifndef XTSC_STRING_TYPE_DEFINED\n#define XTSC_STRING_TYPE_DEFINED\n");
+        std.print("typedef struct { const uint16_t *data; size_t len; } xts_string;\n#endif\n");
+      }
+      for (let id: usize = 9; id < types.count + 9; id++) {
+        const type = typeAt(types, id);
+        if ((type.kind == 10 || type.kind == 11) && ptrRead(ptrOffset(marked, id)) != 0) {
+          printLayoutStart(types, id, state);
+          std.print("  ");
+          if (type.kind == 10) { std.print("const "); }
+          printCType(type.element); std.print(" *data;\n  size_t length;\n} ");
+          printHeaderType(types, id, state); std.print(";\n#endif\n");
+        }
+      }
+    }
+    for (let index: usize = 0; index < types.layoutCount; index++) {
+      const id = ptrRead(ptrOffset(types.layoutOrder, index));
+      if (ptrRead(ptrOffset(marked, id)) == 0) { continue; }
+      const type = typeAt(types, id);
+      const file = moduleAt(types.graph, type.module).file;
+      if (declaration) {
+        std.print("export type "); printIdentifier(recordName(types, id), false); std.print(" = {\n");
+      } else { printLayoutStart(types, id, state); }
+      let field = recordFields(file, aggregateVariants(types, type));
+      while (field != 0) {
+        const entry = linkAt(file, field);
+        const syntax = nodeAt(file, entry.node).syntax;
+        if (syntax.kind == "field") {
+          const value = fieldAnnotation(types, type, type.module, syntax.value);
+          std.print("  ");
+          if (declaration) {
+            if (syntax.readonly) { std.print("readonly "); }
+            printIdentifier(tokenName(file, syntax.name), false); std.print(": "); printType(types, value);
+          }
+          else { printHeaderType(types, value, state); std.print(" "); printFieldName(file, field); }
+          std.print(";\n");
+        }
+        field = entry.next;
+      }
+      if (declaration) { std.print("};\n\n"); }
+      else { std.print("} "); printHeaderType(types, id, state); std.print(";\n#endif\n"); }
+    }
+  });
+}
+
+fn printExports(types: TypeContext, declaration: boolean,
+    state: TypeHashState): void {
+  unsafe(() => {
+    for (let module: usize = 1; module <= types.graph.moduleCount; module++) {
+      if (isInternalLibrary(types.graph, module)) { continue; }
+      const file = moduleAt(types.graph, module).file;
+      let cursor = firstModuleItem(file);
+      while (cursor != 0) {
+        const entry = linkAt(file, cursor);
+        const syntax = nodeAt(file, entry.node).syntax;
+        cursor = entry.next;
+        if (syntax.kind != "function" || syntax.body == 0 || !syntax.exported || signatureStatus(types, module, entry.node) != 0) { continue; }
+        let returns: usize = 1;
+        if (syntax.returnType != 0) { returns = annotation(types, module, syntax.returnType - 1); }
+        if (declaration) { std.print("export declare fn "); printIdentifier(tokenName(file, syntax.name), false); }
+        else {
+          printHeaderType(types, returns, state);
+          std.print(" ");
+          printExportNameWithHashes(types, module, entry.node, state);
+        }
+        std.print("(");
+        let parameter = syntax.parameters;
+        if (parameter == 0 && !declaration) { std.print("void"); }
+        while (parameter != 0) {
+          const argument = linkAt(file, parameter);
+          const param = nodeAt(file, argument.node).syntax;
+          if (param.kind == "parameter") {
+            if (parameter != syntax.parameters) { std.print(", "); }
+            if (declaration) { printIdentifier(tokenName(file, param.name), false); std.print(": "); }
+            const value = annotation(types, module, param.typeNode);
+            if (declaration) { printType(types, value); }
+            else { printHeaderType(types, value, state); }
+          }
+          parameter = argument.next;
+        }
+        std.print(")");
+        if (declaration) {
+          std.print(": "); printType(types, returns); std.print(" from \"");
+          printExportNameWithHashes(types, module, entry.node, state);
+          std.print("\"");
+        }
+        std.print(";\n");
+      }
+    }
+  });
+}
+
+export fn printInterface(types: TypeContext, marked: Ptr<u8>, declaration: boolean): void {
+  unsafe(() => {
+    const state = startTypeHashes(types);
+    std.print("// Generated by xtsc. Do not edit.\n");
+    if (!declaration) { std.print("#include <stdbool.h>\n#include <stddef.h>\n#include <stdint.h>\n\n"); }
+    printLayouts(types, marked, declaration, state);
+    if (!declaration) { std.print("\n#ifdef __cplusplus\nextern \"C\" {\n#endif\n"); }
+    printExports(types, declaration, state);
+    if (!declaration) { std.print("#ifdef __cplusplus\n}\n#endif\n"); }
+    disposeTypeHashes(state);
+  });
+}

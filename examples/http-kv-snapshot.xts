@@ -1,0 +1,97 @@
+import { Map } from "collect";
+import * as fs from "fs";
+import * as json from "json";
+import * as strings from "strings";
+
+export fn validKey(data: Slice<u8>, start: usize, end: usize): boolean {
+  if (end <= start || end > data.length || end - start > 64) { return false; }
+  for (let index = start; index < end; index++) {
+    const byte = data[index];
+    if (!((byte >= 48 && byte <= 57) || (byte >= 65 && byte <= 90)
+    || (byte >= 97 && byte <= 122) || byte == 45 || byte == 95)) { return false; }
+  }
+  return true;
+}
+
+export fn restoreSnapshot(values: Map<string, string>, keys: Map<usize, string>): boolean {
+  unsafe(() => {
+    const path: Array<u8, 7> = [107, 118, 46, 106, 115, 111, 110]; // kv.json
+    let buffer: Array<u8, 262144>;
+    const read = fs.readFileInto(path, addressOf(buffer[0]), buffer.length);
+    if (!read.ok) { return read.code == 2; }
+    if (read.truncated) { return false; }
+    const decoded = strings.decodeUtf8(buffer, 0, read.bytesRead);
+    if (!decoded.ok) { return false; }
+    const parsed = json.parse(decoded.text);
+    if (!parsed.ok) { return false; }
+    const object = parsed.value;
+    if (object.kind != "object" || object.length > 64) { return false; }
+
+    let utf8: Array<u8, 16384>;
+    for (let index: usize = 0; index < object.length; index++) {
+      const member = json.keyAt(object, index);
+      if (member.kind != "ok") { return false; }
+      const name = member.value;
+      if (name.kind != "string" || name.value.length > 64 || values.has(name.value)) { return false; }
+      const encoded = strings.encodeUtf8Into(name.value, addressOf(utf8[0]), utf8.length, 0);
+      if (!encoded.ok || !validKey(utf8, 0, encoded.bytesWritten)) { return false; }
+      const entry = json.get(object, name.value);
+      if (entry.kind != "ok") { return false; }
+      const value = entry.value;
+      if (value.kind != "string"
+      || !strings.encodeUtf8Into(value.value, addressOf(utf8[0]), utf8.length, 0).ok) { return false; }
+      values.set(name.value, value.value);
+      keys.set(index, name.value);
+    }
+    return true;
+  });
+}
+
+export fn saveSnapshot(values: Map<string, string>, keys: Map<usize, string>, key: string, value: string): boolean {
+  unsafe(() => {
+    const present = values.has(key);
+    if (!present && keys.size == 64) { return false; }
+    let buffer: Array<u8, 262144>;
+    let offset: usize = 1;
+    buffer[0] = 123; // {
+    let length = keys.size;
+    if (!present) { length++; }
+    for (let index: usize = 0; index < length; index++) {
+      let name = key;
+      if (index < keys.size) {
+        const existing = keys.get(index);
+        if (existing == null) { return false; }
+        name = existing;
+      }
+      let text = value;
+      if (name.length != key.length || !strings.startsWith(name, key)) {
+        const previous = values.get(name);
+        if (previous == null) { return false; }
+        text = previous;
+      }
+      if (index != 0) {
+        if (offset == buffer.length) { return false; }
+        buffer[offset] = 44; // ,
+        offset++;
+      }
+      const encodedName = strings.encodeUtf8Into(json.stringify(name), addressOf(buffer[0]), buffer.length, offset);
+      if (!encodedName.ok) { return false; }
+      offset = offset + encodedName.bytesWritten;
+      if (offset == buffer.length) { return false; }
+      buffer[offset] = 58; // :
+      offset++;
+      const encodedValue = strings.encodeUtf8Into(json.stringify(text), addressOf(buffer[0]), buffer.length, offset);
+      if (!encodedValue.ok) { return false; }
+      offset = offset + encodedValue.bytesWritten;
+    }
+    if (buffer.length - offset < 2) { return false; }
+    buffer[offset] = 125; // }
+    buffer[offset + 1] = 10;
+
+    const path: Array<u8, 7> = [107, 118, 46, 106, 115, 111, 110]; // kv.json
+    if (!fs.writeFile(path, buffer, offset + 2).ok) { return false; }
+    if (!present) { keys.set(keys.size, key); }
+    values.set(key, value);
+    return true;
+  });
+}

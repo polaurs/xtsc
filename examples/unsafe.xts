@@ -1,0 +1,25 @@
+import * as std from "std";
+
+declare fn malloc(size: usize): Ptr<u8>;
+declare fn free(pointer: Ptr<u8>): void;
+
+fn main(): i32 {
+  let value: u32 = 41;
+  let values: Array<u32, 2> = [10, 20];
+  unsafe(() => {
+    const pointer: Ptr<u32> = addressOf(value);
+    ptrWrite(pointer, ptrRead(pointer) + 1);
+    const base: Ptr<u32> = addressOf(values[0]);
+    ptrWrite(ptrOffset(base, 1), 7);
+    const bytes: Ptr<u8> = malloc(4);
+    if (ptrIsNull(bytes)) {
+      return 1;
+    }
+    ptrWriteVolatile(pointer, ptrReadVolatile(pointer));
+    free(bytes);
+    asm("nop");
+  });
+  std.println(value);
+  std.println(values[1]);
+  return 0;
+}

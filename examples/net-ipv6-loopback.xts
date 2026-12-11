@@ -1,0 +1,81 @@
+import * as net from "net";
+import { TcpStream } from "net";
+import * as std from "std";
+
+fn sendAll(stream: TcpStream, data: Slice<u8>): boolean {
+  let offset: usize = 0;
+  while (offset < data.length) {
+    const result = net.write(stream, data, offset);
+    if (!result.ok || result.bytesWritten == 0) {
+      return false;
+    }
+    offset = offset + result.bytesWritten;
+  }
+  return true;
+}
+
+fn readExact(stream: TcpStream, data: Ptr<u8>, length: usize): boolean {
+  unsafe(() => {
+    let offset: usize = 0;
+    while (offset < length) {
+      const result = net.read(stream, ptrOffset(data, offset), length - offset);
+      if (result.kind != "ok" || result.bytesRead == 0) {
+        return false;
+      }
+      offset = offset + result.bytesRead;
+    }
+    return true;
+  });
+}
+
+fn main(): i32 {
+  const listening = net.listen(net.ipv6("::1", 0));
+  if (!listening.ok) {
+    return 1;
+  }
+  const listener = listening.listener;
+  const connected = net.connect(net.ipv6("::1", listener.port));
+  if (!connected.ok) {
+    return 2;
+  }
+  const accepted = net.accept(listener);
+  if (!accepted.ok) {
+    return 3;
+  }
+  const client = connected.stream;
+  const server = accepted.stream;
+  const ping: Array<u8, 4> = [112, 105, 110, 103];
+  const pong: Array<u8, 4> = [112, 111, 110, 103];
+  let received: Array<u8, 4>;
+  if (!sendAll(client, ping)) {
+    return 4;
+  }
+  unsafe(() => {
+    if (!readExact(server, addressOf(received[0]), received.length) ||
+    received[0] != 112 || received[1] != 105 || received[2] != 110 || received[3] != 103) {
+      return 5;
+    }
+  });
+  if (!sendAll(server, pong)) {
+    return 6;
+  }
+  unsafe(() => {
+    if (!readExact(client, addressOf(received[0]), received.length) ||
+    received[0] != 112 || received[1] != 111 || received[2] != 110 || received[3] != 103) {
+      return 7;
+    }
+  });
+  if (!net.close(client).ok) {
+    return 8;
+  }
+  unsafe(() => {
+    if (net.read(server, addressOf(received[0]), received.length).kind != "eof") {
+      return 9;
+    }
+  });
+  if (!net.close(server).ok || !net.close(listener).ok) {
+    return 10;
+  }
+  std.println("IPv6 ping / pong / EOF");
+  return 0;
+}

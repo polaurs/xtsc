@@ -1,0 +1,13 @@
+import * as std from "std";
+
+type Point = { x: i32; y: i32; };
+
+fn main(): void {
+  const start: Point = { x: 10, y: 20 };
+  let cursor = start;
+  cursor.x = cursor.x + 3;
+  cursor.y = cursor.y + 4;
+
+  std.println(`start = (${start.x}, ${start.y})`);
+  std.println(`cursor = (${cursor.x}, ${cursor.y})`);
+}

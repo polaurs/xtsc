@@ -1,0 +1,109 @@
+import { Result } from "result";
+
+// Text positions and lengths count UTF-16 code units, matching string.length.
+// The native implementation lives in src/runtime/text.c.
+declare fn nativeIndexOf(text: string, part: string): i32 from "xts_text_index_of";
+declare fn nativeStartsWith(text: string, part: string): boolean from "xts_text_starts_with";
+declare fn nativeEndsWith(text: string, part: string): boolean from "xts_text_ends_with";
+declare fn nativeIncludes(text: string, part: string): boolean from "xts_text_includes";
+declare fn nativeSubstring(text: string, start: i32, end: i32, result: Ptr<string>): void from "xts_text_substring";
+declare fn nativeTrim(text: string, result: Ptr<string>): void from "xts_text_trim";
+declare fn nativeTrimStart(text: string, result: Ptr<string>): void from "xts_text_trim_start";
+declare fn nativeTrimEnd(text: string, result: Ptr<string>): void from "xts_text_trim_end";
+declare fn nativeParseInt(text: string, value: Ptr<i32>): u8 from "xts_text_parse_int";
+declare fn nativeDecodeUtf8(data: Slice<u8>, start: usize, end: usize, result: Ptr<string>, valid: Ptr<boolean>): void from "xts_text_decode_utf8";
+declare fn nativeEncodeUtf8Into(text: string, destination: Ptr<u8>, capacity: usize, offset: usize, written: Ptr<usize>): boolean from "xts_text_encode_utf8_into";
+declare fn nativeMatchesAscii(text: string, data: Slice<u8>, start: usize, end: usize): boolean from "xts_text_matches_ascii";
+
+// Returns the first index of part in text, or -1 when it is absent.
+// An empty part matches at index 0, including in an empty text.
+export fn indexOf(text: string, part: string): i32 {
+  unsafe(() => { return nativeIndexOf(text, part); });
+}
+
+export fn startsWith(text: string, part: string): boolean {
+  unsafe(() => { return nativeStartsWith(text, part); });
+}
+
+export fn endsWith(text: string, part: string): boolean {
+  unsafe(() => { return nativeEndsWith(text, part); });
+}
+
+export fn includes(text: string, part: string): boolean {
+  unsafe(() => { return nativeIncludes(text, part); });
+}
+
+// Clamps both bounds to the text length, swaps them when start is greater than
+// end, and returns the selected code units. Negative bounds count as zero.
+export fn substring(text: string, start: i32, end: i32): string {
+  let result: string = "";
+  unsafe(() => { nativeSubstring(text, start, end, addressOf(result)); });
+  return result;
+}
+
+// Trim functions remove ECMAScript whitespace from both ends, the start, or
+// the end. An unchanged result is copied so it keeps the entry lifetime.
+export fn trim(text: string): string {
+  let result: string = "";
+  unsafe(() => { nativeTrim(text, addressOf(result)); });
+  return result;
+}
+
+export fn trimStart(text: string): string {
+  let result: string = "";
+  unsafe(() => { nativeTrimStart(text, addressOf(result)); });
+  return result;
+}
+
+export fn trimEnd(text: string): string {
+  let result: string = "";
+  unsafe(() => { nativeTrimEnd(text, addressOf(result)); });
+  return result;
+}
+
+// Parses an optional sign followed by decimal digits. The whole input must be
+// consumed; surrounding whitespace, prefixes, and trailing text are rejected.
+// Errors: 1 = no digits, 2 = invalid character, 3 = outside i32 range.
+export fn parseInt(text: string): Result<i32, u8> {
+  let value: i32 = 0;
+  let code: u8 = 0;
+  unsafe(() => { code = nativeParseInt(text, addressOf(value)); });
+  if (code == 0) { return { kind: "ok", value: value }; }
+  return { kind: "err", error: code };
+}
+
+export type DecodeUtf8Result =
+| { readonly ok: true; text: string; }
+| { readonly ok: false; };
+
+export fn decodeUtf8(data: Slice<u8>): DecodeUtf8Result {
+  return decodeUtf8(data, 0, data.length);
+}
+
+// Decode [start, end) as UTF-8 and copy it into an owned string.
+export fn decodeUtf8(data: Slice<u8>, start: usize, end: usize): DecodeUtf8Result {
+  let result = "";
+  let valid = false;
+  unsafe(() => { nativeDecodeUtf8(data, start, end, addressOf(result), addressOf(valid)); });
+  if (valid) { return { ok: true, text: result }; }
+  return { ok: false };
+}
+
+export type EncodeUtf8Result =
+| { readonly ok: true; bytesWritten: usize; }
+| { readonly ok: false; };
+
+// Write complete UTF-8 bytes at offset without a terminator. The pointer must
+// address capacity writable bytes, or be null when capacity is zero. Invalid
+// UTF-16, an out-of-range offset or insufficient space leaves storage untouched.
+export fn encodeUtf8Into(text: string, destination: Ptr<u8>, capacity: usize, offset: usize): EncodeUtf8Result {
+  let written: usize = 0;
+  let valid = false;
+  unsafe(() => { valid = nativeEncodeUtf8Into(text, destination, capacity, offset, addressOf(written)); });
+  if (valid) { return { ok: true, bytesWritten: written }; }
+  return { ok: false };
+}
+
+export fn matchesAscii(text: string, data: Slice<u8>, start: usize, end: usize): boolean {
+  unsafe(() => { return nativeMatchesAscii(text, data, start, end); });
+}

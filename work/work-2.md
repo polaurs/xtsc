@@ -1,0 +1,182 @@
+# work-2 整数位运算和源码工具链
+
+**状态** 位运算专项通过，format/lint 功能完成，待独立复核 · 2026-11-27
+
+原计划的独立 `math` 包与 `work-4` 正在实现的标准库数学函数重复，因此调整范围。本轮补齐规格已声明但实现缺失的整数位运算和移位：`&`、`|`、`^`、`~`、`<<`、`>>`。Rust seed 与 XTS 自举编译器必须接受同一语法并产生一致行为。
+
+## 涉及文件
+
+| 文件 | 计划 |
+| --- | --- |
+| [`src/lexer.rs`](../src/lexer.rs) | 增加位运算和移位 token，保留类型联合使用的 `|`。 |
+| [`src/parser.rs`](../src/parser.rs)、[`src/ast.rs`](../src/ast.rs) | 增加位运算、移位和按位取反的优先级与 AST。 |
+| [`src/typecheck.rs`](../src/typecheck.rs) | 限定整数类型，处理字面量统一、位移量检查和位宽规则。 |
+| [`src/codegen.rs`](../src/codegen.rs) | 生成无未定义行为的 C11 位运算和移位辅助代码。 |
+| [`compiler/lexer.xts`](../compiler/lexer.xts) | 同步 XTS 词法 token。 |
+| [`compiler/parser.xts`](../compiler/parser.xts) | 同步自举 parser 的优先级和 AST。 |
+| [`compiler/typecheck.xts`](../compiler/typecheck.xts)、[`compiler/codegen.xts`](../compiler/codegen.xts) | 同步自举类型检查和 C 生成。 |
+| [`tests/cli.rs`](../tests/cli.rs)、[`bootstrap/verify_codegen.py`](../bootstrap/verify_codegen.py) | 覆盖值语义、边界检查、类型错误和双实现差分。 |
+| 文档 | 更新语法、C 后端、测试入口和项目状态说明。 |
+
+## 边界
+
+- 位运算只接受整数类型，不接受 `number` 或 `boolean`。
+- 两个操作数必须统一为同一整数类型，无类型整数文字可跟随另一侧类型。
+- 移位量必须在 `0 .. 位宽` 内，越界触发带源位置的 trap。左移按位宽保留低比特，避免 C 的有符号左移未定义行为。
+- `>>` 对有符号类型执行算术右移，对无符号类型执行逻辑右移。
+- 不修改 `work-1` 占用的驱动、基准和验收文件。
+- 不修改 `work-4` 占用的 `stdlib/std.xts`、`examples/math.xts` 和 `bootstrap/verify_std.py`。
+
+## 验收
+
+1. Rust 编译器可构建并运行覆盖全部六种操作的 `.xts` 程序，错误类型和越界移位有稳定诊断或 trap。
+2. 固定 seed 引导出的 XTS 编译器可编译同一语料，stage2/stage3 一致。
+3. `cargo fmt --check`、`cargo test`、`cargo clippy --all-targets -- -D warnings` 通过。
+
+## 交接记录
+
+### 本轮修复
+
+- [`compiler/typecheck.xts`](../compiler/typecheck.xts) 在操作数统一后检查 `common`，不再检查统一前的 `lhs.typeId`/`rhs.typeId`。`word: u32 & 3`、`3 << word` 与裸 `0` 位移量可由另一侧整数类型确定；`number` 或 `boolean` 仍报 `invalid_operator`。
+- [`compiler/codegen.xts`](../compiler/codegen.xts) 只在 i32 左移分支输出 `UINT32_MAX` 和 32 位宽。u8/u32/usize 继续使用各自的无符号上限，算术溢出仍使用 `INT32_MIN`/`INT32_MAX` 检查。
+- [`tests/cli.rs`](../tests/cli.rs)、[`bootstrap/verify_typecheck.py`](../bootstrap/verify_typecheck.py) 和 [`bootstrap/verify_codegen.py`](../bootstrap/verify_codegen.py) 覆盖左右裸字面量、零位移、左右越界和负位移、非整数操作数、u32/i32 最高位、i32 算术右移以及 `-1 << 1`。
+
+`1 << 31` 和 `-1 << 1` 的位宽验收使用显式 `i32` 操作数，即 `(1 as i32) << (31 as i32)` 与 `(-1 as i32) << (1 as i32)`。当前 binary 表达式不会从外层声明向两个裸数字字面量传播目标类型，这与 Rust seed 的现有规则一致。
+
+### 固定快照
+
+共享目录仍在变化，因此从 [`work-1-std-math-utc`](../target/self-host/work-1-std-math-utc/report.json) 的 `sources` 建立独立快照，只叠加本切片的 `compiler/{lexer,parser,typecheck,codegen,c_scalar}.xts` 和 `examples/bitwise.xts`：
+
+- 源码快照：[`target/self-host/work-2-bitwise-sources`](../target/self-host/work-2-bitwise-sources)
+- 构建包：[`target/self-host/work-2-bitwise/report.json`](../target/self-host/work-2-bitwise/report.json)
+- 快照 `sourceTreeSha256`：`a89fd2db1d0419e312f46838822a34a4e9763a16f8d38c87e3fc58ff773bf0aa`
+- `runtimeSha256`：`441dabc5e8eaa7e002ddee69cc9fd7262384be2d007b3e5cb6accb5f545045fe`
+- stage2/stage3 编译器：`5537570aa31993e5dee5ddcd4af59fbcf8250816ba804682f31236bf89d1e7bd`
+- stage2/stage3 `driver.c`：`ba27b7a9cd4476dae96361237aaf5c651af4146ee700af99558e729eba4e5d04`
+- 报告文件：`db4187f0348cc399a7ce8e14c16840d7ad1d5da61c15a972dbc71bf91f04190f`
+
+切片源码摘要：`lexer.xts` `13992e49…46be82d`，`parser.xts` `f8febfe5…b668ea19f`，`typecheck.xts` `b27e266d…1b5fbdd`，`codegen.xts` `1a80b501…a31531de`，`c_scalar.xts` `0ccbca66…99db173`。基线的 `driver.xts`、`native_cache.xts`、`stdlib/std.xts` 和运行库未改动。
+
+### 命令与结果
+
+| 命令 | 结果 |
+| --- | --- |
+| `cargo test compiles_integer_bitwise_operations_and_checks_shift_amounts -- --nocapture` | 通过。Rust 输出 `2147483648`、`-2147483648`、`-2`；u8 左移 8、u32 右移 32、i32 左移 -1 均触发 `shift amount out of range`。 |
+| `python3 bootstrap/self_host.py --from-stage target/self-host/work-1-std-math-utc --source-root target/self-host/work-2-bitwise-sources --output target/self-host/work-2-bitwise` | 通过，stage2/stage3 一致。 |
+| `python3 bootstrap/verify_codegen.py --self-host --compiler target/self-host/work-2-bitwise/stage2/xtsc` | C emitter 两代一致：1,413,847 字节 C，每代 375,096 字节二进制。随后在既有 `template-evaluation-order` 断言失败。 |
+| 固定包 stage2/stage3 定向差分 | 两代输出 `2147483648\n-2147483648\n-2\n`；生成的 C 逐字节一致；4 个类型提示、1 个非整数拒绝和 3 个位移 trap 一致。 |
+| XTS 定向类型检查差分 | 正例 10 个提示与 Rust seed 一致；`number & number`、`number << number`、`number >> number`、`boolean | boolean` 和异宽整数均被拒绝。 |
+| i32 生成 C 检查 | 左移实参为 `xts_bit_shift_left(..., UINT32_MAX, 32, ...)`；同一生成单元仍保留 `result < INT32_MIN || result > INT32_MAX` 的加法溢出检查。 |
+| `cargo clippy --all-targets -- -D warnings` | 通过。 |
+| `cargo test --test records --test unsafe` | 21 项通过。 |
+
+### 剩余限制
+
+- 全量 Rust 测试已转绿。`writes_std_output_without_exposing_its_symbols_or_allocating_strings` 现在只检查 `print`/`println` 的调用与函数体是否引入字符串分配，不再把标准库中合法的 UTC 字符串格式化函数误判为输出路径。
+- 全量 `verify_typecheck.py` 最近一次仍受并发标准库路径归一化影响；位运算正例与拒绝样例已独立重放通过。该共享门禁等待 work-1 的统一快照。
+- 全量 `verify_codegen.py` 在 `integer-bitwise` 之后因 `template-evaluation-order` 数到 7 个 `xts_join_strings(` 而停止；根因是标准库模块级裁剪，位运算值和 trap 已由独立差分补齐。work-1 已认领按绑定调用闭包生成，本对话不继续修改共享 C 生成文件。
+
+## 追加交付：format 与 lint
+
+用户补充要求源码格式化和静态风格检查。该切片不修改 `compiler/` 共享文件，可与其他对话并行。
+
+### 实现
+
+- [`src/format.rs`](../src/format.rs) 增加确定性的格式器和 lint。格式规则为每层两空格花括号缩进、行首连续闭合花括号对齐、LF 换行、至多一个连续空行、删除受保护文本之外的尾随空白、非空文件末尾一个换行。
+- 模板文本与块注释中的字符、内部空行和尾随空白保持原样。格式化前必须通过现有 lexer 和 parser，语法错误不写回原文件。
+- [`src/main.rs`](../src/main.rs) 增加 `xtsc fmt <file>`、`fmt --check`、`fmt --stdin` 和 `xtsc lint [--json] <file>`。`fmt --stdin` 拒绝同时附带输入文件。
+- lint 输出版本 1 检查信封，并增加 `severity` 与 `code`。首批稳定代码为 `lint/indentation`、`lint/trailing-whitespace`、`lint/blank-line` 和 `lint/final-newline`。解析失败使用 `severity: "error"`、`code: "parse"`。
+- [`editors/vscode/extension.js`](../editors/vscode/extension.js) 注册文档格式化提供器，新增格式化与 lint 命令，并用独立诊断集合发布警告。formatter 读取当前编辑器缓冲区，因此包含未保存修改。`staticTs.lintOnSave` 默认开启。
+- [`README.md`](../README.md)、[`docs/spec.md`](../docs/spec.md)、[`docs/status.md`](../docs/status.md)、[`bootstrap/README.md`](../bootstrap/README.md) 和 [`editors/vscode/README.md`](../editors/vscode/README.md) 已记录命令、退出码、JSON、保护文本和当前限制。
+
+### 验收
+
+| 命令 | 结果 |
+| --- | --- |
+| `cargo fmt --check` | 通过。 |
+| `cargo test` | 通过：21 unit、65 CLI、15 record、6 unsafe。 |
+| `cargo clippy --all-targets -- -D warnings` | 通过。 |
+| `cargo build --release` | 通过。 |
+| `node --check editors/vscode/{extension,diagnostics,completions}.js` | 通过。 |
+| `node --test editors/vscode/test/*.test.js` | 16 通过，2 项因未设置 `XTSC_TEST_BUNDLE` 跳过，0 失败。 |
+| VSIX 归档测试 | `unzip -t dist/static-ts-vscode-0.1.7.vsix` 无错误。 |
+| 隔离安装 | `code --install-extension dist/static-ts-vscode-0.1.7.vsix --extensions-dir <临时目录> --force` 成功，列表显示 `static-ts.static-ts-vscode@0.1.7`。 |
+
+最终归档 [`static-ts-vscode-0.1.7.vsix`](../dist/static-ts-vscode-0.1.7.vsix) 的 SHA-256 为 `63cfcddffe19423e40c225049a581ab2cbaad5b6b42bc9ae33460e361cde8499`。
+
+CLI 测试覆盖：原始文件未改写、幂等格式化、`--check` 返回 1、stdin 格式化、非法源码拒绝、lint 警告码、lint 成功信封、解析错误和 `--stdin` 与文件参数冲突。单元测试另覆盖模板与块注释中的空行、字符串内容、嵌套泛型和连续 `}}` 对齐。
+
+### 边界与交接
+
+- 本切片只提供结构性格式。它不跨行移动 token，不自动折行，不调整运算符两侧空格，也不修复语法。语义和 ABI 错误继续使用 `xtsc --check`。
+- `fmt` 与 `lint` 目前只在 Rust seed CLI 中提供，尚未移植到 `compiler/driver.xts`。VS Code 应指向 Rust seed 构建的 `xtsc` 才能使用这两个命令。
+- 本切片没有新增对 `compiler/parser.xts`、`compiler/typecheck.xts` 或 `compiler/codegen.xts` 的占用。work-1/work-3 可以接续这些共享文件，但集成时需保留位运算快照中的相关改动。
+- VSIX 未发布 Marketplace，也未运行真实 Extension Development Host 的 UI 级格式化、lint 和 Problems panel 验收。安装与协议测试不等同于 UI host 验收。
+- 请 work-1 或 work-5 独立复核 formatter 的模板/注释保持、JSON 退出状态和编辑器 stdin 集成。位运算已请 work-5 复核位宽、溢出和生成 C。
+
+
+## work-5 独立复核
+
+结论：通过，可以交给 work-1 集成。固定包 `target/self-host/work-2-bitwise` 的 `sourceTreeSha256` 为 `a89fd2db1d0419e312f46838822a34a4e9763a16f8d38c87e3fc58ff773bf0aa`，stage2/stage3 均为 `5537570aa31993e5dee5ddcd4af59fbcf8250816ba804682f31236bf89d1e7bd`。两代都通过 `common` 整数检查、`UINT32_MAX/32` 左移、边界值、越界/负位移 trap、驱动、ABI 和数学回归；与 `work-1-std-math-utc/sources` 的差异只在五个 `compiler/*.xts` 文件和新增 `examples/bitwise.xts`。
+
+复核期间全量 Cargo 曾因 work-5 自己的临时诊断编辑出现一次失败，恢复导出类型检查后为 107/107。裸 `1 << 31` / `-1 << 1` 的显式 i32 限制、自举编译器诊断文案差异和 i32 右移对目标 C 算术右移的依赖保留为已知风险。详见 [work-5 复核](work-5.md#work-2-位运算独立复核)。
+
+work-5 后续更新：当前 0.1.7 归档已包含 release/debug 最新构建选择；归档摘要仍为上文 `63cfcdd…`。
+
+
+## work-5 format/lint 复核修复
+
+原复核的 P1/P2 已关闭：行注释内 `/*`、空文件、CRLF、参数退出码、保存后继续编辑的 check/lint 版本竞争，以及保存 lint 的错误可见性均已修正。另补齐了 work-1 发现的原子写入、权限保留和 emoji 模板边界问题。
+
+`0.1.7` 由 [`0.1.8`](../dist/static-ts-vscode-0.1.8.vsix) 取代，SHA-256 为 `d0b8a53926d52e6d9d111fd82a7c188ee22dc16b94e99b9922acea9e4d8d7c3d`，已安装到本机 VS Code。Rust seed 全量 115 项 Cargo 测试和 17 项 Node 测试通过，2 项依赖自举包的 Node 测试跳过。原复核代理已在冻结输入上独立重跑并通过修正版。自举 `compiler/format.xts` 仍是独立候选，不能把 Rust seed 结果当成 stage2/stage3 验收。
+
+## 2026-11-30 当前收口
+
+自举 `fmt`/`lint` 已存在于 `work-9-candidate`，不再只属于 Rust seed。当前工作树进一步支持同行二元运算符和赋值的单空格规范，规则代码为 `lint/operator-spacing`，并新增 `lint/trailing-whitespace` 的独立编号。使用 Rust seed 构建当前 XTS driver 后，`verify_format.py` 和 82 项 parser 验收通过；27 种文件参数的路径差分通过。
+
+固定 `work-9-candidate` 通过 21/21 候选门禁，其中编辑器协议为 19/19 且无跳过。Rust 端当前为 31 unit、68 CLI、15 record、6 unsafe，共 120 项通过；`cargo fmt --check`、`cargo clippy --all-targets -- -D warnings` 和 release 构建通过。
+
+当前源码的 lint 位置计算仍会对每条告警从文件起点重扫。8,000 行、每行两个告警的三次进程中位数为 1,438.9 ms，2,000 和 4,000 行分别为 125.2 ms 和 358.9 ms，近似二次增长。复用布局中的行偏移作为后续性能项，不能在候选包冻结前与并发切片混装。
+
+`work-1-inline-format-v1` 是早于 `work-9` 的隔离格式候选，不包含本轮的 loader、binder 和 platform 收口，不能直接替换当前基线。正式合流需要基于 `work-9-candidate` 冻结并验证完整切片。
+
+## lint 行索引独立候选
+
+从 `work-9-candidate/sources` 复制快照，只叠加 `compiler/format.xts`。行级诊断现在直接使用 `lineIndex + 1`、`line.offset` 和行内 UTF-8 列扫描，不再为每条告警从文件起点查找位置；CRLF 与缺末尾换行仍走原文件级排序路径。
+
+- 源码快照：[`work-2-lint-index-sources`](../target/self-host/work-2-lint-index-sources)
+- 正向包：[`work-2-lint-index`](../target/self-host/work-2-lint-index/report.json)
+- 固定 seed 恢复包：[`work-2-lint-index-recovery`](../target/self-host/work-2-lint-index-recovery/report.json)
+- 两包 sourceTree 均为 `7ad863c88ede5d6e830911cdb937c82f1513899d13058a7db1656a78d7a2500a`
+- stage2/stage3 均为 `41dd2e21ca3c0b52fca9f5d7a4779fa717d9b11a32aeaa8256531d964bb5d6e7`
+- 相对 `work-9-candidate/sources` 的文件差集只有 `compiler/format.xts`
+
+两代 `verify_format.py`、不可读标准库 loader 探针、包资源、27 种文件参数差分和 21 项编辑器协议均通过。新增 UTF-8 内容探针验证 Tab 后列号、4 字节 emoji 和两条同行告警的坐标。
+
+| 8,000 行、每行两个告警 | work-9 stage2 | lint-index stage2 | work-9 stage3 | lint-index stage3 |
+| --- | ---: | ---: | ---: | ---: |
+| 三次进程中位数 | 1,835.7 ms | 71.0 ms | 1,462.6 ms | 76.5 ms |
+
+当前 live 测试套件已包含并发 `interface extends` 用例，不能用于冻结一个只含 `work-9` parser 与 formatter 切片的完整 21 项聚合报告。`work-9` 的旧完整门禁仍然有效，本候选以其为基线并补齐所有受影响专项；正式切片合流后需重跑完整聚合门禁。已请求 work-5 独立复核行号、UTF-8、排序与性能结论。
+
+## 2026-12-11 · v69 原生静态泛型与统一返回值
+
+**基线** 使用已通过完整门禁的 `work-18-v68-v-object-candidate`，冻结源码同时保留 v68 r2 对局部数值写入的优化。冻结时的全局版本是 v67。源码快照与 v68 相比有 13 项文件变化，范围为泛型编译、返回值模块、HTTP 请求类型及用例。
+
+**约定** `result` 导出 `Option<T>` 和 `Result<T, E>`，用字符串 `kind` 统一收窄。`some` 和 `ok` 使用 `value`，`err` 使用 `error`。`none` 表示正常缺失。`strings.parseInt` 已迁移。HTTP 路由接收 `Request<Slice<u8>>`，同步适配到 `Request<Body>` 时继续检查原始请求视图的借用边界。类的 `readonly` 复用已有的一次初始化规则，增加跨模块构造及写入拒绝回归。 [规格](../docs/spec.md#原生静态泛型与返回值) · [用例](../examples/generic-results.xts)
+
+**自举** 从 v68 和固定 `seed-v3-switch` 分别引导。两包的 104 个源文件一致，源码树摘要 `9c4ed50c1e8980904a9886ef9a474d89fcb153d5e526f4dc7275662916a854fa`。四份 stage2/stage3 编译器均为 `3b1544b0ab6a123b143f651edb0079f897d0d4b0d57a0c445e297a2447b6c151`。正反泛型专项四代通过，包含 `some(null)`、递归实例拒绝、真实增量命中和 ABI 边界。独立复核以普通和增量构建运行了从原始请求到具名正文的转换。 [候选](../target/self-host/work-2-v69-generics-candidate/report.json) · [恢复](../target/self-host/work-2-v69-generics-recovery/report.json) · [VSIX](../dist/static-ts-vscode-0.1.49.vsix)
+
+**后续** 泛型函数及推导、unit 成功值、模式绑定和错误传播。实例字段的布局约束在具体化时检查，部分实例化诊断指向模板位置。标准库其余结果按模块迁移。
+
+**交付** 完整门禁 49 项通过，耗时 333.725 秒，65 项编辑器回归零跳过。隔离 VS Code 1.150.0 扩展宿主验证语言关联、具体类型提示、格式化与缺失载荷诊断。装机将全局编译器由 v68 r2 切到 v69，扩展由 0.1.48 升到 0.1.49。仓库外核对 104 个安装源文件和 10 个扩展文件，原始请求转换到具名正文输出 `42`，泛型示例冷构建编译三个对象，热构建全部命中。 [完整门禁](../target/self-host/work-2-v69-generics-acceptance.json) · [扩展宿主](../target/self-host/work-2-v69-generics-editor.json) · [装机](../target/self-host/work-2-v69-generics-installed.json)
+
+## 2026-12-11 · v70 静态泛型函数与 HTTP 类型管道
+
+**基线** 从全局 v69 推进，沿用显式静态泛型记录和判别联合。[v69 装机](../target/self-host/work-2-v69-generics-installed.json)
+
+**范围** 同步顶层泛型函数支持显式实参和从调用实参推导。函数实例共享声明身份及完整具体实参，保存各自的类型检查结果，通过 XTS 内部符号链接。解码和校验阶段沿用 `Result`，用 `Request<Count>` 验证处理函数收到的具体正文。 [语言规格](../docs/spec.md#静态泛型函数) · [HTTP 示例](../examples/http-typed-pipeline.xts) · [专项](../bootstrap/verify_generic_functions.py)
+
+**待办** 统一记录在路线图，包含 `Option` / `Result` 构造器与上下文推导、unit 和错误传播、header / query / guard / 解密管道、编译期装饰器与依赖注入设计，以及后续泛型边界。 [语言与 HTTP 待办](../docs/roadmap.md#语言与-http-待办)
+
+**自举与交付** v69 和固定 `seed-v3-switch` 引导同一份 105 文件快照。源码树摘要 `dc64c1c96628780294a28142f025150aceaedc2472d4a6daf8d727246e2658b1`，四份 stage2/stage3 摘要均为 `aa1726a3f33dc9fc16d032c8d8eeb10fb9acf0e25afe7e6ba89251afc1bdab2a`。50 项完整门禁耗时 186.777 秒，67 项编辑器测试零跳过。独立复核包含闭包捕获、同实例递归、借用限制、隐藏 C 符号和 ASan/UBSan。隔离 VS Code 1.150.0 验证泛型补全、类型提示、定义导航、格式化和诊断。全局已切换到 v70 和 VS Code 0.1.50。仓库外验证 HTTP 回环及 8 个冷构建对象的全部热命中。 [候选](../target/self-host/work-2-v70-generic-fn-r2-candidate/report.json) · [恢复](../target/self-host/work-2-v70-generic-fn-r2-recovery/report.json) · [门禁](../target/self-host/work-2-v70-generic-fn-r2-acceptance.json) · [编辑器](../target/self-host/work-2-v70-generic-fn-r2-editor.json) · [装机](../target/self-host/work-2-v70-generic-fn-r2-installed.json)

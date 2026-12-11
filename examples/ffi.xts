@@ -1,0 +1,10 @@
+import * as std from "std";
+
+declare fn abs(value: i32): i32;
+
+fn main() {
+  unsafe(() => {
+    const result = abs(-42);
+    std.println(result);
+  });
+}

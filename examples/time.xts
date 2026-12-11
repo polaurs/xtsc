@@ -1,0 +1,21 @@
+import * as std from "std";
+import * as time from "time";
+import * as os from "os";
+import { DateTime } from "time";
+
+fn main(): i32 {
+  const start = time.monotonicNanos();
+  os.sleepMillis(5);
+  const elapsed = time.monotonicNanos() - start;
+  std.println(`elapsed>=5ms: ${elapsed >= 5000000}`);
+
+  const date: DateTime = time.utcFromUnixSeconds(1700000000);
+  std.println(`${time.formatUtc(date)} weekday=${date.weekday}`);
+  std.println(time.utcIso(date));
+  const converted = time.unixSecondsFromUtc(2023, 11, 14, 22, 13, 20);
+  if converted.ok {
+    std.println(`round-trip=${converted.seconds == 1700000000}`);
+  }
+  std.println(`wall-clock-ready: ${time.unixMillis() > 1600000000000}`);
+  return 0;
+}

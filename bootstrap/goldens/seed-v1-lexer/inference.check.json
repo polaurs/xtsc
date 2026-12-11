@@ -1,0 +1,22 @@
+{
+  "exit": 0,
+  "result": {
+    "version": 1,
+    "success": true,
+    "diagnostics": [],
+    "hints": [
+      {
+        "path": "<corpus>/inference.tsr",
+        "line": 3,
+        "column": 12,
+        "label": ": u32"
+      },
+      {
+        "path": "<corpus>/inference.tsr",
+        "line": 4,
+        "column": 14,
+        "label": ": string"
+      }
+    ]
+  }
+}

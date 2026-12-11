@@ -1,0 +1,1049 @@
+import * as net from "net";
+import { TcpListener, TcpStream } from "net";
+import * as os from "os";
+import * as strings from "strings";
+import { DecodeUtf8Result } from "strings";
+import * as time from "time";
+
+export type RequestHead = {
+  status: u32;
+  methodEnd: usize;
+  targetStart: usize;
+  targetEnd: usize;
+  headerEnd: usize;
+  hasContentLength: boolean;
+  hasChunked: boolean;
+  contentLength: usize;
+  hasExpectation: boolean;
+  connectionClose: boolean;
+};
+
+fn digit(byte: u8): boolean { return byte >= 48 && byte <= 57; }
+
+fn lower(byte: u8): u8 {
+  if (byte >= 65 && byte <= 90) { return byte + 32; }
+  return byte;
+}
+
+fn alpha(byte: u8): boolean {
+  const letter = lower(byte);
+  return letter >= 97 && letter <= 122;
+}
+
+fn hex(byte: u8): boolean {
+  const letter = lower(byte);
+  return digit(byte) || (letter >= 97 && letter <= 102);
+}
+
+fn tokenByte(byte: u8): boolean {
+  // ASCII letters, digits and HTTP tchar punctuation.
+  return alpha(byte) || digit(byte) || byte == 33 || byte == 35 || byte == 36 || byte == 37 || byte == 38
+  || byte == 39 || byte == 42 || byte == 43 || byte == 45 || byte == 46 || byte == 94 || byte == 95
+  || byte == 96 || byte == 124 || byte == 126;
+}
+
+fn unreserved(byte: u8): boolean {
+  return alpha(byte) || digit(byte) || byte == 45 || byte == 46 || byte == 95 || byte == 126;
+}
+
+fn uriNameByte(byte: u8): boolean {
+  // URI unreserved characters and sub-delimiters.
+  return unreserved(byte) || byte == 33
+  || byte == 36 || byte == 38 || byte == 39 || byte == 40 || byte == 41 || byte == 42 || byte == 43
+  || byte == 44 || byte == 59 || byte == 61;
+}
+
+fn matches(data: Slice<u8>, start: usize, end: usize, expected: Slice<u8>, fold: boolean): boolean {
+  if (end > data.length || start > end || end - start != expected.length) { return false; }
+  for (let index: usize = 0; index < expected.length; index++) {
+    let byte = data[start + index];
+    if (fold) { byte = lower(byte); }
+    if (byte != expected[index]) { return false; }
+  }
+  return true;
+}
+
+fn originTarget(data: Slice<u8>, start: usize, end: usize): boolean {
+  if (start == end || data[start] != 47) { return false; }
+  let cursor = start;
+  while (cursor < end) {
+    const byte = data[cursor];
+    if (byte == 37) {
+      if (end - cursor < 3 || !hex(data[cursor + 1]) || !hex(data[cursor + 2])) { return false; }
+      cursor = cursor + 3;
+    } else {
+      if (!uriNameByte(byte) && byte != 47 && byte != 58 && byte != 63 && byte != 64) { return false; }
+      cursor++;
+    }
+  }
+  return true;
+}
+
+fn headStatus(status: u32): RequestHead {
+  return { status: status, methodEnd: 0, targetStart: 0, targetEnd: 0, headerEnd: 0,
+    hasContentLength: false, hasChunked: false, contentLength: 0, hasExpectation: false, connectionClose: false };
+}
+
+fn requestLine(data: Slice<u8>, end: usize): RequestHead {
+  let methodEnd: usize = 0;
+  while (methodEnd < end && tokenByte(data[methodEnd])) { methodEnd++; }
+  if (methodEnd == 0 || methodEnd == end || data[methodEnd] != 32) { return headStatus(400); }
+
+  const target = methodEnd + 1;
+  let targetEnd = target;
+  while (targetEnd < end && data[targetEnd] != 32) { targetEnd++; }
+  if (targetEnd == end || !originTarget(data, target, targetEnd)) { return headStatus(400); }
+  const version: Array<u8, 8> = [72, 84, 84, 80, 47, 49, 46, 49];
+  if (!matches(data, targetEnd + 1, end, version, false)) { return headStatus(400); }
+  let head = headStatus(200);
+  head.methodEnd = methodEnd;
+  head.targetStart = target;
+  head.targetEnd = targetEnd;
+  return head;
+}
+
+fn ows(byte: u8): boolean { return byte == 32 || byte == 9; }
+
+fn skipOws(data: Slice<u8>, start: usize, end: usize): usize {
+  let cursor = start;
+  while (cursor < end && ows(data[cursor])) { cursor++; }
+  return cursor;
+}
+
+fn tokenEnd(data: Slice<u8>, start: usize, end: usize): usize {
+  let cursor = start;
+  while (cursor < end && tokenByte(data[cursor])) { cursor++; }
+  return cursor;
+}
+
+fn validFieldValue(data: Slice<u8>, start: usize, end: usize): boolean {
+  for (let cursor = start; cursor < end; cursor++) {
+    const byte = data[cursor];
+    if ((byte < 32 && byte != 9) || byte == 127) { return false; }
+  }
+  return true;
+}
+
+type ConnectionOptions = { valid: boolean; close: boolean; };
+
+fn parseConnection(data: Slice<u8>, start: usize, end: usize): ConnectionOptions {
+  const close: Array<u8, 5> = [99, 108, 111, 115, 101];
+  let result: ConnectionOptions = { valid: true, close: false };
+  let cursor = start;
+  while (cursor < end) {
+    // Empty list elements are ignored. Work stays bounded by the head limit.
+    if (ows(data[cursor]) || data[cursor] == 44) { cursor++; continue; }
+    const optionStart = cursor;
+    while (cursor < end && tokenByte(data[cursor])) { cursor++; }
+    if (cursor == optionStart) { return { valid: false, close: false }; }
+    if (matches(data, optionStart, cursor, close, true)) { result.close = true; }
+    while (cursor < end && ows(data[cursor])) { cursor++; }
+    if (cursor < end && data[cursor] != 44) { return { valid: false, close: false }; }
+  }
+  return result;
+}
+
+fn validHost(data: Slice<u8>, start: usize, end: usize): boolean {
+  // This server accepts an ASCII name or IPv4 address with an optional port.
+  let cursor = start;
+  while (cursor < end && unreserved(data[cursor])) { cursor++; }
+  if (cursor == start) { return false; }
+  if (cursor == end) { return true; }
+  if (data[cursor] != 58 || cursor + 1 == end) { return false; }
+  cursor++;
+  let port: u32 = 0;
+  while (cursor < end) {
+    const byte = data[cursor];
+    if (!digit(byte)) { return false; }
+    port = port * 10 + ((byte as u32) - 48);
+    if (port > 65535) { return false; }
+    cursor++;
+  }
+  return true;
+}
+
+type ContentLength = { status: u32; length: usize; };
+
+fn parseContentLength(data: Slice<u8>, start: usize, end: usize): ContentLength {
+  if (start == end) { return { status: 400, length: 0 }; }
+  const max = ~(0 as usize);
+  let overflow = false;
+  let length: usize = 0;
+  for (let cursor = start; cursor < end; cursor++) {
+    const byte = data[cursor];
+    if (!digit(byte)) { return { status: 400, length: 0 }; }
+    if (overflow) { continue; }
+    const value = (byte as usize) - 48;
+    if (length > (max - value) / 10) { overflow = true; }
+    else { length = length * 10 + value; }
+  }
+  if (overflow) { return { status: 413, length: 0 }; }
+  return { status: 200, length: length };
+}
+
+// Parse one bounded HTTP/1.1 head. Offsets are valid on status 200.
+// Status 0 means more input is required. Bytes after the head are left unread.
+export fn parseRequestHead(data: Slice<u8>, length: usize): RequestHead {
+  const limit: usize = 4096;
+  if (length > data.length) { return headStatus(400); }
+  let available = length;
+  if (available > limit) { available = limit; }
+
+  const host: Array<u8, 4> = [104, 111, 115, 116];
+  const transferEncoding: Array<u8, 17> = [116, 114, 97, 110, 115, 102, 101, 114, 45, 101, 110, 99, 111, 100, 105, 110, 103];
+  const chunked: Array<u8, 7> = [99, 104, 117, 110, 107, 101, 100];
+  const contentLength: Array<u8, 14> = [99, 111, 110, 116, 101, 110, 116, 45, 108, 101, 110, 103, 116, 104];
+  const expect: Array<u8, 6> = [101, 120, 112, 101, 99, 116];
+  const connection: Array<u8, 10> = [99, 111, 110, 110, 101, 99, 116, 105, 111, 110];
+  let haveHost = false;
+  let lengthOverflow = false;
+  let head = headStatus(0);
+  let start: usize = 0;
+  while (start < available) {
+    let end = start;
+    while (end < available && data[end] != 13 && data[end] != 10) { end++; }
+    if (end == available) { break; }
+    if (data[end] != 13) { return headStatus(400); }
+    if (end + 1 == available) { break; }
+    if (data[end + 1] != 10) { return headStatus(400); }
+
+    if (start == 0) {
+      head = requestLine(data, end);
+      if (head.status == 400) { return head; }
+    } else {
+      if (start == end) {
+        if (!haveHost) { return headStatus(400); }
+        // Finish validating the framing before classifying an overlarge length.
+        if (lengthOverflow) { return headStatus(413); }
+        head.headerEnd = end + 2;
+        return head;
+      }
+      const colon = tokenEnd(data, start, end);
+      if (colon == start || colon == end || data[colon] != 58) { return headStatus(400); }
+      const valueStart = skipOws(data, colon + 1, end);
+      let valueEnd = end;
+      while (valueEnd > valueStart && ows(data[valueEnd - 1])) { valueEnd--; }
+      if (!validFieldValue(data, valueStart, valueEnd)) { return headStatus(400); }
+      if (matches(data, start, colon, host, true)) {
+        if (haveHost || !validHost(data, valueStart, valueEnd)) { return headStatus(400); }
+        haveHost = true;
+      } else if (matches(data, start, colon, transferEncoding, true)) {
+        if (head.hasContentLength || head.hasChunked || !matches(data, valueStart, valueEnd, chunked, true)) {
+          return headStatus(400);
+        }
+        head.hasChunked = true;
+      } else if (matches(data, start, colon, contentLength, true)) {
+        if (head.hasContentLength || head.hasChunked) { return headStatus(400); }
+        const parsed = parseContentLength(data, valueStart, valueEnd);
+        if (parsed.status == 400) { return headStatus(400); }
+        head.hasContentLength = true;
+        head.contentLength = parsed.length;
+        lengthOverflow = parsed.status == 413;
+      } else if (matches(data, start, colon, expect, true)) {
+        head.hasExpectation = true;
+      } else if (matches(data, start, colon, connection, true)) {
+        const options = parseConnection(data, valueStart, valueEnd);
+        if (!options.valid) { return headStatus(400); }
+        if (options.close) { head.connectionClose = true; }
+      }
+    }
+    start = end + 2;
+  }
+  if (available == limit) { return headStatus(431); }
+  return headStatus(0);
+}
+
+// Return the offset just past the closing quote, or 0 on malformed input.
+fn quotedExtensionEnd(data: Slice<u8>, start: usize, end: usize): usize {
+  let cursor = start + 1;
+  while (cursor < end) {
+    let byte = data[cursor];
+    if (byte == 34) { return cursor + 1; }
+    if (byte == 92) {
+      cursor++;
+      if (cursor == end) { return 0; }
+      byte = data[cursor];
+    }
+    if ((byte < 32 && byte != 9) || byte == 127) { return 0; }
+    cursor++;
+  }
+  return 0;
+}
+
+fn validChunkExtensions(data: Slice<u8>, start: usize, end: usize): boolean {
+  let cursor = start;
+  while (cursor < end) {
+    cursor = skipOws(data, cursor, end);
+    if (cursor == end || data[cursor] != 59) { return false; }
+    const name = skipOws(data, cursor + 1, end);
+    cursor = tokenEnd(data, name, end);
+    if (cursor == name) { return false; }
+    const equal = skipOws(data, cursor, end);
+    if (equal < end && data[equal] == 61) {
+      const value = skipOws(data, equal + 1, end);
+      if (value == end) { return false; }
+      if (data[value] == 34) {
+        cursor = quotedExtensionEnd(data, value, end);
+        if (cursor == 0) { return false; }
+      } else {
+        cursor = tokenEnd(data, value, end);
+        if (cursor == value) { return false; }
+      }
+    }
+  }
+  return true;
+}
+
+fn parseChunkSize(data: Slice<u8>, end: usize, limit: usize): ContentLength {
+  let cursor: usize = 0;
+  let length: usize = 0;
+  let overflow = false;
+  while (cursor < end && hex(data[cursor])) {
+    const byte = lower(data[cursor]);
+    let value = (byte as usize) - 48;
+    if (byte >= 97) { value = (byte as usize) - 87; }
+    if (!overflow) {
+      if (value > limit || length > (limit - value) / 16) { overflow = true; }
+      else { length = length * 16 + value; }
+    }
+    cursor++;
+  }
+  if (cursor == 0 || !validChunkExtensions(data, cursor, end)) { return { status: 400, length: 0 }; }
+  if (overflow) { return { status: 413, length: 0 }; }
+  return { status: 200, length: length };
+}
+
+fn validTrailer(data: Slice<u8>, end: usize): boolean {
+  const colon = tokenEnd(data, 0, end);
+  if (colon == 0 || colon == end || data[colon] != 58 || !validFieldValue(data, colon + 1, end)) { return false; }
+  const contentLength: Array<u8, 14> = [99, 111, 110, 116, 101, 110, 116, 45, 108, 101, 110, 103, 116, 104];
+  const transferEncoding: Array<u8, 17> = [116, 114, 97, 110, 115, 102, 101, 114, 45, 101, 110, 99, 111, 100, 105, 110, 103];
+  const host: Array<u8, 4> = [104, 111, 115, 116];
+  const connection: Array<u8, 10> = [99, 111, 110, 110, 101, 99, 116, 105, 111, 110];
+  return !matches(data, 0, colon, contentLength, true) && !matches(data, 0, colon, transferEncoding, true)
+  && !matches(data, 0, colon, host, true) && !matches(data, 0, colon, connection, true);
+}
+
+export fn methodEquals(data: Slice<u8>, head: RequestHead, expected: Slice<u8>): boolean {
+  return head.status == 200 && head.methodEnd != 0 && head.methodEnd < head.headerEnd
+  && head.headerEnd <= data.length && matches(data, 0, head.methodEnd, expected, false);
+}
+
+export fn targetEquals(data: Slice<u8>, head: RequestHead, expected: Slice<u8>): boolean {
+  return head.status == 200 && head.targetStart < head.targetEnd && head.targetEnd < head.headerEnd
+  && head.headerEnd <= data.length && matches(data, head.targetStart, head.targetEnd, expected, false);
+}
+
+export fn healthStatus(data: Slice<u8>, length: usize): u32 {
+  if (length <= data.length && length > 4096) { return 431; }
+  const head = parseRequestHead(data, length);
+  if (head.status == 413 || head.contentLength != 0 || head.hasChunked) { return 400; }
+  if (head.status != 200) { return head.status; }
+  const get: Array<u8, 3> = [71, 69, 84];
+  if (!methodEquals(data, head, get)) { return 405; }
+  const health: Array<u8, 7> = [47, 104, 101, 97, 108, 116, 104];
+  if (!targetEquals(data, head, health)) { return 404; }
+  return 200;
+}
+
+export type ResponseOptions = {
+  status: u32;
+  bodyLength: usize;
+  text: boolean;
+  allowPost: boolean;
+};
+
+type ResponseHead = { length: usize; byte: u8; };
+
+fn allowHead(mask: u32, index: usize): ResponseHead {
+  if (mask == 0) { return { length: 0, byte: 0 }; }
+  const prefix: Array<u8, 7> = [65, 108, 108, 111, 119, 58, 32]; // Allow:
+  const words: Array<u8, 32> = [71, 69, 84, 72, 69, 65, 68, 80, 79, 83, 84, 80, 85, 84,
+  80, 65, 84, 67, 72, 68, 69, 76, 69, 84, 69, 79, 80, 84, 73, 79, 78, 83];
+  const sizes: Array<usize, 7> = [3, 4, 4, 3, 5, 6, 7];
+  let length = prefix.length;
+  let start: usize = 0;
+  let byte: u8 = 0;
+  if (index < prefix.length) { byte = prefix[index]; }
+  for (let method: usize = 0; method < sizes.length; method++) {
+    const flag: u32 = 1 << (method as u32);
+    const width = sizes[method];
+    if ((mask & flag) != 0) {
+      if (length != prefix.length) {
+        if (index == length) { byte = 44; }
+        if (index == length + 1) { byte = 32; }
+        length = length + 2;
+      }
+      if (index >= length && index - length < width) { byte = words[start + index - length]; }
+      length = length + width;
+    }
+    start = start + width;
+  }
+  if (index == length) { byte = 13; }
+  if (index == length + 1) { byte = 10; }
+  return { length: length + 2, byte: byte };
+}
+
+fn renderHead(status: u32, bodyLength: usize, media: u8, allow: u32, index: usize, keepAlive: boolean): ResponseHead {
+  const omitLength = status == 204 || status == 304;
+  if (status < 200 || status > 599 || ((omitLength || status == 205) && bodyLength != 0)) {
+    return { length: 0, byte: 0 };
+  }
+
+  // Status line prefix, then the space after the three digits and the length field.
+  const prefix: Array<u8, 9> = [72, 84, 84, 80, 47, 49, 46, 49, 32];
+  const lengthField: Array<u8, 19> = [32, 13, 10, 67, 111, 110, 116, 101, 110, 116, 45, 76, 101, 110, 103, 116, 104, 58, 32];
+  // Ends the last line and adds the connection policy.
+  const connection: Array<u8, 21> = [13, 10, 67, 111, 110, 110, 101, 99, 116, 105, 111, 110, 58, 32, 99, 108, 111, 115, 101, 13, 10];
+  const persistent: Array<u8, 26> = [13, 10, 67, 111, 110, 110, 101, 99, 116, 105, 111, 110, 58, 32, 107, 101, 101, 112, 45, 97, 108, 105, 118, 101, 13, 10];
+  const textType: Array<u8, 41> = [67, 111, 110, 116, 101, 110, 116, 45, 84, 121, 112, 101, 58, 32, 116, 101, 120, 116, 47, 112, 108, 97, 105, 110, 59, 32, 99, 104, 97, 114, 115, 101, 116, 61, 117, 116, 102, 45, 56, 13, 10];
+  const binaryType: Array<u8, 40> = [67, 111, 110, 116, 101, 110, 116, 45, 84, 121, 112, 101, 58, 32, 97, 112, 112, 108, 105, 99, 97, 116, 105, 111, 110, 47, 111, 99, 116, 101, 116, 45, 115, 116, 114, 101, 97, 109, 13, 10];
+  const jsonType: Array<u8, 32> = [67, 111, 110, 116, 101, 110, 116, 45, 84, 121, 112, 101, 58, 32,
+  97, 112, 112, 108, 105, 99, 97, 116, 105, 111, 110, 47, 106, 115, 111, 110, 13, 10];
+  let digits: usize = 1;
+  let place: usize = 1;
+  let remaining = bodyLength;
+  while (remaining >= 10) {
+    remaining = remaining / 10;
+    place = place * 10;
+    digits++;
+  }
+
+  let contentTypeLength: usize = 0;
+  if (bodyLength != 0) {
+    if (media == 1) { contentTypeLength = textType.length; }
+    else if (media == 2) { contentTypeLength = jsonType.length; }
+    else { contentTypeLength = binaryType.length; }
+  }
+  let allowLength: usize = 0;
+  if (status == 405) { allowLength = allowHead(allow, 0).length; }
+  let connectionLength = connection.length;
+  if (keepAlive) { connectionLength = persistent.length; }
+  let framing: usize = 1;
+  if (!omitLength) { framing = lengthField.length + digits; }
+  const length = prefix.length + 3 + framing + connectionLength + contentTypeLength + allowLength + 2;
+
+  let offset = index;
+  let byte: u8 = 0;
+  if (offset >= length) { return { length: length, byte: 0 }; }
+  if (offset < prefix.length) { return { length: length, byte: prefix[offset] }; }
+  offset = offset - prefix.length;
+  if (offset < 3) {
+    let value = status;
+    for (let i = offset; i < 2; i++) { value = value / 10; }
+    return { length: length, byte: (48 + value % 10) as u8 };
+  }
+  offset = offset - 3;
+  if (omitLength) {
+    if (offset == 0) { return { length: length, byte: 32 }; }
+    offset--;
+  } else {
+    if (offset < lengthField.length) { return { length: length, byte: lengthField[offset] }; }
+    offset = offset - lengthField.length;
+    if (offset < digits) {
+      for (let i = offset; i > 0; i--) { place = place / 10; }
+      return { length: length, byte: (48 + (bodyLength / place) % 10) as u8 };
+    }
+    offset = offset - digits;
+  }
+  if (offset < connectionLength) {
+    if (keepAlive) { byte = persistent[offset]; }
+    else { byte = connection[offset]; }
+    return { length: length, byte: byte };
+  }
+  offset = offset - connectionLength;
+  if (offset < contentTypeLength) {
+    if (media == 1) { byte = textType[offset]; }
+    else if (media == 2) { byte = jsonType[offset]; }
+    else { byte = binaryType[offset]; }
+    return { length: length, byte: byte };
+  }
+  offset = offset - contentTypeLength;
+  if (offset < allowLength) {
+    return { length: length, byte: allowHead(allow, offset).byte };
+  }
+  offset = offset - allowLength;
+  if (offset == 0) { byte = 13; }
+  else { byte = 10; }
+  return { length: length, byte: byte };
+}
+
+fn responseHead(options: ResponseOptions, index: usize, keepAlive: boolean): ResponseHead {
+  let media: u8 = 0;
+  if (options.text) { media = 1; }
+  let allow: u32 = 1;
+  if (options.allowPost) { allow = 4; }
+  return renderHead(options.status, options.bodyLength, media, allow, index, keepAlive);
+}
+
+export fn responseHeadLength(options: ResponseOptions): usize {
+  return responseHead(options, 0, false).length;
+}
+
+export fn responseHeadLength(options: ResponseOptions, keepAlive: boolean): usize {
+  return responseHead(options, 0, keepAlive).length;
+}
+
+export fn responseHeadByte(options: ResponseOptions, index: usize): u8 {
+  return responseHead(options, index, false).byte;
+}
+
+export fn responseHeadByte(options: ResponseOptions, index: usize, keepAlive: boolean): u8 {
+  return responseHead(options, index, keepAlive).byte;
+}
+
+export type ServerResponse = {
+  status: u32;
+  text: string;
+  echo: boolean;
+  allowPost: boolean;
+};
+
+export type Response = {
+  status: u32;
+  body: string;
+  media: u8;
+  echo: boolean;
+  allow: u32;
+};
+
+export fn empty(status: u32): Response {
+  return { status: status, body: "", media: 0, echo: false, allow: 0 };
+}
+
+export fn text(body: string): Response { return text(body, 200); }
+
+export fn text(body: string, status: u32): Response {
+  return { status: status, body: body, media: 1, echo: false, allow: 0 };
+}
+
+export fn jsonResponse(encoded: string): Response { return jsonResponse(encoded, 200); }
+
+export fn jsonResponse(encoded: string, status: u32): Response {
+  return { status: status, body: encoded, media: 2, echo: false, allow: 0 };
+}
+
+export fn bodyText(body: Slice<u8>): DecodeUtf8Result { return strings.decodeUtf8(body); }
+
+type PreparedResponse = {
+  status: u32;
+  length: usize;
+  media: u8;
+  echo: boolean;
+  chunked: boolean;
+  allow: u32;
+  close: boolean;
+  headOnly: boolean;
+};
+
+declare fn nativeHttpTextStorage(): Ptr<u8> from "xts_http_text_storage";
+declare fn nativeHttpText(text: string, output: Ptr<u8>, capacity: usize, length: Ptr<usize>): boolean from "xts_http_text";
+// Used only to borrow the filled prefix for the duration of a synchronous handler.
+declare fn httpBodyView(data: Slice<u8>, length: usize): Slice<u8>;
+
+fn emptyServerResponse(status: u32): PreparedResponse {
+  return { status: status, length: 0, media: 0, echo: false, chunked: false,
+    allow: 1, close: true, headOnly: false };
+}
+
+fn inspectServerHead(data: Slice<u8>, used: usize): RequestHead {
+  const head = parseRequestHead(data, used);
+  if (head.status != 200) { return head; }
+  if (head.hasExpectation) { return headStatus(417); }
+  const connect: Array<u8, 7> = [67, 79, 78, 78, 69, 67, 84];
+  if (methodEquals(data, head, connect)) { return headStatus(405); }
+  return head;
+}
+
+fn invokeBodyHandler(data: Slice<u8>, head: RequestHead, body: Slice<u8>, length: usize,
+handler: (data: Slice<u8>, head: RequestHead, body: Slice<u8>) => Response): Response {
+  unsafe(() => { return handler(data, head, httpBodyView(body, length)); });
+}
+
+fn prepareServerResponse(data: Slice<u8>, head: RequestHead, body: Slice<u8>, length: usize, withBody: boolean,
+handler: (data: Slice<u8>, head: RequestHead, body: Slice<u8>) => Response): PreparedResponse {
+  const headMethod: Array<u8, 4> = [72, 69, 65, 68];
+  const headOnly = methodEquals(data, head, headMethod);
+  const selected = invokeBodyHandler(data, head, body, length, handler);
+  if (selected.echo) {
+    if (selected.status != 200 || selected.body.length != 0 || headOnly) { return emptyServerResponse(500); }
+    if (!head.hasContentLength && !head.hasChunked) { return emptyServerResponse(411); }
+    return {
+      status: 200, length: head.contentLength, media: 0, echo: true, chunked: head.hasChunked,
+      allow: 0, close: head.connectionClose, headOnly: false
+    };
+  }
+  // A successful handler must consume a declared body or terminate reuse.
+  if (!withBody && selected.status < 400 && (head.hasChunked || head.contentLength != 0)) { return emptyServerResponse(400); }
+  if (selected.status < 200 || selected.status > 599 || selected.media > 2 || selected.allow > 127
+  || ((selected.status == 204 || selected.status == 205 || selected.status == 304) && selected.body.length != 0)) {
+    return emptyServerResponse(500);
+  }
+  let encodedLength: usize = 0;
+  if (selected.body.length != 0) {
+    encodedLength = encodeServerText(selected.body);
+    if (encodedLength == 0) { return emptyServerResponse(500); }
+  }
+  return {
+    status: selected.status, length: encodedLength, media: selected.media, echo: false, chunked: false,
+    allow: selected.allow, close: head.connectionClose, headOnly: headOnly
+  };
+}
+
+fn encodeServerText(text: string): usize {
+  unsafe(() => {
+    let length: usize = 0;
+    if (!nativeHttpText(text, nativeHttpTextStorage(), 16384, addressOf(length))) { return 0; }
+    return length;
+  });
+}
+
+fn serverTextByte(length: usize, index: usize): u8 {
+  unsafe(() => {
+    return ptrRead(ptrOffset(nativeHttpTextStorage(), 16384 - length + index));
+  });
+}
+
+fn serverWriteBudget(deadline: usize): u32 {
+  const now = time.monotonicNanos();
+  if (now >= deadline) { return 0; }
+  return ((deadline - now + 999999) / 1000000) as u32;
+}
+
+async fn sendServerHead(stream: TcpStream, status: u32, length: usize, media: u8,
+allow: u32, keepAlive: boolean, deadline: usize): Promise<boolean> {
+  let response: Array<u8, 192>;
+  let offset: usize = 0;
+  {
+    const size = renderHead(status, length, media, allow, 0, keepAlive).length;
+    if (size == 0 || size > response.length) { return false; }
+    // writeAsync sends the suffix of the fixed array starting at offset.
+    offset = response.length - size;
+    for (let index: usize = 0; index < size; index++) {
+      response[offset + index] = renderHead(status, length, media, allow, index, keepAlive).byte;
+    }
+  }
+  while (offset < response.length) {
+    const remaining = serverWriteBudget(deadline);
+    if (remaining == 0) { return false; }
+    const sent = await net.writeAsync(stream, response, offset, remaining);
+    if (!sent.ok || sent.bytesWritten == 0 || time.monotonicNanos() >= deadline) { return false; }
+    offset = offset + sent.bytesWritten;
+  }
+  return true;
+}
+
+async fn serveHttpConnection(stream: TcpStream, withBody: boolean,
+handler: (data: Slice<u8>, head: RequestHead, body: Slice<u8>) => Response): Promise<void> {
+  let head: Array<u8, 4096>;
+  let chunkLine: Array<u8, 4096>;
+  let chunk: Array<u8, 512>;
+  let body: Array<u8, 16384>;
+  let chunkLength: usize = 0;
+  let cursor: usize = 0;
+  let previousHeadLength: usize = 0;
+  const maxRequests: u32 = 16;
+  for (let request: u32 = 1; request <= maxRequests; request++) {
+    const expires = time.monotonicNanos() + 2000000000;
+    let used: usize = 0;
+    let status: u32 = 0;
+    let complete = false;
+    while (status == 0 && !complete) {
+      if (cursor == chunkLength) {
+        const now = time.monotonicNanos();
+        if (now >= expires) {
+          if (request != 1 && used == 0) { return; }
+          status = 408;
+          break;
+        }
+        const remaining = ((expires - now + 999999) / 1000000) as u32;
+        const read = await net.readAsync(stream, chunk, remaining);
+        if (time.monotonicNanos() >= expires || (read.kind == "error" && read.code == 7)) {
+          if (request != 1 && used == 0) { return; }
+          status = 408;
+          break;
+        }
+        if (read.kind != "ok") {
+          if (read.kind != "eof" || used == 0) { return; }
+          status = 400;
+          break;
+        }
+        chunkLength = read.bytesRead;
+        cursor = 0;
+      }
+      while (cursor < chunkLength && used < head.length) {
+        head[used] = chunk[cursor];
+        used++;
+        cursor++;
+        if (used >= 4 && head[used - 4] == 13 && head[used - 3] == 10 &&
+        head[used - 2] == 13 && head[used - 1] == 10) {
+          complete = true;
+          break;
+        }
+      }
+      if (!complete && used == head.length) { status = 431; }
+    }
+    let media: u8 = 0;
+    let echo = false;
+    let chunked = false;
+    let length: usize = 0;
+    let allow: u32 = 1;
+    let close = true;
+    let headOnly = false;
+    if (status == 0) {
+      // The handler sees this request's head prefix and a zeroed tail.
+      for (let index = used; index < previousHeadLength; index++) { head[index] = 0; }
+      previousHeadLength = used;
+      const parsed = inspectServerHead(head, used);
+      status = parsed.status;
+      if (status == 200) {
+        if (withBody) {
+          chunked = parsed.hasChunked;
+          length = parsed.contentLength;
+        } else {
+          const selected = prepareServerResponse(head, parsed, body, 0, false, handler);
+          status = selected.status;
+          media = selected.media;
+          echo = selected.echo;
+          chunked = selected.chunked;
+          length = selected.length;
+          allow = selected.allow;
+          close = selected.close;
+          headOnly = selected.headOnly;
+        }
+      }
+    }
+    let stored: usize = 0;
+    const readBody = status == 200 && (withBody || echo);
+    if (readBody && length > body.length) {
+      status = 413;
+      length = 0;
+    } else if (readBody && (chunked || length != 0)) {
+      // The cursor stays at the first unconsumed byte, including after a body.
+      let done = false;
+      let pending: usize = 0;
+      let terminator: u8 = 0;
+      let trailers = false;
+      let lineLength: usize = 0;
+      let lineCr = false;
+      let metadata: usize = 0;
+      while (!done) {
+        if (cursor == chunkLength) {
+          const now = time.monotonicNanos();
+          if (now >= expires) { status = 408; break; }
+          const remaining = ((expires - now + 999999) / 1000000) as u32;
+          const read = await net.readAsync(stream, chunk, remaining);
+          if (time.monotonicNanos() >= expires || (read.kind == "error" && read.code == 7)) {
+            status = 408;
+            break;
+          }
+          if (read.kind == "error") { return; }
+          if (read.kind == "eof") { status = 400; break; }
+          chunkLength = read.bytesRead;
+          cursor = 0;
+        }
+
+        if (!chunked || pending != 0) {
+          let count = chunkLength - cursor;
+          let available = pending;
+          if (!chunked) { available = length - stored; }
+          if (count > available) { count = available; }
+          for (let index: usize = 0; index < count; index++) {
+            body[stored + index] = chunk[cursor + index];
+          }
+          stored = stored + count;
+          cursor = cursor + count;
+          if (chunked) {
+            pending = pending - count;
+            if (pending == 0) { terminator = 2; }
+          } else { done = stored == length; }
+          continue;
+        }
+
+        // Count all bytes outside the decoded payload, including both CRLFs.
+        if (metadata == 131072) { status = 400; break; }
+        metadata++;
+        const byte = chunk[cursor];
+        cursor++;
+        if (terminator != 0) {
+          if ((terminator == 2 && byte != 13) || (terminator == 1 && byte != 10)) {
+            status = 400;
+            break;
+          }
+          terminator = terminator - 1;
+          continue;
+        }
+        if (lineCr) {
+          if (byte != 10) { status = 400; break; }
+          if (trailers) {
+            if (lineLength == 0) { done = true; }
+            else if (!validTrailer(chunkLine, lineLength)) { status = 400; break; }
+          } else {
+            const size = parseChunkSize(chunkLine, lineLength, body.length - stored);
+            if (size.status != 200) { status = size.status; break; }
+            pending = size.length;
+            trailers = pending == 0;
+          }
+          lineLength = 0;
+          lineCr = false;
+        } else if (byte == 13) { lineCr = true; }
+        else {
+          if (byte == 10 || lineLength == chunkLine.length - 2) { status = 400; break; }
+          chunkLine[lineLength] = byte;
+          lineLength++;
+        }
+      }
+      if (status == 200 && time.monotonicNanos() >= expires) { status = 408; }
+      if (status != 200) { length = 0; }
+    }
+    if (withBody && status == 200) {
+      // The original header bytes remain available after chunk decoding.
+      const selected = prepareServerResponse(head, parseRequestHead(head, used), body, stored, true, handler);
+      status = selected.status;
+      media = selected.media;
+      echo = selected.echo;
+      length = selected.length;
+      allow = selected.allow;
+      close = selected.close;
+      headOnly = selected.headOnly;
+    }
+    if (echo && status == 200) {
+      length = stored;
+      const offset = body.length - length;
+      if (offset != 0) {
+        // writeAsync sends a suffix. Copy backwards where source and destination overlap.
+        while (stored != 0) {
+          stored--;
+          body[offset + stored] = body[stored];
+        }
+      }
+    } else if (length != 0 && !headOnly) {
+      for (let index: usize = 0; index < length; index++) {
+        body[body.length - length + index] = serverTextByte(length, index);
+      }
+    }
+    const keepAlive = status < 400 && !close && request < maxRequests;
+    const writeDeadline = time.monotonicNanos() + 2000000000;
+    const sentHead = await sendServerHead(stream, status, length, media, allow, keepAlive, writeDeadline);
+    if (!sentHead) { return; }
+    let offset = body.length;
+    if (!headOnly) { offset = body.length - length; }
+    while (offset < body.length) {
+      const remaining = serverWriteBudget(writeDeadline);
+      if (remaining == 0) { return; }
+      const sent = await net.writeAsync(stream, body, offset, remaining);
+      if (!sent.ok || sent.bytesWritten == 0 || time.monotonicNanos() >= writeDeadline) { return; }
+      offset = offset + sent.bytesWritten;
+    }
+    if (!keepAlive) { return; }
+  }
+}
+
+async fn httpWorker(listener: TcpListener, withBody: boolean,
+handler: (data: Slice<u8>, head: RequestHead, body: Slice<u8>) => Response): Promise<void> {
+  while (true) {
+    const accepted = await net.acceptAsync(listener);
+    if (!accepted.ok) { return; }
+    const stream = accepted.stream;
+    await serveHttpConnection(stream, withBody, handler);
+    net.close(stream);
+  }
+}
+
+fn legacyResponse(selected: ServerResponse): Response {
+  let allow: u32 = 1;
+  if (selected.allowPost) { allow = 4; }
+  return { status: selected.status, body: selected.text, media: 1, echo: selected.echo, allow: allow };
+}
+
+fn adaptHeadHandler(handler: (data: Slice<u8>, head: RequestHead) => ServerResponse):
+(data: Slice<u8>, head: RequestHead, body: Slice<u8>) => Response {
+  return (data: Slice<u8>, head: RequestHead, body: Slice<u8>) => legacyResponse(handler(data, head));
+}
+
+fn adaptBodyHandler(handler: (data: Slice<u8>, head: RequestHead, body: Slice<u8>) => ServerResponse):
+(data: Slice<u8>, head: RequestHead, body: Slice<u8>) => Response {
+  return (data: Slice<u8>, head: RequestHead, body: Slice<u8>) => legacyResponse(handler(data, head, body));
+}
+
+export async fn createServer(listener: TcpListener, workers: u32, handler: (data: Slice<u8>, head: RequestHead) => ServerResponse): Promise<void> {
+  await os.workers(workers, httpWorker(listener, false, adaptHeadHandler(handler)));
+}
+
+export async fn createServerWithBody(listener: TcpListener, workers: u32,
+handler: (data: Slice<u8>, head: RequestHead, body: Slice<u8>) => ServerResponse): Promise<void> {
+  await os.workers(workers, httpWorker(listener, true, adaptBodyHandler(handler)));
+}
+
+export async fn serve(listener: TcpListener, workers: u32,
+handler: (data: Slice<u8>, head: RequestHead, body: Slice<u8>) => Response): Promise<void> {
+  await os.workers(workers, httpWorker(listener, true, handler));
+}
+
+export type FetchResult =
+| { readonly ok: true; status: u32; body: string; }
+| { readonly ok: false; code: u8; };
+
+// The compiler lowers these declarations into waits on the native HTTP client.
+export declare fn fetch(url: string): FetchResult;
+export declare fn fetch(url: string, timeoutMs: u32): FetchResult;
+
+export type PathParam = { present: boolean; start: usize; end: usize; };
+
+export type Request<T> = {
+  readonly data: Slice<u8>;
+  readonly head: RequestHead;
+  readonly body: T;
+  readonly param: PathParam;
+};
+
+export type RouteSearch = { checking: boolean; method: u32; pathEnd: usize; allow: u32; };
+
+export type RouteMatch =
+| { kind: "handled"; response: Response; }
+| { kind: "miss"; allow: u32; }
+| { kind: "invalid"; };
+
+type RoutePattern = { valid: boolean; prefix: string; hasParam: boolean; };
+
+fn routeMethod(method: string): u32 {
+  if (method.length == 3 && strings.startsWith(method, "GET")) { return 1; }
+  if (method.length == 4 && strings.startsWith(method, "HEAD")) { return 2; }
+  if (method.length == 4 && strings.startsWith(method, "POST")) { return 4; }
+  if (method.length == 3 && strings.startsWith(method, "PUT")) { return 8; }
+  if (method.length == 5 && strings.startsWith(method, "PATCH")) { return 16; }
+  if (method.length == 6 && strings.startsWith(method, "DELETE")) { return 32; }
+  if (method.length == 7 && strings.startsWith(method, "OPTIONS")) { return 64; }
+  return 0;
+}
+
+fn requestedMethod(data: Slice<u8>, head: RequestHead): u32 {
+  const get: Array<u8, 3> = [71, 69, 84];
+  const headMethod: Array<u8, 4> = [72, 69, 65, 68];
+  const post: Array<u8, 4> = [80, 79, 83, 84];
+  const put: Array<u8, 3> = [80, 85, 84];
+  const patch: Array<u8, 5> = [80, 65, 84, 67, 72];
+  const deleteMethod: Array<u8, 6> = [68, 69, 76, 69, 84, 69];
+  const options: Array<u8, 7> = [79, 80, 84, 73, 79, 78, 83];
+  if (methodEquals(data, head, get)) { return 1; }
+  if (methodEquals(data, head, headMethod)) { return 2; }
+  if (methodEquals(data, head, post)) { return 4; }
+  if (methodEquals(data, head, put)) { return 8; }
+  if (methodEquals(data, head, patch)) { return 16; }
+  if (methodEquals(data, head, deleteMethod)) { return 32; }
+  if (methodEquals(data, head, options)) { return 64; }
+  return 0;
+}
+
+fn validParamName(path: Slice<u8>, start: usize, end: usize): boolean {
+  if (start == end || (!alpha(path[start]) && path[start] != 95)) { return false; }
+  for (let index = start + 1; index < end; index++) {
+    const byte = path[index];
+    if (!alpha(byte) && !digit(byte) && byte != 95) { return false; }
+  }
+  return true;
+}
+
+fn inspectRoutePattern(pattern: string): RoutePattern {
+  const invalid: RoutePattern = { valid: false, prefix: "", hasParam: false };
+  unsafe(() => {
+    let path: Array<u8, 1024>;
+    const encoded = strings.encodeUtf8Into(pattern, addressOf(path[0]), path.length, 0);
+    if (!encoded.ok) { return invalid; }
+    const length = encoded.bytesWritten;
+    if (!originTarget(path, 0, length)) { return invalid; }
+    for (let index: usize = 0; index < length; index++) {
+      if (path[index] == 63) { return invalid; }
+      if (index != 0 && path[index - 1] == 47 && path[index] == 58) {
+        if (!validParamName(path, index + 1, length)) { return invalid; }
+        return { valid: true, prefix: strings.substring(pattern, 0, index as i32), hasParam: true };
+      }
+    }
+    return { valid: true, prefix: pattern, hasParam: false };
+  });
+}
+
+fn matchRoutePath(data: Slice<u8>, start: usize, end: usize, pattern: RoutePattern): boolean {
+  if (start > end || end > data.length || pattern.prefix.length > end - start) { return false; }
+  const parameter = start + pattern.prefix.length;
+  if (!pattern.hasParam) { return parameter == end && strings.matchesAscii(pattern.prefix, data, start, end); }
+  if (parameter == end || !strings.matchesAscii(pattern.prefix, data, start, parameter)) { return false; }
+  for (let index = parameter; index < end; index++) {
+    if (data[index] == 47) { return false; }
+  }
+  return true;
+}
+
+export fn param(data: Slice<u8>, value: PathParam): DecodeUtf8Result {
+  if (!value.present) { return { ok: false }; }
+  return strings.decodeUtf8(data, value.start, value.end);
+}
+
+export fn router(): (data: Slice<u8>, head: RequestHead, body: Slice<u8>, search: RouteSearch) => RouteMatch {
+  return (data, head, body, search) => { return { kind: "miss", allow: search.allow }; };
+}
+
+export fn route(routes: (data: Slice<u8>, head: RequestHead, body: Slice<u8>, search: RouteSearch) => RouteMatch,
+method: string, pattern: string,
+handler: (data: Slice<u8>, head: RequestHead, body: Slice<u8>, param: PathParam) => Response):
+(data: Slice<u8>, head: RequestHead, body: Slice<u8>, search: RouteSearch) => RouteMatch {
+  const verb = routeMethod(method);
+  const parsed = inspectRoutePattern(pattern);
+  return (data, head, body, search) => {
+    if (verb == 0 || !parsed.valid) { return { kind: "invalid" }; }
+    if (search.checking) { return routes(data, head, body, search); }
+    if (!matchRoutePath(data, head.targetStart, search.pathEnd, parsed)) { return routes(data, head, body, search); }
+    if (search.method == verb) {
+      const value: PathParam = {
+        present: parsed.hasParam, start: head.targetStart + parsed.prefix.length, end: search.pathEnd
+      };
+      return { kind: "handled", response: handler(data, head, body, value) };
+    }
+    let next = search;
+    next.allow = search.allow | verb;
+    if (verb == 1) { next.allow = next.allow | 2; }
+    return routes(data, head, body, next);
+  };
+}
+
+export fn route(routes: (data: Slice<u8>, head: RequestHead, body: Slice<u8>, search: RouteSearch) => RouteMatch,
+method: string, pattern: string, handler: (req: Request<Slice<u8>>) => Response):
+(data: Slice<u8>, head: RequestHead, body: Slice<u8>, search: RouteSearch) => RouteMatch {
+  return route(routes, method, pattern, (data, head, body, param) => handler({ data, head, body, param }));
+}
+
+fn validRoutes(routes: (data: Slice<u8>, head: RequestHead, body: Slice<u8>, search: RouteSearch) => RouteMatch): boolean {
+  const data: Array<u8, 1> = [0];
+  const search: RouteSearch = { checking: true, method: 0, pathEnd: 0, allow: 0 };
+  return routes(data, headStatus(0), data, search).kind != "invalid";
+}
+
+fn routedHandler(routes: (data: Slice<u8>, head: RequestHead, body: Slice<u8>, search: RouteSearch) => RouteMatch):
+(data: Slice<u8>, head: RequestHead, body: Slice<u8>) => Response {
+  return (data, head, body) => {
+    let end = head.targetStart;
+    while (end < head.targetEnd && data[end] != 63) { end++; }
+    const method = requestedMethod(data, head);
+    const search: RouteSearch = { checking: false, method: method, pathEnd: end, allow: 0 };
+    const selected = routes(data, head, body, search);
+    if (selected.kind == "handled") { return selected.response; }
+    if (selected.kind == "invalid") { return empty(500); }
+    if (method == 2 && (selected.allow & 1) != 0) {
+      // GET is used for HEAD only after checking all registered HEAD routes.
+      const fallback: RouteSearch = { checking: false, method: 1, pathEnd: end, allow: 0 };
+      const get = routes(data, head, body, fallback);
+      if (get.kind == "handled") { return get.response; }
+    }
+    if (selected.allow == 0) { return empty(404); }
+    let response = empty(405);
+    response.allow = selected.allow;
+    return response;
+  };
+}
+
+export async fn serveRoutes(listener: TcpListener, workers: u32,
+routes: (data: Slice<u8>, head: RequestHead, body: Slice<u8>, search: RouteSearch) => RouteMatch): Promise<boolean> {
+  if (!validRoutes(routes)) { return false; }
+  await serve(listener, workers, routedHandler(routes));
+  return true;
+}

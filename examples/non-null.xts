@@ -1,0 +1,12 @@
+import { Map } from "collect";
+import * as std from "std";
+
+fn main(): void {
+  const scores = new Map<string, i32>();
+  scores.set("red", 0);
+
+  const score = scores.get("red")!;
+  std.println(score + 1);
+  std.println(scores.get("blue"));
+  std.println(null);
+}

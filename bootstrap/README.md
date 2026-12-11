@@ -1,0 +1,853 @@
+# XTS 自举工程
+
+首个验收宿主为 macOS arm64。`seed.lock` 固定 Rust seed 的源码归档、逐文件摘要、二进制摘要、Rust/Cargo/Clang 身份、目标和构建选项。源码归档保留在 `seeds/`，可以离线重建。
+
+`seed-v0` 保存新增记录语法之前的 Rust 实现。`seed-v1-lexer` 和 `seed-v1-lexer-r2` 归档了早期词法器及其编译器。`seed-v2-selfhost` 保留前一版完整源码引导入口。`seed-v3-switch` 增加判别联合穷尽 `switch`，是当前固定 Rust seed，SHA-256 为 `f82bfdccbbd5b0cf3a7d0d5abe7243cb8e76986cc3e8d82bbf26ec8e7f7c07ae`。完整的语言和发布验收见 ADR。
+
+## 离线自编与复用 stage2
+
+在 macOS arm64 上，使用 Python 3.9+、锁定版本的 Clang 和系统 SDK。
+
+```sh
+python3 bootstrap/self_host.py --output target/self-host/first
+python3 bootstrap/self_host.py --from-stage target/self-host/first --output target/self-host/next
+python3 bootstrap/verify_driver.py --bundle target/self-host/next
+python3 bootstrap/verify_abi.py --bundle target/self-host/next
+XTSC_TEST_BUNDLE=target/self-host/next node --test editors/vscode/test/*.test.js
+```
+
+语法变更的扩展同步、打包及安装步骤见[协作计划](../work/plan.md#语法变更交付步骤)。
+
+首次引导校验 seed 二进制和源码归档，直接运行已固定的 Rust seed 生成 stage1。复用时校验旧构建包中的二进制、C 和头文件、诊断、编译源码、运行库及工具链，再由旧 stage2 生成新源码的 stage1。两种路径均从新 stage1 执行两代自编，逐字节比较生成 C 和可执行文件，校验自身和错误语料的诊断，并运行切片、嵌套记录组合和标准输出样例。即使修改了代码生成规则，两份比较产物也都由新后端生成。构建全程禁用构建缓存，只在比较通过后发布到新的输出目录。两条路径均可在没有 `cargo` 和 `rustc` 的 PATH 中运行。
+
+构建包包含 `stage1/xtsc`、`stage2/xtsc`、`stage3/xtsc`、配套产物和构建所用的 `sources/` 快照。`report.json` 记录输入 seed 或上一代编译器、源码与运行库摘要、Clang/链接器/SDK 身份、每次调用的退出码和耗时，以及各项产物摘要。两代诊断先直接比较，写入构建包时再将源路径转成以 `<sources>/` 开头的可移植路径。
+
+从使用 `function` 的固定种子或旧 stage2 引导时，脚本为第一步准备一份临时的编译器与标准库源码，把其中的 `fn` 声明换成旧种子可读的写法。stage1 已使用新语言规则，stage2 和 stage3 都直接编译包内的 `fn` 源码。报告的 `functionKeyword` 让下一代直接选用正确的引导方式，也让构建基准能为不同版本生成等价的样例。
+
+`--source-root <目录>` 可从独立的源码快照引导。并行开发时，两条引导链可读取同一快照，并比较报告中的 `sourceFiles`、`runtimeSha256` 和 `artifacts`。固定 seed 的锁与归档仍从引导脚本所在仓库读取。
+
+带有 `sources/.xtsc-bundle-resources-v1` 的构建包可从其他工作目录使用。编译器按实际可执行文件的位置选择包内标准库和运行库，支持通过 PATH 或符号链接启动。`--std` 和 `--runtime-dir` 可分别覆盖默认路径。复制或归档时保留整个包和隐藏标记。
+
+已验收的构建包可用 `install.py` 安装到当前用户目录。安装器校验资源标记和 `report.json` 中的 stage2 摘要，复制完整包到 `~/.local/share/xtsc/versions/`，切换 `current`，并建立 `~/.local/bin/xtsc`。随后用安装后的路径执行一次包资源检查。
+
+```sh
+python3 -B bootstrap/install.py --bundle target/self-host/work-2-v69-generics-candidate
+xtsc --check --json examples/main.xts
+```
+
+`--prefix` 和 `--bin-dir` 可覆盖默认安装根目录与命令目录。命令目录必须在 `PATH` 中。
+
+将 VS Code 的 `staticTs.compilerPath` 指向包内 `stage2/xtsc` 即可使用诊断、类型提示和命名空间补全。常驻 `xtsc check-server` 目前由 Rust 工作区构建提供，客户端对 stage2 自动回退到单次检查进程；检查内容和诊断协议不变。可用以下命令验收资源的查找、覆盖和回退行为。
+
+```sh
+python3 bootstrap/verify_bundle_resources.py target/self-host/work-3-v59-ok-if-r2-candidate
+```
+
+## 发布候选本机验收
+
+候选验收对照上一版包、由上一版重建的候选包以及由固定 seed 引导的恢复包。主脚本默认并行执行互相独立的套件，保留串行时的套件顺序、断言和报告结构。参考编译器用于词法、类型检查、C 生成、switch 和系统 API 差分。门禁在系统 PATH 中运行，显式选择 Clang 和 Node。[v59 r2 验收报告](../target/self-host/work-3-v59-ok-if-r2-acceptance.json)
+
+```sh
+XTSC_CC=/opt/homebrew/opt/llvm/bin/clang python3 -B bootstrap/verify_candidate.py \
+  --previous target/self-host/work-1-v58-async-fetch-r2-candidate \
+  --candidate target/self-host/work-3-v59-ok-if-r2-candidate \
+  --recovery target/self-host/work-3-v59-ok-if-r2-recovery \
+  --reference target/release/xtsc \
+  --output target/self-host/next-acceptance.json
+```
+
+门禁验证三份包的完整性、引导来源和两条链的 stage2/stage3 一致性。功能测试在候选的冻结源码上运行，覆盖词法、解析、加载、绑定、类型检查、C 生成、ABI、驱动与缓存、包资源、格式工具、静态接口、引用类、对象分配区、原生 Map、Set 与可空类型、标准库 JSON 编解码、系统文件 I/O、目录与文件系统变更 API、switch 和编辑器协议。确定性脚本对两代各执行 9 次无缓存构建，迁移示例项目及其标准库和运行库，并轮换临时目录和 locale。脚本比较 C、声明、原生可执行文件和规范化的正负诊断 JSON。
+
+指定一个新的输出文件。JSON 记录三份引导报告的摘要、候选源码和产物、参考编译器和验收脚本的摘要、每项门禁的退出码、耗时和日志。功能失败时仍写出报告并返回 1。输入包校验失败时直接返回 1。
+
+完整门禁根据包内资源加入 `strings`、`gc` 和 `http_soak`。文本专项覆盖跨产物静态链接、动态库导出和真实增量缓存。回收专项测量跨模块字符串、集合桶和丢弃 Map 的峰值 RSS，也验证挂起协程里的值在回收后仍可读取。HTTP 专项分别用普通和增量构建运行，逐字节检查响应正文并记录峰值 RSS。
+
+### 快速门禁与并行
+
+`--quick` 只运行内环的 8 项：`bundle_resources`、stage2 的 `lexer`、`parser`、`binder`、`loader`、`typecheck`，以及 `std` 和 `editor`。它仍校验三份包的来源和两条引导链，只运行候选的 stage2，不重复 stage3 和完整功能矩阵。
+
+`--jobs` 控制并行度，默认 4；`--jobs 1` 退回串行。报告的 `mode`、`jobs` 和 `wallSeconds` 记录本次选择与套件阶段的墙钟耗时。并行只改变执行调度，套件命令、断言、超时和结果顺序保持不变。
+
+所有套件都只监听系统分配的回环端口（端口 0），或先申请自己的监听端口再验证冲突，没有固定端口。各套件使用独立的临时目录和构建缓存目录，并行时不会互相覆盖。沙箱若禁止绑定 `127.0.0.1`，网络套件会失败，需要在沙箱外运行完整门禁。
+
+v59 r2 上的实测：完整门禁 39/39 通过，4 个并行 worker 的套件阶段墙钟为 253.4 秒，同一候选的串行报告套件耗时合计 1009.8 秒，逐套件的通过状态和退出码一致。快速门禁 8/8 通过，并行墙钟 44.0 秒，串行 72.9 秒。
+
+本机结果用于发布前复核。独立宿主与 CI、两轮性能记录、固定 seed 的完整诊断 golden 对照和连续两次发布仍按 [ADR 发布门禁](../docs/adr/0001-self-hosting.md#发布门禁) 执行。
+
+## 构造字段标记
+
+v23 的构造初始化检查沿用模块 AST 节点索引，分配 `ceil(N/8)` 字节。macOS arm64 上分别比较 v22 的每节点一字节、每节点一位、按类字段连续编号的位集。三种编译器均由同一 v22 stage2 使用同一 Clang 的 `--release --no-cache` 选项构建。表中的数字是分配器收到的专用标记字节数，另用插桩核实。密集编号方案还在模块检查器中保存一个 `usize` 容量。
+
+| 输入 | v22 | 按 AST 节点压位 | 按字段连续编号 |
+| --- | ---: | ---: | ---: |
+| 80,042 个节点，4 个字段 | 80,042 | 10,006 | 1 |
+| 300 个类，每类 8 个字段 | 15,306 | 1,914 | 1 |
+| 单类 1,024 个字段 | 6,153 | 770 | 128 |
+| 256 个空类 | 262 | 33 | 0 |
+| 无类的大模块 | 0 | 0 | 0 |
+| 仓库中的 player-position 示例 | 107 | 14 | 1 |
+
+度量整次 `xtsc --check --json`，输出重定向至空设备，包含启动、加载、前端和 JSON 生成。每组先比对完整 JSON、预热，再交错执行三种实现的六种排列。两轮使用不同种子，每种实现每项分别取 18 和 36 个独立进程样本，峰值 RSS 取各进程 `wait4` 读数的中位数。4 字段大模块的 p50 依次为 **24.34 / 25.87 / 23.83 ms** 和 **23.50 / 20.90 / 21.37 ms**。RSS 中位数在此样例为 26.62–26.67 MiB。密集编号需要保存字段序号、复用容量并逐类清零，两轮数据未显示额外的全进程收益。选择按节点压位。此处没有度量 C 编译或链接。[第一轮原始样本](../target/self-host/work-1-v23-experiment/comparison-1.json) · [第二轮原始样本](../target/self-host/work-1-v23-experiment/comparison-2.json) · [分配插桩](../target/self-host/work-1-v23-experiment/allocation-review/report.json)
+
+在仓库根目录复现时使用新的临时目录。密集编号方案的差异基于 v22 的冻结源码。
+
+```sh
+bench_dir=$(mktemp -d)
+base_bundle="$PWD/target/self-host/work-1-v22-inline-candidate"
+ast_bundle="$PWD/target/self-host/work-1-v23-field-marks-candidate"
+base_cc="$base_bundle/stage2/xtsc"
+native_cc=/opt/homebrew/opt/llvm/bin/clang
+cp -R "$base_bundle/sources" "$bench_dir/dense"
+patch -s -d "$bench_dir/dense" -p1 < bootstrap/results/field-marks-dense.patch
+"$base_cc" "$bench_dir/dense/compiler/driver.xts" --std "$bench_dir/dense/stdlib/std.xts" \
+  --runtime-dir "$bench_dir/dense/src" --release --no-cache --cc "$native_cc" -o "$bench_dir/dense-xtsc"
+"$base_cc" "$base_bundle/sources/compiler/parser.xts" --release --no-cache --cc "$native_cc" -o "$bench_dir/parser"
+python3 -B bootstrap/benchmark_field_marks.py --base "$base_cc" --ast "$ast_bundle/stage2/xtsc" \
+  --dense "$bench_dir/dense-xtsc" --parser "$bench_dir/parser" --sources "$base_bundle/sources" \
+  --cycles 6 --seed 4321 --output "$bench_dir/comparison.json"
+```
+
+## 校验和恢复
+
+```sh
+python3 bootstrap/bootstrap.py verify seed-v0
+python3 bootstrap/bootstrap.py verify seed-v1-lexer-r2
+python3 bootstrap/bootstrap.py verify seed-v3-switch
+python3 bootstrap/bootstrap.py verify seed-v2-selfhost
+python3 bootstrap/bootstrap.py rebuild seed-v3-switch --output /tmp/xtsc-seed-v3
+python3 bootstrap/bootstrap.py rebuild seed-v2-selfhost --output /tmp/xtsc-seed-v2
+```
+
+`verify` 检查归档、每个源文件、二进制和工具链，再重新生成并比较诊断与 C golden。任何摘要或工具链不一致都返回非零退出码。`rebuild` 校验源码归档、逐文件摘要和工具链，在隔离目录重新编译，只有重建二进制 SHA-256 相同才发布到指定输出路径。现有 seed 二进制缺失时也可从已锁定的源码恢复。
+
+Rust seed 的 release 构建采用仓库现有 profile。默认链接的重复产物差异涉及 Mach-O UUID 和对应签名页哈希。`macho-uuid-adhoc-v1` 先固定 ad-hoc 签名身份和大小，将 UUID 与签名载荷置零后计算 SHA-256，取前 16 字节作为 UUID，再重新签名并校验。该操作修改 UUID 和签名元数据，恢复验收随后比较整个可执行文件并实际执行 `--version`。不同隔离源码目录的重建产物具有相同摘要。当前 macOS 的 dyld 要求保留 LC_UUID。
+
+Golden 的 `.xts` 输入在 `corpus/`，覆盖类型推导、中文与 emoji、错误字符串、类型错误和导出切片。若种子的归档包含 `stdlib/std.xts`，同名的 `corpus/std/` 语料将用于新标准库。复测早期固定 seed 时使用基线记录的文件扩展名。比较时将临时语料根路径替换为 `<corpus>`。
+
+## 词法器
+
+```sh
+cargo build --release
+./target/release/xtsc compiler/lexer.xts --release --no-cache -o /tmp/xts-lexer
+/tmp/xts-lexer examples/main.xts
+python3 bootstrap/verify_lexer.py --output /tmp/xts-lexer-check.json
+python3 bootstrap/verify_lexer.py --sanitize --output /tmp/xts-lexer-sanitized.json
+```
+
+`compiler/lexer.xts` 实现扫描、数字拼写规则、字符串转义、模板插值、UTF-8 位置、token 列表、诊断和 JSON 输出。`compiler/buffer.xts` 实现字节缓冲区的检查与扩容。`compiler/platform.xts` 声明 libc 的分配、文件、字节输出和 `strtod` 接口。词法器通过 `std.print` 输出 JSON 文本。差分默认使用当前 Rust 编译器的词法实现。历史种子使用各自的源码归档和 golden 验证。
+
+记录使用值复制，原生缓冲区使用显式所有者。扩容成功后替换原来的数据指针。`realloc` 失败结束进程并返回 70。正常和词法错误路径由 `dispose` 释放每个字符串、token 存储和源文件。容量和元素大小乘法使用语言的溢出检查。源码读取后验证 UTF-8，再按 Unicode scalar 计算列号、按 UTF-8 字节计算起止偏移。
+
+这些缓冲区是编译器内部的可信 `unsafe` 实现。语言的通用所有权、借用、泛型容器和可恢复 OOM 错误仍待实现。
+
+成功时返回 0，词法错误返回 1，并输出一个 JSON 对象。文件或 UTF-8 输入错误返回 2。Rust seed 的 `--lex --json` 使用同一词法协议，独立于编辑器的 `--check --json` 协议。差分比较解析后的 JSON，核对所有 token 值、位置、错误与退出码，允许等值浮点数采用不同的十进制拼写。
+
+## XTS parser 解析自举源码
+
+```sh
+cargo build --release
+./target/release/xtsc compiler/parser.xts --release --no-cache -o /tmp/xts-parser
+printf '%s\n' '!ready || index + 1 >= size && enabled' > /tmp/xts-expression.xts
+/tmp/xts-parser /tmp/xts-expression.xts
+/tmp/xts-parser --module compiler/parser.xts
+python3 bootstrap/verify_parser.py
+python3 bootstrap/verify_parser.py --sanitize
+```
+
+`compiler/parser.xts` 复用 XTS lexer 的 token 和源码位置。表达式模式读取一条表达式及可选分号，支持数值、布尔、字符串、数组和记录字面量，支持后缀链、一元 `-` 和 `!`、算术、比较、逻辑运算及 `as` 类型转换。运算符沿用 Rust parser 的优先级，字符串值由 lexer 解码。
+
+`--module` 解析单文件，支持命名导入和命名空间导入，支持 `type` 和 `export type` 记录、判别联合、`interface` 字段、方法和单基/多基 `extends` 签名、嵌套类型实参与非负整数类型实参。函数可定义、导出或用 `declare function` 声明原生符号。函数体支持判别联合 `switch`、`while`、经典 `for`、循环内 `break` / `continue`、后置 `++` / `--` 语句、`unsafe` 块，以及原有的 `let` / `const`、`if` / `else`、`return` 和赋值。导入名称和路径保留在 AST 中，供项目 loader 使用。
+
+验收脚本逐个解析 `compiler/` 下的 `.xts` 源码，并校验 AST 引用、源码范围和列表顺序。
+
+成功时输出 JSON AST，`root` 和子节点引用是 `nodes` 的下标，省略的子节点用 `null` 表示。参数、语句和声明按源码顺序排列。位置沿用 lexer 的起止字节偏移与行列号。语法或词法错误返回 1，输入读取错误返回 2，分配失败返回 70。
+
+## XTS loader 解析整个自举项目
+
+```sh
+./target/release/xtsc compiler/loader.xts --release --no-cache -o /tmp/xts-loader
+/tmp/xts-loader compiler/loader.xts
+python3 bootstrap/verify_loader.py
+python3 bootstrap/verify_loader.py --sanitize
+```
+
+loader 在同一进程复用 XTS lexer 和 parser。相对路径从导入者所在目录解析。无扩展名时依次查找 `foo.xts` 和 `foo/index.xts`，显式扩展名必须是 `.xts`。普通文件检查使用 macOS 的文件属性接口。`std` 默认读取当前目录下的 `stdlib/std.xts`，从其他目录运行时可通过 `--std <std.xts>` 指定文件。
+
+loader 按 import 的源码顺序做深度优先遍历，以规范化绝对路径查找模块。同一个共享依赖只解析一次。发现指回当前依赖链的导入时立即停止，并在关闭环的 import 路径处报告 `module_cycle` 和完整的环。依赖错误返回 1，入口读取或路径错误返回 2，分配失败返回 70。
+
+成功时输出一个 JSON 对象，`root` 是入口在 `modules` 中的下标。每个模块包含 `path`、局部 AST 的 `root` 和 `nodes`。`edges` 中的 `importer` 与 `target` 是模块下标，`node` 是导入者 AST 中的 import 节点下标。以 `loader.xts` 为入口时会解析 6 个模块和 13 条依赖边。
+
+## XTS 跨模块符号绑定
+
+```sh
+./target/release/xtsc compiler/binder.xts --release --no-cache -o /tmp/xts-binder
+/tmp/xts-binder compiler/binder.xts
+python3 bootstrap/verify_binder.py
+python3 bootstrap/verify_binder.py --sanitize
+```
+
+`binder.xts` 复用 loader 的内存模块图。它先收集各模块的类型、函数和重载，再解析命名导入、命名空间导入、类型引用和可静态定位的函数调用。命名导入及命名空间调用仅能绑定到目标模块显式导出的声明。函数调用保留可见的重载候选。命名空间和函数名可被当前作用域的参数、局部变量遮蔽。
+
+绑定器报告重复导入、名称冲突、重复类型、参数签名相同的重载、未知类型和无效的内建类型实参。失败时返回 1 并输出首条诊断，其范围使用 UTF-8 字节偏移和从 1 开始的行列号。
+
+成功时在模块图上附加 `bindings`。每条绑定的 `module` 和 `node` 标识引用，`target` 标识源模块，`declarations` 列出该模块内的声明节点。命名空间绑定只指向模块，声明列表为空。
+
+## XTS 局部推导与调用检查
+
+```sh
+./target/release/xtsc compiler/typecheck.xts --release --no-cache -o /tmp/xts-check
+/tmp/xts-check examples/inference.xts
+/tmp/xts-check compiler/typecheck.xts
+python3 bootstrap/verify_typecheck.py
+python3 bootstrap/verify_typecheck.py --sanitize
+python3 bootstrap/verify_typecheck.py \
+  --bootstrap target/self-host/work-1-v37-map-inline-key-r2-candidate/stage2/xtsc \
+  --reference target/debug/xtsc
+```
+
+`typecheck.xts` 直接使用 XTS loader 和 binder 的内存结果。局部变量优先使用显式注解，省略注解时从初始化表达式推导。支持标量、固定数组、命名记录上下文和函数返回值，检查同作用域重复声明、参数、赋值和返回。类型标注以模块与声明标识区分同名记录。
+
+`--bootstrap` 指定编译 `compiler/typecheck.xts` 的编译器，`--reference` 固定指向 Rust 参考编译器。参考编译器运行 `--check --json` 生成提示和诊断基线，并构建同源参考检查器生成调用关系基线。门禁比较两个检查器的完整 JSON 结构、状态、归一化后的 `std` 路径、提示和调用，负例还严格检查 `code`、UTF-8 字节范围、按源码独立计算的行列号和可选结构字段。自举诊断的详细英文文案不对参考文案直接比较，文案只对 Rust 参考诊断断言。废弃的 `--compiler` 仅作为 `--bootstrap` 的别名，不再同时选择参考编译器。脚本在构建前固定 `compiler/*.xts` 清单，避免并发增删入口改变验收数量。报告输出两个编译器的绝对路径、SHA-256 和固定清单中的模块数。
+
+调用先过滤参数个数，再逐参数比较匹配。精确匹配优于整数 literal 的可表示转换和局部数组到只读 `Slice<T>` 的借用。记录和数组字面量按候选参数类型检查。候选必须在至少一个位置更优，并且在其他位置都没有劣势，才能胜过另一个候选。选定的原生函数和指针签名检查 `unsafe` 上下文。
+
+检查器验证判别字段与标签，并用字面量标签选择构造的变体。`const` 和函数参数可通过标签比较在分支、短路表达式、循环体及提前退出后的路径收窄。只余一个变体时可以读取其载荷。收窄随词法作用域撤销，遮蔽产生独立的绑定。
+
+接口检查按声明字段验证记录。字段按名称和完全相同的声明类型匹配，额外字段允许。进入接口类型时，检查结果记录规范字段投影以及具体源类型，供 C 生成器复制字段并丢弃额外成员。接口静态值上的字段只读，方法调用和构造分别报告稳定诊断。
+
+检查器支持取地址、指针偏移、读写及 volatile 读写、空指针、宿主参数与 `sizeOf` 的类型规则。`addressOf` 需要可写存储，偏移与参数索引使用 `usize`，读写按指针的目标类型检查。`ptrIsNull`、`argumentCount` 和 `sizeOf` 可在安全上下文调用，其他指针与取参数操作要求 `unsafe`。
+
+成功 JSON 包含与 Rust `--check --json` 同形的 `hints`，另有 `calls` 记录已绑定调用的声明文件、位置和返回类型。类型错误返回 1，输出首条诊断，带 `line`、`column`、`endLine`、`endColumn` 和空 `hints`。真实 stage2 和 stage3 输出已通过 VS Code 扩展的协议解析器。`xts-check` 通过以 `compiler/typecheck.xts` 为入口的完整源码自检。差分验收遍历 `compiler/` 下的每个源码入口，并逐条比较推导提示。完整诊断文案、布局与借用检查继续按 ADR 验收。
+
+## 判别联合穷尽 switch
+
+```sh
+python3 bootstrap/verify_switch.py --bundle target/self-host/work-1-v37-map-inline-key-r2-candidate \
+  --reference target/debug/xtsc
+python3 bootstrap/verify_switch.py --compiler /path/to/xtsc
+```
+
+`verify_switch.py` 在两代自举编译器上覆盖无 default 的全变体分派、部分 case 加 default、payload 收窄、必然退出、自动退出、嵌套 switch、跨模块联合和 Unicode 标签。负例覆盖非联合与可变 selector、非判别字段、非字符串和未知标签、重复标签、缺失变体、不可达或 misplaced default。提供 `--reference` 时，两代和 Rust reference 的 stdout、退出码、诊断码及坐标逐项比较。
+
+switch selector 必须引用不可变联合局部或参数的判别字段。case 标签使用字符串字面量，每个 case 或 default 的主体必须是独立块。分支执行完自身块后结束，没有 fallthrough，case 块也不能以 `break` 退出 switch。无 default 时必须覆盖全部变体。default 最多一个且必须最后，显式覆盖全部变体后出现的 default 不可达。每个 case 按自身标签收窄 payload，default 收窄到前面未列出的变体。所有分支均退出时，switch 本身也保证退出。
+
+稳定诊断及其验收编号如下。
+
+| 数字 | code |
+| --- | --- |
+| 28 | `unknown_union_tag` |
+| 79 | `invalid_switch_selector` |
+| 80 | `invalid_switch_case` |
+| 81 | `duplicate_switch_case` |
+| 82 | `non_exhaustive_switch` |
+| 83 | `unreachable_switch_default` |
+| 84 | `invalid_switch_default` |
+
+interface 方法仍是静态见证，switch 不增加动态分派。编辑器侧对应语法着色、snippet 和诊断 code 透传测试见 [VS Code 扩展](../editors/vscode/README.md#discriminated-union-switch)。
+
+## 源码格式与静态风格检查
+
+```sh
+./target/release/xtsc fmt examples/main.xts
+./target/release/xtsc fmt --check examples/main.xts
+./target/release/xtsc fmt --stdin < examples/main.xts
+./target/release/xtsc lint --json examples/main.xts
+python3 bootstrap/verify_format.py --compiler target/release/xtsc
+```
+
+格式化规则包括两空格花括号缩进、行内二元运算符和赋值号两侧各一个空格、逗号和冒号及花括号间距、至多一个连续空行、删除受保护文本外的尾随空白、LF 行尾和末尾换行。`<<`/`>>` 作为整体处理，泛型尖括号、一元运算符、字符串、模板和注释内容保持原样。改写通过同目录临时文件和原子替换发布，并保留原权限位。lint 为缩进、运算符间距、标点间距、尾随空白、空行、末尾换行和 CRLF 使用稳定 `lint/*` 代码。空文件无需改写且 lint 成功，行注释中的 `/*` 不扩大模板或块注释保护区。
+
+Rust CLI 与 XTS 自举驱动均提供结构性格式和风格诊断。`fmt` 在 lexer 和 parser 校验源码后执行格式化。`lint --json` 沿用检查协议，并为诊断增加 `severity` 和稳定 `code`。成功时返回 0，存在风格警告或语法错误时返回 1。
+
+以下命令使用集成包两代编译器验收文件改写、stdin、lint 诊断以及组合告警。VS Code 的 `staticTs.compilerPath` 可指向这个包的 `stage2/xtsc`。
+
+```sh
+python3 bootstrap/verify_format.py --bundle target/self-host/work-1-v37-map-inline-key-r2-candidate
+```
+
+行级 lint 诊断复用布局中的物理行号和行首偏移，不再为每条告警从文件起点重扫。8,000 行、每行两个告警的 3 次进程中位数从 `work-9` 的约 1.46–1.84 秒降至 `work-2-lint-index` 的约 71–77 ms。
+
+## 原生函数值
+
+```sh
+XTSC_CC=/opt/homebrew/opt/llvm/bin/clang python3 -B bootstrap/verify_functions.py \
+  --bundle target/self-host/work-1-v49-http-health-candidate
+xtsc run examples/callbacks.xts
+```
+
+专项用两代编译器验证箭头、具名函数作值、跨模块重载、回调返回值、求值顺序和分模块缓存。闭包用例覆盖共享写入、工厂独立绑定、嵌套捕获和循环体局部，C 入口用 ASan/UBSan 和分配计数验证回收。负例覆盖借用捕获、签名不匹配、无初始化函数值、类型推导不足和 C ABI 边界。[函数值规格](../docs/spec.md#29-原生函数值)
+
+## 原生 Map、Set 与可空类型
+
+```sh
+xtsc run examples/map.xts
+xtsc run examples/typed-map.xts
+xtsc run examples/set.xts
+xtsc run examples/nullable.xts
+xtsc run examples/non-null.xts
+python3 -B bootstrap/verify_nullable.py --bundle target/self-host/work-1-v37-map-inline-key-r2-candidate
+python3 -B bootstrap/verify_collect.py --bundle target/self-host/work-1-v37-map-inline-key-r2-candidate
+```
+
+集合专项运行 stage2 和 stage3，覆盖真实模块调用、扩容时的别名、删除重插、零值、C 入口重入及未释放的分配计数，并检查只使用类型注解的生成 C 会裁剪哈希实现。35 种 Map 和 5 种 Set 实例在原生优化构建和 ASan/UBSan 下对照输出，字符串键和值另经释放原缓冲区的 C 回调测试。
+
+### 窄整数 Set 查询基准
+
+在 M1 Pro 上用同一份生成 C 拆分 v29 查询路径。419 万次查询中，有下标检查的原路径与移除检查的夹具分别用时 41.76 ms 和 41.85 ms。用寄存器中的等价键替代输入数组读取时为 36.26 ms。单测索引与取键为 2.95 ms，同一循环附加哈希为 6.97 ms。各替换会改变机器码及硬件行为，数字按独立对照解读。[归因样本](../target/benchmarks/v29-integer-has/attribution.json)
+
+v30 为 `Set<i32>`、`Set<u32>` 和 `Set<u8>` 按键宽选择单数组布局，测试使用 131,072 个键、4,194,304 次查询及 50% 命中。下表是 18 轮交错运行的各阶段中位数，单位是毫秒。XTS 使用 Clang `-O2`，Rust 使用标准 `HashSet<i32>` 和 `-C opt-level=3`，Go 使用 `map[int32]struct{}` 和默认优化。每轮校验命中数、删除数和最终大小。
+
+| 实现 | 插入 | 查询 | 删除 | 每轮总时长 |
+| --- | ---: | ---: | ---: | ---: |
+| XTS v29 | 3.27 | 41.95 | 1.82 | 46.96 |
+| XTS v30 | 3.46 | 22.76 | 1.68 | 27.84 |
+| Rust 1.97.1 | 3.39 | 31.25 | 0.99 | 35.67 |
+| Go 1.26.2 | 5.78 | 42.82 | 2.27 | 51.04 |
+
+同样使用 `collect` 的旧布局基线为 41.71 ms。v30 在 18 对样本中均降低了查询耗时，查询中位数下降约 45%。131,072 个窄整数键触发 262,144 桶时，表缓冲区从 2,097,152 字节减至 1,048,580 字节。额外场景中，接近扩容阈值的大表查询从 65.62 ms 降至 43.74 ms，128 个 `i32` 键从 2.59 ms 降至 2.04 ms。`u8` 小表的查询收益随轮次波动。[复现脚本](../target/benchmarks/v29-integer-has/verify_set32_release.py) · [原始样本](../target/benchmarks/v29-integer-has/set32-release-comparison.json)
+
+### 字符串 Set 的临时键和回收
+
+在同一台 M1 Pro 上交错运行冻结的 v30、v31 和 v32，每个负载各 12 轮，校验每次运行累加的集合大小。v31 让字符串 Set 的直接数字 `toString()` 插入实参借用栈缓冲区。v32 对已证明局部的字符串 Set 提前释放对象、桶和键，同时让原生 `has` 和 `delete` 借用直接数字实参。[原始样本](../target/benchmarks/v32-set-scopes/comparison.json)
+
+| 负载 | v30 峰值 MiB | v31 峰值 MiB | v32 峰值 MiB |
+| --- | ---: | ---: | ---: |
+| 5 千个单键集合 | 2.75 | 2.75 | 1.69 |
+| 5 万个单键集合 | 12.59 | 12.58 | 1.69 |
+| 50 万个单键集合 | 110.92 | 110.92 | 1.69 |
+| 200 万次重复插入 | 32.45 | 1.67 | 1.69 |
+| 40 万次不同键插入 | 22.42 | 22.34 | 4.63 |
+
+200 万次重复插入的循环中位数分别为 31.17、21.31 和 20.88 ms。50 万个单键集合的进程中位数分别为 53.86、53.65 和 38.67 ms，包含启动和清理。v32 在循环内释放集合，循环中位数从 v30 的 22.80 ms 增至 26.43 ms。[复现脚本](../target/benchmarks/v32-set-scopes/run.py)
+
+### 重复构造字符串 Map
+
+每组新建一个 Map，把 0 至 99 的十进制字符串作为键，外层数字的十进制字符串作为值。每轮累加表的大小作为校验。下表记录 M1 Pro 八轮交错样本的中位数，循环时间不含原生编译，RSS 为进程峰值。[原始样本](../target/benchmarks/v35-map-strings/release-comparison.json)
+
+| 500 万次插入 | 循环耗时 | 峰值 RSS |
+| --- | ---: | ---: |
+| Bun 1.4.4 | 99.9 ms | 36.2 MiB |
+| XTS v34 默认构建 | 823.1 ms | 612.6 MiB |
+| XTS v35 默认构建 | 656.8 ms | 1.75 MiB |
+| XTS v34 Release | 236.3 ms | 612.6 MiB |
+| XTS v35 Release | 133.9 ms | 1.78 MiB |
+
+5000 万次插入的三轮对照中，Bun、v35 默认构建、v35 Release 的循环中位数分别为 1.00、6.99、1.46 秒。同一份生成 C 的对照中，两位十进制格式化把该组中位数从 154.0 降至 132.7 ms。额外将初始容量固定为 256 桶时为 99.0 ms，此结果用于定位反复扩容开销。对照脚本记录编译、循环、整进程和峰值 RSS。[完整负载](../target/benchmarks/v35-map-strings/full-workload.json) · [扩容与转换对照](../target/benchmarks/v35-map-strings/runtime-controls.json) · [复现脚本](../target/benchmarks/v35-map-strings/measure.py)
+
+## 局部对象与字符串回收
+
+类专项覆盖作用域内的栈对象、局部文本的栈缓冲区，以及长文本在 `return`、`break`、`continue` 和正常退出时的释放。整程序和分模块构建会读回跨作用域的类引用、字符串和 Map 值。ASan/UBSan 构建检查定制 `std` 保留字符串参数的行为，逐次重入时读取运行库的存活分配块计数。[类专项](verify_classes.py)
+
+```sh
+XTSC_CC=/opt/homebrew/opt/llvm/bin/clang python3 -B bootstrap/verify_classes.py \
+  --bundle target/self-host/work-1-v37-map-inline-key-r2-candidate
+```
+
+Apple M1 Pro 上 v35 和 v36 各跑十轮 Release，对照校验值一致。循环计时从原生程序内部采集，RSS 是进程峰值。[原始样本](../target/benchmarks/v36-local-storage/comparison.json) · [复现脚本](../target/benchmarks/v36-local-storage/measure.py)
+
+| 负载 | v35 循环中位数 | v36 循环中位数 | v35 峰值 RSS | v36 峰值 RSS |
+| --- | ---: | ---: | ---: | ---: |
+| 100 万次构造小对象、拼接并查询文本 | 22.84 ms | 13.17 ms | 46.89 MiB | 1.64 MiB |
+| 50 万次拼接长文本并查询 | 34.48 ms | 30.89 ms | 188.42 MiB | 1.66 MiB |
+| 500 万次 Map 插入，键值先保存到局部变量 | 209.95 ms | 128.69 ms | 87.13 MiB | 1.75 MiB |
+| 5000 万次 Map 插入，键值直接传给 `set` | 1382.87 ms | 1388.24 ms | 1.78 MiB | 1.78 MiB |
+
+## XTS 标准库数学 API
+
+```sh
+python3 bootstrap/verify_std.py --bundle target/self-host/work-1-v37-map-inline-key-r2-candidate
+python3 bootstrap/verify_json.py --bundle target/self-host/work-1-v37-map-inline-key-r2-candidate
+python3 bootstrap/verify_std.py --compiler /path/to/xtsc
+```
+
+`stdlib/std.xts` 通过模块私有的 `declare function` 绑定宿主 C 数学库，并在导出的 `unsafe` 边界内调用。示例和验收覆盖 `abs`、`min`、`max`、取整、幂、指数、对数、三角函数、`atan2`、`hypot` 和 `fmod`，同时检查命名空间导入与具名导入。`--bundle` 会对 stage2、stage3 分别编译运行；`--compiler` 只接受已支持 `--std`、`--runtime-dir` 和 `--check --json` 的 XTS 驱动。
+使用 `--bundle` 时，标准库和运行库固定从构建包的 `sources/stdlib/std.xts` 与 `sources/src` 读取，不依赖当前工作区的同名资源。
+
+## XTS 标准库 UTC 时间 API
+
+```sh
+python3 bootstrap/verify_time.py --bundle target/self-host/work-3-v59-ok-if-r2-candidate
+python3 bootstrap/verify_time.py --compiler /path/to/xtsc
+```
+
+`stdlib/time.xts` 导出墙钟、单调时钟、UTC 日期换算和文本格式化。`stdlib/os.xts` 导出阻塞休眠 `sleepMillis`，协程用 `await os.sleep` 等待。`DateTime.year` 使用 `usize`，月、日、时、分、秒和星期使用 `u8`。Gregorian 换算只做整数运算，输入是从 Unix 纪元起的非负 `usize` 秒或毫秒，不读取本地时区或 C `tm`。`DateTime.year` 因此覆盖完整 `usize` 秒输入范围。`unixMillis` 也返回 `usize`，宿主墙钟早于 1970-01-01 时，带检查的毫秒换算触发 `integer overflow`。`--bundle` 默认使用构建包自己的 `sources/stdlib/std.xts` 和 `sources/src`，也可用 `--stdlib`、`--runtime-dir` 显式覆盖。
+
+`unixSecondsFromUtc(year, month, day, hour, minute, second)` 返回 `UnixSecondsResult`。成功变体携带 `seconds: usize`。错误变体使用稳定代码：1 为 1970 年以前，2 为非法月份，3 为非法日期，4 为非法时分秒，5 为超出 `usize` 秒范围。多个字段同时非法时按 `1 > 5 > 2 > 3 > 4` 选择代码。`utcIso(date)` 输出 `YYYY-MM-DDTHH:mm:ssZ`，`formatUtc(date)` 输出 `YYYY-MM-DD HH:mm:ss UTC`。年份短于四位时补零。ISO 在 9999 年以后使用带 `+` 的扩展年份，可读格式保留完整十进制值但不带符号。格式化函数信任调用方提供的 `DateTime` 字段，不对手工构造的非法记录再次校验。
+
+验收覆盖 Unix 纪元、Y2K、2000 年闰日前后、2100 年非闰世纪、2038 年时间戳、10^18 秒宽年份、`usize` 最大秒和毫秒、正向与反向换算、非法年份/月份/日期/时间码及组合错误优先级、最大时间戳后一秒、毫秒截断与跨日进位、宿主墙钟范围、单调时钟量级和不减性、至少 5 ms 的睡眠及 `time.`、`os.`、`std.` 命名空间边界。ISO 和可读文本使用精确输出比较。链接的 C 验收程序还分别注入纪元前墙钟和周期 `SIGALRM`，确认 `unixMillis` 溢出 trap，以及 `sleepMillis` 在多次 `EINTR` 后按剩余时间睡满 100 ms。时间包装动态库的未定义符号检查覆盖墙钟、单调时钟、正向换算和反向换算，确认没有 `malloc`、`calloc`、`realloc` 或 `free`。内置 `time` 调用闭包裁剪保证未调用 `utcIso`/`formatUtc` 时不引入字符串运行库。当前原生绑定范围为 macOS arm64，其余 `clock_gettime` 或 `nanosleep` 错误触发 `abort`。
+
+无分配符号检查使用完整的包内标准库，以 `-O0` 分别构建整程序和分模块动态库。格式化、时钟和日期换算都使用同一套资源。 [集成快照复现](../docs/status.md#当前自举包和复现)
+
+## 文件系统模块 `fs`
+
+`stdlib/fs.xts` 提供同步文件 I/O 和目录操作。
+
+```sh
+python3 bootstrap/verify_io.py --bundle target/self-host/work-3-v59-ok-if-r2-candidate \
+  --reference target/debug/xtsc
+```
+
+`verify_io.py` 在 stage2、stage3 和提供 `--reference` 时的 Rust 参考编译器上运行同一套文件 API 验收。覆盖调用方缓冲读取、精确容量、短目标截断、空文件、二进制往返、9,001 字节跨块读取、空路径与嵌入 NUL、1,024 字节拒绝边界（最大可接受 1,023 字节）、权限和路径错误、只读切片拒绝写入、`umask=0` 下的新文件权限、既有权限保留、原子覆盖、有效与悬空符号链接替换、目标为目录的符号链接拒绝、FIFO 不得阻塞、空间不足回滚、临时文件清理、8,000,000 字节信号重试和双 writer 并发可见性。写入在 `fflush` 后恢复完整权限位，再执行最终 `fsync`。当前实现只验收 macOS arm64 普通文件。
+
+## 目录与文件系统变更 API
+
+```sh
+python3 bootstrap/verify_fs.py --bundle target/self-host/work-3-v59-ok-if-r2-candidate \
+  --reference target/debug/xtsc
+```
+
+`verify_fs.py` 在 stage2、stage3 和提供 `--reference` 时的 Rust 参考编译器上运行同一套目录 API 验收。覆盖空目录、多条目、中文名、含换行名称、完整条目或截断、零容量、`.`/`..` 跳过、非目录、缺目录、权限拒绝、重复建目录、删普通文件、删符号链接、删非空目录、重命名覆盖、同路径重命名、路径边界和 300 次资源循环。目录枚举只读取 Darwin arm64 的 `dirent` 名称长度与名称偏移，目标缓冲区由调用方提供；结果不排序，条目之间使用单个 `0x00` 分隔。当前只承诺 macOS arm64。
+
+## 标准库进程执行
+
+```sh
+python3 bootstrap/verify_process.py --bundle target/self-host/work-3-v59-ok-if-r2-candidate \
+  --reference target/debug/xtsc
+```
+
+`verify_process.py` 在 stage2、stage3 和提供 `--reference` 时的 Rust 参考编译器上运行同一套进程 API 验收。参数使用 NUL 分隔，空段被忽略。门禁覆盖普通退出 0、1、7、42 和 255，`SIGTERM`/`SIGKILL` 的 `128 + signal` 状态，空参数、不存在程序和无执行权限文件，16 参数与 512 字节边界，标准输入、标准错误、环境变量和当前目录继承，精确容量、短容量、零容量、NULL 指针拒绝以及大输出持续排空。C harness 在捕获缓冲区后放置 canary，并在每轮调用前后比较打开 descriptor 数；子进程必须全部被回收。`SIGALRM` 覆盖 `waitpid` 与 `read` 的 `EINTR` 重试。当前实现只承诺 macOS arm64，不提供 shell 展开、超时、进程组、信号转发或独立标准错误捕获。
+
+## TCP 标准模块
+
+```sh
+XTSC_CC=/opt/homebrew/opt/llvm/bin/clang python3 -B bootstrap/verify_ipv6.py \
+  --bundle target/self-host/work-1-v49-http-health-candidate
+xtsc run examples/net-ipv6-loopback.xts
+XTSC_CC=/opt/homebrew/opt/llvm/bin/clang python3 -B bootstrap/verify_net.py \
+  --bundle target/self-host/work-1-v49-http-health-candidate
+xtsc run examples/net-loopback.xts
+```
+
+IPv6 专项在 `::1` 验证双向收发、EOF、独立的系统 IPv6 对端、分模块缓存和地址错误。`::1%1` 和 `::1%en0` 在创建套接字之前就会拒绝，区域使用数字 `scopeId` 参数。
+
+IPv4 专项使用 `127.0.0.1` 的临时端口，对 stage2 和 stage3 验证默认构建、Release 构建和分模块冷热缓存。覆盖连接拒绝、端口占用、对端重置、EOF、写偏移、失效句柄和裸指针调用诊断。C 调用者分别在 ASan/UBSan 的整程序构建和分模块动态库中验证 `MutSlice<u8>`、同线程回调重入和入口退出后的描述符回收。[接口规格](../docs/spec.md#28-原生-tcp-标准模块)
+
+## 异步 TCP 收发
+
+```sh
+XTSC_CC=/opt/homebrew/opt/llvm/bin/clang python3 -B bootstrap/verify_async_tcp.py \
+  --bundle target/self-host/work-1-v49-http-health-candidate
+xtsc run examples/net-async-loopback.xts
+```
+
+在两个地址族的回环上核对定时器先于数据触发，以独立系统对端验证短读和 EOF，并测试跨模块成对等待、关闭唤醒、分模块冷热缓存和缓冲区诊断。严格 C11 和 ASan/UBSan 覆盖生成的程序，以及发送缓冲区饱和时的定时器恢复。[验收脚本](verify_async_tcp.py) · [写入背压探针](async_tcp_backpressure_probe.c)
+
+## 异步 TCP 服务端
+
+```sh
+XTSC_CC=/opt/homebrew/opt/llvm/bin/clang python3 -B bootstrap/verify_async_server.py \
+  --bundle target/self-host/work-1-v49-http-health-candidate
+```
+
+专项在 IPv4 和 IPv6 临时回环端口验证两个 worker 的接入上限、空闲客户端读超时以及其他客户端的回包。生成程序以严格 C11 和 ASan/UBSan 复测，并覆盖分模块缓存、循环内 `await`、`break`、`continue` 和 `os.workers` 的实参求值次数。[示例](../examples/net-async-server.xts) · [规格](../docs/spec.md#213-异步-tcp-服务端)
+
+## HTTP/1.1 路由和正文
+
+```sh
+XTSC_CC=/opt/homebrew/opt/llvm/bin/clang python3 -B bootstrap/verify_http_health.py \
+  --bundle target/self-host/work-1-v58-async-fetch-r2-candidate
+XTSC_CC=/opt/homebrew/opt/llvm/bin/clang python3 -B bootstrap/verify_http_fetch.py \
+  --bundle target/self-host/work-1-v58-async-fetch-r2-candidate
+```
+
+专项用 `curl` 和独立系统客户端验证健康检查、中文回复和二进制回显。持久连接专项覆盖顺序复用、一次发送多个请求、空闲关闭、半包超时和连接内请求上限。限制一次底层发送最多七字节时校验完整响应。独立压力副本放大回显缓冲区以填满 TCP 发送窗口，确认真实写阻塞时仍能服务健康请求，满载排队的连接可在写超时后获得空出的 worker。两种构建均使用严格 C11、ASan 和 UBSan。[示例](../examples/http-health-server.xts) · [规格](../docs/spec.md#214-http11-路由和正文)
+
+`verify_http_fetch.py` 在普通和增量 Release 构建中验证两个异步请求与 `os.sleep` 共用事件循环。回环服务会扣留慢请求的后半段正文，直到快速请求完成且定时器触发后收到放行请求。[示例](../examples/http-fetch-async.xts) · [规格](../docs/spec.md#http-服务端与客户端入口)
+
+## UDP 数据报
+
+```sh
+XTSC_CC=/opt/homebrew/opt/llvm/bin/clang python3 -B bootstrap/verify_udp_ipv6.py \
+  --bundle target/self-host/work-1-v49-http-health-candidate
+xtsc run examples/net-udp-ipv6-loopback.xts
+XTSC_CC=/opt/homebrew/opt/llvm/bin/clang python3 -B bootstrap/verify_udp.py \
+  --bundle target/self-host/work-1-v49-http-health-candidate
+xtsc run examples/net-udp-loopback.xts
+```
+
+两代编译器验证回环、独立系统对端、发送者地址、截断后的报文边界、空发送、零容量接收、错误句柄和退出回收。IPv6 专项直接用收到的来源地址向对端回复，并核对跨地址族的调用拒绝。两个专项还覆盖 C 切片与分模块缓存。[接口规格](../docs/spec.md#210-原生-udp-数据报)
+
+## 原生异步函数与事件循环
+
+```sh
+xtsc run examples/async-functions.xts
+python3 bootstrap/verify_async.py --bundle target/self-host/work-1-v49-http-health-candidate
+python3 bootstrap/verify_async_loop.py
+python3 bootstrap/verify_async_loop.py --sanitize
+```
+
+原生专项使用两个自举阶段运行异步入口与辅助函数，验证跨模块结果、实参求值顺序、跨挂起点的局部值、一万层等待链、进程退出状态、增量缓存和不支持的产物模式。
+
+验证脚本用 C11 编译运行时与手写的协程状态机。测试覆盖真实单调时间、零时长恢复顺序、队列重投递、取消与重用、拒绝递归运行、销毁后解除关联，以及三轮每轮一万个同时挂起的定时器。第二个用例固定时钟，验证截止时间相同的顺序，以及时钟、分配、等待错误和 `EINTR` 重试。输出的帧大小来自 `sizeof`，统计范围是帧本体。 [原生异步 ADR](../docs/adr/0006-native-async-runtime.md)
+
+## XTS interface 结构化组合与继承
+
+用下列命令验收当前自举包的 stage2 与 stage3。 [验收记录](../work/work-1.md#静态接口集成)
+
+```sh
+python3 bootstrap/verify_interface.py --bundle target/self-host/work-1-v37-map-inline-key-r2-candidate
+```
+
+验收覆盖单基和多基继承、基列表从左到右 DFS 的规范布局、钻石继承字段去重、派生字段追加、非接口基、直接重复基、成员冲突、继承环和 128 条 `extends` 边上限；同时覆盖跨模块具名导入、记录的结构兼容、接口方法签名检查、字段布局投影、字段重排时来源只求值一次、普通与 volatile 指针写入，以及公开 C ABI 边界。继承后的方法只作为静态见证，不生成 vtable，也不能从接口值动态调用。依赖模块的隐藏接口签名可在源码模块间链接，根模块公开接口签名时报错。当前包还覆盖派先生成的 10,000 层继承链、字段级 `readonly` 的字面量初始化与非法写入，以及跨模块记录、判别联合和接口布局。 [work-3 验收记录](../work/work-3.md) · [work-12 验收记录](../work/work-12.md)
+
+## 内置 std 函数裁剪
+
+两套 C 后端从用户模块和保留的标准库调用计算传递依赖，在代码生成时滤掉其余内置 `std` 函数。全部函数体继续经过类型检查。XTS 分模块构建保留原有模块边界，用户模块的原生符号、头文件和声明输出继续参与验收。
+
+使用同一完整标准库和只导出 `utcFromUnixSeconds` 所得日期字段的动态库，对照源码仅改动 XTS 的 `compiler/codegen.xts`。macOS arm64、Homebrew Clang 22.1.6 下，`--release` 整程序由 50,216 降至 33,528 字节，`--release --incremental` 由 54,888 降至 33,640 字节。裁剪后四种组合的产物均无 `_malloc`、`_calloc`、`_realloc` 或 `_free` 引用。 [体积和源码身份](../target/self-host/work-1-std-pruning-size.json)
+
+用上述同源码对照包在系统 Clang 下交错执行 52 模块的 `-O0` 增量构建，每版每场景各 21 次。表中为 p50 / p95，单位为毫秒。
+
+| 场景 | 裁剪前 | 裁剪后 |
+| --- | ---: | ---: |
+| 无改动构建 | 273.8 / 393.6 | 287.4 / 520.7 |
+| 私有函数体编辑 | 394.2 / 451.3 | 355.8 / 451.7 |
+| 公开记录布局编辑 | 378.7 / 595.5 | 372.4 / 582.4 |
+
+产物、运行输出和模块重编数均通过对照。无改动 p95 在本轮上升，私有编辑 p50 下降而 p95 基本持平，公开布局的 p50 和 p95 均下降。 [完整计时样本](../target/self-host/work-1-std-pruning-ab.json)
+
+```sh
+env PATH=/opt/homebrew/Cellar/llvm/22.1.6/bin:/usr/bin:/bin:/usr/sbin:/sbin \
+  python3 bootstrap/benchmark.py --bundle target/self-host/work-1-prune-std \
+  --compare-bundle target/self-host/work-1-unpruned-std-comparison \
+  --incremental --profile debug --cc /usr/bin/clang --samples 21 \
+  --output target/self-host/work-1-std-pruning-ab.json
+```
+
+## XTS 生成 C11 可执行程序
+
+```sh
+./target/release/xtsc compiler/codegen.xts --release --no-cache -o /tmp/xts-emit-c
+/tmp/xts-emit-c examples/codegen.xts > /tmp/xts-generated.c &&
+  clang -std=c11 -O2 -fno-fast-math -ffp-contract=off /tmp/xts-generated.c -lm -o /tmp/xts-generated &&
+  /tmp/xts-generated
+```
+
+示例通过 `Slice<u32>` 调用另一个模块中的 `sum`，可执行文件退出码为 42。Rust seed 构建 `xts-emit-c`，然后由 XTS 写出应用程序的 C 源码。`xts-emit-c` 成功时向 stdout 写 C，失败时返回非零状态并输出诊断。后端检查通过后才开始输出 C。
+
+后端使用带类型标注的 AST、字段和变体标识、局部声明及已选函数。当前覆盖标量、固定数组、只读切片、跨模块调用与重载、分支和循环。记录与判别联合按依赖顺序生成布局，支持值复制、载荷收窄和标签读取。记录字段、实参和数组元素按源码顺序求值。
+
+自举后端还支持 `Ptr<T>` 取地址、转换、读写、volatile 和带溢出检查的偏移，支持 `argument`、`argumentCount`、`sizeOf` 和 UTF-16 字符串字面量。原生声明支持标量和标量指针签名，可通过 `from` 指定 C 符号。导入 `std` 的程序复用 Rust seed 的 C 输出运行库，链接时给 Clang 加 `-I src`。
+
+macOS arm64 上可由 Rust seed 构建 stage1，随后用生成器和 Clang 两次自编。独立入口 `xts-emit-c` 通过 stdout 输出 C。集成构建和运行使用下面的 XTS 驱动。
+
+```sh
+python3 bootstrap/verify_codegen.py
+python3 bootstrap/verify_codegen.py --sanitize
+python3 bootstrap/verify_codegen.py --self-host
+python3 bootstrap/verify_codegen.py --self-host --sanitize
+```
+
+验收脚本比较两版后端生成程序的退出状态、输出和预期 trap，并检查目录迁移前后 C 输出逐字节一致。`--self-host` 比较 stage2 与 stage3 的 C 和可执行文件，再用 stage3 跑差分语料。sanitizer 模式同时检查 XTS 生成器与其产出的可执行文件。
+
+XTS 后端支持字符串 `+`、模板插值和基本类型的 `.toString()`，沿用现有格式化规则和 UTF-16 `.length`。同一拼接表达式中的连续字符串片段一起分配，插值表达式仍按源码顺序各求值一次。动态字符串由最外层原生入口的线程本地 arena 持有，入口返回时释放。
+
+固定布局记录以对象字面量初始化，用普通导出函数封装行为。引导时跨阶段运行嵌套记录的组合示例，检查原值与更新后的字段。
+
+## XTS 驱动构建原生产物
+
+```sh
+./target/release/xtsc compiler/driver.xts --release --no-cache -o /tmp/xtsc-stage1
+/tmp/xtsc-stage1 compiler/driver.xts --release --no-cache -o /tmp/xtsc-stage2
+/tmp/xtsc-stage2 examples/codegen.xts -o /tmp/xts-sum --release
+/tmp/xtsc-stage2 run examples/codegen.xts
+/tmp/xtsc-stage2 --check --json compiler/driver.xts
+/tmp/xtsc-stage2 examples/api.xts -c --release -o /tmp/xts-api.o
+/tmp/xtsc-stage2 examples/api.xts --emit=dylib --release -o /tmp/xts-api.dylib
+/tmp/xtsc-stage2 examples/api.xts --emit=decl -o /tmp/xts-api.d.xts
+```
+
+驱动原生调用 Clang，支持可执行文件、`-c`、`--emit=dylib|c|header|decl`、`--check --json` 与 `run`。可执行文件和动态库可重复指定 `--link <path>`。普通构建默认在入口源码旁写产物，`-o` 可指定已有目录中的路径。`run` 通过 `--` 接收程序参数，并返回程序的退出状态。Clang 路径由 `--cc`、`XTSC_CC` 或 `clang` 选择。构建包优先选用包内资源，独立二进制从当前工作目录取 `stdlib/std.xts` 与 `src`。所有安装方式都可通过 `--std` 和 `--runtime-dir` 指定资源。
+
+`clang` 解析到 macOS 系统 `/usr/bin/clang` 时，驱动通过 `xcrun` 选定实际 Clang。每次构建从管道读取一次 SDK 环境，后续的探测、预处理和编译共享这份内存快照。采集失败时由 `xcrun` 逐次启动 Clang。系统默认命令支持整程序目标文件缓存和分模块缓存。
+
+`--cache-dir target/xtsc-cache` 或 `XTSC_CACHE_DIR` 为 XTS 驱动启用 C/ABI 和目标文件缓存。`--verbose` 将命中状态写到 stderr，`--no-cache` 优先于缓存目录配置。
+
+- C/ABI 命中后复用生成的 C 和头文件或声明，跳过绑定、类型检查及代码生成。加载器仍读取、解析源码并构建模块图。
+- 目标文件缓存使用 Clang 的预处理结果和工具链身份查找 `.o`，命中后跳过 Clang 代码生成。每次仍预处理，以纳入实际使用的系统头文件、运行库和宏展开。生成可执行文件或动态库时每次重新链接，读取当前的 `--link` 输入。
+
+已验证 Homebrew Clang 22.1.6 和 Apple CLT Clang 21.0.0 的直接可执行文件。可通过 `--cc` 指定完整路径。自定义脚本和无法确认身份的工具链走普通 Clang 构建路径。缓存目录应由当前用户控制，条目原子写入并校验键与 SHA-256。自举验收显式绕过缓存。
+
+可执行文件、`run` 和动态库也可以显式使用逐模块构建。
+
+```sh
+target/self-host/next/stage2/xtsc examples/main.xts --incremental \
+  --cache-dir target/xtsc-module-cache --verbose -o /tmp/xts-example
+```
+
+`--incremental` 生成一份共享 C 运行库和每个 XTS 模块的实现段。每段带上本模块声明、已选的跨模块函数原型和用到的传递类型布局。Clang 对整个输入预处理一次，再把结果拆成独立翻译单元。目标文件以共享运行库、模块段、编译器与工具链身份为键。验收用例有四个模块。私有函数体或未被使用的公开签名变化时，三个对象命中，一个重编。被引用的布局或函数签名变化时，两个对象命中，定义方和调用方重编。
+
+每次构建加载源码并解析导入。分模块 C/ABI 缓存核对完整源码图、编译器身份和缓存内容，命中时跳过绑定、类型检查和 C 生成。每个入口、产物类别和头文件模式各保留一份快照，写入以原子替换发布。源码改动后重新生成 C，目标文件按实际依赖失效。
+
+目标文件未命中时最多同时启动四个 Clang 编译。每次链接本次取到的对象。改变共享运行库需求或导入顺序可能影响其他模块。带 `--no-cache` 时重新编译全部独立单元，供对照验证。无法确认工具链身份或无法拆分预处理结果时回退到整程序构建。
+
+在支持文件扩展属性的文件系统上，模块缓存直接保存 Mach-O 对象，SHA-256 随同一文件原子发布。命中时驱动校验缓存键和对象字节，链接器通过继承的文件描述符读取同一文件，可省去复制到暂存目录。文件描述符预算不足或链接器拒绝该输入形式时，驱动使用常规路径链接。文件系统无法写入扩展属性时，使用原有的带校验容器及暂存复制。`--link` 提供的额外文件每次照常读取。
+
+分模块构建以同一次 Clang `-###` 探测取得编译选项和 Darwin 链接参数。识别出一个编译作业和一个 Mach-O `ld` 作业时直接启动链接器，按模块顺序替换探测用的对象，再写入本次暂存产物。该路径按 argv 传参，保留 SDK、部署目标、动态库安装名和额外链接输入。`--link` 传入 C 源等需要额外作业的情况仍走 Clang 驱动。`--verbose` 会显示无法识别计划或直接链接失败时的回退。
+
+工具链探测与 C 生成并行。缓存未命中时，先启动 Clang 预处理，再写入 C/ABI 快照和读取链接计划。预处理结果在内存中归一化临时路径并按模块拆分，缓存键和未命中模块的编译继续使用同一批归一化字节。每次构建读取当前的系统头和运行库。驱动回归覆盖自定义运行库、`CPATH` 头文件改动、外部 LLVM bitcode 链接，以及包含引号、反斜杠及非 ASCII 字符的输出目录。
+
+`xtsc --complete <byte-offset> --json <input.xts>` 从 stdin 读取编辑器缓冲区，以入口路径为上下文解析命名空间导入。补全读取目标模块的导出函数签名，按名称排序并保留重载的声明顺序。两代编译器的输出由 VS Code 协议测试和 Rust seed 差分验证。
+
+含 C ABI 导出的构建同时生成 `.h`。驱动在私有目录暂存产物，以输出目录锁串行发布，主产物发布失败时恢复旧头。`--emit=header` 可单独输出 C 头。`--emit=decl` 生成可导入的 `.d.xts`，显式输出路径也须使用 `.xts`。声明文件合并已加载模块的导出，同名记录或无法合并的重载会给出诊断。`.dylib` 的安装名使用 `@rpath/<文件名>`。
+
+```sh
+python3 bootstrap/verify_driver.py
+python3 bootstrap/verify_driver.py --sanitize
+python3 bootstrap/verify_abi.py
+```
+
+`verify_driver.py` 从 Rust seed 建立 stage1，由 XTS 驱动构建 stage2 和 stage3，逐字节比较两代的 C、可执行文件和自检 JSON。它还检查运行参数、Clang 错误、输出写入失败、并发发布和临时文件清理。`--sanitize` 使用 ASan/UBSan 验证 stage1 驱动。`verify_abi.py` 验证 C 直接链接和 `dlopen`、XTS 导入声明后链接、切片和字符串边界检查、冲突诊断及发布回滚，并比较两代生成的 `.o`、`.dylib`、`.h` 和 `.d.xts`。两套脚本均可用 `--bundle` 直接验收已构建的 stage2/stage3。正式切换仍需完成全量语言语料、缓存、性能和发布验收。
+
+## 基准和检查
+
+```sh
+python3 bootstrap/benchmark.py --seed seed-v0 --samples 21
+python3 bootstrap/benchmark.py --bundle target/self-host/next --samples 21
+python3 bootstrap/benchmark.py --bundle target/self-host/next --incremental --samples 21
+python3 -m unittest discover -s bootstrap -p 'test_*.py'
+cargo test --test records
+```
+
+基准输出在 `results/baseline.json`。Rust 完整和增量重建、10k/100k 行冷检查及完整构建、单文件无缓存与热缓存分别记录原始样本、p50、p95、最大值和产物大小。生成语料使用显式 `.xts` 导入，单文件样例取自被测 seed 的源码归档。报告保存脚本和源码摘要。Rust 增量样本修改隔离源码副本中的词法器文件。
+
+`--bundle` 使用构建包内的 stage2 和标准库，默认将结果写到 `target/self-host/native-benchmark.json`。它分别记录 10k 行、100k 行和编译器自身的 JSON 检查、无缓存构建、冷缓存填充与热缓存命中。构建时间包含启动进程、Clang、链接和产物发布。每次缓存样本均验证两级缓存状态和可执行文件字节。冷缓存指本次的缓存目录为空，操作系统仍可复用文件页。
+
+加 `--incremental` 时记录 10k 行项目使用 `-O0` 和 `--release` 的分模块构建，默认输出 `target/self-host/module-benchmark.json`。每次私有函数体编辑要求命中 51 个模块对象并重新编译 1 个。每次公开记录布局编辑要求命中 50 个对象并重新编译定义方和入口。两组样本都核对可执行文件的运行结果，最后分别与相同源码的干净构建比较字节。Apple 链接器在 `-O0` 下可生成不同 UUID，此时只忽略 UUID 和代码签名载荷，并校验两个原始签名。可用基准脚本的 `--cc` 在验证编译器包之后改用另一套 Clang 来构建测试项目。
+
+`--profile debug` 或 `--profile release` 只测一种优化级别。加 `--compare-bundle <基线包>` 时先校验两份构建包，再交替更换两版的采样顺序。两版编译同一份测试项目，分别使用各自包内的标准库、运行库和独立的构建缓存。报告包含两份构建包的摘要和逐次样本。
+
+完整 `xtsc` 发布能力与日常 Rust 构建依赖的移除按 ADR 后续阶段验收。
+
+### 动态对象与静态类型基准
+
+```sh
+python3 -B bootstrap/bench_v_object.py \
+  --bundle target/self-host/work-18-v68-v-object-r2-candidate \
+  --compare-bundle target/self-host/work-18-v66-candidate \
+  --cross-module \
+  --output target/self-host/work-18-v68-v-object-r2-benchmark.json
+```
+
+使用 Release 配置分别构建静态记录、静态引用类和 `v_object` 的三字段程序。默认测量 800 万次现有对象读写和 20 万次局部构造后读取。加 `--cross-module` 时，另测将同样的对象传给导入函数后读写，保留动态查键成本。加 `--compare-bundle` 时，两个版本轮流使用同一语料采样。每个变体默认测七次并核对校验和。报告记录循环计时中位数、进程峰值 RSS、`strip -x` 体积及一次冷构建时间。加 `--incremental` 时核对确实编译了分模块对象。可证明不逃逸的动态局部对象可以替换为局部字段，其他同步对象由入口分配区持有。异步入口 GC 通过独立专项验收。[基准脚本](bench_v_object.py) · [回收专项](verify_v_object.py)
+
+## 2026-11-26 基线
+
+macOS 27.2.1 arm64，Rust 1.97.1，Homebrew Clang 22.1.6。每项保存 21 个原始样本。项目语料为 50 个模块的合成整数运算，实际包含 10,103 和 100,103 行。Clang 能常量折叠该输入。当时的生成脚本使用 `.tsr` 文件名和无后缀导入。
+
+| 工作负载 | p50 | p95 |
+| --- | --- | --- |
+| Rust seed 完整 release 重建 | 6175.92 ms | 6498.44 ms |
+| Rust seed 增量 release 重建 | 6108.63 ms | 6476.98 ms |
+| 10k 行检查 | 35.33 ms | 54.85 ms |
+| 10k 行完整构建 | 477.47 ms | 511.94 ms |
+| 100k 行检查 | 146.39 ms | 165.74 ms |
+| 100k 行完整构建 | 2710.61 ms | 2841.77 ms |
+| 单文件无缓存构建 | 214.90 ms | 240.24 ms |
+| 单文件热缓存命中 | 47.07 ms | 61.10 ms |
+
+热缓存测量在子进程中清除 `LIBRARY_PATH`、`COMPILER_PATH`、`CCC_OVERRIDE_OPTIONS`，每个样本要求编译器明确报告缓存命中。项目构建样本在计时后运行产物并核对输出。原生词法器通过常规 `xtsc --release --no-cache` 入口构建，当前可执行文件为 36,552 字节。
+
+原始数据和各工作负载的生成脚本摘要保存在 [baseline.json](results/baseline.json)。
+
+## 2026-11-27 XTS 原生构建基准
+
+macOS 27.2.1 arm64，Homebrew Clang 22.1.6，由验证构建包的 stage2 执行。每项 21 个样本。表中为 p50 / p95，单位为毫秒。完整构建使用 `--release` 并包含链接。
+
+| 工作负载 | JSON 检查 | 无缓存构建 | 冷缓存填充 | 热缓存命中 |
+| --- | ---: | ---: | ---: | ---: |
+| 10,104 行合成项目 | 25.7 / 29.8 | 508.4 / 551.7 | 806.3 / 842.4 | 334.9 / 359.6 |
+| 100,104 行合成项目 | 142.6 / 149.4 | 5446.6 / 5691.6 | 5955.4 / 6269.8 | 668.0 / 688.3 |
+| 编译器自身，9,055 行 | 69.7 / 73.4 | 2890.2 / 2956.7 | 3236.7 / 3296.4 | 369.5 / 414.1 |
+
+整数运算按运算符生成辅助函数，保留溢出和除零检查。在约 10 万行语料的一次 Clang 单段对照中，仅将 `u32` 加法拆出独立辅助函数，`-O2` 目标文件生成从 17.9 秒降至 4.3 秒。上表记录最终实现的完整构建，包含其余阶段。
+
+10k 整程序热缓存的 p95 为 359.6 ms，高于 ADR 的 100 ms 目标。热缓存样本重复构建同一份源码。
+
+### 逐模块缓存初版
+
+10,105 行应用包含 50 个业务模块、入口和标准库，共生成 52 个目标文件。每种配置测量 21 次无改动和 21 次私有函数体编辑，均包含完整前端、预处理、链接和发布。编辑样本全部命中 51 个对象，只编译变更模块。表中为 p50 / p95，单位为毫秒。冷构建各取一次样本。
+
+| 工具链 | 优化 | 冷构建 | 无改动 | 私有函数体编辑 |
+| --- | --- | ---: | ---: | ---: |
+| Homebrew Clang 22.1.6 | `-O0` | 1767.1 | 424.8 / 526.4 | 427.7 / 475.0 |
+| Homebrew Clang 22.1.6 | `-O2` | 1589.7 | 393.8 / 457.1 | 419.7 / 449.7 |
+| Apple CLT Clang 21.0.0 | `-O0` | 1201.3 | 276.5 / 325.2 | 315.1 / 418.1 |
+| Apple CLT Clang 21.0.0 | `-O2` | 1073.7 | 268.2 / 310.5 | 257.4 / 285.5 |
+
+单模块编辑的 300 ms 目标在本机 Apple Clang 的 `-O2` 样本中达到。默认 `-O0` 和 Homebrew Clang 的样本仍高于目标。两套工具链的无改动构建也仍高于 100 ms 目标。
+
+### 按接口依赖复用模块
+
+同一机器和工具链，使用按需生成签名与布局的新 stage2。私有函数体场景仍为 10,105 行。公开布局场景为 10,106 行，交替改变跨模块返回的记录字段大小和对齐。每个配置各测 21 次无改动、私有编辑和公开布局编辑，包含完整前端、预处理、链接和发布。每次私有编辑命中 51 个对象并重编 1 个。每次公开布局编辑命中 50 个对象并重编 2 个。表中为 p50 / p95，单位为毫秒。冷构建各取一次样本。
+
+| 工具链 | 优化 | 冷构建 | 无改动 | 私有函数体编辑 | 公开布局编辑 |
+| --- | --- | ---: | ---: | ---: | ---: |
+| Homebrew Clang 22.1.6 | `-O0` | 1740.2 | 440.9 / 520.5 | 441.4 / 495.8 | 488.3 / 558.1 |
+| Homebrew Clang 22.1.6 | `-O2` | 1524.2 | 392.2 / 449.6 | 421.1 / 461.0 | 466.5 / 498.8 |
+| Apple CLT Clang 21.0.0 | `-O0` | 1123.2 | 285.8 / 322.7 | 302.5 / 357.6 | 354.1 / 448.0 |
+| Apple CLT Clang 21.0.0 | `-O2` | 935.6 | 273.4 / 301.3 | 255.4 / 293.9 | 306.8 / 345.5 |
+
+默认 `-O0` 的私有编辑 p95 仍高于 300 ms。两组编辑与干净构建的产物一致。Apple Clang 的 `-O0` 样本只在 Mach-O UUID 和代码签名载荷不同，两个原始签名均通过校验。本轮原始样本在 `target/self-host/interface-benchmark.json` 与 `target/self-host/interface-benchmark-clt.json`。
+
+### 直接链接缓存对象
+
+使用相同的万行项目、52 个模块、两套工具链和每种配置 21 个样本。无改动的样本全命中，私有编辑和公开布局编辑分别重编 1 个和 2 个模块。表中为 p50 / p95，单位为毫秒。冷构建各取一次样本。
+
+| 工具链 | 优化 | 冷构建 | 无改动 | 私有函数体编辑 | 公开布局编辑 |
+| --- | --- | ---: | ---: | ---: | ---: |
+| Homebrew Clang 22.1.6 | `-O0` | 1721.9 | 352.2 / 408.1 | 422.2 / 435.3 | 455.7 / 491.3 |
+| Homebrew Clang 22.1.6 | `-O2` | 1480.2 | 352.2 / 368.9 | 403.5 / 434.1 | 436.6 / 459.8 |
+| Apple CLT Clang 21.0.0 | `-O0` | 1167.4 | 243.3 / 273.8 | 266.6 / 292.5 | 306.1 / 335.1 |
+| Apple CLT Clang 21.0.0 | `-O2` | 930.5 | 227.1 / 241.8 | 248.7 / 268.4 | 278.9 / 312.2 |
+
+Apple CLT Clang 的默认 `-O0` 私有编辑达到 300 ms 目标。无改动构建尚未达到 100 ms 目标。两组编辑都与干净构建通过产物对照，Apple CLT Clang 的 `-O0` 仅有已知的 UUID 和签名载荷差异。原始样本在 `target/self-host/inherited-objects-benchmark.json` 与 `target/self-host/inherited-objects-benchmark-clt.json`。
+
+### 直接运行 Clang 选出的链接器
+
+沿用相同的 52 模块语料和每种配置 21 个样本。新驱动在探测时获取链接命令，随后直接启动 `ld`。每组仍包含预处理和实际链接。表中为 p50 / p95，单位为毫秒。冷构建各取一次样本。
+
+| 工具链 | 优化 | 冷构建 | 无改动 | 私有函数体编辑 | 公开布局编辑 |
+| --- | --- | ---: | ---: | ---: | ---: |
+| Homebrew Clang 22.1.6 | `-O0` | 1734.7 | 301.1 / 352.2 | 393.4 / 467.2 | 433.7 / 457.6 |
+| Homebrew Clang 22.1.6 | `-O2` | 1464.7 | 282.3 / 307.2 | 372.4 / 422.7 | 420.2 / 444.7 |
+| Apple CLT Clang 21.0.0 | `-O0` | 1151.5 | 213.8 / 268.4 | 252.4 / 286.2 | 298.3 / 336.7 |
+| Apple CLT Clang 21.0.0 | `-O2` | 957.9 | 211.0 / 251.8 | 236.7 / 252.4 | 298.9 / 337.6 |
+
+Homebrew Clang `-O0` 的无改动 p95 从 408.1 ms 降到 352.2 ms，私有编辑的中位数下降 28.8 ms，p95 上升 31.9 ms。Apple CLT Clang `-O0` 的私有编辑 p95 为 286.2 ms。两种工具链的无改动构建仍高于 100 ms 目标。两组编辑通过与干净构建的产物对照。原始样本在 `target/self-host/planned-link-benchmark.json` 与 `target/self-host/planned-link-benchmark-clt.json`。
+
+### 并行探测与内存归一化
+
+沿用上表的机器、52 模块语料、工具链和采样次数。每次仍包含前端、Clang 预处理、链接和发布。表中为 p50 / p95，单位为毫秒。冷构建各取一次样本。
+
+| 工具链 | 优化 | 冷构建 | 无改动 | 私有函数体编辑 | 公开布局编辑 |
+| --- | --- | ---: | ---: | ---: | ---: |
+| Homebrew Clang 22.1.6 | `-O0` | 1695.9 | 267.7 / 304.4 | 363.8 / 402.6 | 398.8 / 448.5 |
+| Homebrew Clang 22.1.6 | `-O2` | 1355.2 | 273.8 / 333.3 | 353.4 / 385.6 | 381.6 / 440.4 |
+| Apple CLT Clang 21.0.0 | `-O0` | 1106.8 | 207.2 / 233.5 | 230.5 / 256.9 | 279.8 / 311.7 |
+| Apple CLT Clang 21.0.0 | `-O2` | 874.6 | 196.4 / 234.2 | 219.8 / 249.6 | 275.5 / 303.1 |
+
+默认 `-O0` 的无改动和两类编辑的 p95 都下降。Homebrew `-O2` 无改动的 p95 在全量基准中从 307.2 ms 升到 333.3 ms。在万行无改动场景交错运行两版 stage2，各取 21 次热样本，p95 从 289.8 ms 降到 258.7 ms。两类编辑的产物与干净构建一致，Apple `-O0` 仍仅有 Mach-O UUID 和签名载荷差异。无改动构建仍高于 100 ms 目标。
+
+本轮原始样本位于 `target/self-host/memory-snapshot-benchmark.json`、`target/self-host/memory-snapshot-benchmark-clt.json` 和 `target/self-host/memory-snapshot-homebrew-release-ab.json`。
+
+### 分模块 C/ABI 快照与分块读取
+
+沿用相同机器、工具链和 52 模块语料。每种配置测量 21 次，表中为 p50 / p95，单位为毫秒。冷构建各取一次样本。构建报告同时验证 C/ABI 和模块对象的命中情况，并与干净构建对照产物。
+
+| 工具链 | 优化 | 冷构建 | 无改动 | 私有函数体编辑 | 公开布局编辑 |
+| --- | --- | ---: | ---: | ---: | ---: |
+| Homebrew Clang 22.1.6 | `-O0` | 1711.4 | 256.5 / 293.0 | 372.5 / 407.3 | 434.3 / 459.7 |
+| Homebrew Clang 22.1.6 | `-O2` | 1509.5 | 254.9 / 272.8 | 362.1 / 387.7 | 420.5 / 466.5 |
+| Apple CLT Clang 21.0.0 | `-O0` | 1306.7 | 185.1 / 246.7 | 252.9 / 294.1 | 316.8 / 357.0 |
+| Apple CLT Clang 21.0.0 | `-O2` | 1034.6 | 181.0 / 227.9 | 244.9 / 262.5 | 314.0 / 356.8 |
+
+两套工具链无改动构建的中位数下降，Apple `-O0` 的无改动 p95 和两套工具链的编辑 p95 在这轮较高。另用 Homebrew `-O0` 交错运行两版，每版各 21 次。无改动构建 p50 / p95 从 238.7 / 259.4 ms 降到 223.3 / 253.3 ms。公开布局编辑从 377.3 / 418.4 ms 降到 375.4 / 400.4 ms。无改动仍高于 100 ms 目标。
+
+独立的前端对照每次启动新进程并执行 `--check --json`，两版每个样本的输出一致。10k 行 p50 / p95 从 23.7 / 26.1 ms 降到 19.7 / 22.0 ms。100k 行从 139.9 / 146.9 ms 降到 101.3 / 109.0 ms。
+
+本轮原始样本位于 `target/self-host/split-emission-benchmark.json`、`target/self-host/split-emission-benchmark-clt.json` 和 `target/self-host/split-emission-ab.json`。
+
+### 预处理与缓存发布并行
+
+沿用相同的 52 模块、约万行语料。旧版和新版交错构建，每种模式每版各取 21 次样本。每次私有编辑命中 51 个模块对象，重编 1 个。表中为 p50 / p95，单位为毫秒。
+
+| 工具链 | 场景 | 上一版 | 本轮 |
+| --- | --- | ---: | ---: |
+| Homebrew Clang `-O0` | 无改动 | 232.1 / 255.6 | 228.0 / 254.2 |
+| Homebrew Clang `-O0` | 私有函数体编辑 | 371.2 / 402.0 | 358.3 / 400.8 |
+| Apple CLT Clang `-O0` | 无改动 | 171.1 / 198.6 | 165.7 / 227.6 |
+| Apple CLT Clang `-O0` | 私有函数体编辑 | 253.4 / 291.5 | 232.0 / 262.8 |
+
+两种工具链的私有编辑中位数下降，无改动构建仍高于 100 ms 目标。两类产物均通过干净构建对照，Apple `-O0` 只允许 UUID 和签名载荷差异并验证签名。原始样本位于 `target/self-host/overlap-cache-ab.json`。
+
+隔离测试使用 52 个普通 Mach-O 对象和 Homebrew Clang 生成的链接参数。原计划经过 `/usr/bin/ld` 时中位数为 69.2 ms，改为执行 `xcrun --find ld` 返回的实际链接器后为 59.2 ms，随后去掉 `-lto_library`、由链接器选择插件时为 33.0 ms。三种实验产物字节一致。正式构建使用 Clang 选定的参数和插件，驱动测试另外链接真实的外部 LLVM bitcode。
+
+这一轮的 `/usr/bin/clang` 转发器会回退到整程序路径。上表的 Apple 增量样本用 `--cc` 指定 CLT 中的实际 Clang，并通过 `SDKROOT` 指定同一个 macOS SDK。
+
+### 系统默认 Clang 增量构建
+
+相同机器和 10,105 行、52 模块语料。仅用系统 PATH 选择 `/usr/bin/clang`，两版交错运行，每种模式每版各 21 次。参数为 `-O0 --incremental`，包含预处理、链接和发布。表中为 p50 / p95，单位为毫秒。
+
+| 场景 | 上一版 | 本轮 |
+| --- | ---: | ---: |
+| 无改动 | 1001.7 / 1029.1 | 185.2 / 243.0 |
+| 私有函数体编辑 | 1048.8 / 1069.4 | 309.4 / 341.1 |
+
+上一版通过整程序回退完成构建。本轮无改动全命中，私有编辑只重编 1 个模块。冷构建各测一次，从 1272.1 ms 变为 1317.8 ms。增量与干净分模块构建的产物仅在 Mach-O UUID 和签名载荷不同，两份签名均通过校验。原始样本在 `target/self-host/system-clang-ab.json`。
+
+### 系统 Clang 复用 SDK 环境
+
+`xcrun --find clang` 与 SDK 环境采集并行。原生构建复用本次采集的环境。系统 Clang 回归覆盖显式 SDK、部署目标、包含空格的 `CPATH`、包含换行的环境值、依赖头文件修改，以及环境采集失败后的回退。
+
+和 `system-clang` 版交错测量同一个 10,105 行、52 模块项目。系统 PATH 选择 `/usr/bin/clang`，参数为默认 `-O0 --incremental`。每个场景、每版各 21 次，包含预处理、链接和发布。表中为 p50 / p95，单位为毫秒。
+
+| 场景 | system-clang | xcrun-parallel |
+| --- | ---: | ---: |
+| 无改动 | 191.5 / 220.0 | 189.2 / 215.3 |
+| 私有函数体编辑 | 304.6 / 364.0 | 275.3 / 340.9 |
+
+无改动时 52 个模块全部命中，私有编辑只重编 1 个模块。两版产物均与干净分模块构建对照，差异限于 Mach-O UUID 和签名载荷，原始产物的签名均通过校验。无改动 p95 仍高于 100 ms，私有编辑 p95 仍高于 300 ms。原始样本在 `target/self-host/xcrun-parallel-ab.json`。
+
+### 工具链查询与 C 生成并行
+
+`concurrent-discovery` 在读取 C/ABI 缓存或生成 C 之前启动系统 Clang 路径和 SDK 环境查询。开始原生构建前读完查询管道并回收子进程。类型错误回归使用 128 KiB 环境变量验证诊断、旧产物保留和暂存目录清理。 [驱动验收](verify_driver.py)
+
+macOS 27.2.1 arm64，`/usr/bin/clang` 转发至 Apple CLT Clang 21.0.0，SDK build 26B118。按 `-O0 --incremental` 交错构建 52 模块语料，每轮每版每场景各 21 次。表中为 p50 / p95，单位为毫秒。首轮由两版共用候选包的资源目录，其标准库和运行库与基线包摘要一致。复测由两版各自加载包内资源。
+
+| 轮次 | 场景 | xcrun-parallel | concurrent-discovery |
+| --- | --- | ---: | ---: |
+| 首轮 | 无改动 | 254.4 / 352.1 | 242.6 / 353.3 |
+| 首轮 | 私有函数体编辑 | 358.9 / 441.2 | 328.5 / 393.4 |
+| 首轮 | 公开记录布局编辑 | 418.4 / 672.3 | 469.0 / 651.5 |
+| 复测 | 无改动 | 341.2 / 640.7 | 359.5 / 554.8 |
+| 复测 | 私有函数体编辑 | 406.2 / 631.8 | 397.2 / 495.0 |
+| 复测 | 公开记录布局编辑 | 402.8 / 597.2 | 404.1 / 516.8 |
+
+私有编辑的 p50 和 p95 在两轮都下降。无改动和公开布局编辑的变化取决于场景和轮次。两轮绝对耗时波动较大，候选两次均高于无改动 p95 100 ms 和私有编辑 p95 300 ms 的目标。
+
+逐次检查的模块重编数为无改动 0、私有编辑 1、公开布局编辑 2。每次编辑产物的输出符合预期。两版、两类编辑的末次产物均通过干净分模块构建对照，差异限于 Mach-O UUID 和签名载荷，两份签名均通过校验。 [首轮数据](../target/self-host/work-1-module-comparison.json) · [复测数据](../target/self-host/work-1-module-comparison-isolated.json)
+
+```sh
+env PATH=/opt/homebrew/Cellar/llvm/22.1.6/bin:/usr/bin:/bin:/usr/sbin:/sbin \
+  python3 bootstrap/benchmark.py \
+  --bundle target/self-host/concurrent-discovery \
+  --compare-bundle target/self-host/xcrun-parallel \
+  --incremental --profile debug --cc /usr/bin/clang --samples 21 \
+  --output target/self-host/work-1-module-comparison-isolated.json
+```
+
+### 分模块预处理快照扫描
+
+分模块驱动一次读取 Clang 的预处理文件，同一扫描归一化生成路径并登记模块边界。74 个差分用例逐字节比较归一化快照、模块偏移和回退判定。驱动回归用真实 Clang 验证额外 `#line` 标记引发整程序回退。
+
+macOS arm64、Apple CLT Clang 21.0.0、`-O0`，对 52 模块语料每版每场景交错测量 21 次。独立的分阶段实验在两版驱动的临时副本上，从读预处理文件前计时到模块边界确认后，也各测 21 次热构建。表中为 p50 / p95，单位为毫秒。
+
+| 场景 | work-1-std-math-utc | work-1-snapshot-scan |
+| --- | ---: | ---: |
+| 归一化与模块边界 | 15.9 / 33.7 | 10.4 / 23.6 |
+| 无改动构建 | 237.0 / 377.5 | 217.8 / 404.6 |
+| 私有函数体编辑 | 312.0 / 440.7 | 319.0 / 360.8 |
+| 公开记录布局编辑 | 338.7 / 493.4 | 337.4 / 578.6 |
+
+扫描阶段中位数下降 34%。整次构建 p95 随场景变化，候选的无改动和私有编辑仍高于 100 ms 和 300 ms 的目标。逐次核对的模块重编数为 0、1、2。编辑产物通过运行输出和干净分模块构建对照。 [整次构建数据](../target/self-host/work-1-snapshot-scan-ab.json) · [分阶段数据](../target/self-host/work-1-snapshot-scan-phase.json)
+
+```sh
+env PATH=/opt/homebrew/Cellar/llvm/22.1.6/bin:/usr/bin:/bin:/usr/sbin:/sbin \
+  python3 bootstrap/benchmark.py --bundle target/self-host/work-1-snapshot-scan \
+  --compare-bundle target/self-host/work-1-std-math-utc --incremental \
+  --profile debug --cc /usr/bin/clang --samples 21 \
+  --output target/self-host/work-1-snapshot-scan-ab.json
+```
+### 数值 Map 的默认构建与 Release
+
+每轮新建 50 万张 `Map<string, number>`，每张插入 100 个数字字符串键。原样负载的 v36 默认构建是 Clang `-O0`，五轮中位数为 5259.16 ms。以下七轮交错对照使用已编译的 Release 二进制与 `bun run`，都计入进程启动。读回负载校验每张表的大小和动态查找的值，汇总输出为 125049750000。[原样基准](../target/benchmarks/v37-map-number/baseline.json) · [Release 样本](../target/benchmarks/v37-map-number/release-r2.json) · [复现脚本](../target/benchmarks/v37-map-number/measure.py)
+
+| 负载 | v36 Release | v37 r2 Release | Bun 1.4.4 |
+| --- | ---: | ---: | ---: |
+| 原样插入 | 777.73 ms | 612.55 ms | 905.28 ms |
+| 插入并读回校验 | 912.34 ms | 752.01 ms | 943.56 ms |
+
+单独查询对照使用 4096 个有效键和 4,194,304 次查询，命中率为 50%。14 轮中，四码元短键的进程中位数从 92.70 降到 85.55 ms，十六码元键为 103.13 和 102.64 ms。空键和一个 U+0001 码元精确碰撞，脚本核对删除空键后仍可读取另一个键。[查询对照](../target/benchmarks/v37-map-number/lookup-r2.json) · [查询脚本](../target/benchmarks/v37-map-number/lookup.py)
+
+## XTS 标准库数学 API

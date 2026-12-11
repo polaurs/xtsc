@@ -1,0 +1,145 @@
+{
+  "name": "static-ts-vscode",
+  "displayName": "XTS",
+  "description": "XTS language support for .xts files",
+  "version": "0.1.50",
+  "publisher": "static-ts",
+  "engines": {
+    "vscode": "^1.85.0"
+  },
+  "categories": [
+    "Programming Languages"
+  ],
+  "main": "./extension.js",
+  "activationEvents": [
+    "onLanguage:static-ts",
+    "onCommand:staticTs.checkFile",
+    "onCommand:staticTs.formatFile",
+    "onCommand:staticTs.lintFile",
+    "onCommand:staticTs.buildFile",
+    "onCommand:staticTs.runFile"
+  ],
+  "scripts": {
+    "test": "node --test test/*.test.js"
+  },
+  "contributes": {
+    "languages": [
+      {
+        "id": "static-ts",
+        "aliases": ["XTS"],
+        "extensions": [".xts"],
+        "configuration": "./language-configuration.json"
+      }
+    ],
+    "grammars": [
+      {
+        "language": "static-ts",
+        "scopeName": "source.static-ts",
+        "path": "./syntaxes/static-ts.tmLanguage.json"
+      }
+    ],
+    "snippets": [
+      {
+        "language": "static-ts",
+        "path": "./snippets/static-ts.code-snippets"
+      }
+    ],
+    "configurationDefaults": {
+      "[static-ts]": {
+        "editor.defaultFormatter": "static-ts.static-ts-vscode"
+      }
+    },
+    "configuration": {
+      "title": "XTS",
+      "properties": {
+        "staticTs.compilerPath": {
+          "type": "string",
+          "default": "xtsc",
+          "description": "Path to the xtsc compiler. Supports ${workspaceFolder}. The default uses xtsc on PATH, with target/release/xtsc and target/debug/xtsc as development fallbacks."
+        },
+        "staticTs.checkOnSave": {
+          "type": "boolean",
+          "default": true,
+          "description": "Check XTS documents with xtsc --check --json when they are saved."
+        },
+        "staticTs.lintOnSave": {
+          "type": "boolean",
+          "default": true,
+          "description": "Lint XTS documents with xtsc lint --json when they are saved."
+        },
+        "staticTs.checkServer": {
+          "type": "boolean",
+          "default": true,
+          "description": "Reuse a persistent xtsc check-server for checks and lint. Falls back to one process per request when the protocol is unsupported. Checks with non-empty extraArgs also use one process."
+        },
+        "staticTs.inlayHints": {
+          "type": "boolean",
+          "default": true,
+          "description": "Show inferred local variable types returned by xtsc."
+        },
+        "staticTs.extraArgs": {
+          "type": "array",
+          "default": [],
+          "items": {
+            "type": "string"
+          },
+          "description": "Additional compiler arguments passed to xtsc for checks, builds and runs."
+        }
+      }
+    },
+    "commands": [
+      {
+        "command": "staticTs.checkFile",
+        "title": "XTS: Check Current File"
+      },
+      {
+        "command": "staticTs.formatFile",
+        "title": "XTS: Format Current File",
+        "icon": "$(edit)"
+      },
+      {
+        "command": "staticTs.lintFile",
+        "title": "XTS: Lint Current File",
+        "icon": "$(warning)"
+      },
+      {
+        "command": "staticTs.buildFile",
+        "title": "XTS: Build Current File"
+      },
+      {
+        "command": "staticTs.runFile",
+        "title": "XTS: Run Current File",
+        "icon": "$(play)"
+      }
+    ],
+    "menus": {
+      "editor/title": [
+        {
+          "command": "staticTs.runFile",
+          "when": "editorLangId == 'static-ts' && resourceScheme == 'file'",
+          "group": "navigation@0"
+        },
+        {
+          "command": "staticTs.checkFile",
+          "when": "editorLangId == 'static-ts'",
+          "group": "navigation@1"
+        },
+        {
+          "command": "staticTs.buildFile",
+          "when": "editorLangId == 'static-ts'",
+          "group": "navigation@2"
+        },
+        {
+          "command": "staticTs.formatFile",
+          "when": "editorLangId == 'static-ts'",
+          "group": "navigation@3"
+        },
+        {
+          "command": "staticTs.lintFile",
+          "when": "editorLangId == 'static-ts'",
+          "group": "navigation@4"
+        }
+      ]
+    }
+  }
+}

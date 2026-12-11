@@ -1,0 +1,22 @@
+import * as std from "std";
+
+type Load = () => i32;
+type Save = (next: i32) => void;
+type Store = { readonly load: Load; readonly save: Save; };
+
+fn makeStore(initial: i32): Store {
+  let value = initial;
+  const load: Load = () => value;
+  const save: Save = (next) => { value = next; };
+  return { load, save };
+}
+
+fn increment(store: Store): void {
+  store.save(store.load() + 1);
+}
+
+fn main(): void {
+  const store = makeStore(41);
+  increment(store);
+  std.println(store.load());
+}

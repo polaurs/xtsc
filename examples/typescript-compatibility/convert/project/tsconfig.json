@@ -1,0 +1,5 @@
+{
+  // The entry imports the remaining modules through the configured alias.
+  "extends": "./tsconfig.base.json",
+  "files": ["src/main.ts"]
+}

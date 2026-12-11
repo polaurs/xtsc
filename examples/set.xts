@@ -1,0 +1,13 @@
+import { Set } from "collect";
+import * as std from "std";
+
+fn main(): void {
+  const seen = new Set<string>();
+  const alias = seen;
+  seen.add("red");
+  alias.add("red");
+  std.println(seen.size);
+  std.println(seen.has("red"));
+  std.println(alias.delete("red"));
+  std.println(seen.has("red"));
+}

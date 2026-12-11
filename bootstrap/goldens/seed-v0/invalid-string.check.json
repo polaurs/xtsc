@@ -1,0 +1,18 @@
+{
+  "exit": 1,
+  "result": {
+    "version": 1,
+    "success": false,
+    "diagnostics": [
+      {
+        "path": "<corpus>/invalid-string.tsr",
+        "line": 1,
+        "column": 36,
+        "endLine": 1,
+        "endColumn": 37,
+        "message": "unterminated string literal"
+      }
+    ],
+    "hints": []
+  }
+}

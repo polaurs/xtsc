@@ -1,0 +1,66 @@
+import * as http from "http";
+import { RequestHead, ServerResponse } from "http";
+import * as net from "net";
+import * as std from "std";
+
+// Every request allocates a fresh response string. The request number keeps
+// each body distinct so the runtime cannot reuse an earlier result.
+fn allocText(number: usize): string {
+  const block = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
+  + "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef";
+  return `seq=${number} ${block}${block}${block}${block}${block}${block}${block}${block}`;
+}
+
+fn response(status: u32, text: string, echo: boolean, allowPost: boolean): ServerResponse {
+  return { status: status, text: text, echo: echo, allowPost: allowPost };
+}
+
+fn digitValue(byte: u8): u8 {
+  if (byte < 48 || byte > 57) { return 255; }
+  return byte - 48;
+}
+
+fn targetHasPrefix(data: Slice<u8>, head: RequestHead, prefix: Slice<u8>): boolean {
+  if (head.status != 200 || head.targetEnd - head.targetStart < prefix.length) { return false; }
+  for (let index: usize = 0; index < prefix.length; index++) {
+    if (data[head.targetStart + index] != prefix[index]) { return false; }
+  }
+  return true;
+}
+
+fn requestNumber(data: Slice<u8>, head: RequestHead): i32 {
+  if (head.targetEnd - head.targetStart <= 7) { return -1; }
+  let value: i32 = 0;
+  for (let index: usize = head.targetStart + 7; index < head.targetEnd; index++) {
+    const digit = digitValue(data[index]);
+    if (digit == 255) { return -1; }
+    if (value > 100000000) { return -1; }
+    value = value * 10 + (digit as i32);
+  }
+  return value;
+}
+
+fn route(data: Slice<u8>, head: RequestHead): ServerResponse {
+  const get: Array<u8, 3> = [71, 69, 84];
+  const health: Array<u8, 7> = [47, 104, 101, 97, 108, 116, 104];
+  const alloc: Array<u8, 7> = [47, 97, 108, 108, 111, 99, 47];
+  if (http.targetEquals(data, head, health)) {
+    if (!http.methodEquals(data, head, get)) { return response(405, "", false, false); }
+    return response(200, "ok\n", false, false);
+  }
+  if (!targetHasPrefix(data, head, alloc)) { return response(404, "", false, false); }
+  if (!http.methodEquals(data, head, get)) { return response(405, "", false, false); }
+  const number = requestNumber(data, head);
+  if (number < 0) { return response(404, "", false, false); }
+  return response(200, allocText((number as usize)), false, false);
+}
+
+async fn main(): Promise<i32> {
+  const listening = net.listen(net.ipv4(127, 0, 0, 1, 0));
+  if (!listening.ok) { return 1; }
+  const listener = listening.listener;
+  std.println(listener.port);
+  await http.createServer(listener, 2, route);
+  if (!net.close(listener).ok) { return 2; }
+  return 0;
+}

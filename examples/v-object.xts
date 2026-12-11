@@ -1,0 +1,24 @@
+import * as std from "std";
+
+fn main(): i32 {
+  const example: v_object = {
+    count: 41,
+    details: { label: "XTS" },
+    pending: undefined,
+    empty: null,
+    ready: false,
+  };
+  const alias = example;
+  alias.count = (alias.count as number) + 1;
+  const property = "状态";
+  alias[property] = "完成";
+
+  if example !== alias { return 1; }
+  if !Object.hasOwn(example, "pending") || Object.hasOwn(example, "missing") { return 2; }
+  if example.pending !== undefined || example.missing !== undefined { return 3; }
+  if example.empty !== null || (example.ready as boolean) { return 4; }
+
+  const details = example.details as v_object;
+  std.println(`${example.count as number} ${details.label as string} ${example[property] as string}`);
+  return 0;
+}

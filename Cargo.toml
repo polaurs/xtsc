@@ -1,0 +1,19 @@
+[package]
+name = "xtsc"
+version = "0.1.0"
+edition = "2024"
+description = "Native compiler for XTS"
+
+[lib]
+name = "xtsc"
+path = "src/lib.rs"
+
+[[bin]]
+name = "xtsc"
+path = "src/main.rs"
+
+[profile.release]
+lto = "thin"
+codegen-units = 1
+strip = true
+

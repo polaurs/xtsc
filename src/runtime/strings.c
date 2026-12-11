@@ -1,0 +1,123 @@
+#define XTS_STRING_SCOPE 1
+
+#include "gc.h"
+
+typedef struct xts_string_block {
+  struct xts_string_block *previous;
+  size_t used;
+  size_t capacity;
+  unsigned char mark;
+  uint16_t data[];
+} xts_string_block;
+
+typedef struct {
+  xts_string_block *block;
+} xts_string_scope;
+
+typedef struct {
+  xts_string_scope scope;
+  uint16_t buffer[64];
+} xts_local_string;
+
+#if defined(XTS_SPLIT_RUNTIME_STATE)
+__attribute__((visibility("hidden"))) extern _Thread_local xts_string_scope *xts_active_string_scope;
+#else
+static _Thread_local xts_string_scope *xts_active_string_scope;
+#endif
+
+static void xts_enter_string_scope(xts_string_scope *scope) {
+  if (xts_active_string_scope == NULL) xts_active_string_scope = scope;
+}
+
+static void xts_free_string_blocks(xts_string_scope *scope) {
+  while (scope->block != NULL) {
+    xts_string_block *block = scope->block;
+    scope->block = block->previous;
+    free(block);
+  }
+}
+
+static void xts_release_local_string(xts_local_string *local) {
+  xts_free_string_blocks(&local->scope);
+}
+
+static void xts_leave_string_scope(xts_string_scope *scope) {
+  if (xts_active_string_scope != scope) return;
+  xts_active_string_scope = NULL;
+  xts_free_string_blocks(scope);
+}
+
+static uint16_t *xts_alloc_string_in(xts_string_scope *scope, size_t length, const char *file, int line) {
+  if (scope == NULL) xts_trap("missing string allocation scope", file, line);
+  if (scope == xts_active_string_scope) xts_gc_maybe_collect();
+  xts_string_block *block = scope->block;
+  if (block == NULL || length > block->capacity - block->used) {
+    size_t capacity = length < 1024 ? 1024 : length;
+    if (capacity > (SIZE_MAX - sizeof(*block)) / sizeof(uint16_t))
+      xts_trap("string length overflow", file, line);
+    block = malloc(sizeof(*block) + capacity * sizeof(uint16_t));
+    if (block == NULL) xts_trap("string allocation failed", file, line);
+    block->previous = scope->block;
+    block->used = 0;
+    block->capacity = capacity;
+    block->mark = 0;
+    scope->block = block;
+    if (scope == xts_active_string_scope) xts_gc_note_alloc(sizeof(*block) + capacity * sizeof(uint16_t));
+  }
+  uint16_t *result = block->data + block->used;
+  block->used += length;
+  return result;
+}
+
+static uint16_t *xts_alloc_string(size_t length, const char *file, int line) {
+  return xts_alloc_string_in(xts_active_string_scope, length, file, line);
+}
+
+static xts_string xts_join_strings_in(const xts_string *parts, size_t count,
+                                      xts_local_string *local, const char *file, int line) {
+  size_t length = 0;
+  for (size_t index = 0; index < count; ++index) {
+    if (parts[index].len > SIZE_MAX - length) xts_trap("string length overflow", file, line);
+    length += parts[index].len;
+  }
+  if (length == 0) return (xts_string){0};
+  uint16_t *result;
+  if (local == NULL) result = xts_alloc_string(length, file, line);
+  else if (length <= sizeof(local->buffer) / sizeof(*local->buffer)) result = local->buffer;
+  else result = xts_alloc_string_in(&local->scope, length, file, line);
+  size_t offset = 0;
+  for (size_t index = 0; index < count; ++index) {
+    xts_string part = parts[index];
+    if (part.len != 0) memcpy(result + offset, part.data, part.len * sizeof(uint16_t));
+    offset += part.len;
+  }
+  return (xts_string){.data = result, .len = length};
+}
+
+static xts_string xts_join_strings(const xts_string *parts, size_t count, const char *file, int line) {
+  return xts_join_strings_in(parts, count, NULL, file, line);
+}
+
+static xts_string xts_copy_string_in(xts_string_scope *scope, xts_string value, const char *file, int line) {
+  if (value.len == 0) return (xts_string){0};
+  uint16_t *result = xts_alloc_string_in(scope, value.len, file, line);
+  memcpy(result, value.data, value.len * sizeof(uint16_t));
+  return (xts_string){.data = result, .len = value.len};
+}
+
+static xts_string xts_own_string(xts_string value, const char *file, int line) {
+  return xts_copy_string_in(xts_active_string_scope, value, file, line);
+}
+
+// Parameters may be C borrows or recent XTS allocations. Checking only the
+// current block avoids both a second copy after a join and a scan of the arena.
+static xts_string xts_capture_string(xts_string value, const char *file, int line) {
+  if (value.len == 0) return (xts_string){0};
+  xts_string_block *block = xts_active_string_scope ? xts_active_string_scope->block : NULL;
+  if (block && (uintptr_t)value.data >= (uintptr_t)block->data && value.len <= block->used) {
+    uintptr_t offset = (uintptr_t)value.data - (uintptr_t)block->data;
+    if (offset % sizeof(uint16_t) == 0 &&
+        offset / sizeof(uint16_t) <= block->used - value.len) return value;
+  }
+  return xts_own_string(value, file, line);
+}

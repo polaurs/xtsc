@@ -1,0 +1,82 @@
+import { Map } from "collect";
+import * as http from "http";
+import { RequestHead, RouteSearch, RouteMatch } from "http";
+import * as net from "net";
+import * as std from "std";
+import { restoreSnapshot, saveSnapshot, validKey } from "./http-kv-snapshot.xts";
+
+declare fn exit(status: i32): void;
+
+type Load = (key: string) => string | null;
+type Save = (key: string, value: string) => boolean;
+type Store = { readonly load: Load; readonly save: Save; };
+type Routes = (data: Slice<u8>, head: RequestHead, body: Slice<u8>, search: RouteSearch) => RouteMatch;
+
+fn makeStore(persistent: boolean): Store {
+  const values = new Map<string, string>();
+  const load: Load = (key) => values.get(key);
+  if (persistent) {
+    const keys = new Map<usize, string>();
+    if (!restoreSnapshot(values, keys)) {
+      std.println("cannot restore kv.json");
+      unsafe(() => { exit(4); });
+    }
+    return { load, save: (key, value) => saveSnapshot(values, keys, key, value) };
+  }
+  const save: Save = (key, value) => {
+    values.set(key, value);
+    return true;
+  };
+  return { load, save };
+}
+
+fn makeRoutes(store: Store): Routes {
+  const routes = http.route(http.router(), "PUT", "/kv/:key", (data, head, body, param) => {
+    // Keys contain 1 to 64 ASCII letters, digits, hyphens or underscores.
+    if (!validKey(data, param.start, param.end)) { return http.empty(404); }
+    const key = http.param(data, param);
+    if (!key.ok) { return http.empty(400); }
+    // PUT stores UTF-8 text, including the empty string, up to 16 KiB.
+    const value = http.bodyText(body);
+    if (!value.ok) { return http.empty(400); }
+    if (!store.save(key.text, value.text)) { return http.empty(500); }
+    return http.empty(204);
+  });
+  return http.route(routes, "GET", "/kv/:key", (data, head, body, param) => {
+    if (!validKey(data, param.start, param.end)) { return http.empty(404); }
+    const key = http.param(data, param);
+    if (!key.ok || body.length != 0) { return http.empty(400); }
+    const value = store.load(key.text);
+    if (value == null) { return http.empty(404); }
+    return http.text(value);
+  });
+}
+
+fn snapshotArgument(): boolean {
+  if (argumentCount() != 2) { return false; }
+  unsafe(() => {
+    const option = argument(1);
+    const expected: Array<u8, 11> = [45, 45, 115, 110, 97, 112, 115, 104, 111, 116, 0];
+    for (let index: usize = 0; index < expected.length; index++) {
+      if (ptrRead(ptrOffset(option, index)) != expected[index]) { return false; }
+    }
+    return true;
+  });
+}
+
+async fn main(): Promise<i32> {
+  const persistent = snapshotArgument();
+  if (argumentCount() != 1 && !persistent) {
+    std.println("usage: http-kv-server [--snapshot]");
+    return 3;
+  }
+  const routes = makeRoutes(makeStore(persistent));
+  const listening = net.listen(net.ipv4(127, 0, 0, 1, 0));
+  if (!listening.ok) { return 1; }
+  const listener = listening.listener;
+  std.println(listener.port);
+  const started = await http.serveRoutes(listener, 2, routes);
+  if (!net.close(listener).ok) { return 2; }
+  if (!started) { return 5; }
+  return 0;
+}

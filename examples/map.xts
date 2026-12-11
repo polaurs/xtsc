@@ -1,0 +1,26 @@
+import { Map } from "collect";
+import * as std from "std";
+
+fn main(): i32 {
+  const scores = new Map<i32, i32>();
+  const alias = scores;
+  scores.set(-1, 0);
+  const zero = alias.get(-1);
+  if (zero != null) { std.println(`stored zero = ${zero}`); }
+  else { return 1; }
+
+  if (!alias.delete(-1) || scores.has(-1)) { return 2; }
+  const absent = scores.get(-1);
+  if (absent == null) { std.println("missing"); }
+  else { return 3; }
+
+  for (let key: i32 = 0; key < 256; key++) {
+    scores.set(key, key);
+  }
+  alias.set(-1, -7);
+  std.println(`size = ${scores.size}`);
+  const result = scores.get(-1);
+  if (result != null) { std.println(`reinserted = ${result}`); }
+  else { return 4; }
+  return 0;
+}

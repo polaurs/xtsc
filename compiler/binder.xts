@@ -1,0 +1,921 @@
+import * as std from "std";
+import { Bytes, hashBytes } from "./buffer.xts";
+import { Span, printDiagnosticSpan, quoteBytes } from "./lexer.xts";
+import { Node, ParsedSource, nodeAt, linkAt, tokenAt, firstModuleItem, builtinTypeForm, builtinTypeKind } from "./parser.xts";
+import { LoadedModule, Graph, moduleAt, loadFromArguments, disposeGraph, beginDiagnostic, endDiagnostic, printMessage, printGraphFields } from "./loader.xts";
+import { calloc, realloc, free, memcmp, exit } from "./platform.xts";
+
+// Kind zero marks an empty slot. The other kinds are type, function and namespace.
+type Symbol = {
+  name: Bytes; kind: i32; origin: usize; imported: boolean; specialized: boolean;
+  first: usize; last: usize; firstExport: usize; lastExport: usize; shadows: usize; genericArity: usize;
+};
+export type Declaration = { node: usize; next: usize; nextExport: usize; };
+// Kind 4 denotes a lexical type parameter. Its declaration is the 1-based parameter position.
+export type Resolution = { node: usize; kind: i32; origin: usize; declarations: usize; exportsOnly: boolean; };
+export type TypeTemplate = { next: usize; start: usize; end: usize; parameters: usize; };
+type Scope = {
+  slots: Ptr<Symbol>; slotCount: usize; slotCapacity: usize;
+  declarations: Ptr<Declaration>; declarationCount: usize; declarationCapacity: usize;
+  resolutions: Ptr<Resolution>; resolutionCount: usize; resolutionCapacity: usize;
+};
+export type BoundProject = { scopes: Ptr<Scope>; count: usize; status: i32; };
+
+export fn overloadHead(project: BoundProject, module: usize, name: Bytes): usize {
+  unsafe(() => {
+    const scope = ptrRead(ptrOffset(project.scopes, module - 1));
+    if (scope.slotCapacity == 0) { return 0; }
+    const symbol = ptrRead(symbolSlot(scope, name));
+    if (symbol.kind != 2 || symbol.imported || symbol.first == symbol.last) { return 0; }
+    return symbol.first;
+  });
+}
+type Visit = { action: i32; handle: usize; };
+type Walk = {
+  pending: Ptr<Visit>; pendingCount: usize; pendingCapacity: usize;
+  shadows: Ptr<Ptr<Symbol>>; shadowCount: usize; shadowCapacity: usize;
+};
+
+// Names borrow from the source buffers owned by the loaded graph.
+export fn nameBytes(file: ParsedSource, span: Span): Bytes {
+  unsafe(() => {
+    return { data: ptrOffset(file.lexer.source.data, span.start), length: span.end - span.start, capacity: 0 };
+  });
+}
+
+export fn equalNames(left: Bytes, right: Bytes): boolean {
+  unsafe(() => { return left.length == right.length && (left.length == 0 || memcmp(left.data, right.data, left.length) == 0); });
+}
+
+fn symbolSlot(scope: Scope, name: Bytes): Ptr<Symbol> {
+  unsafe(() => {
+    let index = hashBytes(name) % scope.slotCapacity;
+    let slot = ptrOffset(scope.slots, index);
+    let symbol = ptrRead(slot);
+    while (symbol.kind != 0 && !equalNames(symbol.name, name)) {
+      index = (index + 1) % scope.slotCapacity;
+      slot = ptrOffset(scope.slots, index);
+      symbol = ptrRead(slot);
+    }
+    return slot;
+  });
+}
+
+fn reserveSymbol(scope: Scope): Scope {
+  unsafe(() => {
+    if (scope.slotCount < scope.slotCapacity / 2) { return scope; }
+    let next = scope;
+    next.slotCapacity = 16;
+    if (scope.slotCapacity != 0) { next.slotCapacity = scope.slotCapacity * 2; }
+    const example: Symbol = {
+      name: { data: nullPtr(), length: 0, capacity: 0 }, kind: 0, origin: 0, imported: false, specialized: false,
+      first: 0, last: 0, firstExport: 0, lastExport: 0, shadows: 0, genericArity: 0,
+    };
+    next.slots = calloc(next.slotCapacity, sizeOf(example)) as Ptr<Symbol>;
+    if (ptrIsNull(next.slots)) { exit(70); return scope; }
+    for (let index: usize = 0; index < scope.slotCapacity; index++) {
+      const existing = ptrRead(ptrOffset(scope.slots, index));
+      if (existing.kind != 0) { ptrWrite(symbolSlot(next, existing.name), existing); }
+    }
+    free(scope.slots as Ptr<u8>);
+    return next;
+  });
+}
+
+fn appendDeclaration(scope: Scope, node: usize): Scope {
+  unsafe(() => {
+    let next = scope;
+    const entry: Declaration = { node: node, next: 0, nextExport: 0 };
+    if (next.declarationCount == next.declarationCapacity) {
+      let capacity: usize = 16;
+      if (next.declarationCapacity != 0) { capacity = next.declarationCapacity * 2; }
+      const data = realloc(next.declarations as Ptr<u8>, capacity * sizeOf(entry));
+      if (ptrIsNull(data)) { exit(70); return scope; }
+      next.declarations = data as Ptr<Declaration>;
+      next.declarationCapacity = capacity;
+    }
+    ptrWrite(ptrOffset(next.declarations, next.declarationCount), entry);
+    next.declarationCount++;
+    return next;
+  });
+}
+
+fn appendResolution(scope: Scope, resolution: Resolution): Scope {
+  unsafe(() => {
+    let next = scope;
+    if (next.resolutionCount == next.resolutionCapacity) {
+      let capacity: usize = 16;
+      if (next.resolutionCapacity != 0) { capacity = next.resolutionCapacity * 2; }
+      const data = realloc(next.resolutions as Ptr<u8>, capacity * sizeOf(resolution));
+      if (ptrIsNull(data)) { exit(70); return scope; }
+      next.resolutions = data as Ptr<Resolution>;
+      next.resolutionCapacity = capacity;
+    }
+    ptrWrite(ptrOffset(next.resolutions, next.resolutionCount), resolution);
+    next.resolutionCount++;
+    return next;
+  });
+}
+
+fn report(module: LoadedModule, name: Bytes, span: Span, code: string, message: string): boolean {
+  if (!module.reportErrors) { return false; }
+  unsafe(() => {
+    beginDiagnostic(module.path, code);
+    std.print(","); printDiagnosticSpan(module.file.lexer.source, span);
+    std.print(",\"name\":"); quoteBytes(name, 0, name.length);
+    printMessage(message); endDiagnostic();
+    return false;
+  });
+}
+
+fn sameType(file: ParsedSource, leftIndex: usize, rightIndex: usize): boolean {
+  unsafe(() => {
+    const left = nodeAt(file, leftIndex).syntax;
+    const right = nodeAt(file, rightIndex).syntax;
+    if (left.kind == "nullable_type" && right.kind == "nullable_type") { return sameType(file, left.child, right.child); }
+    if (left.kind == "function_type" && right.kind == "function_type") {
+      return sameParameters(file, left.parameters, right.parameters) && sameType(file, left.returnType, right.returnType);
+    }
+    if (left.kind == "number" && right.kind == "number") { return left.value == right.value; }
+    if (left.kind != "type" || right.kind != "type") { return false; }
+    const leftName = tokenAt(file.lexer.tokens, left.name).span;
+    const rightName = tokenAt(file.lexer.tokens, right.name).span;
+    const lhsToken = tokenAt(file.lexer.tokens, left.name);
+    const rhsToken = tokenAt(file.lexer.tokens, right.name);
+    if (lhsToken.kind < 0 || rhsToken.kind < 0) {
+      if (builtinTypeKind(file, left.name) != builtinTypeKind(file, right.name)) { return false; }
+    } else if (!equalNames(nameBytes(file, leftName), nameBytes(file, rightName))) { return false; }
+    let a = left.arguments;
+    let b = right.arguments;
+    while (a != 0 && b != 0) {
+      const lhs = linkAt(file, a);
+      const rhs = linkAt(file, b);
+      if (!sameType(file, lhs.node, rhs.node)) { return false; }
+      a = lhs.next;
+      b = rhs.next;
+    }
+    return a == b;
+  });
+}
+
+export fn sameParameters(file: ParsedSource, first: usize, second: usize): boolean {
+  unsafe(() => {
+    let a = first;
+    let b = second;
+    while (a != 0 && b != 0) {
+      const left = linkAt(file, a);
+      const right = linkAt(file, b);
+      const lhs = nodeAt(file, left.node).syntax;
+      const rhs = nodeAt(file, right.node).syntax;
+      if (lhs.kind != "parameter" || rhs.kind != "parameter") { return false; }
+      if (!sameType(file, lhs.typeNode, rhs.typeNode)) { return false; }
+      a = left.next;
+      b = right.next;
+    }
+    return a == b;
+  });
+}
+
+fn typeParameterIndex(file: ParsedSource, first: usize, name: Bytes): usize {
+  unsafe(() => {
+    let cursor = first;
+    let index: usize = 1;
+    while (cursor != 0) {
+      const entry = linkAt(file, cursor);
+      if (equalNames(nameBytes(file, nodeAt(file, entry.node).span), name)) { return index; }
+      cursor = entry.next;
+      index++;
+    }
+    return 0;
+  });
+}
+
+fn validateTypeParameters(module: LoadedModule, first: usize): boolean {
+  unsafe(() => {
+    let cursor = first;
+    let index: usize = 1;
+    while (cursor != 0) {
+      const entry = linkAt(module.file, cursor);
+      const span = nodeAt(module.file, entry.node).span;
+      const name = nameBytes(module.file, span);
+      if (typeParameterIndex(module.file, first, name) != index) {
+        return report(module, name, span, "duplicate_type_parameter", "duplicate type parameter");
+      }
+      cursor = entry.next;
+      index++;
+    }
+    return true;
+  });
+}
+
+fn declareSymbol(scope: Ptr<Scope>, module: LoadedModule, origin: usize, node: usize,
+    nameToken: usize, kind: i32, exported: boolean, parameters: usize): boolean {
+  unsafe(() => {
+    const span = tokenAt(module.file.lexer.tokens, nameToken).span;
+    const name = nameBytes(module.file, span);
+    if (kind == 1 && builtinTypeForm(module.file, nameToken) != 0) {
+      return report(module, name, span, "builtin_type_conflict", "type name conflicts with a built-in type");
+    }
+    let next = reserveSymbol(ptrRead(scope));
+    ptrWrite(scope, next);
+    const slot = symbolSlot(next, name);
+    let symbol = ptrRead(slot);
+    const declaration = nodeAt(module.file, node).syntax;
+    let functionTemplate = false;
+    if (declaration.kind == "function") { functionTemplate = declaration.typeParameters != 0; }
+    if (origin == 1 && functionTemplate && name.length == 4) {
+      let mainName: Array<u8, 4> = [109, 97, 105, 110];
+      if (memcmp(name.data, addressOf(mainName[0]), name.length) == 0) {
+        return report(module, name, span, "generic_entry", "the entry function cannot have type parameters");
+      }
+    }
+    if (symbol.kind == 0) {
+      symbol.name = name;
+      symbol.kind = kind;
+      symbol.origin = origin;
+      if (kind == 1) {
+        symbol.specialized = declaration.kind == "class_template" || (declaration.kind == "class_declaration" && declaration.typeArguments != 0);
+        if (declaration.kind == "type_declaration") {
+          let parameter = declaration.typeParameters;
+          while (parameter != 0) {
+            symbol.genericArity++;
+            parameter = linkAt(module.file, parameter).next;
+          }
+        }
+      }
+      next.slotCount++;
+    } else {
+      if (symbol.kind != kind) {
+        return report(module, name, span, "declaration_conflict", "function name conflicts with a type declaration");
+      }
+      let args: usize = 0;
+      if (declaration.kind == "class_declaration") { args = declaration.typeArguments; }
+      if (kind == 1 && (!symbol.specialized || args == 0)) {
+        return report(module, name, span, "duplicate_type", "duplicate type");
+      }
+      let handle = symbol.first;
+      while (handle != 0) {
+        const entry = ptrRead(ptrOffset(next.declarations, handle - 1));
+        const prior = nodeAt(module.file, entry.node).syntax;
+        if (prior.kind == "class_declaration" && matchConcreteArguments(module.file, args, module.file, prior.typeArguments)) {
+          return report(module, name, span, "duplicate_type", "duplicate concrete class specialization");
+        }
+        if (prior.kind == "function") {
+          if (functionTemplate || prior.typeParameters != 0) {
+            return report(module, name, span, "generic_overload", "a generic function cannot share its name with another overload");
+          }
+          if (sameParameters(module.file, prior.parameters, parameters)) {
+            return report(module, name, span, "duplicate_overload", "overloads must differ in parameter types or count");
+          }
+        }
+        handle = entry.next;
+      }
+    }
+    next = appendDeclaration(next, node);
+    const index = next.declarationCount;
+    if (symbol.last == 0) { symbol.first = index; }
+    else {
+      const previous = ptrOffset(next.declarations, symbol.last - 1);
+      let entry = ptrRead(previous);
+      entry.next = index;
+      ptrWrite(previous, entry);
+    }
+    symbol.last = index;
+    if (exported) {
+      if (symbol.lastExport == 0) { symbol.firstExport = index; }
+      else {
+        const previous = ptrOffset(next.declarations, symbol.lastExport - 1);
+        let entry = ptrRead(previous);
+        entry.nextExport = index;
+        ptrWrite(previous, entry);
+      }
+      symbol.lastExport = index;
+    }
+    ptrWrite(slot, symbol);
+    ptrWrite(scope, next);
+    return true;
+  });
+}
+
+// Identify each explicit class specialization by its concrete argument types.
+fn concreteArgument(file: ParsedSource, node: usize): usize {
+  unsafe(() => {
+    const type = nodeAt(file, node).syntax;
+    if (type.kind != "type" || type.arguments != 0) { return 0; }
+    const kind = builtinTypeKind(file, type.name);
+    if (kind < 2 || kind > 8) { return 0; }
+    return kind;
+  });
+}
+
+export fn matchConcreteArguments(file: ParsedSource, args: usize, declaration: ParsedSource, expected: usize): boolean {
+  unsafe(() => {
+    let actual = args;
+    let required = expected;
+    while (actual != 0 && required != 0) {
+      const a = linkAt(file, actual);
+      const b = linkAt(declaration, required);
+      const kind = concreteArgument(file, a.node);
+      if (kind == 0 || kind != concreteArgument(declaration, b.node)) { return false; }
+      actual = a.next;
+      required = b.next;
+    }
+    return actual == required;
+  });
+}
+
+fn collectDeclarations(scope: Ptr<Scope>, module: LoadedModule, origin: usize): boolean {
+  unsafe(() => {
+    let item = firstModuleItem(module.file);
+    while (item != 0) {
+      const link = linkAt(module.file, item);
+      const syntax = nodeAt(module.file, link.node).syntax;
+      if (syntax.kind == "class_template") {
+        if (!declareSymbol(scope, module, origin, link.node, syntax.name, 1, true, 0)) { return false; }
+      } else if (syntax.kind == "type_declaration") {
+        if (!validateTypeParameters(module, syntax.typeParameters)) { return false; }
+        if (!declareSymbol(scope, module, origin, link.node, syntax.name, 1, syntax.exported, 0)) { return false; }
+      } else if (syntax.kind == "type_alias") {
+        if (!declareSymbol(scope, module, origin, link.node, syntax.name, 1, syntax.exported, 0)) { return false; }
+      } else if (syntax.kind == "interface_declaration") {
+        if (!declareSymbol(scope, module, origin, link.node, syntax.name, 1, syntax.exported, 0)) { return false; }
+      } else if (syntax.kind == "class_declaration") {
+        let args = syntax.typeArguments;
+        while (args != 0) {
+          const item = linkAt(module.file, args);
+          if (concreteArgument(module.file, item.node) == 0) {
+            const span = nodeAt(module.file, item.node).span;
+            return report(module, nameBytes(module.file, span), span, "invalid_type_arguments",
+              "an explicit class specialization requires concrete scalar types");
+          }
+          args = item.next;
+        }
+        if (!declareSymbol(scope, module, origin, link.node, syntax.name, 1, syntax.exported, 0)) { return false; }
+      } else if (syntax.kind == "function") {
+        if (syntax.typeParameters != 0) {
+          if (!validateTypeParameters(module, syntax.typeParameters)) { return false; }
+          let cursor = syntax.parameters;
+          while (cursor != 0) {
+            const item = linkAt(module.file, cursor);
+            const parameter = nodeAt(module.file, item.node);
+            const value = parameter.syntax;
+            if (value.kind == "parameter" && value.optional) {
+              const name = tokenAt(module.file.lexer.tokens, value.name).span;
+              return report(module, nameBytes(module.file, name), parameter.span, "generic_optional_parameter",
+                "generic functions require all arguments");
+            }
+            cursor = item.next;
+          }
+        }
+        if (!declareSymbol(scope, module, origin, link.node, syntax.name, 2, syntax.exported, syntax.parameters)) { return false; }
+      }
+      item = link.next;
+    }
+    return true;
+  });
+}
+
+fn bindName(scopes: Ptr<Scope>, module: LoadedModule, edgeImporter: usize, target: usize,
+    node: usize, namespace: boolean): boolean {
+  unsafe(() => {
+    const span = nodeAt(module.file, node).span;
+    const name = nameBytes(module.file, span);
+    const scope = ptrOffset(scopes, edgeImporter - 1);
+    let next = reserveSymbol(ptrRead(scope));
+    ptrWrite(scope, next);
+    const slot = symbolSlot(next, name);
+    const existing = ptrRead(slot);
+    if (existing.kind != 0) {
+      if (existing.imported) { return report(module, name, span, "duplicate_import", "duplicate import in this module"); }
+      return report(module, name, span, "import_conflict", "import conflicts with a local declaration");
+    }
+    let symbol: Symbol = {
+      name: name, kind: 3, origin: target, imported: true, specialized: false,
+      first: 0, last: 0, firstExport: 0, lastExport: 0, shadows: 0, genericArity: 0,
+    };
+    if (!namespace) {
+      const exported = ptrRead(ptrOffset(scopes, target - 1));
+      if (exported.slotCapacity == 0) {
+        return report(module, name, span, "not_exported", "module does not export this name");
+      }
+      const origin = ptrRead(symbolSlot(exported, name));
+      if (origin.firstExport == 0) {
+        return report(module, name, span, "not_exported", "module does not export this name");
+      }
+      symbol.kind = origin.kind;
+      symbol.first = origin.firstExport;
+      symbol.specialized = origin.specialized;
+      symbol.genericArity = origin.genericArity;
+    }
+    ptrWrite(slot, symbol);
+    next.slotCount++;
+    next = appendResolution(next, { node: node, kind: symbol.kind, origin: target, declarations: symbol.first, exportsOnly: true });
+    ptrWrite(scope, next);
+    return true;
+  });
+}
+
+fn bindImports(graph: Graph, scopes: Ptr<Scope>): boolean {
+  unsafe(() => {
+    for (let index: usize = 0; index < graph.edgeCount; index++) {
+      const edge = ptrRead(ptrOffset(graph.edges, index));
+      const module = moduleAt(graph, edge.importer);
+      const syntax = nodeAt(module.file, edge.node).syntax;
+      if (syntax.kind == "import") {
+        if (syntax.namespace != 0 && !bindName(scopes, module, edge.importer, edge.target, syntax.namespace - 1, true)) { return false; }
+        let handle = syntax.bindings;
+        while (handle != 0) {
+          const link = linkAt(module.file, handle);
+          if (!bindName(scopes, module, edge.importer, edge.target, link.node, false)) { return false; }
+          handle = link.next;
+        }
+      }
+    }
+    return true;
+  });
+}
+
+fn typeArgumentError(file: ParsedSource, form: i32, arguments: usize): string {
+  unsafe(() => {
+    if (form == 1 || form == 5) {
+      if (arguments == 0) { return ""; }
+      return "primitive type does not take type arguments";
+    }
+    let message = "built-in type requires one type argument";
+    if (form == 4) { message = "Array requires an element type and a positive constant length"; }
+    if (arguments == 0) { return message; }
+    const first = linkAt(file, arguments);
+    const element = nodeAt(file, first.node).syntax;
+    if (element.kind != "type") { return message; }
+    const elementForm = builtinTypeForm(file, element.name);
+    if (form == 2 || form == 3) {
+      if (first.next != 0) { return message; }
+      if (form == 2 && elementForm > 2) { return "Ptr requires a scalar, pointer, record or union element type"; }
+      if (form == 3 && elementForm != 1) { return "slice requires a primitive element type"; }
+      return "";
+    }
+    if (first.next == 0) { return message; }
+    const second = linkAt(file, first.next);
+    const length = nodeAt(file, second.node).syntax;
+    if (second.next != 0 || length.kind != "number" || length.value <= 0) { return message; }
+    if (elementForm != 1) { return "Array requires a primitive element type"; }
+    return "";
+  });
+}
+
+export fn nextTypeTemplate(file: ParsedSource, first: usize): TypeTemplate {
+  unsafe(() => {
+    let cursor = first;
+    while (cursor != 0) {
+      const entry = linkAt(file, cursor);
+      const syntax = nodeAt(file, entry.node).syntax;
+      if (syntax.kind == "type_declaration" && syntax.typeParameters != 0) {
+        return { next: entry.next, start: syntax.templateStart, end: entry.node, parameters: syntax.typeParameters };
+      }
+      if (syntax.kind == "function" && syntax.typeParameters != 0) {
+        return { next: entry.next, start: syntax.templateStart, end: entry.node, parameters: syntax.typeParameters };
+      }
+      cursor = entry.next;
+    }
+    return { next: 0, start: 0, end: file.ast.parser.nodes.length, parameters: 0 };
+  });
+}
+
+fn matchesTypeArity(file: ParsedSource, first: usize, required: usize): boolean {
+  unsafe(() => {
+    let cursor = first;
+    let count: usize = 0;
+    while (cursor != 0) {
+      const entry = linkAt(file, cursor);
+      const argument = nodeAt(file, entry.node).syntax;
+      if (argument.kind == "number") { return false; }
+      count++;
+      cursor = entry.next;
+    }
+    return count == required;
+  });
+}
+
+fn bindTypes(scope: Ptr<Scope>, module: LoadedModule, originModule: usize, scopes: Ptr<Scope>, graph: Graph): boolean {
+  unsafe(() => {
+    let next = ptrRead(scope);
+    let template = nextTypeTemplate(module.file, firstModuleItem(module.file));
+    for (let index: usize = 0; index < module.file.ast.parser.nodes.length; index++) {
+      if (index == template.end) { template = nextTypeTemplate(module.file, template.next); }
+      const node = nodeAt(module.file, index);
+      const syntax = node.syntax;
+      if (syntax.kind == "nullable_type") {
+        const payload = nodeAt(module.file, syntax.child).syntax;
+        if (payload.kind == "type" && builtinTypeForm(module.file, payload.name) > 1) {
+          const payloadSpan = tokenAt(module.file.lexer.tokens, payload.name).span;
+          return report(module, nameBytes(module.file, payloadSpan), node.span, "invalid_nullable_type",
+            "nullable payload must be a scalar, record, union, interface or class");
+        }
+        continue;
+      }
+      if (syntax.kind != "type") { continue; }
+      const span = tokenAt(module.file.lexer.tokens, syntax.name).span;
+      const name = nameBytes(module.file, span);
+      if (template.parameters != 0 && index >= template.start) {
+        const parameter = typeParameterIndex(module.file, template.parameters, name);
+        if (parameter != 0) {
+          if (syntax.arguments != 0) {
+            return report(module, name, node.span, "invalid_type_arguments", "a type parameter does not take type arguments");
+          }
+          next = appendResolution(next, {
+            node: index, kind: 4, origin: originModule, declarations: parameter, exportsOnly: false,
+          });
+          ptrWrite(scope, next);
+          continue;
+        }
+      }
+      const form = builtinTypeForm(module.file, syntax.name);
+      if (form != 0) {
+        const message = typeArgumentError(module.file, form, syntax.arguments);
+        if (message.length != 0) {
+          return report(module, name, node.span, "invalid_type_arguments", message);
+        }
+        continue;
+      }
+      if (next.slotCapacity == 0) {
+        if (syntax.arguments != 0) { return report(module, name, span, "unknown_generic_type", "unknown generic type"); }
+        return report(module, name, span, "unknown_type", "unknown type");
+      }
+      const symbol = ptrRead(symbolSlot(next, name));
+      if (symbol.kind != 1) {
+        if (syntax.arguments != 0) { return report(module, name, span, "unknown_generic_type", "unknown generic type"); }
+        return report(module, name, span, "unknown_type", "unknown type");
+      }
+      let selected = symbol.first;
+      if (symbol.specialized) {
+        const origin = ptrRead(ptrOffset(scopes, symbol.origin - 1));
+        const file = moduleAt(graph, symbol.origin).file;
+        while (selected != 0) {
+          const declaration = ptrRead(ptrOffset(origin.declarations, selected - 1));
+          const defined = nodeAt(file, declaration.node).syntax;
+          if (defined.kind == "class_declaration" && matchConcreteArguments(module.file, syntax.arguments, file, defined.typeArguments)) { break; }
+          if (symbol.imported) { selected = declaration.nextExport; }
+          else { selected = declaration.next; }
+        }
+        if (selected == 0) {
+          return report(module, name, node.span, "invalid_type_arguments", "type arguments must match a visible class specialization");
+        }
+      } else if (symbol.genericArity != 0) {
+        if (!matchesTypeArity(module.file, syntax.arguments, symbol.genericArity)) {
+          return report(module, name, node.span, "invalid_type_arguments", "type arguments must match the generic declaration and cannot be numeric");
+        }
+      } else if (syntax.arguments != 0) {
+        return report(module, name, span, "unknown_generic_type", "this type has no declared specialization");
+      }
+      next = appendResolution(next, {
+        node: index, kind: 1, origin: symbol.origin, declarations: selected, exportsOnly: symbol.imported,
+      });
+      ptrWrite(scope, next);
+    }
+    return true;
+  });
+}
+
+// Stack actions visit a node, visit a list, add a local, visit in a nested scope, or restore a scope.
+fn schedule(walk: Ptr<Walk>, action: i32, handle: usize): void {
+  if (handle == 0 && action != 4) { return; }
+  unsafe(() => {
+    let next = ptrRead(walk);
+    const task: Visit = { action: action, handle: handle };
+    if (next.pendingCount == next.pendingCapacity) {
+      let capacity: usize = 16;
+      if (next.pendingCapacity != 0) { capacity = next.pendingCapacity * 2; }
+      const data = realloc(next.pending as Ptr<u8>, capacity * sizeOf(task));
+      if (ptrIsNull(data)) { exit(70); return; }
+      next.pending = data as Ptr<Visit>;
+      next.pendingCapacity = capacity;
+    }
+    ptrWrite(ptrOffset(next.pending, next.pendingCount), task);
+    next.pendingCount++;
+    ptrWrite(walk, next);
+  });
+}
+
+// After imports are bound, the symbol table no longer moves. Save shadowed slots for scope exit.
+fn addShadow(walk: Ptr<Walk>, scope: Scope, name: Bytes): void {
+  unsafe(() => {
+    const slot = symbolSlot(scope, name);
+    let symbol = ptrRead(slot);
+    if (symbol.kind == 0) { return; }
+    let next = ptrRead(walk);
+    if (next.shadowCount == next.shadowCapacity) {
+      let capacity: usize = 16;
+      if (next.shadowCapacity != 0) { capacity = next.shadowCapacity * 2; }
+      const data = realloc(next.shadows as Ptr<u8>, capacity * sizeOf(slot));
+      if (ptrIsNull(data)) { exit(70); return; }
+      next.shadows = data as Ptr<Ptr<Symbol>>;
+      next.shadowCapacity = capacity;
+    }
+    ptrWrite(ptrOffset(next.shadows, next.shadowCount), slot);
+    next.shadowCount++;
+    symbol.shadows++;
+    ptrWrite(slot, symbol);
+    ptrWrite(walk, next);
+  });
+}
+
+fn restoreShadows(walk: Ptr<Walk>, count: usize): void {
+  unsafe(() => {
+    let next = ptrRead(walk);
+    while (next.shadowCount > count) {
+      next.shadowCount--;
+      const slot = ptrRead(ptrOffset(next.shadows, next.shadowCount));
+      let symbol = ptrRead(slot);
+      symbol.shadows--;
+      ptrWrite(slot, symbol);
+    }
+    ptrWrite(walk, next);
+  });
+}
+
+fn ungroup(file: ParsedSource, index: usize): Node {
+  unsafe(() => {
+    let node = nodeAt(file, index);
+    while (true) {
+      const syntax = node.syntax;
+      if (syntax.kind != "group") { break; }
+      node = nodeAt(file, syntax.child);
+    }
+    return node;
+  });
+}
+
+fn bindCallable(scope: Ptr<Scope>, scopes: Ptr<Scope>, module: LoadedModule, node: usize, callee: usize, called: boolean): boolean {
+  unsafe(() => {
+    const next = ptrRead(scope);
+    const calleeNode = ungroup(module.file, callee);
+    const syntax = calleeNode.syntax;
+    if (syntax.kind == "identifier") {
+      const name = nameBytes(module.file, calleeNode.span);
+      const symbol = ptrRead(symbolSlot(next, name));
+      if (called && symbol.kind == 1 && symbol.shadows == 0) {
+        return report(module, name, calleeNode.span, "type_not_callable",
+          "type is not callable; construct a value with a factory function or a record literal");
+      }
+      if (symbol.kind == 2 && symbol.shadows == 0) {
+        ptrWrite(scope, appendResolution(next, {
+          node: node, kind: 2, origin: symbol.origin, declarations: symbol.first, exportsOnly: symbol.imported,
+        }));
+      }
+    } else if (syntax.kind == "member") {
+      const base = ungroup(module.file, syntax.base);
+      if (base.syntax.kind != "identifier") { return true; }
+      const name = nameBytes(module.file, base.span);
+      const namespace = ptrRead(symbolSlot(next, name));
+      if (namespace.kind != 3 || namespace.shadows != 0) { return true; }
+      const member = nameBytes(module.file, syntax.name);
+      const target = ptrRead(ptrOffset(scopes, namespace.origin - 1));
+      if (target.slotCapacity != 0) {
+        const symbol = ptrRead(symbolSlot(target, member));
+        if (called && symbol.kind == 1 && symbol.firstExport != 0) {
+          return report(module, member, syntax.name, "type_not_callable",
+            "namespace member is a type, not a function; construct a value with a factory function or a record literal");
+        }
+        if (symbol.kind == 2 && symbol.firstExport != 0) {
+          ptrWrite(scope, appendResolution(next, {
+            node: node, kind: 2, origin: namespace.origin, declarations: symbol.firstExport, exportsOnly: true,
+          }));
+          return true;
+        }
+      }
+      if (called) {
+        return report(module, member, syntax.name, "namespace_member_not_exported", "namespace does not export a function with this name");
+      }
+    }
+    return true;
+  });
+}
+
+fn scheduleChildren(walk: Ptr<Walk>, file: ParsedSource, node: usize): void {
+  unsafe(() => {
+    const syntax = nodeAt(file, node).syntax;
+    if (syntax.kind == "class_declaration") {
+      schedule(walk, 1, syntax.methods);
+      schedule(walk, 0, syntax.constructorNode);
+      schedule(walk, 1, syntax.fields);
+    } else if (syntax.kind == "function") {
+      schedule(walk, 4, ptrRead(walk).shadowCount);
+      schedule(walk, 0, syntax.body);
+      schedule(walk, 1, syntax.parameters);
+    } else if (syntax.kind == "arrow") {
+      schedule(walk, 4, ptrRead(walk).shadowCount);
+      schedule(walk, 0, syntax.body + 1);
+      schedule(walk, 1, syntax.parameters);
+    } else if (syntax.kind == "parameter") {
+      schedule(walk, 2, syntax.name + 1);
+    } else if (syntax.kind == "block") {
+      schedule(walk, 4, ptrRead(walk).shadowCount);
+      schedule(walk, 1, syntax.statements);
+    } else if (syntax.kind == "binding") {
+      schedule(walk, 2, syntax.name + 1);
+      schedule(walk, 0, syntax.initializer);
+    } else if (syntax.kind == "if") {
+      schedule(walk, 3, syntax.elseBranch);
+      schedule(walk, 3, syntax.thenBranch + 1);
+      schedule(walk, 0, syntax.condition + 1);
+    } else if (syntax.kind == "switch") {
+      schedule(walk, 1, syntax.cases);
+      schedule(walk, 0, syntax.selector + 1);
+    } else if (syntax.kind == "switch_case") {
+      schedule(walk, 0, syntax.body + 1);
+    } else if (syntax.kind == "while") {
+      schedule(walk, 3, syntax.body + 1);
+      schedule(walk, 0, syntax.condition + 1);
+    } else if (syntax.kind == "for") {
+      schedule(walk, 4, ptrRead(walk).shadowCount);
+      schedule(walk, 3, syntax.body + 1);
+      schedule(walk, 0, syntax.update);
+      schedule(walk, 0, syntax.condition);
+      schedule(walk, 0, syntax.initializer);
+    } else if (syntax.kind == "unsafe") { schedule(walk, 0, syntax.body + 1); }
+    else if (syntax.kind == "return") { schedule(walk, 0, syntax.value); }
+    else if (syntax.kind == "expression_statement") { schedule(walk, 0, syntax.expression + 1); }
+    else if (syntax.kind == "await") { schedule(walk, 0, syntax.expression + 1); }
+    else if (syntax.kind == "inc_dec") { schedule(walk, 0, syntax.target + 1); }
+    else if (syntax.kind == "assignment") {
+      schedule(walk, 0, syntax.value + 1);
+      schedule(walk, 0, syntax.target + 1);
+    } else if (syntax.kind == "group") { schedule(walk, 0, syntax.child + 1); }
+    else if (syntax.kind == "unary") { schedule(walk, 0, syntax.operand + 1); }
+    else if (syntax.kind == "non_null") { schedule(walk, 0, syntax.operand + 1); }
+    else if (syntax.kind == "cast") { schedule(walk, 0, syntax.value + 1); }
+    else if (syntax.kind == "member") { schedule(walk, 0, syntax.base + 1); }
+    else if (syntax.kind == "index") {
+      schedule(walk, 0, syntax.index + 1);
+      schedule(walk, 0, syntax.base + 1);
+    } else if (syntax.kind == "binary") {
+      schedule(walk, 0, syntax.right + 1);
+      schedule(walk, 0, syntax.left + 1);
+    } else if (syntax.kind == "array") { schedule(walk, 1, syntax.elements); }
+    else if (syntax.kind == "template") { schedule(walk, 1, syntax.parts); }
+    else if (syntax.kind == "record") { schedule(walk, 1, syntax.fields); }
+    else if (syntax.kind == "field") {
+      schedule(walk, 0, syntax.initializer);
+      schedule(walk, 0, syntax.value + 1);
+    }
+  });
+}
+
+fn bindCalls(scope: Ptr<Scope>, scopes: Ptr<Scope>, module: LoadedModule): boolean {
+  unsafe(() => {
+    if (ptrRead(scope).slotCapacity == 0) { return true; }
+    let walk: Walk = {
+      pending: nullPtr() as Ptr<Visit>, pendingCount: 0, pendingCapacity: 0,
+      shadows: nullPtr() as Ptr<Ptr<Symbol>>, shadowCount: 0, shadowCapacity: 0,
+    };
+    schedule(addressOf(walk), 1, firstModuleItem(module.file));
+    let success = true;
+    while (walk.pendingCount != 0) {
+      walk.pendingCount--;
+      const task = ptrRead(ptrOffset(walk.pending, walk.pendingCount));
+      if (task.action == 4) { restoreShadows(addressOf(walk), task.handle); }
+      else if (task.action == 3) {
+        schedule(addressOf(walk), 4, walk.shadowCount);
+        schedule(addressOf(walk), 0, task.handle);
+      } else if (task.action == 2) {
+        const span = tokenAt(module.file.lexer.tokens, task.handle - 1).span;
+        addShadow(addressOf(walk), ptrRead(scope), nameBytes(module.file, span));
+      } else if (task.action == 1) {
+        const link = linkAt(module.file, task.handle);
+        schedule(addressOf(walk), 1, link.next);
+        schedule(addressOf(walk), 0, link.node + 1);
+      } else {
+        const index = task.handle - 1;
+        const syntax = nodeAt(module.file, index).syntax;
+        if (syntax.kind == "new") {
+          const typeNode = nodeAt(module.file, syntax.typeNode).syntax;
+          if (typeNode.kind == "type") {
+            const span = tokenAt(module.file.lexer.tokens, typeNode.name).span;
+            const name = nameBytes(module.file, span);
+            if (ptrRead(symbolSlot(ptrRead(scope), name)).shadows != 0) {
+              report(module, name, span, "shadowed_constructor", "class constructor is shadowed by a local binding");
+              success = false; break;
+            }
+          }
+          schedule(addressOf(walk), 1, syntax.arguments);
+        } else if (syntax.kind == "call") {
+          const before = ptrRead(scope).resolutionCount;
+          if (!bindCallable(scope, scopes, module, index, syntax.callee, true)) { success = false; break; }
+          schedule(addressOf(walk), 1, syntax.arguments);
+          if (ptrRead(scope).resolutionCount == before) { schedule(addressOf(walk), 0, syntax.callee + 1); }
+        } else if (syntax.kind == "identifier" || syntax.kind == "member") {
+          bindCallable(scope, scopes, module, index, index, false);
+          scheduleChildren(addressOf(walk), module.file, index);
+        } else { scheduleChildren(addressOf(walk), module.file, index); }
+      }
+    }
+    free(walk.pending as Ptr<u8>);
+    free(walk.shadows as Ptr<u8>);
+    return success;
+  });
+}
+
+fn bindModules(graph: Graph, scopes: Ptr<Scope>): boolean {
+  unsafe(() => {
+    for (let index: usize = 0; index < graph.moduleCount; index++) {
+      if (!collectDeclarations(ptrOffset(scopes, index), moduleAt(graph, index + 1), index + 1)) { return false; }
+    }
+    if (!bindImports(graph, scopes)) { return false; }
+    for (let index: usize = 0; index < graph.moduleCount; index++) {
+      if (!bindTypes(ptrOffset(scopes, index), moduleAt(graph, index + 1), index + 1, scopes, graph)) { return false; }
+    }
+    for (let index: usize = 0; index < graph.moduleCount; index++) {
+      if (!bindCalls(ptrOffset(scopes, index), scopes, moduleAt(graph, index + 1))) { return false; }
+    }
+    return true;
+  });
+}
+
+// The result owns the symbol tables and borrows source names from graph.
+export fn bindProject(graph: Graph): BoundProject {
+  unsafe(() => {
+    const empty: Scope = {
+      slots: nullPtr() as Ptr<Symbol>, slotCount: 0, slotCapacity: 0,
+      declarations: nullPtr() as Ptr<Declaration>, declarationCount: 0, declarationCapacity: 0,
+      resolutions: nullPtr() as Ptr<Resolution>, resolutionCount: 0, resolutionCapacity: 0,
+    };
+    const scopes = calloc(graph.moduleCount, sizeOf(empty)) as Ptr<Scope>;
+    if (ptrIsNull(scopes)) { return { scopes: scopes, count: 0, status: 70 }; }
+    let status: i32 = 0;
+    if (!bindModules(graph, scopes)) { status = 1; }
+    return { scopes: scopes, count: graph.moduleCount, status: status };
+  });
+}
+
+fn printResolution(scopes: Ptr<Scope>, module: usize, file: ParsedSource, resolution: Resolution): void {
+  unsafe(() => {
+    std.print("{\"module\":"); std.print(module);
+    std.print(",\"node\":"); std.print(resolution.node);
+    std.print(",\"target\":"); std.print(resolution.origin - 1);
+    if (resolution.kind == 4) {
+      std.print(",\"kind\":\"type_parameter\",\"parameter\":"); std.print(resolution.declarations);
+      std.print(",\"declarations\":[]}");
+      return;
+    }
+    let kind = "namespace";
+    if (resolution.kind == 1) { kind = "type"; }
+    else if (resolution.kind == 2) { kind = "function"; }
+    std.print(",\"kind\":\""); std.print(kind); std.print("\",\"declarations\":[");
+    const scope = ptrRead(ptrOffset(scopes, resolution.origin - 1));
+    let handle = resolution.declarations;
+    while (handle != 0) {
+      const entry = ptrRead(ptrOffset(scope.declarations, handle - 1));
+      std.print(entry.node);
+      if (resolution.kind == 1 && nodeAt(file, resolution.node).syntax.kind == "type") { break; }
+      if (resolution.exportsOnly) { handle = entry.nextExport; }
+      else { handle = entry.next; }
+      if (handle != 0) { std.print(","); }
+    }
+    std.print("]}");
+  });
+}
+
+fn printBoundProject(graph: Graph, scopes: Ptr<Scope>): void {
+  unsafe(() => {
+    std.print("{\"version\":1,\"success\":true,"); printGraphFields(graph);
+    std.print(",\"bindings\":[");
+    let comma = false;
+    for (let module: usize = 0; module < graph.moduleCount; module++) {
+      const scope = ptrRead(ptrOffset(scopes, module));
+      for (let index: usize = 0; index < scope.resolutionCount; index++) {
+        if (comma) { std.print(","); }
+        printResolution(scopes, module, moduleAt(graph, module + 1).file, ptrRead(ptrOffset(scope.resolutions, index)));
+        comma = true;
+      }
+    }
+    std.print("],\"diagnostics\":[]}\n");
+  });
+}
+
+export fn disposeBindings(project: BoundProject): void {
+  unsafe(() => {
+    for (let index: usize = 0; index < project.count; index++) {
+      const scope = ptrRead(ptrOffset(project.scopes, index));
+      free(scope.slots as Ptr<u8>);
+      free(scope.declarations as Ptr<u8>);
+      free(scope.resolutions as Ptr<u8>);
+    }
+    free(project.scopes as Ptr<u8>);
+  });
+}
+
+fn main(): i32 {
+  unsafe(() => {
+    const project = loadFromArguments("xts-binder");
+    const graph = project.graph;
+    let status = project.status;
+    if (status == 0) {
+      const bindings = bindProject(graph);
+      status = bindings.status;
+      if (status == 0) { printBoundProject(graph, bindings.scopes); }
+      disposeBindings(bindings);
+    }
+    disposeGraph(graph);
+    return status;
+  });
+}

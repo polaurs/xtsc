@@ -1,0 +1,55 @@
+import * as http from "http";
+import { Request, Response } from "http";
+import * as net from "net";
+import { Result } from "result";
+import * as std from "std";
+import * as strings from "strings";
+
+type Count = { readonly value: i32; };
+type InputError = { readonly status: u32; readonly message: string; };
+
+fn decode(body: Slice<u8>): Result<i32, InputError> {
+  const text = http.bodyText(body);
+  if (!text.ok) { return { kind: "err", error: { status: 400, message: "invalid UTF-8" } }; }
+  const parsed = strings.parseInt(text.text);
+  if (parsed.kind == "err") {
+    return { kind: "err", error: { status: 400, message: "expected a decimal integer" } };
+  }
+  return { kind: "ok", value: parsed.value };
+}
+
+fn validate(value: i32): Result<Count, InputError> {
+  if (value <= 0 || value > 1000) {
+    return { kind: "err", error: { status: 400, message: "count must be between 1 and 1000" } };
+  }
+  return { kind: "ok", value: { value } };
+}
+
+fn handle(req: Request<Count>): Response {
+  return http.text(`accepted ${req.body.value}`, 201);
+}
+
+fn pipe<A, B, C, E>(input: A, first: (value: A) => Result<B, E>,
+then: (value: B) => Result<C, E>): Result<C, E> {
+  const middle = first(input);
+  if (middle.kind == "err") { return { kind: "err", error: middle.error }; }
+  return then(middle.value);
+}
+
+fn postCount(req: Request<Slice<u8>>): Response {
+  const checked = pipe(req.body, decode, validate);
+  if (checked.kind == "err") { return http.text(checked.error.message, checked.error.status); }
+  return handle({ data: req.data, head: req.head, body: checked.value, param: req.param });
+}
+
+async fn main(): Promise<i32> {
+  const listening = net.listen(net.ipv4(127, 0, 0, 1, 0));
+  if (!listening.ok) { return 1; }
+  const listener = listening.listener;
+  const app = http.route(http.router(), "POST", "/count", postCount);
+  std.println(listener.port);
+  const served = await http.serveRoutes(listener, 2, app);
+  if (!net.close(listener).ok) { return 2; }
+  if (!served) { return 3; }
+  return 0;
+}

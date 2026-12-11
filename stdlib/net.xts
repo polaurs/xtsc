@@ -1,0 +1,289 @@
+export type IPv4Endpoint = { a: u8; b: u8; c: u8; d: u8; port: u32; };
+export type IPv6Endpoint = { address: string; port: u32; scopeId: u32; };
+export type IPv6Address = { readonly word0: u32; readonly word1: u32; readonly word2: u32; readonly word3: u32; };
+export type IPv6SocketAddress = { address: IPv6Address; port: u32; scopeId: u32; };
+export type TcpListener = { readonly handle: usize; readonly port: u32; };
+export type TcpStream = { readonly handle: usize; };
+export type UdpSocket = { readonly handle: usize; readonly localPort: u32; };
+export type Udp6Socket = { readonly handle: usize; readonly localPort: u32; readonly family: u8; };
+
+export type ListenResult =
+| { readonly ok: true; listener: TcpListener; }
+| { readonly ok: false; code: u8; };
+
+export type StreamResult =
+| { readonly ok: true; stream: TcpStream; }
+| { readonly ok: false; code: u8; };
+
+export type UdpBindResult =
+| { readonly ok: true; socket: UdpSocket; }
+| { readonly ok: false; code: u8; };
+
+export type Udp6BindResult =
+| { readonly ok: true; socket: Udp6Socket; }
+| { readonly ok: false; code: u8; };
+
+export type ReadResult =
+| { kind: "ok"; bytesRead: usize; }
+| { kind: "eof"; }
+| { kind: "error"; code: u8; };
+
+export type DatagramReadResult =
+| { readonly ok: true; bytesRead: usize; sender: IPv4Endpoint; truncated: boolean; }
+| { readonly ok: false; code: u8; };
+
+export type Datagram6ReadResult =
+| { readonly ok: true; bytesRead: usize; sender: IPv6SocketAddress; truncated: boolean; }
+| { readonly ok: false; code: u8; };
+
+export type WriteResult =
+| { readonly ok: true; bytesWritten: usize; }
+| { readonly ok: false; code: u8; };
+
+export type CloseResult =
+| { readonly ok: true; }
+| { readonly ok: false; code: u8; };
+
+// Read and write await markers take frame-owned fixed byte arrays.
+export declare fn acceptAsync(listener: TcpListener): StreamResult;
+export declare fn readAsync(stream: TcpStream, destination: MutSlice<u8>): ReadResult;
+export declare fn readAsync(stream: TcpStream, destination: MutSlice<u8>, timeoutMs: u32): ReadResult;
+export declare fn writeAsync(stream: TcpStream, data: Slice<u8>): WriteResult;
+export declare fn writeAsync(stream: TcpStream, data: Slice<u8>, offset: usize): WriteResult;
+export declare fn writeAsync(stream: TcpStream, data: Slice<u8>, offset: usize, timeoutMs: u32): WriteResult;
+
+declare fn nativeListen(address: u32, port: u32, backlog: i32, handle: Ptr<usize>, boundPort: Ptr<u32>): u8 from "xts_tcp_listen";
+declare fn nativeConnect(address: u32, port: u32, handle: Ptr<usize>): u8 from "xts_tcp_connect";
+declare fn nativeListenV6(address: string, port: u32, scopeId: u32, backlog: i32, handle: Ptr<usize>, boundPort: Ptr<u32>): u8 from "xts_tcp_listen_v6";
+declare fn nativeConnectV6(address: string, port: u32, scopeId: u32, handle: Ptr<usize>): u8 from "xts_tcp_connect_v6";
+declare fn nativeAccept(listener: usize, handle: Ptr<usize>): u8 from "xts_tcp_accept";
+declare fn nativeRead(stream: usize, data: Ptr<u8>, capacity: usize, count: Ptr<usize>): u8 from "xts_tcp_read";
+declare fn nativeWrite(stream: usize, data: Slice<u8>, start: usize, count: Ptr<usize>): u8 from "xts_tcp_write";
+declare fn nativeClose(handle: usize, listener: boolean): u8 from "xts_tcp_close";
+declare fn nativeUdpBind(address: u32, port: u32, handle: Ptr<usize>, boundPort: Ptr<u32>): u8 from "xts_udp_bind";
+declare fn nativeUdpSendTo(handle: usize, data: Slice<u8>, address: u32, port: u32, sent: Ptr<usize>): u8 from "xts_udp_send_to";
+declare fn nativeUdpReceiveFrom(handle: usize, data: Ptr<u8>, length: usize, received: Ptr<usize>, address: Ptr<u32>, port: Ptr<u32>, truncated: Ptr<boolean>): u8 from "xts_udp_receive_from";
+declare fn nativeUdpClose(handle: usize): u8 from "xts_udp_close";
+declare fn nativeUdpBindV6(address: string, port: u32, scopeId: u32, handle: Ptr<usize>, boundPort: Ptr<u32>): u8 from "xts_udp_bind_v6";
+declare fn nativeUdpSendToV6(handle: usize, data: Slice<u8>, address: string, port: u32, scopeId: u32, sent: Ptr<usize>): u8 from "xts_udp_send_to_v6";
+declare fn nativeUdpSendToV6Address(handle: usize, data: Slice<u8>, word0: u32, word1: u32, word2: u32, word3: u32, port: u32, scopeId: u32, sent: Ptr<usize>): u8 from "xts_udp_send_to_v6_address";
+declare fn nativeUdpReceiveFromV6(handle: usize, data: Ptr<u8>, length: usize, received: Ptr<usize>, address: Ptr<u32>, port: Ptr<u32>, scopeId: Ptr<u32>, truncated: Ptr<boolean>): u8 from "xts_udp_receive_from_v6";
+declare fn nativeUdpCloseV6(handle: usize): u8 from "xts_udp_close_v6";
+
+export fn ipv4(a: u8, b: u8, c: u8, d: u8, port: u32): IPv4Endpoint {
+  return { a: a, b: b, c: c, d: d, port: port };
+}
+
+export fn ipv6(address: string, port: u32, scopeId?: u32): IPv6Endpoint {
+  let scope: u32 = 0;
+  if (scopeId != null) { scope = scopeId; }
+  return { address: address, port: port, scopeId: scope };
+}
+
+fn packAddress(endpoint: IPv4Endpoint): u32 {
+  return ((endpoint.a as u32) << 24) | ((endpoint.b as u32) << 16) | ((endpoint.c as u32) << 8) | (endpoint.d as u32);
+}
+
+fn listenBacklog(backlog: i32 | null): i32 {
+  if (backlog != null) { return backlog; }
+  return 128;
+}
+
+export fn listen(endpoint: IPv4Endpoint, backlog?: i32): ListenResult {
+  unsafe(() => {
+    let handle: usize = 0;
+    let port: u32 = 0;
+    const code = nativeListen(packAddress(endpoint), endpoint.port, listenBacklog(backlog), addressOf(handle), addressOf(port));
+    if (code != 0) { return { ok: false, code: code }; }
+    return { ok: true, listener: { handle: handle, port: port } };
+  });
+}
+
+export fn listen(endpoint: IPv6Endpoint, backlog?: i32): ListenResult {
+  unsafe(() => {
+    let handle: usize = 0;
+    let port: u32 = 0;
+    const code = nativeListenV6(endpoint.address, endpoint.port, endpoint.scopeId, listenBacklog(backlog), addressOf(handle), addressOf(port));
+    if (code != 0) { return { ok: false, code: code }; }
+    return { ok: true, listener: { handle: handle, port: port } };
+  });
+}
+
+export fn connect(endpoint: IPv4Endpoint): StreamResult {
+  unsafe(() => {
+    let handle: usize = 0;
+    const code = nativeConnect(packAddress(endpoint), endpoint.port, addressOf(handle));
+    if (code != 0) { return { ok: false, code: code }; }
+    return { ok: true, stream: { handle: handle } };
+  });
+}
+
+export fn connect(endpoint: IPv6Endpoint): StreamResult {
+  unsafe(() => {
+    let handle: usize = 0;
+    const code = nativeConnectV6(endpoint.address, endpoint.port, endpoint.scopeId, addressOf(handle));
+    if (code != 0) { return { ok: false, code: code }; }
+    return { ok: true, stream: { handle: handle } };
+  });
+}
+
+export fn accept(listener: TcpListener): StreamResult {
+  unsafe(() => {
+    let handle: usize = 0;
+    const code = nativeAccept(listener.handle, addressOf(handle));
+    if (code != 0) { return { ok: false, code: code }; }
+    return { ok: true, stream: { handle: handle } };
+  });
+}
+
+export fn read(stream: TcpStream, destination: Ptr<u8>, capacity: usize): ReadResult {
+  unsafe(() => {
+    let count: usize = 0;
+    const code = nativeRead(stream.handle, destination, capacity, addressOf(count));
+    if (code != 0) { return { kind: "error", code: code }; }
+    if (capacity != 0 && count == 0) { return { kind: "eof" }; }
+    return { kind: "ok", bytesRead: count };
+  });
+}
+
+export fn readInto(stream: TcpStream, destination: MutSlice<u8>): ReadResult {
+  unsafe(() => {
+    if (destination.length == 0) { return read(stream, nullPtr(), 0); }
+    return read(stream, addressOf(destination[0]), destination.length);
+  });
+}
+
+export fn write(stream: TcpStream, data: Slice<u8>, offset?: usize): WriteResult {
+  unsafe(() => {
+    let start: usize = 0;
+    if (offset != null) { start = offset; }
+    let count: usize = 0;
+    const code = nativeWrite(stream.handle, data, start, addressOf(count));
+    if (code != 0) { return { ok: false, code: code }; }
+    return { ok: true, bytesWritten: count };
+  });
+}
+
+fn closeHandle(handle: usize, listener: boolean): CloseResult {
+  unsafe(() => {
+    const code = nativeClose(handle, listener);
+    if (code != 0) { return { ok: false, code: code }; }
+    return { ok: true };
+  });
+}
+
+export fn close(listener: TcpListener): CloseResult {
+  return closeHandle(listener.handle, true);
+}
+
+export fn close(stream: TcpStream): CloseResult {
+  return closeHandle(stream.handle, false);
+}
+
+export fn bindUdp(endpoint: IPv4Endpoint): UdpBindResult {
+  unsafe(() => {
+    let handle: usize = 0;
+    let port: u32 = 0;
+    const code = nativeUdpBind(packAddress(endpoint), endpoint.port, addressOf(handle), addressOf(port));
+    if (code != 0) { return { ok: false, code: code }; }
+    return { ok: true, socket: { handle: handle, localPort: port } };
+  });
+}
+
+export fn sendTo(socket: UdpSocket, data: Slice<u8>, endpoint: IPv4Endpoint): WriteResult {
+  unsafe(() => {
+    let count: usize = 0;
+    const code = nativeUdpSendTo(socket.handle, data, packAddress(endpoint), endpoint.port, addressOf(count));
+    if (code != 0) { return { ok: false, code: code }; }
+    return { ok: true, bytesWritten: count };
+  });
+}
+
+export fn receiveFrom(socket: UdpSocket, destination: Ptr<u8>, capacity: usize): DatagramReadResult {
+  unsafe(() => {
+    let count: usize = 0;
+    let address: u32 = 0;
+    let port: u32 = 0;
+    let truncated = false;
+    const code = nativeUdpReceiveFrom(socket.handle, destination, capacity, addressOf(count), addressOf(address), addressOf(port), addressOf(truncated));
+    if (code != 0) { return { ok: false, code: code }; }
+    const sender = ipv4((address >> 24) as u8, ((address >> 16) & 255) as u8, ((address >> 8) & 255) as u8, (address & 255) as u8, port);
+    return { ok: true, bytesRead: count, sender: sender, truncated: truncated };
+  });
+}
+
+export fn receiveFromInto(socket: UdpSocket, destination: MutSlice<u8>): DatagramReadResult {
+  unsafe(() => {
+    if (destination.length == 0) { return receiveFrom(socket, nullPtr(), 0); }
+    return receiveFrom(socket, addressOf(destination[0]), destination.length);
+  });
+}
+
+export fn close(socket: UdpSocket): CloseResult {
+  unsafe(() => {
+    const code = nativeUdpClose(socket.handle);
+    if (code != 0) { return { ok: false, code: code }; }
+    return { ok: true };
+  });
+}
+
+export fn bindUdp(endpoint: IPv6Endpoint): Udp6BindResult {
+  unsafe(() => {
+    let handle: usize = 0;
+    let port: u32 = 0;
+    const code = nativeUdpBindV6(endpoint.address, endpoint.port, endpoint.scopeId, addressOf(handle), addressOf(port));
+    if (code != 0) { return { ok: false, code: code }; }
+    return { ok: true, socket: { handle: handle, localPort: port, family: 6 } };
+  });
+}
+
+export fn sendTo(socket: Udp6Socket, data: Slice<u8>, endpoint: IPv6Endpoint): WriteResult {
+  unsafe(() => {
+    let count: usize = 0;
+    const code = nativeUdpSendToV6(socket.handle, data, endpoint.address, endpoint.port, endpoint.scopeId, addressOf(count));
+    if (code != 0) { return { ok: false, code: code }; }
+    return { ok: true, bytesWritten: count };
+  });
+}
+
+export fn sendTo(socket: Udp6Socket, data: Slice<u8>, endpoint: IPv6SocketAddress): WriteResult {
+  unsafe(() => {
+    let count: usize = 0;
+    const address = endpoint.address;
+    const code = nativeUdpSendToV6Address(socket.handle, data, address.word0, address.word1, address.word2, address.word3,
+    endpoint.port, endpoint.scopeId, addressOf(count));
+    if (code != 0) { return { ok: false, code: code }; }
+    return { ok: true, bytesWritten: count };
+  });
+}
+
+export fn receiveFrom(socket: Udp6Socket, destination: Ptr<u8>, capacity: usize): Datagram6ReadResult {
+  unsafe(() => {
+    let count: usize = 0;
+    let words: Array<u32, 4>;
+    let port: u32 = 0;
+    let scopeId: u32 = 0;
+    let truncated = false;
+    const code = nativeUdpReceiveFromV6(socket.handle, destination, capacity, addressOf(count), addressOf(words[0]),
+    addressOf(port), addressOf(scopeId), addressOf(truncated));
+    if (code != 0) { return { ok: false, code: code }; }
+    const address: IPv6Address = { word0: words[0], word1: words[1], word2: words[2], word3: words[3] };
+    const sender: IPv6SocketAddress = { address: address, port: port, scopeId: scopeId };
+    return { ok: true, bytesRead: count, sender: sender, truncated: truncated };
+  });
+}
+
+export fn receiveFromInto(socket: Udp6Socket, destination: MutSlice<u8>): Datagram6ReadResult {
+  unsafe(() => {
+    if (destination.length == 0) { return receiveFrom(socket, nullPtr(), 0); }
+    return receiveFrom(socket, addressOf(destination[0]), destination.length);
+  });
+}
+
+export fn close(socket: Udp6Socket): CloseResult {
+  unsafe(() => {
+    const code = nativeUdpCloseV6(socket.handle);
+    if (code != 0) { return { ok: false, code: code }; }
+    return { ok: true };
+  });
+}

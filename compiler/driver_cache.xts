@@ -1,0 +1,460 @@
+import { Bytes, emptyBytes, appendByte, byteAt } from "./buffer.xts";
+import { Graph, appendRange, moduleAt } from "./loader.xts";
+import { ascii, terminate, disposeBytes, concatenateDirectory, environment } from "./driver_bytes.xts";
+import { calloc, free, close, exit, fopen, fdopen, fclose, fread, memcmp } from "./platform.xts";
+import { creat, unlink, openReadOnly } from "./driver_posix.xts";
+
+declare fn mkdir(path: Ptr<u8>, mode: u32): i32;
+declare fn mkstemp(path: Ptr<u8>): i32;
+// openat is variadic in the C header; a mode operand of 0 keeps this compatible with
+// the four-argument declaration in std while remaining valid because O_CREAT is unset.
+declare fn openAtReadOnly(directory: i32, path: Ptr<u8>, flags: i32, mode: u32): i32 from "openat";
+declare fn renameat(sourceDirectory: i32, source: Ptr<u8>, destinationDirectory: i32, destination: Ptr<u8>): i32;
+export declare fn fgetattrlist(descriptor: i32, attributes: Ptr<u8>, result: Ptr<u8>, length: usize, options: u32): i32;
+declare fn geteuid(): u32;
+declare fn getpid(): i32;
+declare fn csops(process: i32, operation: u32, result: Ptr<u8>, length: usize): i32;
+export declare fn fwrite(data: Ptr<u8>, size: usize, count: usize, stream: Ptr<u8>): usize;
+declare fn seekFile(stream: Ptr<u8>, offset: usize, origin: i32): i32 from "fseeko";
+declare fn tellFile(stream: Ptr<u8>): usize from "ftello";
+declare fn pread(descriptor: i32, data: Ptr<u8>, length: usize, offset: usize): usize;
+declare fn fgetxattr(descriptor: i32, name: Ptr<u8>, data: Ptr<u8>, length: usize, position: u32, flags: i32): usize;
+declare fn fsetxattr(descriptor: i32, name: Ptr<u8>, data: Ptr<u8>, length: usize, position: u32, flags: i32): i32;
+declare fn shaInit(context: Ptr<u8>): i32 from "CC_SHA256_Init";
+declare fn shaUpdate(context: Ptr<u8>, data: Ptr<u8>, length: u32): i32 from "CC_SHA256_Update";
+declare fn shaFinal(result: Ptr<u8>, context: Ptr<u8>): i32 from "CC_SHA256_Final";
+
+export type EmissionCache = { directory: i32; path: Bytes; key: Bytes; slot: Bytes; };
+type Sizes = { source: usize; header: usize; };
+
+export fn newHash(): Ptr<u8> {
+  unsafe(() => {
+    // CommonCrypto CC_SHA256_CTX on Darwin has 26 uint32_t words.
+    const context = calloc(26, 4);
+    if (ptrIsNull(context) || shaInit(context) != 1) { exit(70); }
+    return context;
+  });
+}
+
+export fn hashBytes(context: Ptr<u8>, data: Ptr<u8>, length: usize): void {
+  unsafe(() => {
+    let offset: usize = 0;
+    while (offset < length) {
+      let count = length - offset;
+      if (count > 1048576) { count = 1048576; }
+      if (shaUpdate(context, ptrOffset(data, offset), count as u32) != 1) { exit(70); }
+      offset = offset + count;
+    }
+  });
+}
+
+export fn hashInteger(context: Ptr<u8>, value: usize): void {
+  unsafe(() => {
+    let word = value;
+    hashBytes(context, addressOf(word) as Ptr<u8>, sizeOf(word));
+  });
+}
+
+export fn hashField(context: Ptr<u8>, bytes: Bytes): void {
+  unsafe(() => { hashInteger(context, bytes.length); hashBytes(context, bytes.data, bytes.length); });
+}
+
+fn finishHash(context: Ptr<u8>, result: Ptr<u8>): void {
+  unsafe(() => {
+    if (shaFinal(result, context) != 1) { exit(70); }
+    free(context);
+  });
+}
+
+fn hexDigit(digit: u8): u8 {
+  if (digit < 10) { return 48 + digit; }
+  return 87 + digit;
+}
+
+export fn hashCompiler(context: Ptr<u8>): boolean {
+  unsafe(() => {
+    let compiler: Array<u8, 20>;
+    // The CDHash describes the running signed Mach-O, even if its path is replaced mid-build.
+    if (csops(getpid(), 5, addressOf(compiler[0]), 20) != 0) { return false; } // CS_OPS_CDHASH
+    hashBytes(context, addressOf(compiler[0]), 20);
+    return true;
+  });
+}
+
+export fn finishKey(context: Ptr<u8>): Bytes {
+  unsafe(() => {
+    let digest: Array<u8, 32>;
+    finishHash(context, addressOf(digest[0]));
+    let key = emptyBytes();
+    for (let index: usize = 0; index < 32; index++) {
+      key = appendByte(appendByte(key, hexDigit(digest[index] / 16)), hexDigit(digest[index] % 16));
+    }
+    return terminate(key);
+  });
+}
+
+fn emissionKey(graph: Graph, kind: i32, attached: boolean): Bytes {
+  unsafe(() => {
+    const context = newHash();
+    const protocol = ascii("xtsc-emission-cache-v1");
+    hashField(context, protocol); disposeBytes(protocol);
+    if (!hashCompiler(context)) { free(context); return emptyBytes(); }
+    hashInteger(context, kind as usize);
+    if (attached) { hashInteger(context, 1); } else { hashInteger(context, 0); }
+    hashInteger(context, graph.stdModule);
+    hashInteger(context, graph.jsonModule);
+    hashInteger(context, graph.collectModule);
+    hashInteger(context, graph.netModule);
+    hashInteger(context, graph.moduleCount);
+    for (let index: usize = 1; index <= graph.moduleCount; index++) {
+      const module = moduleAt(graph, index);
+      hashField(context, module.path);
+      hashField(context, module.file.lexer.source);
+    }
+    hashInteger(context, graph.edgeCount);
+    for (let index: usize = 0; index < graph.edgeCount; index++) {
+      const edge = ptrRead(ptrOffset(graph.edges, index));
+      hashInteger(context, edge.importer); hashInteger(context, edge.node); hashInteger(context, edge.target);
+    }
+    if (graph.osModule != 0) { hashInteger(context, graph.osModule); }
+    if (graph.timeModule != 0) { hashInteger(context, graph.timeModule); }
+    if (graph.fsModule != 0) { hashInteger(context, graph.fsModule); }
+    if (graph.stringsModule != 0) { hashInteger(context, graph.stringsModule); }
+    return finishKey(context);
+  });
+}
+
+// Split C can be large. Keep one replaceable entry per entry point and output
+// kind. Its frame still carries the complete source graph and compiler key.
+fn splitEmissionSlot(graph: Graph, kind: i32, attached: boolean): Bytes {
+  unsafe(() => {
+    const context = newHash();
+    const protocol = ascii("xtsc-split-emission-slot-v1");
+    hashField(context, protocol); disposeBytes(protocol);
+    hashField(context, moduleAt(graph, 1).path);
+    hashInteger(context, kind as usize);
+    if (attached) { hashInteger(context, 1); } else { hashInteger(context, 0); }
+    return finishKey(context);
+  });
+}
+
+fn trustedFile(descriptor: i32, kind: u32): boolean {
+  unsafe(() => {
+    // Attribute order is vnode type, owner ID and access bits on Darwin arm64.
+    let attrs: Array<u32, 6> = [5, 163848, 0, 0, 0, 0];
+    let result: Array<u32, 4>;
+    if (fgetattrlist(descriptor, addressOf(attrs[0]) as Ptr<u8>, addressOf(result[0]) as Ptr<u8>, 16, 0) != 0) {
+      return false;
+    }
+    const mode = result[3];
+    return result[0] == 16 && result[1] == kind && result[2] == geteuid() && mode % 32 < 16 && mode % 4 < 2;
+  });
+}
+
+fn prepareDirectory(path: Bytes): i32 {
+  unsafe(() => {
+    // O_CLOEXEC | O_DIRECTORY | O_NOFOLLOW
+    let descriptor = openReadOnly(path.data, 17826048);
+    if (descriptor < 0) {
+      const scratch = terminate(appendRange(emptyBytes(), path, 0, path.length));
+      for (let index: usize = 1; index < scratch.length; index++) {
+        if (byteAt(scratch, index) == 47) {
+          const separator = ptrOffset(scratch.data, index);
+          ptrWrite(separator, 0); mkdir(scratch.data, 448); ptrWrite(separator, 47);
+        }
+      }
+      mkdir(scratch.data, 448); // 0700
+      disposeBytes(scratch);
+      descriptor = openReadOnly(path.data, 17826048);
+    }
+    if (descriptor >= 0 && !trustedFile(descriptor, 2)) { close(descriptor); return -1; } // VDIR
+    return descriptor;
+  });
+}
+
+export fn startEmissionCache(path: Bytes, graph: Graph, kind: i32, attached: boolean): EmissionCache {
+  unsafe(() => {
+    let key = emptyBytes();
+    if (path.length != 0 && environment("DYLD_INSERT_LIBRARIES").length == 0
+        && environment("DYLD_LIBRARY_PATH").length == 0 && environment("DYLD_FRAMEWORK_PATH").length == 0) {
+      key = emissionKey(graph, kind, attached);
+    }
+    let cache = openCache(path, key);
+    if (cache.directory >= 0 && kind >= 6) { cache.slot = splitEmissionSlot(graph, kind, attached); }
+    return cache;
+  });
+}
+
+export fn openCache(path: Bytes, key: Bytes): EmissionCache {
+  unsafe(() => {
+    let cache: EmissionCache = { directory: -1, path: path, key: key, slot: emptyBytes() };
+    if (path.length != 0 && key.length == 64) { cache.directory = prepareDirectory(path); }
+    return cache;
+  });
+}
+
+export fn disposeEmissionCache(cache: EmissionCache): void {
+  unsafe(() => {
+    if (cache.directory >= 0) { close(cache.directory); }
+    disposeBytes(cache.key);
+    disposeBytes(cache.slot);
+  });
+}
+
+export fn streamLength(stream: Ptr<u8>): usize {
+  unsafe(() => {
+    if (seekFile(stream, 0, 2) != 0) { return 0; }
+    const length = tellFile(stream);
+    if (seekFile(stream, 0, 0) != 0 || length >= 9223372036854775808) { return 0; }
+    return length;
+  });
+}
+
+fn copyPayload(input: Ptr<u8>, output: Ptr<u8>, length: usize, context: Ptr<u8>): boolean {
+  unsafe(() => {
+    let block: Array<u8, 65536>;
+    const data = addressOf(block[0]);
+    let remaining = length;
+    while (remaining != 0) {
+      let count = remaining;
+      if (count > 65536) { count = 65536; }
+      if (fread(data, 1, count, input) != count || fwrite(data, 1, count, output) != count) { return false; }
+      hashBytes(context, data, count);
+      remaining = remaining - count;
+    }
+    return true;
+  });
+}
+
+export fn fdStream(descriptor: i32, modeText: string): Ptr<u8> {
+  unsafe(() => {
+    if (descriptor < 0) { return nullPtr(); }
+    const mode = ascii(modeText);
+    const stream = fdopen(descriptor, mode.data);
+    disposeBytes(mode);
+    if (ptrIsNull(stream)) { close(descriptor); }
+    return stream;
+  });
+}
+
+export fn readFile(path: Bytes): Ptr<u8> {
+  unsafe(() => {
+    const mode = ascii("rb");
+    const stream = fopen(path.data, mode.data);
+    disposeBytes(mode);
+    return stream;
+  });
+}
+
+fn closeStream(stream: Ptr<u8>): boolean {
+  unsafe(() => { return ptrIsNull(stream) || fclose(stream) == 0; });
+}
+
+// ASCII key, two little-endian u64 lengths, C/ABI payloads, then SHA-256 of the preceding bytes.
+fn readEntry(input: Ptr<u8>, key: Bytes, source: Bytes, header: Bytes, mode: u32): i32 {
+  unsafe(() => {
+    const length = streamLength(input);
+    let storedKey: Array<u8, 64>;
+    let sizes: Sizes = { source: 0, header: 0 };
+    const frame = addressOf(sizes) as Ptr<u8>;
+    const overhead = key.length + sizeOf(sizes) + 32;
+    if (length <= overhead || fread(addressOf(storedKey[0]), 1, key.length, input) != key.length
+        || memcmp(addressOf(storedKey[0]), key.data, key.length) != 0
+        || fread(frame, 1, sizeOf(sizes), input) != sizeOf(sizes)) { return -1; }
+    if (sizes.source == 0 || sizes.source > length - overhead
+        || sizes.header != length - overhead - sizes.source || (sizes.header != 0 && header.length == 0)) { return -1; }
+
+    const primary = fdStream(creat(source.data, mode), "wb");
+    let sidecar = nullPtr();
+    if (sizes.header != 0) { sidecar = fdStream(creat(header.data, 384), "wb"); }
+    let valid = false;
+    if (!ptrIsNull(primary) && (sizes.header == 0 || !ptrIsNull(sidecar))) {
+      const context = newHash();
+      hashBytes(context, key.data, key.length); hashBytes(context, frame, sizeOf(sizes));
+      const copied = copyPayload(input, primary, sizes.source, context)
+          && (sizes.header == 0 || copyPayload(input, sidecar, sizes.header, context));
+      let digest: Array<u8, 32>;
+      let stored: Array<u8, 32>;
+      finishHash(context, addressOf(digest[0]));
+      valid = copied && fread(addressOf(stored[0]), 1, 32, input) == 32
+          && memcmp(addressOf(stored[0]), addressOf(digest[0]), 32) == 0;
+    }
+    const closedPrimary = closeStream(primary);
+    const closedSidecar = closeStream(sidecar);
+    if (!valid || !closedPrimary || !closedSidecar) { return -1; }
+    if (sizes.header != 0) { return 1; }
+    return 0;
+  });
+}
+
+fn entryName(cache: EmissionCache): Ptr<u8> {
+  if (cache.slot.length != 0) { return cache.slot.data; }
+  return cache.key.data;
+}
+
+fn openEntry(cache: EmissionCache): i32 {
+  unsafe(() => {
+    if (cache.directory < 0) { return -1; }
+    // O_CLOEXEC | O_NOFOLLOW | O_NONBLOCK. In particular a corrupt FIFO entry must not block.
+    const descriptor = openAtReadOnly(cache.directory, entryName(cache), 16777476, 0);
+    if (descriptor < 0) { return -1; }
+    if (!trustedFile(descriptor, 1)) { close(descriptor); return -1; } // VREG
+    return descriptor;
+  });
+}
+
+fn restoreEntry(descriptor: i32, key: Bytes, source: Bytes, header: Bytes, mode: u32): i32 {
+  unsafe(() => {
+    const input = fdStream(descriptor, "rb");
+    if (ptrIsNull(input)) { return -1; }
+    const result = readEntry(input, key, source, header, mode);
+    const closed = closeStream(input);
+    if (result < 0 || !closed) {
+      unlink(source.data);
+      if (header.length != 0) { unlink(header.data); }
+      return -1;
+    }
+    return result;
+  });
+}
+
+// -1 is a miss, 0 is a primary-only hit, and 1 includes a C header.
+export fn restoreEmission(cache: EmissionCache, source: Bytes, header: Bytes, mode: u32): i32 {
+  unsafe(() => { return restoreEntry(openEntry(cache), cache.key, source, header, mode); });
+}
+
+fn writeEntry(output: Ptr<u8>, key: Bytes, input: Ptr<u8>, header: Ptr<u8>): boolean {
+  unsafe(() => {
+    let sizes: Sizes = { source: streamLength(input), header: 0 };
+    if (!ptrIsNull(header)) {
+      sizes.header = streamLength(header);
+      if (sizes.header == 0) { return false; }
+    }
+    if (sizes.source == 0) { return false; }
+    const frame = addressOf(sizes) as Ptr<u8>;
+    if (fwrite(key.data, 1, key.length, output) != key.length
+        || fwrite(frame, 1, sizeOf(sizes), output) != sizeOf(sizes)) { return false; }
+    const context = newHash();
+    hashBytes(context, key.data, key.length); hashBytes(context, frame, sizeOf(sizes));
+    const copied = copyPayload(input, output, sizes.source, context)
+        && (sizes.header == 0 || copyPayload(header, output, sizes.header, context));
+    let digest: Array<u8, 32>;
+    finishHash(context, addressOf(digest[0]));
+    return copied && fwrite(addressOf(digest[0]), 1, 32, output) == 32;
+  });
+}
+
+export fn storeEmission(cache: EmissionCache, source: Bytes, header: Bytes, attached: boolean): void {
+  unsafe(() => {
+    if (cache.directory < 0) { return; }
+    const input = readFile(source);
+    if (ptrIsNull(input)) { return; }
+    let sidecar = nullPtr();
+    if (attached) { sidecar = readFile(header); }
+    if (!attached || !ptrIsNull(sidecar)) {
+      const temporary = concatenateDirectory(cache.path, ".write.XXXXXX");
+      const descriptor = mkstemp(temporary.data);
+      if (descriptor >= 0) {
+        const output = fdStream(descriptor, "wb");
+        if (!ptrIsNull(output)) {
+          const written = writeEntry(output, cache.key, input, sidecar);
+          const closed = closeStream(output);
+          if (written && closed) {
+            // AT_FDCWD as the source is the unique path returned by mkstemp.
+            renameat(-2, temporary.data, cache.directory, entryName(cache));
+          }
+        }
+        unlink(temporary.data);
+      }
+      disposeBytes(temporary);
+    }
+    closeStream(input); closeStream(sidecar);
+  });
+}
+
+fn objectPayload(descriptor: i32, output: Ptr<u8>, context: Ptr<u8>): boolean {
+  unsafe(() => {
+    let block: Array<u8, 65536>;
+    const data = addressOf(block[0]);
+    let offset: usize = 0;
+    while (true) {
+      const length = pread(descriptor, data, 65536, offset);
+      if (length == 0) { return offset != 0; }
+      if (length > 65536) { return false; }
+      if (!ptrIsNull(output) && fwrite(data, 1, length, output) != length) { return false; }
+      if (!ptrIsNull(context)) { hashBytes(context, data, length); }
+      offset = offset + length;
+    }
+    return false;
+  });
+}
+
+// The digest covers the key and object bytes. Keeping it on the object inode lets
+// one rename publish both, and keeps verification attached to the descriptor we link.
+export fn restoreModuleObject(cache: EmissionCache, destination: Bytes, inheritBelow: usize): i32 {
+  unsafe(() => {
+    const descriptor = openEntry(cache);
+    if (descriptor < 0) { return -1; }
+    const name = ascii("com.static-ts.object-sha256");
+    let stored: Array<u8, 32>;
+    const sealed = fgetxattr(descriptor, name.data, addressOf(stored[0]), 32, 0, 0) == 32;
+    disposeBytes(name);
+    if (!sealed) { return restoreEntry(descriptor, cache.key, destination, emptyBytes(), 438); }
+
+    const inherit = descriptor > 2 && (descriptor as usize) < inheritBelow;
+    let output = nullPtr();
+    if (!inherit) { output = fdStream(creat(destination.data, 438), "wb"); }
+    const context = newHash();
+    hashField(context, cache.key);
+    const read = (inherit || !ptrIsNull(output)) && objectPayload(descriptor, output, context);
+    let digest: Array<u8, 32>;
+    finishHash(context, addressOf(digest[0]));
+    const closed = closeStream(output);
+    if (read && closed && memcmp(addressOf(stored[0]), addressOf(digest[0]), 32) == 0) {
+      if (inherit) { return descriptor; }
+      close(descriptor); return 0;
+    }
+    close(descriptor);
+    if (!inherit) { unlink(destination.data); }
+    return -1;
+  });
+}
+
+export fn copyModuleObject(descriptor: i32, destination: Bytes): boolean {
+  unsafe(() => {
+    const output = fdStream(creat(destination.data, 438), "wb");
+    if (ptrIsNull(output)) { return false; }
+    const copied = objectPayload(descriptor, output, nullPtr());
+    return closeStream(output) && copied;
+  });
+}
+
+export fn storeModuleObject(cache: EmissionCache, source: Bytes): void {
+  unsafe(() => {
+    if (cache.directory < 0) { return; }
+    const input = readFile(source);
+    if (ptrIsNull(input)) { return; }
+    const length = streamLength(input);
+    if (length == 0) { fclose(input); return; }
+    const temporary = concatenateDirectory(cache.path, ".write.XXXXXX");
+    const descriptor = mkstemp(temporary.data);
+    const output = fdStream(descriptor, "wb");
+    let framed = false;
+    if (!ptrIsNull(output)) {
+      const context = newHash();
+      hashField(context, cache.key);
+      const copied = copyPayload(input, output, length, context);
+      let digest: Array<u8, 32>;
+      finishHash(context, addressOf(digest[0]));
+      const name = ascii("com.static-ts.object-sha256");
+      const sealed = copied && fsetxattr(descriptor, name.data, addressOf(digest[0]), 32, 0, 0) == 0;
+      disposeBytes(name);
+      framed = copied && !sealed;
+      if (closeStream(output) && sealed) { renameat(-2, temporary.data, cache.directory, cache.key.data); }
+    }
+    if (descriptor >= 0) { unlink(temporary.data); }
+    disposeBytes(temporary);
+    fclose(input);
+    if (framed) { storeEmission(cache, source, emptyBytes(), false); }
+  });
+}

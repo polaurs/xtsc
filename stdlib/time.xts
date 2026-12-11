@@ -1,0 +1,138 @@
+// UTC time. Calendar conversion is pure integer math and does not read the local time zone.
+type Timespec = { seconds: usize; nanoseconds: usize; };
+
+export type DateTime = {
+  year: usize; month: u8; day: u8; hour: u8; minute: u8; second: u8; weekday: u8;
+};
+
+declare fn nativeClockGettime(clock: i32, result: Ptr<u8>): i32 from "clock_gettime";
+declare fn nativeAbort(): void from "abort";
+
+fn readClock(clock: i32): Timespec {
+  unsafe(() => {
+    let value: Timespec = { seconds: 0, nanoseconds: 0 };
+    if (nativeClockGettime(clock, addressOf(value) as Ptr<u8>) != 0) { nativeAbort(); }
+    return value;
+  });
+}
+
+// Milliseconds since the Unix epoch. The wall clock can jump; use monotonicNanos for durations.
+export fn unixMillis(): usize {
+  const value = readClock(0);
+  return value.seconds * 1000 + value.nanoseconds / 1000000;
+}
+
+// Monotonic nanoseconds for measuring elapsed time.
+export fn monotonicNanos(): usize {
+  const value = readClock(6);
+  return value.seconds * 1000000000 + value.nanoseconds;
+}
+
+// Gregorian UTC date for a non-negative Unix timestamp. weekday is 0 for Sunday through 6 for Saturday.
+export fn utcFromUnixSeconds(seconds: usize): DateTime {
+  const days = seconds / 86400;
+  const time = seconds % 86400;
+  const hour = time / 3600;
+  const minute = (time % 3600) / 60;
+  const second = time % 60;
+  // Howard Hinnant's civil_from_days, specialized to non-negative days.
+  const z = days + 719468;
+  const era = z / 146097;
+  const doe = z % 146097;
+  const yoe = (doe - doe / 1460 + doe / 36524 - doe / 146096) / 365;
+  const doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+  const mp = (5 * doy + 2) / 153;
+  const day = doy - (153 * mp + 2) / 5 + 1;
+  let month = mp + 3;
+  let year = yoe + era * 400;
+  if (mp >= 10) { month = mp - 9; }
+  if (month <= 2) { year = year + 1; }
+  const weekday = (days + 4) % 7;
+  return {
+    year: year, month: month as u8, day: day as u8,
+    hour: hour as u8, minute: minute as u8, second: second as u8, weekday: weekday as u8,
+  };
+}
+
+export fn utcFromUnixMillis(milliseconds: usize): DateTime {
+  return utcFromUnixSeconds(milliseconds / 1000);
+}
+
+export type UnixSecondsResult =
+  | { readonly ok: true; seconds: usize; }
+  | { readonly ok: false; code: u8; };
+
+fn isLeapYear(year: usize): boolean {
+  return (year % 4 == 0 && year % 100 != 0) || year % 400 == 0;
+}
+
+fn daysInMonth(year: usize, month: u8): u8 {
+  if (month == 2) {
+    if (isLeapYear(year)) { return 29; }
+    return 28;
+  }
+  if (month == 4 || month == 6 || month == 9 || month == 11) { return 30; }
+  return 31;
+}
+
+fn daysFromUnixCivil(year: usize, month: u8, day: u8): usize {
+  let adjustedYear = year;
+  if (month <= 2) { adjustedYear = year - 1; }
+  const era = adjustedYear / 400;
+  const yearOfEra = adjustedYear - era * 400;
+  let monthPrime = month + 9;
+  if (month > 2) { monthPrime = month - 3; }
+  const dayOfYear = (153 * (monthPrime as usize) + 2) / 5 + (day as usize) - 1;
+  const dayOfEra = yearOfEra * 365 + yearOfEra / 4 - yearOfEra / 100 + dayOfYear;
+  return era * 146097 + dayOfEra - 719468;
+}
+
+// Error codes: 1 = year before 1970, 2 = month, 3 = day, 4 = time, 5 = range.
+export fn unixSecondsFromUtc(
+  year: usize,
+  month: u8,
+  day: u8,
+  hour: u8,
+  minute: u8,
+  second: u8
+): UnixSecondsResult {
+  if (year < 1970) { return { ok: false, code: 1 }; }
+  if (year > 584554051223) { return { ok: false, code: 5 }; }
+  if (month == 0 || month > 12) { return { ok: false, code: 2 }; }
+  if (day == 0 || day > daysInMonth(year, month)) { return { ok: false, code: 3 }; }
+  if (hour >= 24 || minute >= 60 || second >= 60) { return { ok: false, code: 4 }; }
+  const time = (hour as usize) * 3600 + (minute as usize) * 60 + (second as usize);
+  const days = daysFromUnixCivil(year, month, day);
+  const maximumSeconds = (4294967295 as usize) * 4294967296 + 4294967295;
+  if (days > (maximumSeconds - time) / 86400) { return { ok: false, code: 5 }; }
+  return { ok: true, seconds: days * 86400 + time };
+}
+
+fn padYear(year: usize): string {
+  if (year < 10) { return "000" + year.toString(); }
+  if (year < 100) { return "00" + year.toString(); }
+  if (year < 1000) { return "0" + year.toString(); }
+  return year.toString();
+}
+
+fn padTwo(value: u8): string {
+  if (value < 10) { return "0" + value.toString(); }
+  return value.toString();
+}
+
+fn isoYear(year: usize): string {
+  const digits = padYear(year);
+  if (year > 9999) { return "+" + digits; }
+  return digits;
+}
+
+// ISO 8601 UTC text without fractional seconds.
+export fn utcIso(date: DateTime): string {
+  return `${isoYear(date.year)}-${padTwo(date.month)}-${padTwo(date.day)}T${padTwo(date.hour)}:${padTwo(date.minute)}:${padTwo(date.second)}Z`;
+}
+
+// Stable Gregorian UTC text with at least four year digits.
+export fn formatUtc(date: DateTime): string {
+  return `${padYear(date.year)}-${padTwo(date.month)}-${padTwo(date.day)}`
+    + ` ${padTwo(date.hour)}:${padTwo(date.minute)}:${padTwo(date.second)} UTC`;
+}

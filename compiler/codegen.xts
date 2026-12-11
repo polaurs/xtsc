@@ -1,0 +1,4137 @@
+import * as std from "std";
+import { Bytes, byteAt, emptyBytes, hashBytes } from "./buffer.xts";
+import { Span, printDiagnosticSpan } from "./lexer.xts";
+import { ParsedSource, nodeAt, nodeCount, linkAt, tokenAt, firstModuleItem, builtinTypeKind, hasParameterType } from "./parser.xts";
+import { Graph, moduleAt, loadFromArguments, disposeGraph, beginDiagnostic, endDiagnostic, printMessage, asyncIntrinsicDeclaration, isHttpBodyView, asyncSuspension, statementSuspends, isInternalLibrary } from "./loader.xts";
+import { bindProject, disposeBindings, nameBytes, equalNames } from "./binder.xts";
+import { TypeContext, TypeEntry, NodeFacts, TypeMember, startTypes, disposeTypes, factsAt, typeAt, fieldAnnotation, isBuiltinCollection, nativeCollectionTypes, printType, isJsonValue, aggregateVariants, recordFields, interfaceFields, interfaceMemberAt, interfaceFieldNamed, functionParameter, captureAt, functionInstanceAt, functionInstanceFor } from "./check_types.xts";
+import { checkProjectTypes, tagField, inlineAsmTemplate } from "./typecheck.xts";
+import { printCType, printUnsignedLimit, printFloatLimit, printBitWidth, emitScalarRuntime, emitTextRuntime } from "./c_scalar.xts";
+import { signatureStatus, printExportName, printCIdentifier, printFieldName, printModulePath, collectExportTypes, hasAmbiguousRecordNames, declarationConflict, printInterface, isGenericAggregate, startTypeNames, printTypeNameKey } from "./c_abi.xts";
+import { putchar, fflush, ferror, fpurge, clearerr, stdoutStream, dup, dup2, close, exit, calloc, realloc, free, memcmp } from "./platform.xts";
+
+type RuntimeUses = { format: boolean; allocation: boolean; objects: boolean; collections: boolean; collectionUses: Ptr<u8>; jsonEncode: boolean; jsonRead: boolean; arrows: boolean; closures: boolean; asynchronous: boolean; asyncTcp: boolean; httpFetch: boolean; httpServerText: boolean; stringTools: boolean; vObject: boolean; };
+type Callable = { ordinal: usize; lastUse: usize; };
+// Binding kinds: entry (0), collection (1), collection with entry-lived values
+// (2), stack object (3), stack number text (4), local string join (5),
+// separate dynamic property slots (6).
+type LocalStorage = { binding: u8; directUse: boolean; escapingReceiver: boolean; };
+type Emitter = {
+  types: TypeContext; module: usize; file: ParsedSource; text: RuntimeUses; symbols: Ptr<Ptr<Callable>>;
+  typeNames: Ptr<u8>;
+  unusedStdNodes: Ptr<u8>; unusedJsonNodes: Ptr<u8>; unusedTimeNodes: Ptr<u8>; unusedOsNodes: Ptr<u8>; unusedFsNodes: Ptr<u8>;
+  unusedHttpNodes: Ptr<u8>; unusedStringsNodes: Ptr<u8>;
+  localStorage: Ptr<LocalStorage>; callbackAdapters: Ptr<Ptr<u8>>;
+  asyncSlots: Ptr<u8>; asyncLabels: boolean;
+};
+
+fn facts(state: Emitter, node: usize): NodeFacts {
+  unsafe(() => { return ptrRead(factsAt(state.types, state.module, node)); });
+}
+
+fn activeNode(state: Emitter, node: usize): boolean {
+  unsafe(() => {
+    if (node < state.file.ast.parser.nodes.length) { return true; }
+    const instance = functionInstanceFor(state.types, state.module, node);
+    return instance != 0 && functionInstanceAt(state.types, instance - 1).active;
+  });
+}
+
+fn emitsNode(state: Emitter, node: usize): boolean {
+  unsafe(() => {
+    if (node >= state.file.ast.parser.nodes.length) { return activeNode(state, node); }
+    let unused = state.unusedStdNodes;
+    if (state.module == state.types.graph.jsonModule) { unused = state.unusedJsonNodes; }
+    else if (state.module == state.types.graph.timeModule) { unused = state.unusedTimeNodes; }
+    else if (state.module == state.types.graph.osModule) { unused = state.unusedOsNodes; }
+    else if (state.module == state.types.graph.fsModule) { unused = state.unusedFsNodes; }
+    else if (state.module == state.types.graph.httpModule) { unused = state.unusedHttpNodes; }
+    else if (state.module == state.types.graph.stringsModule) { unused = state.unusedStringsNodes; }
+    else if (state.module != state.types.graph.stdModule) { return true; }
+    return ptrIsNull(unused) || ptrRead(ptrOffset(unused, node)) == 0;
+  });
+}
+
+type LibraryCalls = { module: usize; unused: Ptr<u8>; queue: Ptr<usize>; length: usize; };
+
+fn markLibraryCall(calls: Ptr<LibraryCalls>, known: NodeFacts): void {
+  unsafe(() => {
+    let next = ptrRead(calls);
+    if (known.target != next.module || known.intrinsic == 15 || known.intrinsic == 16) { return; }
+    const slot = ptrOffset(next.unused, known.declaration);
+    if (ptrRead(slot) == 0) { return; }
+    ptrWrite(slot, 0);
+    ptrWrite(ptrOffset(next.queue, next.length), known.declaration);
+    next.length++;
+    ptrWrite(calls, next);
+  });
+}
+
+// Built-in modules have no native exports. Retain just the reached library functions.
+fn unusedLibraryNodes(types: TypeContext, standard: usize): Ptr<u8> {
+  unsafe(() => {
+    if (standard == 0) { return nullPtr(); }
+    const file = moduleAt(types.graph, standard).file;
+    const nodes = nodeCount(file);
+    let sample: usize = 0;
+    const starts = calloc(nodes, sizeOf(sample)) as Ptr<usize>;
+    const queue = calloc(nodes, sizeOf(sample)) as Ptr<usize>;
+    const unused = calloc(nodes, 1);
+    if (ptrIsNull(starts) || ptrIsNull(queue) || ptrIsNull(unused)) { exit(70); }
+    let calls: LibraryCalls = { module: standard, unused: unused, queue: queue, length: 0 };
+    let first: usize = 0;
+    let cursor = firstModuleItem(file);
+    while (cursor != 0) {
+      const item = linkAt(file, cursor);
+      const syntax = nodeAt(file, item.node).syntax;
+      // A top-level item follows all nodes created while parsing that item.
+      if (syntax.kind == "function" && syntax.body != 0) {
+        ptrWrite(ptrOffset(starts, item.node), first);
+        for (let node = first; node <= item.node; node++) { ptrWrite(ptrOffset(unused, node), 1); }
+      }
+      first = item.node + 1;
+      cursor = item.next;
+    }
+    for (let module: usize = 1; module <= types.graph.moduleCount; module++) {
+      const count = nodeCount(moduleAt(types.graph, module).file);
+      for (let node: usize = 0; node < count; node++) {
+        if (module == standard && ptrRead(ptrOffset(unused, node)) != 0) { continue; }
+        markLibraryCall(addressOf(calls), ptrRead(factsAt(types, module, node)));
+      }
+    }
+    for (let index: usize = 0; index < calls.length; index++) {
+      const declaration = ptrRead(ptrOffset(queue, index));
+      const start = ptrRead(ptrOffset(starts, declaration));
+      for (let node = start; node <= declaration; node++) {
+        ptrWrite(ptrOffset(unused, node), 0);
+        markLibraryCall(addressOf(calls), ptrRead(factsAt(types, standard, node)));
+      }
+    }
+    free(starts as Ptr<u8>);
+    free(queue as Ptr<u8>);
+    return unused;
+  });
+}
+
+fn ungroup(file: ParsedSource, node: usize): usize {
+  unsafe(() => {
+    let inner = node;
+    while (true) {
+      const syntax = nodeAt(file, inner).syntax;
+      if (syntax.kind != "group") { return inner; }
+      inner = syntax.child;
+    }
+    return inner;
+  });
+}
+
+fn report(state: Emitter, node: usize, code: string, message: string): void {
+  unsafe(() => {
+    beginDiagnostic(moduleAt(state.types.graph, state.module).path, code);
+    std.print(","); printDiagnosticSpan(state.file.lexer.source, nodeAt(state.file, node).span);
+    printMessage(message); endDiagnostic();
+  });
+}
+
+fn isMain(file: ParsedSource, token: usize): boolean {
+  unsafe(() => {
+    const span = tokenAt(file.lexer.tokens, token).span;
+    const data = file.lexer.source;
+    return span.end - span.start == 4 && byteAt(data, span.start) == 109 && byteAt(data, span.start + 1) == 97
+        && byteAt(data, span.start + 2) == 105 && byteAt(data, span.start + 3) == 110;
+  });
+}
+
+type Entry = { node: usize; valid: boolean; };
+
+fn entryPoint(state: Emitter, required: boolean): Entry {
+  unsafe(() => {
+    let cursor = firstModuleItem(state.file);
+    let named: usize = 0;
+    while (cursor != 0) {
+      const entry = linkAt(state.file, cursor);
+      const syntax = nodeAt(state.file, entry.node).syntax;
+      if (syntax.kind == "function" && syntax.typeParameters == 0 && syntax.body != 0 && isMain(state.file, syntax.name)) {
+        named = entry.node + 1;
+        if (syntax.parameters == 0) {
+          let returns: usize = 1;
+          if (syntax.returnType != 0) { returns = facts(state, syntax.returnType - 1).annotation; }
+          if (returns == 1 || returns == 7) { return { node: named, valid: true }; }
+          break;
+        }
+      }
+      cursor = entry.next;
+    }
+    if (named == 0 && !required) { return { node: 0, valid: true }; }
+    if (named == 0) { report(state, state.file.ast.index, "invalid_entry", "entry module must define main"); }
+    else { report(state, named - 1, "invalid_entry", "main must have no parameters and return i32 or void"); }
+    return { node: 0, valid: false };
+  });
+}
+
+fn nativeSymbol(file: ParsedSource, name: usize, linkName: usize): Bytes {
+  unsafe(() => {
+    if (linkName != 0) {
+      const symbol = nodeAt(file, linkName - 1).syntax;
+      if (symbol.kind == "string") { return tokenAt(file.lexer.tokens, symbol.token).text; }
+    }
+    return nameBytes(file, tokenAt(file.lexer.tokens, name).span);
+  });
+}
+
+fn isPrivateStringPrimitive(graph: Graph, module: usize, symbol: Bytes): boolean {
+  if (module != graph.stringsModule) { return false; }
+  unsafe(() => {
+    let prefix: Array<u8, 9> = [120, 116, 115, 95, 116, 101, 120, 116, 95];
+    return symbol.length >= prefix.length && memcmp(symbol.data, addressOf(prefix[0]), prefix.length) == 0;
+  });
+}
+
+fn validNativeSymbol(symbol: Bytes): boolean {
+  unsafe(() => {
+    if (symbol.length == 0) { return false; }
+    if (symbol.length == 4 && byteAt(symbol, 0) == 109 && byteAt(symbol, 1) == 97
+        && byteAt(symbol, 2) == 105 && byteAt(symbol, 3) == 110) { return false; }
+    for (let index: usize = 0; index < symbol.length; index++) {
+      const byte = byteAt(symbol, index);
+      if (!((byte >= 65 && byte <= 90) || (byte >= 97 && byte <= 122) || byte == 95
+          || (index > 0 && byte >= 48 && byte <= 57))) { return false; }
+    }
+    return true;
+  });
+}
+
+fn validateNative(state: Emitter, node: usize, name: usize, linkName: usize): boolean {
+  unsafe(() => {
+    if (!validNativeSymbol(nativeSymbol(state.file, name, linkName))) {
+      report(state, node, "invalid_c_extern_symbol", "native symbol must be a C identifier other than main"); return false;
+    }
+    const status = signatureStatus(state.types, state.module, node);
+    if (status == 10) {
+      report(state, node, "unsupported_c_generic_extern", "generic instances cannot cross the C ABI"); return false;
+    }
+    if (status == 9) {
+      report(state, node, "unsupported_c_dynamic_extern", "dynamic objects and values cannot cross the C ABI"); return false;
+    }
+    if (status == 8) {
+      report(state, node, "unsupported_c_borrowed_record_extern", "borrowed records cannot cross the C ABI"); return false;
+    }
+    if (status == 6) {
+      report(state, node, "unsupported_c_function_extern", "XTS function values cannot cross the C ABI"); return false;
+    }
+    if (status == 5) {
+      report(state, node, "unsupported_c_nullable_extern", "nullable types cannot cross the C ABI"); return false;
+    }
+    if (status == 4) {
+      report(state, node, "unsupported_c_class_extern", "managed class references cannot cross the C ABI"); return false;
+    }
+    if (status == 3) {
+      report(state, node, "unsupported_c_interface_extern", "interface types cannot cross the C ABI"); return false;
+    }
+    if (status != 0) {
+      report(state, node, "unsupported_c_extern", "native function has an unsupported C ABI signature"); return false;
+    }
+    return true;
+  });
+}
+
+fn supportedType(types: TypeContext, id: usize): boolean {
+  if (id < 9) { return true; }
+  unsafe(() => {
+    const layout = typeAt(types, id);
+    if (layout.kind == 9) {
+      let pointee = typeAt(types, layout.element);
+      while (pointee.kind == 9) { pointee = typeAt(types, pointee.element); }
+      return (pointee.kind > 1 && pointee.kind < 9) || pointee.kind >= 13;
+    }
+    if (layout.kind >= 13) { return true; }
+    return layout.kind >= 10 && layout.kind <= 12 && layout.element > 1 && layout.element < 9;
+  });
+}
+
+fn memberOperand(file: ParsedSource, callee: usize): usize {
+  unsafe(() => {
+    const member = nodeAt(file, ungroup(file, callee)).syntax;
+    if (member.kind == "member") { return member.base; }
+    exit(70); return 0;
+  });
+}
+
+fn classFieldTarget(state: Emitter, node: usize): boolean {
+  unsafe(() => {
+    const target = nodeAt(state.file, ungroup(state.file, node)).syntax;
+    return target.kind == "member" && typeAt(state.types, facts(state, target.base).annotation).kind == 16;
+  });
+}
+
+// A string obtained from a native caller may outlive that call once stored
+// on an object. Literals, joins and previously stored fields are already stable.
+fn stringFieldNeedsCopy(state: Emitter, value: usize): boolean {
+  unsafe(() => {
+    const known = facts(state, value);
+    const ty = typeAt(state.types, known.annotation);
+    if (ty.kind != 4 && !(ty.kind == 17 && ty.element == 4)) { return false; }
+    const inner = ungroup(state.file, value);
+    const source = nodeAt(state.file, inner).syntax;
+    if (source.kind == "null" || source.kind == "string" || source.kind == "template" || source.kind == "binary") { return false; }
+    if (source.kind == "call") {
+      const intrinsic = facts(state, inner).intrinsic;
+      if (intrinsic == 15) { return false; }
+      if (intrinsic == 14 && facts(state, memberOperand(state.file, source.callee)).annotation != 4) { return false; }
+    }
+    return !classFieldTarget(state, inner);
+  });
+}
+
+// Storage and capture scopes follow collection instances with constructors or method calls.
+fn useCollection(state: Emitter, runtime: Ptr<RuntimeUses>, id: usize): void {
+  unsafe(() => {
+    let uses = ptrRead(runtime);
+    if (ptrIsNull(uses.collectionUses) || ptrRead(ptrOffset(uses.collectionUses, id)) != 0) { return; }
+    const collection = nativeCollectionTypes(state.types, id);
+    if (collection.key == 0) { return; }
+    ptrWrite(ptrOffset(uses.collectionUses, id), 1);
+    uses.collections = true;
+    uses.objects = true;
+    if (collection.key == 4 || collection.value == 4) { uses.allocation = true; }
+    ptrWrite(runtime, uses);
+  });
+}
+
+fn usesCollection(state: Emitter, id: usize): boolean {
+  unsafe(() => { return !ptrIsNull(state.text.collectionUses) && ptrRead(ptrOffset(state.text.collectionUses, id)) != 0; });
+}
+
+// Validate the whole checked program before writing the first byte of C.
+fn validateModule(state: Emitter, textRuntime: Ptr<RuntimeUses>): boolean {
+  unsafe(() => {
+    let text = ptrRead(textRuntime);
+    let item = firstModuleItem(state.file);
+    while (item != 0) {
+      const link = linkAt(state.file, item);
+      const declaration = nodeAt(state.file, link.node).syntax;
+      if (declaration.kind == "function" && declaration.asynchronous && emitsNode(state, link.node)) {
+        text.asynchronous = true;
+      }
+      if (declaration.kind == "function" && declaration.body == 0 && !isAsyncMarker(state, link.node)
+          && !(state.module == state.types.graph.httpModule && isHttpBodyView(state.file, link.node))) {
+        if (!validateNative(state, link.node, declaration.name, declaration.linkName)) { return false; }
+      }
+      item = link.next;
+    }
+    const count = nodeCount(state.file);
+    for (let node: usize = 0; node < count; node++) {
+      if (!activeNode(state, node)) { continue; }
+      const inner = ungroup(state.file, node);
+      const syntax = nodeAt(state.file, inner).syntax;
+      const known = facts(state, node);
+      const id = known.annotation;
+      if (known.tagOperand) { continue; }
+      if (!supportedType(state.types, id)) {
+        report(state, node, "unsupported_c_type", "value type is outside this C emitter slice"); return false;
+      }
+      if (id >= 9 && !text.vObject) {
+        const valueKind = typeAt(state.types, id).kind;
+        if (valueKind == 20 || valueKind == 21) {
+          text.vObject = true;
+          text.objects = true;
+          text.allocation = true;
+        }
+      }
+      if (id == 0) {
+        if (!text.allocation && emitsNode(state, node)) {
+          if (syntax.kind == "assignment" && stringFieldNeedsCopy(state, syntax.value) && classFieldTarget(state, syntax.target)) {
+            text.allocation = true;
+          } else if (syntax.kind == "field" && syntax.initializer != 0 && stringFieldNeedsCopy(state, syntax.initializer - 1)) {
+            text.allocation = true;
+          }
+        }
+        continue;
+      }
+      if (syntax.kind == "call") {
+        const call = facts(state, inner);
+        if (asyncTcpCall(call.intrinsic) && emitsNode(state, node)) { text.asyncTcp = true; }
+        if (call.intrinsic == 29 && emitsNode(state, node)) {
+          text.httpFetch = true;
+          text.allocation = true;
+        }
+        if (call.target != 0 && call.target == state.module && state.module == state.types.graph.httpModule
+            && emitsNode(state, node)) {
+          const target = nodeAt(state.file, call.declaration).syntax;
+          if (target.kind == "function" && target.body == 0) {
+            const name = nativeSymbol(state.file, target.name, target.linkName);
+            let textPrefix: Array<u8, 13> = [120, 116, 115, 95, 104, 116, 116, 112, 95, 116, 101, 120, 116];
+            if (name.length >= textPrefix.length && memcmp(name.data, addressOf(textPrefix[0]), textPrefix.length) == 0) {
+              text.httpServerText = true;
+            }
+          }
+        }
+        if (call.target == state.module && state.module == state.types.graph.stringsModule && emitsNode(state, node)) {
+          const target = nodeAt(state.file, call.declaration).syntax;
+          if (target.kind == "function" && target.body == 0
+              && isPrivateStringPrimitive(state.types.graph, call.target, nativeSymbol(state.file, target.name, target.linkName))) {
+            text.stringTools = true;
+            // Only the void native functions write a newly allocated string.
+            if (id == 1) { text.allocation = true; }
+          }
+        }
+        if (call.target != 0 && call.target == state.types.graph.collectModule && emitsNode(state, node)) {
+          useCollection(state, addressOf(text), ptrRead(factsAt(state.types, call.target, call.declaration)).annotation);
+        }
+        if (call.target == 0 && call.intrinsic == 0 && typeAt(state.types, facts(state, syntax.callee).annotation).kind != 19) {
+          report(state, node, "unsupported_c_call", "call is outside this C emitter slice"); return false;
+        }
+        if (call.intrinsic == 15 && emitsNode(state, node)) {
+          text.jsonEncode = true;
+          text.allocation = true;
+        }
+        if (call.intrinsic == 16 && emitsNode(state, node)) {
+          text.jsonRead = true;
+          text.allocation = true;
+        }
+        if (call.intrinsic == 14 && emitsNode(state, node)) {
+          const operand = facts(state, memberOperand(state.file, syntax.callee)).annotation;
+          if (operand == 2) { text.format = true; }
+          else if (operand != 4) { text.allocation = true; }
+        }
+      } else if (syntax.kind == "new") {
+        if (emitsNode(state, node)) {
+          text.objects = true;
+          useCollection(state, addressOf(text), id);
+        }
+      } else if (syntax.kind == "member") {
+        const kind = typeAt(state.types, facts(state, syntax.base).annotation).kind;
+        if (kind != 4 && (kind < 10 || kind > 12) && kind != 14 && kind != 20 && facts(state, inner).field == 0
+            && facts(state, inner).target == 0) {
+          report(state, node, "unsupported_c_expression", "member is outside this C emitter slice"); return false;
+        }
+      } else if (syntax.kind == "arrow") {
+        if (emitsNode(state, node)) {
+          text.arrows = true;
+          if (facts(state, inner).captures != 0) { text.closures = true; text.objects = true; }
+        }
+      } else if (syntax.kind == "template") {
+        if (syntax.parts != 0 && emitsNode(state, node)) { text.allocation = true; }
+      } else if (syntax.kind == "binary" && id == 4) {
+        if (emitsNode(state, node)) { text.allocation = true; }
+      } else if (syntax.kind != "type" && syntax.kind != "nullable_type" && syntax.kind != "null" && syntax.kind != "undefined"
+          && syntax.kind != "type_declaration" && syntax.kind != "type_alias" && syntax.kind != "interface_declaration"
+          && syntax.kind != "class_declaration" && syntax.kind != "this" && syntax.kind != "function" && syntax.kind != "function_type"
+          && syntax.kind != "parameter" && syntax.kind != "binding" && syntax.kind != "await"
+          && syntax.kind != "number" && syntax.kind != "boolean"
+          && syntax.kind != "string" && syntax.kind != "identifier" && syntax.kind != "binary" && syntax.kind != "unary" && syntax.kind != "non_null" && syntax.kind != "cast"
+          && syntax.kind != "array" && syntax.kind != "index" && syntax.kind != "record") {
+        report(state, node, "unsupported_c_expression", "expression is outside this C emitter slice"); return false;
+      }
+    }
+    ptrWrite(textRuntime, text);
+    return true;
+  });
+}
+
+fn callableAt(state: Emitter, module: usize, node: usize): Ptr<Callable> {
+  unsafe(() => { return ptrOffset(ptrRead(ptrOffset(state.symbols, module - 1)), node); });
+}
+
+fn tokenName(file: ParsedSource, token: usize): Bytes {
+  unsafe(() => { return nameBytes(file, tokenAt(file.lexer.tokens, token).span); });
+}
+
+fn aggregateName(types: TypeContext, id: usize): Bytes {
+  unsafe(() => {
+    const layout = typeAt(types, id);
+    const file = moduleAt(types.graph, layout.module).file;
+    const declaration = nodeAt(file, layout.node).syntax;
+    if (declaration.kind == "type_declaration") { return tokenName(file, declaration.name); }
+    if (declaration.kind == "interface_declaration") { return tokenName(file, declaration.name); }
+    if (declaration.kind == "class_declaration") { return tokenName(file, declaration.name); }
+    exit(70); return emptyBytes();
+  });
+}
+
+fn functionName(state: Emitter, module: usize, node: usize): void {
+  unsafe(() => {
+    std.print("xts_fn_"); std.print(module); std.print("_");
+    if (ptrIsNull(state.symbols)) { std.print(node); return; }
+    const file = moduleAt(state.types.graph, module).file;
+    let instance: usize = 0;
+    if (node >= file.ast.parser.nodes.length) { instance = functionInstanceFor(state.types, module, node); }
+    let original = node;
+    if (instance != 0) { original = functionInstanceAt(state.types, instance - 1).template; }
+    const callable = ptrRead(callableAt(state, module, original));
+    const syntax = nodeAt(file, original).syntax;
+    if (syntax.kind == "function") {
+      if (syntax.exported) { std.print("e_"); } else { std.print("p_"); }
+      printCIdentifier(tokenName(file, syntax.name));
+    }
+    std.print("_"); std.print(callable.ordinal);
+    if (instance != 0) {
+      const concrete = functionInstanceAt(state.types, instance - 1);
+      std.print("_g_"); std.print(concrete.length);
+      for (let index: usize = 0; index < concrete.length; index++) {
+        std.print("_"); printTypeNameKey(state.typeNames, ptrRead(ptrOffset(concrete.arguments, index)));
+      }
+    }
+  });
+}
+
+fn emitSymbolBytes(symbol: Bytes): void {
+  unsafe(() => {
+    for (let index: usize = 0; index < symbol.length; index++) { putchar(byteAt(symbol, index) as i32); }
+  });
+}
+
+fn emitNativeName(symbol: Bytes): void {
+  unsafe(() => { std.print("xts_native_"); emitSymbolBytes(symbol); });
+}
+
+fn classTypeArguments(types: TypeContext, id: usize): void {
+  unsafe(() => {
+    const layout = typeAt(types, id);
+    if (layout.kind != 16) { return; }
+    const file = moduleAt(types.graph, layout.module).file;
+    const declaration = nodeAt(file, layout.node).syntax;
+    if (declaration.kind != "class_declaration") { exit(70); return; }
+    let argument = declaration.typeArguments;
+    while (argument != 0) {
+      const entry = linkAt(file, argument);
+      const type = nodeAt(file, entry.node).syntax;
+      if (type.kind != "type") { exit(70); return; }
+      std.print("_"); printType(types, builtinTypeKind(file, type.name));
+      argument = entry.next;
+    }
+  });
+}
+
+fn collectionStorageName(types: TypeContext, id: usize): void {
+  unsafe(() => {
+    if (nativeCollectionTypes(types, id).value == 0) { std.print("xts_set"); }
+    else { std.print("xts_map"); }
+    classTypeArguments(types, id);
+  });
+}
+
+fn classCallableName(state: Emitter, owner: usize, method: usize, initializer: boolean): void {
+  unsafe(() => {
+    if (initializer) { std.print("xts_init_"); } else { std.print("xts_method_"); }
+    const type = typeAt(state.types, owner);
+    const name = aggregateName(state.types, owner);
+    std.print(type.module); std.print("_"); std.print(name.length); std.print("_"); printCIdentifier(name);
+    classTypeArguments(state.types, owner);
+    if (!initializer) {
+      const file = moduleAt(state.types.graph, type.module).file;
+      const syntax = nodeAt(file, method).syntax;
+      if (syntax.kind != "function") { exit(70); return; }
+      std.print("_"); printCIdentifier(tokenName(file, syntax.name));
+    }
+  });
+}
+
+fn localName(declaration: usize): void { std.print("xts_v"); std.print(declaration); }
+fn temp(node: usize): void { std.print("xts_t"); std.print(node); }
+
+fn cellName(declaration: usize): void { std.print("xts_cell_"); std.print(declaration); }
+
+fn asyncFrameSlot(state: Emitter, declaration: usize): boolean {
+  unsafe(() => {
+    return declaration != 0 && !ptrIsNull(state.asyncSlots) && ptrRead(ptrOffset(state.asyncSlots, declaration - 1)) == 2;
+  });
+}
+
+fn localSlot(state: Emitter, declaration: usize): void {
+  unsafe(() => {
+    if (asyncFrameSlot(state, declaration)) {
+      std.print("xts_frame->"); localName(declaration);
+    } else if (state.text.closures && declaration != 0 && facts(state, declaration - 1).boxed) {
+      std.print("(*"); cellName(declaration); std.print(")");
+    } else { localName(declaration); }
+  });
+}
+
+fn arrowName(state: Emitter, node: usize): void {
+  std.print("xts_arrow_"); std.print(state.module); std.print("_"); std.print(node);
+}
+
+fn callbackAdapterName(state: Emitter, module: usize, node: usize): void {
+  unsafe(() => { std.print("xts_cb_"); functionName(state, module, node); });
+}
+
+// Split units use names derived from the signature, so introducing an
+// unrelated interned type cannot change the generated callback typedef.
+fn printSignatureKey(state: Emitter, id: usize): void {
+  unsafe(() => {
+    const type = typeAt(state.types, id);
+    std.print(type.kind); std.print("_");
+    if (type.kind == 19) {
+      std.print(type.length); std.print("_");
+      printSignatureKey(state, type.element);
+      for (let index: usize = 0; index < type.length; index++) {
+        printSignatureKey(state, functionParameter(state.types, id, index));
+      }
+    } else if (type.kind >= 13 && type.kind <= 16) {
+      const name = aggregateName(state.types, id);
+      std.print(type.module); std.print("_"); std.print(name.length); std.print("_");
+      printCIdentifier(name); classTypeArguments(state.types, id);
+      if (isGenericAggregate(type)) {
+        std.print("_g_"); printTypeNameKey(state.typeNames, id);
+      }
+      std.print("_end_");
+    } else if ((type.kind >= 9 && type.kind <= 12) || type.kind == 17) {
+      if (type.kind == 12) { std.print(type.length); std.print("_"); }
+      printSignatureKey(state, type.element);
+    }
+  });
+}
+
+fn typeName(state: Emitter, id: usize): void {
+  unsafe(() => {
+    if (ptrIsNull(state.symbols)) { std.print(id); return; }
+    const type = typeAt(state.types, id);
+    if (type.kind == 19) {
+      std.print("callback_"); printSignatureKey(state, id);
+    } else if (type.kind == 17) {
+      std.print("nullable_"); typeName(state, type.element);
+    } else if (type.kind >= 13 && type.kind <= 16) {
+      std.print("m"); std.print(type.module); std.print("_");
+      printCIdentifier(aggregateName(state.types, id));
+      classTypeArguments(state.types, id);
+      if (isGenericAggregate(type)) {
+        std.print("_g_"); printTypeNameKey(state.typeNames, id);
+      }
+    } else {
+      std.print(type.kind); std.print("_"); std.print(type.element);
+      if (type.kind == 12) { std.print("_"); std.print(type.length); }
+    }
+  });
+}
+
+fn emitType(state: Emitter, id: usize): void {
+  unsafe(() => {
+    let base = id;
+    let depth: usize = 0;
+    let layout = typeAt(state.types, base);
+    while (layout.kind == 9) {
+      depth++;
+      base = layout.element;
+      layout = typeAt(state.types, base);
+    }
+    if (base < 9) { printCType(base); }
+    else if (layout.kind == 18) { std.print("bool"); }
+    else if (layout.kind == 20) { std.print("xts_v_object *"); }
+    else if (layout.kind == 21) { std.print("xts_v_value"); }
+    else { std.print("xts_type_"); typeName(state, base); }
+    if (depth > 0) {
+      std.print(" ");
+      for (let index: usize = 0; index < depth; index++) { std.print("*"); }
+    }
+  });
+}
+
+fn emitContainerType(state: Emitter, id: usize): void {
+  unsafe(() => {
+    const layout = typeAt(state.types, id);
+    std.print("typedef struct { ");
+    if (layout.kind == 12) {
+      printCType(layout.element); std.print(" data["); std.print(layout.length); std.print("]; ");
+    } else {
+      if (layout.kind == 10) { std.print("const "); }
+      printCType(layout.element); std.print(" *data; size_t length; ");
+    }
+    std.print("} "); emitType(state, id); std.print(";\n");
+  });
+}
+
+fn nullableReference(types: TypeContext, layout: TypeEntry): boolean {
+  unsafe(() => { return layout.kind == 17 && typeAt(types, layout.element).kind == 16; });
+}
+
+fn emitLayoutTag(state: Emitter, id: usize): void {
+  unsafe(() => { std.print("xts_layout_"); typeName(state, id); });
+}
+
+fn openLayout(state: Emitter, id: usize, tagged: boolean, forwarded: boolean): void {
+  unsafe(() => {
+    if (!forwarded) { std.print("typedef "); }
+    std.print("struct ");
+    if (tagged) { emitLayoutTag(state, id); std.print(" "); }
+    std.print("{");
+  });
+}
+
+fn closeLayout(state: Emitter, id: usize, forwarded: boolean): void {
+  unsafe(() => {
+    std.print("}");
+    if (!forwarded) { std.print(" "); emitType(state, id); }
+    std.print(";\n");
+  });
+}
+
+fn emitNullableType(state: Emitter, id: usize, layout: TypeEntry, tagged: boolean, forwarded: boolean): void {
+  unsafe(() => {
+    if (nullableReference(state.types, layout)) {
+      std.print("typedef struct xts_object_"); typeName(state, layout.element); std.print(" *");
+      emitType(state, id); std.print(";\n");
+    } else {
+      openLayout(state, id, tagged, forwarded);
+      std.print(" bool has; "); emitType(state, layout.element); std.print(" value; ");
+      closeLayout(state, id, forwarded);
+    }
+  });
+}
+
+fn emitFunctionType(state: Emitter, id: usize, layout: TypeEntry): void {
+  unsafe(() => {
+    if (state.text.closures) { std.print("typedef struct { "); }
+    else { std.print("typedef "); }
+    emitType(state, layout.element); std.print(" (*");
+    if (state.text.closures) { std.print("code)(void *"); }
+    else {
+      emitType(state, id); std.print(")(");
+      if (layout.length == 0) { std.print("void"); }
+    }
+    for (let index: usize = 0; index < layout.length; index++) {
+      if (state.text.closures || index != 0) { std.print(", "); }
+      emitType(state, functionParameter(state.types, id, index));
+    }
+    if (state.text.closures) {
+      std.print("); void *environment; } "); emitType(state, id); std.print(";\n");
+    } else { std.print(");\n"); }
+  });
+}
+
+fn armName(state: Emitter, id: usize, variant: usize): void {
+  unsafe(() => {
+    std.print("xts_arm");
+    if (ptrIsNull(state.symbols)) { std.print(variant); }
+    else { std.print(variantOrdinal(state.types, id, variant)); }
+  });
+}
+
+fn printFieldNodeName(file: ParsedSource, node: usize): void {
+  unsafe(() => {
+    const field = nodeAt(file, node).syntax;
+    if (field.kind == "field") { std.print("f_"); printCIdentifier(tokenName(file, field.name)); }
+  });
+}
+
+fn fieldSuffix(state: Emitter, owner: usize, fieldModule: usize, fieldNode: usize, variant: usize): void {
+  unsafe(() => {
+    if (variant != 0) { std.print(".payload."); armName(state, owner, variant); }
+    const file = moduleAt(state.types.graph, fieldModule).file;
+    if (typeAt(state.types, owner).kind == 16) { std.print("->"); } else { std.print("."); }
+    printFieldNodeName(file, fieldNode);
+  });
+}
+
+fn emitFields(state: Emitter, layout: TypeEntry, file: ParsedSource, fields: usize): void {
+  unsafe(() => {
+    let cursor = fields;
+    while (cursor != 0) {
+      const link = linkAt(file, cursor);
+      const field = nodeAt(file, link.node).syntax;
+      if (field.kind == "field") {
+        const id = fieldAnnotation(state.types, layout, layout.module, field.value);
+        if (id != 0) { emitType(state, id); std.print(" "); printFieldName(file, cursor); std.print(";\n"); }
+      }
+      cursor = link.next;
+    }
+  });
+}
+
+fn emitInterfaceFields(state: Emitter, id: usize): void {
+  unsafe(() => {
+    let cursor = interfaceFields(state.types, id);
+    while (cursor != 0) {
+      const member = interfaceMemberAt(state.types, cursor);
+      const file = moduleAt(state.types.graph, member.module).file;
+      const field = nodeAt(file, member.node).syntax;
+      if (field.kind == "field") {
+        const type = ptrRead(factsAt(state.types, member.module, field.value)).annotation;
+        if (type != 0) { emitType(state, type); std.print(" "); printFieldNodeName(file, member.node); std.print(";\n"); }
+      }
+      cursor = member.next;
+    }
+  });
+}
+
+fn hasPayload(types: TypeContext, layout: TypeEntry, file: ParsedSource, fields: usize): boolean {
+  unsafe(() => {
+    let cursor = fields;
+    while (cursor != 0) {
+      const link = linkAt(file, cursor);
+      const field = nodeAt(file, link.node).syntax;
+      if (field.kind == "field" && fieldAnnotation(types, layout, layout.module, field.value) != 0) { return true; }
+      cursor = link.next;
+    }
+    return false;
+  });
+}
+
+fn tagTableName(state: Emitter, id: usize): void {
+  unsafe(() => { std.print("xts_tags_"); typeName(state, id); });
+}
+
+fn emitTagTable(state: Emitter, file: ParsedSource, id: usize, first: usize): void {
+  unsafe(() => {
+    std.print("static const xts_string "); tagTableName(state, id); std.print("[] = {\n");
+    let variant = first;
+    while (variant != 0) {
+      std.print("{ (const uint16_t[]){ ");
+      const length = emitUtf16(tagField(file, recordFields(file, variant)).value.text);
+      std.print("0 }, "); std.print(length); std.print(" },\n");
+      variant = linkAt(file, variant).next;
+    }
+    std.print("};\n");
+  });
+}
+
+fn emitCollectionStorage(state: Emitter, id: usize): void {
+  unsafe(() => {
+    const collection = nativeCollectionTypes(state.types, id);
+    if (collection.value == 0 && (collection.key == 5 || collection.key == 6 || collection.key == 7)) {
+      // u8, u32 and i32 fit in one bucket without a separate hash word.
+      std.print("XTS_DEFINE_SET32("); collectionStorageName(state.types, id);
+      std.print(", "); emitType(state, collection.key); std.print(")\n");
+      return;
+    }
+    if (collection.key == 4 && collection.value != 0) {
+      std.print("XTS_DEFINE_TEXT_MAP("); collectionStorageName(state.types, id);
+      std.print(", "); emitType(state, collection.value);
+      if (collection.value == 4) { std.print(", xts_collection_capture)\n"); }
+      else { std.print(", XTS_COLLECTION_KEEP)\n"); }
+      return;
+    }
+    if (collection.value == 0) { std.print("XTS_DEFINE_SET("); }
+    else { std.print("XTS_DEFINE_MAP("); }
+    collectionStorageName(state.types, id);
+    std.print(", "); emitType(state, collection.key);
+    if (collection.value != 0) { std.print(", "); emitType(state, collection.value); }
+    if (collection.key == 4) {
+      std.print(", xts_map_hash_string, xts_map_string_equal, xts_collection_capture");
+    } else {
+      std.print(", xts_map_hash_integer, XTS_MAP_EQUAL, XTS_COLLECTION_KEEP");
+    }
+    if (collection.value == 4) { std.print(", xts_collection_capture"); }
+    else if (collection.value != 0) { std.print(", XTS_COLLECTION_KEEP"); }
+    std.print(")\n");
+  });
+}
+
+fn emitAggregateType(state: Emitter, id: usize, tagged: boolean, forwarded: boolean): void {
+  unsafe(() => {
+    const layout = typeAt(state.types, id);
+    const file = moduleAt(state.types.graph, layout.module).file;
+    if (layout.kind == 16) {
+      const declaration = nodeAt(file, layout.node).syntax;
+      if (declaration.kind != "class_declaration") { exit(70); return; }
+      const storage = usesCollection(state, id);
+      if (storage) { emitCollectionStorage(state, id); }
+      std.print("typedef struct xts_object_"); typeName(state, id); std.print(" {\n");
+      if (storage) { collectionStorageName(state.types, id); std.print(" xts_map;\n"); }
+      if (declaration.fields == 0) { std.print("unsigned char xts_identity;\n"); }
+      emitFields(state, layout, file, declaration.fields);
+      std.print("} *"); emitType(state, id); std.print(";\n");
+      return;
+    }
+    const first = aggregateVariants(state.types, layout);
+    let variant = first;
+    openLayout(state, id, tagged, forwarded); std.print("\n");
+    if (layout.kind == 13) {
+      emitFields(state, layout, file, recordFields(file, variant));
+    } else if (layout.kind == 15) {
+      emitInterfaceFields(state, id);
+    } else {
+      std.print("uint32_t tag;\n");
+      let opened = false;
+      while (variant != 0) {
+        const fields = recordFields(file, variant);
+        if (hasPayload(state.types, layout, file, fields)) {
+          if (!opened) { std.print("union {\n"); opened = true; }
+          std.print("struct {\n"); emitFields(state, layout, file, fields);
+          std.print("} "); armName(state, id, variant); std.print(";\n");
+        }
+        variant = linkAt(file, variant).next;
+      }
+      if (opened) { std.print("} payload;\n"); }
+    }
+    closeLayout(state, id, forwarded);
+    if (layout.kind == 14 && tagField(file, recordFields(file, first)).value.typeId == 4) {
+      emitTagTable(state, file, id, first);
+    }
+  });
+}
+
+fn variantOrdinal(types: TypeContext, id: usize, variant: usize): usize {
+  unsafe(() => {
+    const layout = typeAt(types, id);
+    const file = moduleAt(types.graph, layout.module).file;
+    let cursor = aggregateVariants(types, layout);
+    let ordinal: usize = 0;
+    while (cursor != variant) { cursor = linkAt(file, cursor).next; ordinal++; }
+    return ordinal;
+  });
+}
+
+fn tempStart(state: Emitter, node: usize): void {
+  unsafe(() => { emitType(state, facts(state, node).annotation); std.print(" "); temp(node); std.print(" = "); });
+}
+
+fn interfaceTemp(node: usize): void { std.print("xts_i"); std.print(node); }
+
+fn fieldHandle(file: ParsedSource, fields: usize, name: Bytes): usize {
+  unsafe(() => {
+    let cursor = fields;
+    while (cursor != 0) {
+      const entry = linkAt(file, cursor);
+      const field = nodeAt(file, entry.node).syntax;
+      if (field.kind == "field"
+          && equalNames(name, nameBytes(file, tokenAt(file.lexer.tokens, field.name).span))) { return cursor; }
+      cursor = entry.next;
+    }
+    return 0;
+  });
+}
+
+fn sourceFieldMember(types: TypeContext, source: TypeEntry, name: Bytes): TypeMember {
+  unsafe(() => {
+    if (source.kind == 15) {
+      return interfaceMemberAt(types, interfaceFieldNamed(types, source.fields, name));
+    }
+    const file = moduleAt(types.graph, source.module).file;
+    const fields = recordFields(file, aggregateVariants(types, source));
+    const found = fieldHandle(file, fields, name);
+    if (found == 0) { return { module: 0, node: 0, next: 0 }; }
+    return { module: source.module, node: linkAt(file, found).node, next: 0 };
+  });
+}
+
+fn emitInterfaceConversion(state: Emitter, node: usize, fromId: usize, toId: usize): void {
+  unsafe(() => {
+    const target = typeAt(state.types, toId);
+    const source = typeAt(state.types, fromId);
+    if (target.kind != 15 || (source.kind != 13 && source.kind != 15)) { exit(70); return; }
+    emitType(state, toId); std.print(" "); interfaceTemp(node); std.print(" = {0};\n");
+    let field = target.fields;
+    while (field != 0) {
+      const member = interfaceMemberAt(state.types, field);
+      const targetFile = moduleAt(state.types.graph, member.module).file;
+      const shape = nodeAt(targetFile, member.node).syntax;
+      if (shape.kind == "field") {
+        const name = nameBytes(targetFile, tokenAt(targetFile.lexer.tokens, shape.name).span);
+        const found = sourceFieldMember(state.types, source, name);
+        if (found.module == 0) { exit(70); return; }
+        const sourceFile = moduleAt(state.types.graph, found.module).file;
+        interfaceTemp(node); std.print("."); printFieldNodeName(targetFile, member.node); std.print(" = ");
+        temp(node); std.print("."); printFieldNodeName(sourceFile, found.node); std.print(";\n");
+      }
+      field = member.next;
+    }
+  });
+}
+
+fn emitBoxedValue(state: Emitter, node: usize, fromId: usize): void {
+  unsafe(() => {
+    const kind = typeAt(state.types, fromId).kind;
+    std.print("xts_v_value "); interfaceTemp(node); std.print(" = { .kind = ");
+    if (kind == 18) { std.print("XTS_V_NULL };\n"); return; }
+    if (kind == 2) { std.print("XTS_V_BOOLEAN, .as.boolean = "); }
+    else if (kind == 4) { std.print("XTS_V_STRING, .as.string = "); }
+    else if (kind == 20) { std.print("XTS_V_OBJECT, .as.object = "); }
+    else { std.print("XTS_V_NUMBER, .as.number = "); }
+    temp(node); std.print(" };\n");
+  });
+}
+
+fn emitConversion(state: Emitter, node: usize, fromId: usize, toId: usize): void {
+  unsafe(() => {
+    const layout = typeAt(state.types, toId);
+    if (layout.kind == 21) { emitBoxedValue(state, node, fromId); return; }
+    if (layout.kind != 17) { emitInterfaceConversion(state, node, fromId, toId); return; }
+    emitType(state, toId); std.print(" "); interfaceTemp(node); std.print(" = ");
+    if (typeAt(state.types, fromId).kind == 18) { std.print("{0}"); }
+    else if (nullableReference(state.types, layout)) { temp(node); }
+    else { std.print("{ .has = true, .value = "); temp(node); std.print(" }"); }
+    std.print(";\n");
+  });
+}
+
+fn emitValueFor(state: Emitter, node: usize): void {
+  unsafe(() => {
+    emitExpression(state, node);
+    const known = facts(state, node);
+    if (known.conversion != 0) { emitConversion(state, node, known.annotation, known.conversion); }
+  });
+}
+
+fn valueRef(state: Emitter, node: usize): void {
+  unsafe(() => {
+    if (facts(state, node).conversion != 0) { interfaceTemp(node); }
+    else { temp(node); }
+  });
+}
+
+fn storedValueRef(state: Emitter, node: usize, classField: boolean): void {
+  unsafe(() => {
+    if (!classField || !stringFieldNeedsCopy(state, node)) { valueRef(state, node); return; }
+    const known = facts(state, node);
+    let id = known.annotation;
+    if (known.conversion != 0) { id = known.conversion; }
+    const optional = typeAt(state.types, id).kind == 17;
+    if (optional) {
+      std.print("("); valueRef(state, node); std.print(".has ? ("); emitType(state, id);
+      std.print("){ .has = true, .value = ");
+    }
+    std.print("xts_capture_string("); valueRef(state, node);
+    if (optional) { std.print(".value"); }
+    sourceLocation(state, nodeAt(state.file, node).span); std.print(")");
+    if (optional) { std.print(" } : ("); emitType(state, id); std.print("){0})"); }
+  });
+}
+
+fn sourceLocation(state: Emitter, span: Span): void {
+  std.print(", \"module "); std.print(state.module); std.print("\", "); std.print(span.line);
+}
+
+fn emitNumber(state: Emitter, span: Span, value: number): void {
+  if (value == 0) { std.print("0.0"); return; }
+  if (value > 1.7976931348623157e308) { std.print("INFINITY"); return; }
+  unsafe(() => {
+    let fractional = false;
+    for (let cursor = span.start; cursor < span.end; cursor++) {
+      const byte = byteAt(state.file.lexer.source, cursor);
+      if (byte == 46 || byte == 69 || byte == 101) { fractional = true; }
+      if (byte != 95) { putchar(byte as i32); }
+    }
+    if (!fractional) { std.print(".0"); }
+  });
+}
+
+fn emitUtf16(bytes: Bytes): usize {
+  unsafe(() => {
+    let offset: usize = 0;
+    let length: usize = 0;
+    while (offset < bytes.length) {
+      let unit = byteAt(bytes, offset) as usize;
+      let width: usize = 1;
+      if (unit >= 240) { unit = unit % 8; width = 4; }
+      else if (unit >= 224) { unit = unit % 16; width = 3; }
+      else if (unit >= 192) { unit = unit % 32; width = 2; }
+      for (let index: usize = 1; index < width; index++) {
+        unit = unit * 64 + ((byteAt(bytes, offset + index) as usize) % 64);
+      }
+      if (unit >= 65536) {
+        unit = unit - 65536;
+        std.print(55296 + unit / 1024); std.print(", ");
+        unit = 56320 + unit % 1024;
+        length++;
+      }
+      std.print(unit); std.print(", ");
+      offset = offset + width;
+      length++;
+    }
+    return length;
+  });
+}
+
+fn emitString(state: Emitter, node: usize, bytes: Bytes): void {
+  unsafe(() => {
+    std.print("static const uint16_t xts_text"); std.print(node); std.print("[] = {");
+    const length = emitUtf16(bytes);
+    std.print("0};\n");
+    tempStart(state, node); std.print("{ xts_text"); std.print(node); std.print(", ");
+    std.print(length); std.print(" };\n");
+  });
+}
+
+fn beginIntegerOperation(typeId: usize, op: u8): void {
+  if (typeId == 7) { std.print("xts_signed_"); } else { std.print("xts_unsigned_"); }
+  if (op == 43) { std.print("add("); }
+  else if (op == 45) { std.print("sub("); }
+  else if (op == 42) { std.print("mul("); }
+  else if (op == 47) { std.print("div("); }
+  else { std.print("rem("); }
+}
+
+fn endIntegerOperation(state: Emitter, typeId: usize, op: u8, span: Span): void {
+  unsafe(() => {
+    if (typeId != 7 && (op == 43 || op == 42)) { std.print(", "); printUnsignedLimit(typeId); }
+    sourceLocation(state, span); std.print(")");
+  });
+}
+
+fn emitArithmetic(state: Emitter, typeId: usize, op: u8, left: usize, right: usize,
+    negate: boolean, span: Span): void {
+  unsafe(() => {
+    if (typeId == 3) {
+      if (negate) { std.print("-"); temp(right); }
+      else if (op == 37) { std.print("fmod("); temp(left); std.print(", "); temp(right); std.print(")"); }
+      else { temp(left); std.print(" "); putchar(op as i32); std.print(" "); temp(right); }
+      return;
+    }
+    beginIntegerOperation(typeId, op);
+    if (negate) { std.print("0"); } else { temp(left); }
+    std.print(", "); temp(right);
+    endIntegerOperation(state, typeId, op, span);
+  });
+}
+
+fn emitBitwise(state: Emitter, node: usize, typeId: usize, op: u8, left: usize, right: usize, span: Span): void {
+  unsafe(() => {
+    if (op == 38 || op == 94 || op == 124) {
+      std.print("("); emitType(state, typeId); std.print(")(("); temp(left); std.print(") ");
+      putchar(op as i32); std.print(" ("); temp(right); std.print("))");
+      return;
+    }
+    if (op == 60) {
+      if (typeId == 7) { std.print("(int32_t)"); }
+      else { std.print("("); emitType(state, typeId); std.print(")"); }
+      std.print("xts_bit_shift_left((uintmax_t)((");
+      if (typeId == 7) { std.print("uint32_t"); }
+      else { emitType(state, typeId); }
+      std.print(")("); temp(left); std.print(")), (uintmax_t)("); temp(right); std.print("), ");
+      if (typeId == 7) { std.print("UINT32_MAX"); }
+      else { printUnsignedLimit(typeId); }
+      std.print(", "); printBitWidth(typeId);
+      sourceLocation(state, span); std.print(")");
+    } else if (typeId == 7) {
+      std.print("xts_signed_shift_right("); temp(left); std.print(", (uintmax_t)(");
+      temp(right); std.print(")"); sourceLocation(state, span); std.print(")");
+    } else {
+      std.print("("); emitType(state, typeId);
+      std.print(")xts_bit_shift_right((uintmax_t)("); temp(left); std.print("), (uintmax_t)(");
+      temp(right); std.print("), "); printUnsignedLimit(typeId); std.print(", ");
+      printBitWidth(typeId); sourceLocation(state, span); std.print(")");
+    }
+  });
+}
+
+fn emitTagTest(state: Emitter, node: usize, operand: usize, variant: usize, op: u8): void {
+  unsafe(() => {
+    const member = nodeAt(state.file, ungroup(state.file, operand)).syntax;
+    if (member.kind == "member") {
+      const base = member.base;
+      emitExpression(state, base);
+      tempStart(state, node); temp(base); std.print(".tag "); putchar(op as i32); std.print("= ");
+      std.print(variantOrdinal(state.types, facts(state, base).annotation, variant)); std.print(";\n");
+    }
+  });
+}
+
+fn dynamicOperand(state: Emitter, node: usize): boolean {
+  unsafe(() => {
+    const value = facts(state, node);
+    return typeAt(state.types, value.annotation).kind == 21 || typeAt(state.types, value.conversion).kind == 21;
+  });
+}
+
+fn emitBinary(state: Emitter, node: usize, inner: usize, operator: Span, left: usize, right: usize): void {
+  unsafe(() => {
+    if (facts(state, node).annotation == 4) { emitStringJoin(state, node, operator, false); return; }
+    const op = byteAt(state.file.lexer.source, operator.start);
+    const width = operator.end - operator.start;
+    if (state.text.vObject && (op == 61 || op == 33) && (dynamicOperand(state, left) || dynamicOperand(state, right))) {
+      emitValueFor(state, left); emitValueFor(state, right);
+      tempStart(state, node);
+      if (op == 33) { std.print("!"); }
+      std.print("xts_v_value_equal("); valueRef(state, left); std.print(", "); valueRef(state, right); std.print(");\n");
+      return;
+    }
+    const tested = facts(state, inner).nullOperand;
+    if (tested != 0) {
+      emitExpression(state, left); emitExpression(state, right);
+      const operand = tested - 1;
+      const layout = typeAt(state.types, facts(state, operand).annotation);
+      tempStart(state, node);
+      if (op == 61) { std.print("!"); }
+      if (facts(state, operand).unwrap) { std.print("true"); }
+      else if (layout.kind == 18) { std.print("false"); }
+      else if (nullableReference(state.types, layout)) { std.print("("); temp(operand); std.print(" != NULL)"); }
+      else { temp(operand); std.print(".has"); }
+      std.print(";\n"); return;
+    }
+    const variant = facts(state, inner).guardVariant;
+    if (variant != 0) {
+      let operand = left;
+      if (nodeAt(state.file, ungroup(state.file, left)).syntax.kind != "member") { operand = right; }
+      emitTagTest(state, node, operand, variant, op);
+      return;
+    }
+    emitExpression(state, left);
+    if ((op == 38 || op == 124) && width == 2) {
+      tempStart(state, node); temp(left); std.print(";\nif (");
+      if (op == 124) { std.print("!"); }
+      temp(node); std.print(") {\n");
+      emitExpression(state, right);
+      temp(node); std.print(" = "); temp(right); std.print(";\n}\n");
+      return;
+    }
+    emitExpression(state, right);
+    tempStart(state, node);
+    const second = width > 1;
+    const comparison = op == 61 || op == 33 || ((op == 60 || op == 62)
+        && (!second || byteAt(state.file.lexer.source, operator.start + 1) == 61));
+    if (comparison) {
+      temp(left); std.print(" "); putchar(op as i32);
+      if (operator.end - operator.start > 1) { std.print("="); }
+      std.print(" "); temp(right);
+    } else if (op == 38 || op == 94 || op == 124 || op == 60 || op == 62) {
+      emitBitwise(state, node, facts(state, node).annotation, op, left, right, operator);
+    } else {
+      emitArithmetic(state, facts(state, node).annotation, op, left, right, false, operator);
+    }
+    std.print(";\n");
+  });
+}
+
+fn emitCast(state: Emitter, node: usize, value: usize, span: Span): void {
+  unsafe(() => {
+    emitExpression(state, value);
+    const from = facts(state, value).annotation;
+    const to = facts(state, node).annotation;
+    tempStart(state, node);
+    if (from == to) { temp(value); std.print(";\n"); return; }
+    if (typeAt(state.types, from).kind == 21) {
+      if (to == 2) { std.print("xts_v_as_boolean("); }
+      else if (to == 3) { std.print("xts_v_as_number("); }
+      else if (to == 4) { std.print("xts_v_as_string("); }
+      else { std.print("xts_v_as_object("); }
+      temp(value); sourceLocation(state, span); std.print(");\n");
+      return;
+    }
+    if (to == 3) {
+      if (from == 8) {
+        std.print("xts_usize_to_number("); temp(value);
+        sourceLocation(state, span); std.print(");\n");
+        return;
+      }
+      std.print("(double)"); temp(value); std.print(";\n");
+      return;
+    }
+    std.print("("); emitType(state, to); std.print(")");
+    if (typeAt(state.types, to).kind == 9) { temp(value); std.print(";\n"); return; }
+    if (from == 3) {
+      std.print("xts_float_cast("); temp(value); std.print(", ");
+      if (to == 7) { std.print("-2147483648.0"); } else { std.print("0.0"); }
+      std.print(", "); printFloatLimit(to);
+    } else {
+      if (from == 7) { std.print("xts_signed_cast("); } else { std.print("xts_unsigned_cast("); }
+      temp(value); std.print(", "); printUnsignedLimit(to);
+    }
+    sourceLocation(state, span); std.print(");\n");
+  });
+}
+
+fn emitStringText(state: Emitter, value: usize, span: Span): void {
+  unsafe(() => {
+    const id = facts(state, value).annotation;
+    if (id == 4) { temp(value); }
+    else if (id == 2) { std.print("xts_bool_text("); temp(value); std.print(")"); }
+    else {
+      if (id == 3) { std.print("xts_number_text("); }
+      else if (id == 7) { std.print("xts_i32_text("); }
+      else { std.print("xts_integer_text("); }
+      temp(value);
+      if (id != 3 && id != 7) { std.print(", false"); }
+      std.print(", (uint16_t[XTS_TEXT_CAPACITY]){0}");
+      if (id == 3) { sourceLocation(state, span); }
+      std.print(")");
+    }
+  });
+}
+
+fn emitStdout(state: Emitter, value: usize, newline: usize, span: Span): void {
+  unsafe(() => {
+    std.print("xts_write_stdout("); emitStringText(state, value, span);
+    std.print(", "); temp(newline); std.print(");\n");
+  });
+}
+
+fn stringPartsName(node: usize): void { std.print("xts_parts"); std.print(node); }
+
+// Count and emit a sequence of parts in source order. A bare number addition
+// stays a single part, so numeric addition still takes place before conversion.
+fn walkStringParts(state: Emitter, node: usize, join: usize, start: usize, emit: boolean): usize {
+  unsafe(() => {
+    const inner = nodeAt(state.file, ungroup(state.file, node));
+    const syntax = inner.syntax;
+    if (syntax.kind == "binary" && facts(state, node).annotation == 4) {
+      const middle = walkStringParts(state, syntax.left, join, start, emit);
+      return walkStringParts(state, syntax.right, join, middle, emit);
+    }
+    if (syntax.kind == "template") {
+      let cursor = syntax.parts;
+      let index = start;
+      while (cursor != 0) {
+        const part = linkAt(state.file, cursor);
+        index = walkStringParts(state, part.node, join, index, emit);
+        cursor = part.next;
+      }
+      return index;
+    }
+    if (emit) {
+      if (!emitBorrowedNumberText(state, node)) { emitExpression(state, node); }
+      stringPartsName(join); std.print("["); std.print(start); std.print("] = ");
+      emitStringText(state, node, inner.span); std.print(";\n");
+    }
+    return start + 1;
+  });
+}
+
+fn emitStringJoin(state: Emitter, node: usize, span: Span, local: boolean): void {
+  unsafe(() => {
+    const count = walkStringParts(state, node, node, 0, false);
+    if (count == 0) { emitString(state, node, emptyBytes()); return; }
+    std.print("xts_string "); stringPartsName(node); std.print("["); std.print(count); std.print("];\n");
+    walkStringParts(state, node, node, 0, true);
+    if (local) {
+      std.print("xts_local_string xts_text"); std.print(node);
+      std.print(" __attribute__((cleanup(xts_release_local_string))) = {0};\n");
+    }
+    tempStart(state, node);
+    if (local) { std.print("xts_join_strings_in("); } else { std.print("xts_join_strings("); }
+    stringPartsName(node); std.print(", "); std.print(count);
+    if (local) { std.print(", &xts_text"); std.print(node); }
+    sourceLocation(state, span); std.print(");\n");
+  });
+}
+
+fn emitIntrinsic(state: Emitter, node: usize, kind: i32, first: usize, span: Span): void {
+  unsafe(() => {
+    if (kind == 47) {
+      evaluateArguments(state, first);
+      tempStart(state, node); std.print("xts_v_object_has_own(");
+      emitArgumentTemps(state, first); std.print(");\n");
+      return;
+    }
+    if ((kind >= 17 && kind <= 20) || kind == 22) {
+      // The checker only admits these calls inside the bundled specialized class.
+      const receiver = linkAt(state.file, first);
+      const key = linkAt(state.file, receiver.next);
+      evaluateArguments(state, first);
+      const owner = facts(state, receiver.node).annotation;
+      const set = nativeCollectionTypes(state.types, owner).value == 0;
+      const insert = kind == 17 || kind == 22;
+      if (kind == 18) {
+        tempStart(state, node); std.print("{0};\n"); temp(node); std.print(".has = ");
+      } else if (!insert) { tempStart(state, node); }
+      collectionStorageName(state.types, owner);
+      if (kind == 17) { std.print("_set("); }
+      else if (kind == 22) { std.print("_add("); }
+      else if (kind == 20) { std.print("_delete("); }
+      else if (set) { std.print("_has("); }
+      else { std.print("_find("); }
+      std.print("&"); temp(receiver.node); std.print("->xts_map, "); temp(key.node);
+      if (kind == 17) { std.print(", "); temp(linkAt(state.file, key.next).node); }
+      if (insert) { sourceLocation(state, span); }
+      if (kind == 18) { std.print(", &"); temp(node); std.print(".value"); }
+      if (kind == 19 && !set) { std.print(", NULL"); }
+      std.print(");\n");
+      if (insert || kind == 20) {
+        temp(receiver.node); std.print("->f_size = "); temp(receiver.node); std.print("->xts_map.size;\n");
+      }
+      return;
+    }
+    if (kind == 3 || kind == 5) {
+      tempStart(state, node);
+      if (kind == 3) { std.print("xts_argc;\n"); } else { std.print("NULL;\n"); }
+      return;
+    }
+    const argument = linkAt(state.file, first);
+    const arg = argument.node;
+    if (kind == 2) {
+      // The checked operand supplies the layout without runtime evaluation.
+      tempStart(state, node); std.print("sizeof(");
+      emitType(state, facts(state, arg).annotation); std.print(");\n"); return;
+    }
+    if (kind == 7) {
+      prepareTarget(state, arg);
+      tempStart(state, node); std.print("&("); emitTarget(state, arg); std.print(");\n"); return;
+    }
+    if (kind == 13) {
+      std.print("__asm__ __volatile__(\"");
+      if (inlineAsmTemplate(state.file, arg) == 2) { std.print("nop"); }
+      std.print("\" ::: \"memory\");\n");
+      return;
+    }
+
+    emitExpression(state, arg);
+    const pointerWrite = kind == 9 || kind == 12;
+    let second: usize = 0;
+    if (argument.next != 0) {
+      second = linkAt(state.file, argument.next).node;
+      if (pointerWrite) { emitValueFor(state, second); }
+      else { emitExpression(state, second); }
+    }
+    if (kind == 1) { emitStdout(state, arg, second, span); return; }
+    if (!pointerWrite) { tempStart(state, node); }
+    if (kind == 4) { temp(arg); std.print(" == NULL"); }
+    else if (kind == 6) {
+      std.print("(uint8_t *)("); temp(arg); std.print(" < xts_argc ? xts_argv["); temp(arg); std.print("] : NULL)");
+    } else {
+      const pointee = typeAt(state.types, facts(state, arg).annotation).element;
+      if (kind == 10) {
+        std.print("xts_ptr_offset("); temp(arg); std.print(", "); temp(second); std.print(", sizeof(");
+        emitType(state, pointee); std.print(")"); sourceLocation(state, span); std.print(")");
+      } else {
+        std.print("*");
+        if (kind == 11 || kind == 12) {
+          std.print("(("); emitType(state, pointee); std.print(" volatile *)"); temp(arg); std.print(")");
+        } else { temp(arg); }
+        if (pointerWrite) { std.print(" = "); valueRef(state, second); }
+      }
+    }
+    std.print(";\n");
+  });
+}
+
+// A selected collect module can implement its own methods. Only a checked
+// forwarder is known to probe or copy the arguments during the call.
+fn forwardedCollectionCall(state: Emitter, owner: usize, module: usize, declaration: usize, file: ParsedSource): usize {
+  unsafe(() => {
+    if (owner == 0 || module != state.types.graph.collectModule) { return 0; }
+    const collection = nativeCollectionTypes(state.types, owner);
+    if (collection.key == 0) { return 0; }
+    const method = nodeAt(file, declaration).syntax;
+    if (method.kind != "function" || method.body == 0 || method.parameters == 0) { return 0; }
+    const body = nodeAt(file, method.body - 1).syntax;
+    if (body.kind != "block" || body.statements == 0) { return 0; }
+    const only = linkAt(file, body.statements);
+    if (only.next != 0) { return 0; }
+    const statement = nodeAt(file, only.node).syntax;
+    let expression: usize = 0;
+    if (statement.kind == "expression_statement") { expression = statement.expression; }
+    else if (statement.kind == "return" && statement.value != 0) { expression = statement.value - 1; }
+    else { return 0; }
+    const operation = ungroup(file, expression);
+    const native = nodeAt(file, operation).syntax;
+    if (native.kind != "call") { return 0; }
+    const intrinsic = ptrRead(factsAt(state.types, module, operation)).intrinsic;
+    if (statement.kind == "expression_statement") {
+      let insert: i32 = 17;
+      if (collection.value == 0) { insert = 22; }
+      if (intrinsic != insert) { return 0; }
+    } else if (intrinsic != 19 && intrinsic != 20 && (intrinsic != 18 || collection.value == 0)) { return 0; }
+    const receiver = linkAt(file, native.arguments);
+    if (nodeAt(file, ungroup(file, receiver.node)).syntax.kind != "this") { return 0; }
+    let argument = receiver.next;
+    let parameter = method.parameters;
+    while (argument != 0 && parameter != 0) {
+      const actual = linkAt(file, argument);
+      const declared = linkAt(file, parameter);
+      const value = ungroup(file, actual.node);
+      if (nodeAt(file, value).syntax.kind != "identifier" ||
+          ptrRead(factsAt(state.types, module, value)).local != declared.node + 1) { return 0; }
+      argument = actual.next;
+      parameter = declared.next;
+    }
+    if (argument != 0 || parameter != 0) { return 0; }
+    return operation + 1;
+  });
+}
+
+fn bindingStorage(state: Emitter, binding: usize): u8 {
+  unsafe(() => {
+    if (binding == 0 || ptrIsNull(state.localStorage)) { return 0; }
+    return ptrRead(ptrOffset(state.localStorage, binding - 1)).binding;
+  });
+}
+
+fn scopedCollectionBinding(state: Emitter, binding: usize): boolean {
+  unsafe(() => {
+    const storage = bindingStorage(state, binding);
+    return storage == 1 || storage == 2;
+  });
+}
+
+fn markDirectUse(state: Emitter, value: usize, field: boolean): void {
+  unsafe(() => {
+    const inner = ungroup(state.file, value);
+    const syntax = nodeAt(state.file, inner).syntax;
+    if (syntax.kind == "this") {
+      if (!field) { return; }
+    } else if (syntax.kind != "identifier" || bindingStorage(state, facts(state, value).local) == 0) { return; }
+    let node = value;
+    while (true) {
+      const slot = ptrOffset(state.localStorage, node);
+      let mark = ptrRead(slot);
+      mark.directUse = true; ptrWrite(slot, mark);
+      const access = nodeAt(state.file, node).syntax;
+      if (access.kind != "group") { return; }
+      node = access.child;
+    }
+  });
+}
+
+fn smallDynamicLiteral(state: Emitter, fields: usize): boolean {
+  unsafe(() => {
+    let count: usize = 0;
+    let cursor = fields;
+    while (cursor != 0) {
+      const entry = linkAt(state.file, cursor);
+      const field = nodeAt(state.file, entry.node).syntax;
+      if (count == 4 || field.kind != "field") { return false; }
+      const key = tokenAt(state.file.lexer.tokens, field.name);
+      if (key.kind != 0 || fieldHandle(state.file, fields, nameBytes(state.file, key.span)) != cursor) { return false; }
+      cursor = entry.next;
+      count++;
+    }
+    return count != 0;
+  });
+}
+
+// Only this binding's original property set may be represented as local slots.
+// A bare use of the receiver cancels the candidate in findLocalStorage.
+fn scopedDynamicSlot(state: Emitter, access: usize): usize {
+  unsafe(() => {
+    if (!ptrIsNull(state.asyncSlots)) { return 0; }
+    const member = nodeAt(state.file, ungroup(state.file, access)).syntax;
+    if (member.kind != "member") { return 0; }
+    const receiver = facts(state, member.base).local;
+    if (bindingStorage(state, receiver) != 6) { return 0; }
+    if (nodeAt(state.file, ungroup(state.file, member.base)).syntax.kind != "identifier") { return 0; }
+    const binding = nodeAt(state.file, receiver - 1).syntax;
+    if (binding.kind != "binding") { return 0; }
+    const literal = nodeAt(state.file, ungroup(state.file, binding.initializer - 1)).syntax;
+    if (literal.kind != "record") { return 0; }
+    const name = nameBytes(state.file, member.name);
+    let slot: usize = 1;
+    for (let cursor = literal.fields; cursor != 0; cursor = linkAt(state.file, cursor).next) {
+      const field = nodeAt(state.file, linkAt(state.file, cursor).node).syntax;
+      if (field.kind == "field" && equalNames(name, tokenName(state.file, field.name))) { return slot; }
+      slot++;
+    }
+    return 0;
+  });
+}
+
+fn candidateStorage(state: Emitter, node: usize): u8 {
+  unsafe(() => {
+    const binding = nodeAt(state.file, node).syntax;
+    if (binding.kind != "binding" || binding.initializer == 0 || facts(state, node).boxed) { return 0; }
+    const initial = binding.initializer - 1;
+    const known = facts(state, initial);
+    const id = known.annotation;
+    if (known.conversion != 0 || (binding.typeNode != 0 && facts(state, binding.typeNode - 1).annotation != id)) { return 0; }
+    const inner = ungroup(state.file, initial);
+    const value = nodeAt(state.file, inner).syntax;
+    if (id == 4) {
+      if (value.kind == "binary" || (value.kind == "template" && value.parts != 0)) { return 5; }
+      if (value.kind == "call" && facts(state, inner).intrinsic == 14 &&
+          numberTextType(facts(state, memberOperand(state.file, value.callee)).annotation)) { return 4; }
+      return 0;
+    }
+    if (state.text.vObject && value.kind == "record" && !binding.mutable
+        && typeAt(state.types, id).kind == 20 && smallDynamicLiteral(state, value.fields)) { return 6; }
+    if (value.kind != "new") { return 0; }
+    const type = typeAt(state.types, id);
+    const collection = nativeCollectionTypes(state.types, id);
+    if (collection.key != 0) {
+      if (binding.mutable || value.arguments != 0 || (collection.value == 0 && collection.key != 4)) { return 0; }
+      const file = moduleAt(state.types.graph, type.module).file;
+      const declaration = nodeAt(file, type.node).syntax;
+      // Custom Maps may initialize other fields or run a user constructor.
+      if (declaration.kind != "class_declaration" || declaration.constructorNode != 0 || declaration.fields == 0 ||
+          linkAt(file, declaration.fields).next != 0) { return 0; }
+      return 1;
+    }
+    // Keep the allocation decision local to the unit and bound its stack size.
+    if (type.kind != 16 || type.module != state.module) { return 0; }
+    const declaration = nodeAt(state.file, type.node).syntax;
+    if (declaration.kind != "class_declaration") { return 0; }
+    let field = declaration.fields;
+    let count: usize = 0;
+    while (field != 0) {
+      const entry = linkAt(state.file, field);
+      const syntax = nodeAt(state.file, entry.node).syntax;
+      if (syntax.kind != "field" || count == 8) { return 0; }
+      let stored = facts(state, syntax.value).annotation;
+      const layout = typeAt(state.types, stored);
+      if (layout.kind == 17) { stored = layout.element; }
+      if (stored < 2 || stored > 8) { return 0; }
+      count++; field = entry.next;
+    }
+    return 3;
+  });
+}
+
+fn forwardsToStdout(state: Emitter, declaration: usize): boolean {
+  unsafe(() => {
+    const module = state.types.graph.stdModule;
+    const file = moduleAt(state.types.graph, module).file;
+    const function = nodeAt(file, declaration).syntax;
+    if (function.kind != "function" || function.body == 0 || function.parameters == 0) { return false; }
+    const parameter = linkAt(file, function.parameters);
+    const body = nodeAt(file, function.body - 1).syntax;
+    if (parameter.next != 0 || body.kind != "block" || body.statements == 0) { return false; }
+    const only = linkAt(file, body.statements);
+    const statement = nodeAt(file, only.node).syntax;
+    if (only.next != 0 || statement.kind != "expression_statement") { return false; }
+    const expression = ungroup(file, statement.expression);
+    const call = nodeAt(file, expression).syntax;
+    if (call.kind != "call" || ptrRead(factsAt(state.types, module, expression)).intrinsic != 1) { return false; }
+    const value = linkAt(file, call.arguments);
+    const newline = linkAt(file, value.next).node;
+    const argument = ungroup(file, value.node);
+    return nodeAt(file, argument).syntax.kind == "identifier" &&
+        ptrRead(factsAt(state.types, module, value.node)).local == parameter.node + 1 &&
+        nodeAt(file, ungroup(file, newline)).syntax.kind == "boolean";
+  });
+}
+
+fn findLocalStorage(input: Emitter): Ptr<LocalStorage> {
+  unsafe(() => {
+    if (!input.text.objects && !input.text.allocation) { return nullPtr() as Ptr<LocalStorage>; }
+    let state = input;
+    const count = nodeCount(state.file);
+    let strings = false;
+    for (let node: usize = 0; node < count; node++) {
+      const storage = candidateStorage(state, node);
+      if (storage == 0) { continue; }
+      const mark: LocalStorage = { binding: storage, directUse: false, escapingReceiver: false };
+      if (ptrIsNull(state.localStorage)) {
+        state.localStorage = calloc(count, sizeOf(mark)) as Ptr<LocalStorage>;
+        if (ptrIsNull(state.localStorage)) { exit(70); }
+      }
+      ptrWrite(ptrOffset(state.localStorage, node), mark);
+      if (storage == 4 || storage == 5) { strings = true; }
+    }
+    if (ptrIsNull(state.localStorage)) { return state.localStorage; }
+    for (let node: usize = 0; node < count; node++) {
+      const inner = ungroup(state.file, node);
+      const syntax = nodeAt(state.file, inner).syntax;
+      if (syntax.kind == "member") {
+        if (facts(state, inner).field != 0) { markDirectUse(state, syntax.base, true); }
+        else if (state.text.vObject && scopedDynamicSlot(state, inner) != 0) { markDirectUse(state, syntax.base, false); }
+        else if (strings && facts(state, syntax.base).annotation == 4 && facts(state, inner).annotation == 8) {
+          // A length read cannot retain the buffer. string.toString() returns it unchanged.
+          markDirectUse(state, syntax.base, false);
+        }
+      } else if (syntax.kind == "call") {
+        const known = facts(state, inner);
+        if (known.target != 0 && known.target == state.types.graph.collectModule) {
+          const file = moduleAt(state.types.graph, known.target).file;
+          const owner = ptrRead(factsAt(state.types, known.target, known.declaration)).annotation;
+          const forward = forwardedCollectionCall(state, owner, known.target, known.declaration, file);
+          if (forward == 0) { continue; }
+          const receiver = memberOperand(state.file, syntax.callee);
+          const binding = facts(state, receiver).local;
+          if (scopedCollectionBinding(state, binding)) {
+            markDirectUse(state, receiver, false);
+            // A returned string can outlive its table or a later overwrite.
+            const intrinsic = ptrRead(factsAt(state.types, known.target, forward - 1)).intrinsic;
+            if (intrinsic == 18 && nativeCollectionTypes(state.types, owner).value == 4) {
+              const slot = ptrOffset(state.localStorage, binding - 1);
+              let mark = ptrRead(slot); mark.binding = 2; ptrWrite(slot, mark);
+            }
+          }
+          if (strings) {
+            let argument = syntax.arguments;
+            while (argument != 0) {
+              const entry = linkAt(state.file, argument);
+              markDirectUse(state, entry.node, false);
+              argument = entry.next;
+            }
+          }
+        } else if (known.target == state.module && typeAt(state.types, facts(state, known.declaration).annotation).kind == 16) {
+          // Methods can use a stack receiver if the class only accesses its
+          // fields through this. Bare or forwarded this values disable it.
+          markDirectUse(state, memberOperand(state.file, syntax.callee), false);
+        } else if (strings && syntax.arguments != 0 && (known.intrinsic == 1 ||
+            (known.target != 0 && known.target == state.types.graph.stdModule && forwardsToStdout(state, known.declaration)))) {
+          markDirectUse(state, linkAt(state.file, syntax.arguments).node, false);
+        }
+      } else if (strings && syntax.kind == "binary" && facts(state, node).annotation == 4) {
+        markDirectUse(state, syntax.left, false); markDirectUse(state, syntax.right, false);
+      } else if (strings && syntax.kind == "template") {
+        let part = syntax.parts;
+        while (part != 0) {
+          const entry = linkAt(state.file, part);
+          markDirectUse(state, entry.node, false);
+          part = entry.next;
+        }
+      }
+    }
+    // The parser appends each class after its field initializers and methods.
+    let escapingReceiver = false;
+    for (let node: usize = 0; node < count; node++) {
+      const syntax = nodeAt(state.file, node).syntax;
+      const slot = ptrOffset(state.localStorage, node);
+      let mark = ptrRead(slot);
+      if (syntax.kind == "this" && !mark.directUse) { escapingReceiver = true; }
+      else if (syntax.kind == "class_declaration") {
+        mark.escapingReceiver = escapingReceiver; ptrWrite(slot, mark);
+        escapingReceiver = false;
+      } else if ((syntax.kind == "identifier" || syntax.kind == "group") && !mark.directUse) {
+        const local = facts(state, node).local;
+        if (bindingStorage(state, local) != 0) {
+          const binding = ptrOffset(state.localStorage, local - 1);
+          let value = ptrRead(binding); value.binding = 0; ptrWrite(binding, value);
+        }
+      }
+    }
+    return state.localStorage;
+  });
+}
+
+fn emitToString(state: Emitter, node: usize, callee: usize, span: Span, borrow: boolean): void {
+  unsafe(() => {
+    const value = memberOperand(state.file, callee);
+    const id = facts(state, value).annotation;
+    const owned = !borrow && id != 2 && id != 4;
+    emitExpression(state, value);
+    tempStart(state, node);
+    if (owned) { std.print("xts_own_string("); }
+    emitStringText(state, value, span);
+    if (owned) { sourceLocation(state, span); std.print(")"); }
+    std.print(";\n");
+  });
+}
+
+fn emitBorrowedNumberText(state: Emitter, argument: usize): boolean {
+  unsafe(() => {
+    const inner = ungroup(state.file, argument);
+    const expression = nodeAt(state.file, inner);
+    const call = expression.syntax;
+    if (call.kind != "call" || facts(state, inner).intrinsic != 14) { return false; }
+    const id = facts(state, memberOperand(state.file, call.callee)).annotation;
+    if (!numberTextType(id)) { return false; }
+    emitToString(state, argument, call.callee, expression.span, true);
+    return true;
+  });
+}
+
+fn numberTextType(id: usize): boolean { return id == 3 || (id >= 5 && id <= 8); }
+
+fn scopedCollectionName(binding: usize): void {
+  std.print("xts_scoped_collection_"); std.print(binding);
+}
+
+fn scopedCollectionObjectName(binding: usize): void {
+  std.print("xts_scoped_object_"); std.print(binding);
+}
+
+fn emitCall(state: Emitter, node: usize, inner: usize, callee: usize, first: usize, span: Span): void {
+  unsafe(() => {
+    const call = facts(state, inner);
+    if (call.intrinsic == 21) {
+      const argument = linkAt(state.file, first).node;
+      const nullable = typeAt(state.types, facts(state, argument).annotation).kind == 17;
+      emitExpression(state, argument);
+      let absent = call;
+      if (nullable) {
+        std.print("if ("); temp(argument); std.print(".has) { ");
+        functionName(state, call.target, call.declaration); std.print("("); temp(argument); std.print(".value); } else { ");
+        absent = facts(state, callee);
+      }
+      functionName(state, absent.target, absent.declaration);
+      std.print("((xts_string){(const uint16_t[]){110,117,108,108}, 4});");
+      if (nullable) { std.print(" }"); }
+      std.print("\n");
+      return;
+    }
+    if (call.intrinsic == 14) { emitToString(state, node, callee, span, false); return; }
+    if (call.intrinsic == 15) {
+      const argument = linkAt(state.file, first).node;
+      const id = facts(state, argument).annotation;
+      emitExpression(state, argument);
+      std.print("xts_string "); temp(node); std.print(";\n{ xts_json_writer w;\nxts_json_begin(&w");
+      sourceLocation(state, span); std.print(");\n");
+      jsonWriterName(state, id); std.print("(&w, ");
+      if (id >= 9) { std.print("&"); }
+      temp(argument); std.print(");\n");
+      temp(node); std.print(" = xts_json_finish(&w);\n}\n");
+      return;
+    }
+    if (call.intrinsic == 16) {
+      evaluateArguments(state, first);
+      tempStart(state, node); std.print("xts_json_read("); emitArgumentTemps(state, first); std.print(");\n");
+      return;
+    }
+    if (call.intrinsic != 0) { emitIntrinsic(state, node, call.intrinsic, first, span); return; }
+    if (call.target == 0) {
+      // Save a member's function value before argument evaluation can mutate its receiver.
+      emitValueFor(state, callee);
+      evaluateArguments(state, first);
+      convertArguments(state, first);
+      if (facts(state, node).annotation != 1) { tempStart(state, node); }
+      valueRef(state, callee);
+      if (state.text.closures) {
+        std.print(".code("); valueRef(state, callee); std.print(".environment");
+        if (first != 0) { std.print(", "); }
+      } else { std.print("("); }
+      emitArgumentTemps(state, first); std.print(");\n");
+      return;
+    }
+    const file = moduleAt(state.types.graph, call.target).file;
+    const target = nodeAt(file, call.declaration).syntax;
+    const owner = ptrRead(factsAt(state.types, call.target, call.declaration)).annotation;
+    const method = owner >= 9 && typeAt(state.types, owner).kind == 16;
+    let receiver: usize = 0;
+    let forward: usize = 0;
+    if (method) {
+      receiver = memberOperand(state.file, callee);
+      emitExpression(state, receiver);
+      forward = forwardedCollectionCall(state, owner, call.target, call.declaration, file);
+    }
+    if (forward == 0) { evaluateArguments(state, first); }
+    else {
+      let cursor = first;
+      while (cursor != 0) {
+        const argument = linkAt(state.file, cursor);
+        if (!emitBorrowedNumberText(state, argument.node)) { emitExpression(state, argument.node); }
+        cursor = argument.next;
+      }
+    }
+    convertArguments(state, first);
+    let intrinsic: i32 = 0;
+    if (forward != 0) { intrinsic = ptrRead(factsAt(state.types, call.target, forward - 1)).intrinsic; }
+    const local = facts(state, receiver).local;
+    if ((intrinsic == 17 || intrinsic == 22) && scopedCollectionBinding(state, local)) {
+      collectionStorageName(state.types, owner);
+      if (intrinsic == 17) { std.print("_set_in(&"); } else { std.print("_add_in(&"); }
+      temp(receiver); std.print("->xts_map, ");
+      emitArgumentTemps(state, first); std.print(", &"); scopedCollectionName(local);
+      if (intrinsic == 17) {
+        if (bindingStorage(state, local) == 2) { std.print(", true"); }
+        else { std.print(", false"); }
+      }
+      sourceLocation(moduleEmitter(state, call.target), nodeAt(file, forward - 1).span);
+      std.print(");\n");
+      temp(receiver); std.print("->f_size = "); temp(receiver); std.print("->xts_map.size;\n");
+      return;
+    }
+    if (facts(state, node).annotation != 1) { tempStart(state, node); }
+    if (method) { classCallableName(state, owner, call.declaration, false); }
+    else if (target.kind == "function" && target.body == 0
+        && !(call.target == state.types.graph.httpModule && isHttpBodyView(file, call.declaration))) {
+      const symbol = nativeSymbol(file, target.name, target.linkName);
+      if (isPrivateStringPrimitive(state.types.graph, call.target, symbol)) { emitSymbolBytes(symbol); }
+      else { emitNativeName(symbol); }
+    }
+    else { functionName(state, call.target, call.declaration); }
+    std.print("(");
+    if (method) {
+      temp(receiver);
+      if (first != 0) { std.print(", "); }
+    }
+    emitArgumentTemps(state, first);
+    if (target.kind == "function") {
+      emitOmittedArguments(state, call.target, file, target.parameters, first, method);
+    }
+    std.print(");\n");
+  });
+}
+
+fn emitOmittedArguments(state: Emitter, module: usize, file: ParsedSource, parameters: usize,
+    supplied: usize, receiver: boolean): void {
+  unsafe(() => {
+    let param = parameters;
+    let arg = supplied;
+    let comma = receiver || supplied != 0;
+    while (arg != 0) {
+      param = linkAt(file, param).next;
+      arg = linkAt(state.file, arg).next;
+    }
+    while (param != 0) {
+      const entry = linkAt(file, param);
+      const syntax = nodeAt(file, entry.node).syntax;
+      if (syntax.kind != "parameter" || !syntax.optional) { exit(70); return; }
+      if (comma) { std.print(", "); }
+      std.print("("); emitType(state, ptrRead(factsAt(state.types, module, syntax.typeNode)).annotation); std.print("){0}");
+      comma = true;
+      param = entry.next;
+    }
+  });
+}
+
+fn emitNew(state: Emitter, node: usize, first: usize, span: Span, stack: boolean): void {
+  unsafe(() => {
+    const id = facts(state, node).annotation;
+    evaluateArguments(state, first);
+    convertArguments(state, first);
+    if (stack) {
+      std.print("struct xts_object_"); typeName(state, id); std.print(" xts_stack_object_"); std.print(node); std.print(" = {0};\n");
+      tempStart(state, node); std.print("&xts_stack_object_"); std.print(node); std.print(";\n");
+    } else {
+      tempStart(state, node);
+      std.print("xts_alloc_object(sizeof(struct xts_object_"); typeName(state, id);
+      std.print("), _Alignof(struct xts_object_"); typeName(state, id); std.print(")");
+      sourceLocation(state, span); std.print(");\n");
+    }
+    if (usesCollection(state, id)) {
+      temp(node); std.print("->xts_map = ("); collectionStorageName(state.types, id); std.print("){0};\n");
+    }
+    classCallableName(state, id, 0, true); std.print("("); temp(node);
+    if (first != 0) { std.print(", "); emitArgumentTemps(state, first); }
+    const owner = typeAt(state.types, id);
+    const file = moduleAt(state.types.graph, owner.module).file;
+    const decl = nodeAt(file, owner.node).syntax;
+    if (decl.kind == "class_declaration" && decl.constructorNode != 0) {
+      const ctor = nodeAt(file, decl.constructorNode - 1).syntax;
+      if (ctor.kind == "function") { emitOmittedArguments(state, owner.module, file, ctor.parameters, first, true); }
+    }
+    std.print(");\n");
+  });
+}
+
+fn evaluateArguments(state: Emitter, first: usize): void {
+  unsafe(() => {
+    let cursor = first;
+    while (cursor != 0) {
+      const entry = linkAt(state.file, cursor);
+      emitExpression(state, entry.node);
+      cursor = entry.next;
+    }
+  });
+}
+
+fn convertArguments(state: Emitter, first: usize): void {
+  unsafe(() => {
+    let cursor = first;
+    while (cursor != 0) {
+      const entry = linkAt(state.file, cursor);
+      const known = facts(state, entry.node);
+      if (known.conversion != 0) { emitConversion(state, entry.node, known.annotation, known.conversion); }
+      cursor = entry.next;
+    }
+  });
+}
+
+fn emitArgumentTemps(state: Emitter, first: usize): void {
+  unsafe(() => {
+    let cursor = first;
+    while (cursor != 0) {
+      const entry = linkAt(state.file, cursor);
+      if (cursor != first) { std.print(", "); }
+      valueRef(state, entry.node);
+      cursor = entry.next;
+    }
+  });
+}
+
+fn emitArray(state: Emitter, node: usize, elements: usize): void {
+  unsafe(() => {
+    tempStart(state, node); std.print("{0};\n");
+    let cursor = elements;
+    let index: usize = 0;
+    while (cursor != 0) {
+      const entry = linkAt(state.file, cursor);
+      emitExpression(state, entry.node);
+      temp(node); std.print(".data["); std.print(index); std.print("] = "); temp(entry.node); std.print(";\n");
+      index++;
+      cursor = entry.next;
+    }
+  });
+}
+
+fn propertyKeyName(node: usize): void { std.print("xts_key"); std.print(node); }
+
+fn propertyHashName(node: usize): void { std.print("xts_key_hash"); std.print(node); }
+
+fn emitPropertyKey(node: usize, key: Bytes): void {
+  unsafe(() => {
+    // Identifier keys are ASCII. UTF-16 literals allow Clang to share equal keys in a unit.
+    std.print("const xts_string "); propertyKeyName(node); std.print(" = { u\"");
+    let hash: usize = 2166136261;
+    for (let index: usize = 0; index < key.length; index++) {
+      const unit = byteAt(key, index);
+      putchar(unit as i32);
+      hash = ((hash ^ (unit as usize)) * 16777619) % 4294967296;
+    }
+    std.print("\", "); std.print(key.length); std.print(" };\nconst uint32_t ");
+    propertyHashName(node); std.print(" = UINT32_C("); std.print(hash); std.print(");\n");
+  });
+}
+
+fn emitDynamicSet(state: Emitter, base: usize, key: usize, value: usize, span: Span, named: boolean): void {
+  unsafe(() => {
+    if (named) { std.print("xts_v_object_set_named("); }
+    else { std.print("xts_v_object_set("); }
+    temp(base); std.print(", "); propertyKeyName(key);
+    if (named) { std.print(", "); propertyHashName(key); }
+    std.print(", "); valueRef(state, value); sourceLocation(state, span); std.print(");\n");
+  });
+}
+
+fn emitDynamicRecord(state: Emitter, node: usize, fields: usize, span: Span): void {
+  unsafe(() => {
+    tempStart(state, node); std.print("xts_v_object_new(");
+    std.print("\"module "); std.print(state.module); std.print("\", "); std.print(span.line); std.print(");\n");
+    let cursor = fields;
+    while (cursor != 0) {
+      const entry = linkAt(state.file, cursor);
+      const source = nodeAt(state.file, entry.node);
+      const field = source.syntax;
+      if (field.kind == "field") {
+        emitPropertyKey(entry.node, tokenName(state.file, field.name));
+        emitValueFor(state, field.value);
+        emitDynamicSet(state, node, entry.node, field.value, source.span, true);
+      }
+      cursor = entry.next;
+    }
+  });
+}
+
+fn dynamicSlotName(binding: usize, slot: usize): void {
+  std.print("xts_dynamic_"); std.print(binding); std.print("_"); std.print(slot);
+}
+
+fn emitDynamicSlotRef(state: Emitter, access: usize, slot: usize): void {
+  unsafe(() => {
+    const member = nodeAt(state.file, ungroup(state.file, access)).syntax;
+    if (member.kind == "member") { dynamicSlotName(facts(state, member.base).local, slot); }
+  });
+}
+
+fn emitCapturedDynamicValue(state: Emitter, value: usize, span: Span): void {
+  unsafe(() => {
+    // Only strings, including runtime-tagged values, may borrow a buffer.
+    const kind = typeAt(state.types, facts(state, value).annotation).kind;
+    if (kind != 4 && kind != 21) { valueRef(state, value); return; }
+    std.print("xts_v_capture_value("); valueRef(state, value); sourceLocation(state, span); std.print(")");
+  });
+}
+
+fn emitScopedDynamicRecord(state: Emitter, initializer: usize, binding: usize): void {
+  unsafe(() => {
+    const record = nodeAt(state.file, ungroup(state.file, initializer)).syntax;
+    if (record.kind != "record") { exit(70); return; }
+    let cursor = record.fields;
+    let slot: usize = 1;
+    while (cursor != 0) {
+      const entry = linkAt(state.file, cursor);
+      const source = nodeAt(state.file, entry.node);
+      const field = source.syntax;
+      if (field.kind == "field") {
+        emitValueFor(state, field.value);
+        std.print("xts_v_value "); dynamicSlotName(binding, slot); std.print(" = ");
+        emitCapturedDynamicValue(state, field.value, source.span); std.print(";\n(void)");
+        dynamicSlotName(binding, slot); std.print(";\n");
+        slot++;
+      }
+      cursor = entry.next;
+    }
+  });
+}
+
+fn emitRecord(state: Emitter, node: usize, inner: usize, fields: usize): void {
+  unsafe(() => {
+    if (typeAt(state.types, facts(state, node).annotation).kind == 20) {
+      emitDynamicRecord(state, node, fields, nodeAt(state.file, inner).span); return;
+    }
+    const variant = facts(state, inner).variant;
+    tempStart(state, node); std.print("{0};\n");
+    if (variant != 0) {
+      temp(node); std.print(".tag = ");
+      std.print(variantOrdinal(state.types, facts(state, node).annotation, variant)); std.print(";\n");
+    }
+    let cursor = fields;
+    while (cursor != 0) {
+      const entry = linkAt(state.file, cursor);
+      const field = nodeAt(state.file, entry.node).syntax;
+      const target = facts(state, entry.node);
+      if (field.kind == "field" && target.field != 0) {
+        emitValueFor(state, field.value);
+        temp(node); fieldSuffix(state, facts(state, node).annotation, target.fieldModule, target.fieldNode, variant);
+        std.print(" = "); valueRef(state, field.value); std.print(";\n");
+      }
+      cursor = entry.next;
+    }
+  });
+}
+
+fn localType(state: Emitter, local: usize): usize {
+  unsafe(() => {
+    const syntax = nodeAt(state.file, local - 1).syntax;
+    if (syntax.kind == "parameter") {
+      const inferred = facts(state, local - 1).annotation;
+      if (inferred != 0) { return inferred; }
+      if (hasParameterType(syntax.typeNode)) { return facts(state, syntax.typeNode).annotation; }
+      return 0;
+    }
+    if (syntax.kind == "binding") {
+      if (syntax.typeNode != 0) { return facts(state, syntax.typeNode - 1).annotation; }
+      return facts(state, syntax.initializer - 1).annotation;
+    }
+    return 0;
+  });
+}
+
+fn emitLocal(state: Emitter, node: usize): void {
+  unsafe(() => {
+    const value = facts(state, node);
+    if (typeAt(state.types, value.annotation).kind == 10) {
+      const original = typeAt(state.types, localType(state, value.local));
+      if (original.kind == 12) {
+        std.print("{ .data = "); localSlot(state, value.local); std.print(".data, .length = ");
+        std.print(original.length); std.print(" }"); return;
+      }
+    }
+    localSlot(state, value.local);
+    if (value.unwrap && typeAt(state.types, value.annotation).kind != 16) { std.print(".value"); }
+  });
+}
+
+fn emitContainerRef(state: Emitter, base: usize): void {
+  unsafe(() => {
+    const local = facts(state, base).local;
+    if (local == 0) { temp(base); }
+    else { localSlot(state, local); }
+  });
+}
+
+fn emitLength(state: Emitter, base: usize): void {
+  unsafe(() => {
+    const known = facts(state, base);
+    const layout = typeAt(state.types, known.annotation);
+    if (layout.kind == 12) { std.print(layout.length); }
+    else { emitContainerRef(state, base); std.print(".length"); }
+  });
+}
+
+fn dynamicReceiver(state: Emitter, node: usize): boolean {
+  unsafe(() => {
+    const syntax = nodeAt(state.file, ungroup(state.file, node)).syntax;
+    if (syntax.kind == "member") { return typeAt(state.types, facts(state, syntax.base).annotation).kind == 20; }
+    if (syntax.kind == "index") { return typeAt(state.types, facts(state, syntax.base).annotation).kind == 20; }
+    return false;
+  });
+}
+
+fn prepareDynamicProperty(state: Emitter, node: usize): usize {
+  unsafe(() => {
+    const syntax = nodeAt(state.file, ungroup(state.file, node)).syntax;
+    if (syntax.kind == "member") {
+      emitExpression(state, syntax.base);
+      emitPropertyKey(node, nameBytes(state.file, syntax.name));
+      return syntax.base;
+    }
+    if (syntax.kind == "index") {
+      emitExpression(state, syntax.base);
+      emitExpression(state, syntax.index);
+      std.print("xts_string "); propertyKeyName(node); std.print(" = "); temp(syntax.index); std.print(";\n");
+      return syntax.base;
+    }
+    exit(70); return 0;
+  });
+}
+
+fn emitMember(state: Emitter, node: usize, inner: usize, base: usize, span: Span): void {
+  unsafe(() => {
+    const member = facts(state, inner);
+    const baseType = facts(state, base).annotation;
+    const kind = typeAt(state.types, baseType).kind;
+    if (member.field != 0 || kind == 4 || kind == 14
+        || ((kind == 10 || kind == 11) && facts(state, base).local == 0)) { emitExpression(state, base); }
+    tempStart(state, node);
+    if (member.field != 0) {
+      temp(base); fieldSuffix(state, baseType, member.fieldModule, member.fieldNode, member.variant);
+    }
+    else if (kind == 4) { temp(base); std.print(".len"); }
+    else if (kind == 14) {
+      if (member.guardVariant != 0) {
+        temp(base); std.print(".tag == "); std.print(variantOrdinal(state.types, baseType, member.guardVariant));
+      } else {
+        tagTableName(state, baseType); std.print("[xts_checked_index("); temp(base); std.print(".tag, sizeof(");
+        tagTableName(state, baseType); std.print(") / sizeof(xts_string)"); sourceLocation(state, span); std.print(")]");
+      }
+    }
+    else { emitLength(state, base); }
+    std.print(";\n");
+  });
+}
+
+fn indexName(node: usize): void { std.print("xts_index"); std.print(node); }
+
+fn prepareIndex(state: Emitter, node: usize, base: usize, index: usize, span: Span): void {
+  unsafe(() => {
+    if (facts(state, base).local == 0) { emitExpression(state, base); }
+    emitExpression(state, index);
+    std.print("size_t "); indexName(node); std.print(" = xts_checked_index("); temp(index); std.print(", ");
+    emitLength(state, base); sourceLocation(state, span); std.print(");\n");
+  });
+}
+
+fn emitIndexSlot(state: Emitter, node: usize, base: usize): void {
+  unsafe(() => { emitContainerRef(state, base); std.print(".data["); indexName(node); std.print("]"); });
+}
+
+fn prepareTarget(state: Emitter, node: usize): void {
+  unsafe(() => {
+    const source = nodeAt(state.file, ungroup(state.file, node));
+    const syntax = source.syntax;
+    if (syntax.kind == "index") { prepareIndex(state, node, syntax.base, syntax.index, source.span); }
+    else if (syntax.kind == "member") {
+      const id = facts(state, syntax.base).annotation;
+      if (typeAt(state.types, id).kind == 16) { emitExpression(state, syntax.base); }
+      else { prepareTarget(state, syntax.base); }
+    }
+  });
+}
+
+fn emitTarget(state: Emitter, node: usize): void {
+  unsafe(() => {
+    const inner = ungroup(state.file, node);
+    const syntax = nodeAt(state.file, inner).syntax;
+    if (syntax.kind == "index") { emitIndexSlot(state, node, syntax.base); }
+    else if (syntax.kind == "member") {
+      const id = facts(state, syntax.base).annotation;
+      if (typeAt(state.types, id).kind == 16) { temp(syntax.base); }
+      else { emitTarget(state, syntax.base); }
+      const member = facts(state, inner);
+      fieldSuffix(state, facts(state, syntax.base).annotation, member.fieldModule, member.fieldNode, member.variant);
+    }
+    else { emitLocal(state, node); }
+  });
+}
+
+fn closureEnvironmentName(node: usize): void { std.print("xts_env_"); std.print(node); }
+
+fn emitArrowValue(state: Emitter, node: usize, arrow: usize, span: Span): void {
+  unsafe(() => {
+    if (!state.text.closures) {
+      tempStart(state, node); arrowName(state, arrow); std.print(";\n"); return;
+    }
+    const first = facts(state, arrow).captures;
+    if (first != 0) {
+      let count: usize = 0;
+      for (let link = first; link != 0; link = captureAt(state.types, link).next) { count++; }
+      std.print("void **"); closureEnvironmentName(node); std.print(" = xts_alloc_object(");
+      std.print(count); std.print(" * sizeof(void *), _Alignof(void *)"); sourceLocation(state, span); std.print(");\n");
+      let index: usize = 0;
+      for (let link = first; link != 0; link = captureAt(state.types, link).next) {
+        const capture = captureAt(state.types, link);
+        closureEnvironmentName(node); std.print("["); std.print(index); std.print("] = ");
+        cellName(capture.declaration); std.print(";\n"); index++;
+      }
+    }
+    tempStart(state, node); std.print("{ .code = "); arrowName(state, arrow); std.print(", .environment = ");
+    if (first == 0) { std.print("NULL"); }
+    else { closureEnvironmentName(node); }
+    std.print(" };\n");
+  });
+}
+
+fn emitExpression(state: Emitter, node: usize): void {
+  unsafe(() => {
+    const inner = ungroup(state.file, node);
+    const source = nodeAt(state.file, inner);
+    const syntax = source.syntax;
+    if (syntax.kind == "await") {
+      const id = facts(state, node).annotation;
+      if (id != 1) {
+        const operation = facts(state, ungroup(state.file, syntax.expression)).intrinsic;
+        if (asyncTcpCall(operation)) { emitAsyncTcpResult(state, node, id, operation); }
+        else if (operation == 29) { emitAsyncFetchResult(state, node, id); }
+        else { tempStart(state, node); std.print("xts_frame->awaited.v"); std.print(id); std.print(";\n"); }
+      }
+      return;
+    }
+    if (syntax.kind == "arrow") {
+      emitArrowValue(state, node, inner, source.span); return;
+    }
+    if (syntax.kind == "identifier" || syntax.kind == "member") {
+      const value = facts(state, inner);
+      if (value.target != 0 && typeAt(state.types, facts(state, node).annotation).kind == 19) {
+        tempStart(state, node);
+        if (state.text.closures) {
+          std.print("{ .code = "); callbackAdapterName(state, value.target, value.declaration);
+          std.print(", .environment = NULL }");
+        } else { functionName(state, value.target, value.declaration); }
+        std.print(";\n"); return;
+      }
+    }
+    if (syntax.kind == "binary") { emitBinary(state, node, inner, syntax.operator, syntax.left, syntax.right); return; }
+    if (syntax.kind == "call") { emitCall(state, node, inner, syntax.callee, syntax.arguments, source.span); return; }
+    if (syntax.kind == "new") { emitNew(state, node, syntax.arguments, source.span, false); return; }
+    if (syntax.kind == "cast") { emitCast(state, node, syntax.value, source.span); return; }
+    if (syntax.kind == "array") { emitArray(state, node, syntax.elements); return; }
+    if (syntax.kind == "record") { emitRecord(state, node, inner, syntax.fields); return; }
+    if (state.text.vObject && dynamicReceiver(state, node)) {
+      const slot = scopedDynamicSlot(state, node);
+      if (slot != 0) {
+        tempStart(state, node); emitDynamicSlotRef(state, node, slot); std.print(";\n");
+        return;
+      }
+      const base = prepareDynamicProperty(state, node);
+      tempStart(state, node);
+      if (syntax.kind == "member") { std.print("xts_v_object_get_named("); }
+      else { std.print("xts_v_object_get("); }
+      temp(base); std.print(", "); propertyKeyName(node);
+      if (syntax.kind == "member") { std.print(", "); propertyHashName(node); }
+      std.print(");\n"); return;
+    }
+    if (syntax.kind == "member") { emitMember(state, node, inner, syntax.base, source.span); return; }
+    if (syntax.kind == "string") { emitString(state, node, tokenAt(state.file.lexer.tokens, syntax.token).text); return; }
+    if (syntax.kind == "template") { emitStringJoin(state, node, source.span, false); return; }
+    if (syntax.kind == "non_null") {
+      const layout = typeAt(state.types, facts(state, syntax.operand).annotation);
+      const tagged = layout.kind == 17 && !nullableReference(state.types, layout);
+      emitExpression(state, syntax.operand);
+      if (layout.kind == 17) {
+        std.print("if (!"); temp(syntax.operand);
+        if (tagged) { std.print(".has"); }
+        std.print(") xts_trap(\"non-null assertion failed\", ");
+        printModulePath(state.types.graph, state.module); std.print(", "); std.print(syntax.operator.line); std.print(");\n");
+      }
+      tempStart(state, node); temp(syntax.operand);
+      if (tagged) { std.print(".value"); }
+      std.print(";\n"); return;
+    }
+    if (syntax.kind == "unary") {
+      emitExpression(state, syntax.operand);
+      tempStart(state, node);
+      if (byteAt(state.file.lexer.source, syntax.operator.start) == 33) { std.print("!"); temp(syntax.operand); }
+      else if (byteAt(state.file.lexer.source, syntax.operator.start) == 126) {
+        std.print("("); emitType(state, facts(state, node).annotation); std.print(")(~("); temp(syntax.operand); std.print("))");
+      }
+      else { emitArithmetic(state, facts(state, syntax.operand).annotation, 45, 0, syntax.operand, true, source.span); }
+    } else {
+      if (syntax.kind == "index") { prepareIndex(state, node, syntax.base, syntax.index, source.span); }
+      tempStart(state, node);
+      if (syntax.kind == "null" || syntax.kind == "undefined") { std.print("{0}"); }
+      else if (syntax.kind == "number") { emitNumber(state, source.span, syntax.value); }
+      else if (syntax.kind == "boolean") { std.print(syntax.value); }
+      else if (syntax.kind == "identifier") { emitLocal(state, node); }
+      else if (syntax.kind == "this") { std.print("xts_self"); }
+      else if (syntax.kind == "index") { emitIndexSlot(state, node, syntax.base); }
+    }
+    std.print(";\n");
+  });
+}
+
+fn emitBlock(state: Emitter, first: usize): void {
+  unsafe(() => {
+    std.print("{\n");
+    let cursor = first;
+    while (cursor != 0) {
+      const statement = linkAt(state.file, cursor);
+      emitStatement(state, statement.node);
+      cursor = statement.next;
+    }
+    std.print("}\n");
+  });
+}
+
+fn emitScoped(state: Emitter, node: usize): void {
+  unsafe(() => { std.print("{\n"); emitStatement(state, node); std.print("}\n"); });
+}
+
+fn emitLoop(state: Emitter, node: usize, initializer: usize, condition: usize, update: usize, body: usize): void {
+  unsafe(() => {
+    std.print("{\n");
+    if (initializer != 0) { emitStatement(state, initializer - 1); }
+    if (update != 0) {
+      if (state.asyncLabels) { std.print("goto xts_first"); std.print(node); std.print(";\n"); }
+      else { std.print("bool xts_first"); std.print(node); std.print(" = true;\n"); }
+    }
+    std.print("for (;;) {\n");
+    if (update != 0) {
+      // Resume labels can enter the loop body without executing the loop head.
+      // Jump past the first update instead of keeping a stack-local first-iteration flag.
+      if (state.asyncLabels) {
+        emitScoped(state, update - 1);
+        std.print("xts_first"); std.print(node); std.print(":;\n");
+      } else {
+        // Putting the update at the head preserves native continue semantics.
+        std.print("if (!xts_first"); std.print(node); std.print(") "); emitScoped(state, update - 1);
+        std.print("xts_first"); std.print(node); std.print(" = false;\n");
+      }
+    }
+    if (condition != 0) {
+      emitExpression(state, condition - 1);
+      std.print("if (!"); temp(condition - 1); std.print(") break;\n");
+    }
+    emitScoped(state, body);
+    std.print("}\n}\n");
+  });
+}
+
+fn emitIncDec(state: Emitter, target: usize, delta: i32, span: Span): void {
+  unsafe(() => {
+    const id = facts(state, target).annotation;
+    let op: u8 = 45;
+    if (delta > 0) { op = 43; }
+    prepareTarget(state, target);
+    emitTarget(state, target); std.print(" = ");
+    beginIntegerOperation(id, op);
+    emitTarget(state, target); std.print(", 1");
+    endIntegerOperation(state, id, op, span); std.print(";\n");
+  });
+}
+
+fn emitSwitch(state: Emitter, selector: usize, first: usize, span: Span): void {
+  unsafe(() => {
+    const selected = nodeAt(state.file, ungroup(state.file, selector)).syntax;
+    if (selected.kind != "member") {
+      std.print("/* invalid switch selector */\n");
+      return;
+    }
+    const base = ungroup(state.file, selected.base);
+    const baseFacts = facts(state, base);
+    const unionType = baseFacts.annotation;
+    std.print("switch ("); localSlot(state, baseFacts.local); std.print(".tag) {\n");
+    let cursor = first;
+    let sawDefault = false;
+    while (cursor != 0) {
+      const entry = linkAt(state.file, cursor);
+      const item = nodeAt(state.file, entry.node).syntax;
+      if (item.kind != "switch_case") { return; }
+      if (item.label == 0) {
+        sawDefault = true;
+        std.print("default: ");
+      }
+      else {
+        const label = facts(state, item.label - 1);
+        std.print("case "); std.print(variantOrdinal(state.types, unionType, label.variant)); std.print(": ");
+      }
+      emitStatement(state, item.body);
+      std.print("break;\n");
+      cursor = entry.next;
+    }
+    if (!sawDefault) {
+      std.print("default: xts_trap(\"invalid union tag\"");
+      sourceLocation(state, span);
+      std.print(");\n");
+    }
+    std.print("}\n");
+  });
+}
+
+fn emitBindingValue(state: Emitter, initializer: usize, storage: u8): void {
+  unsafe(() => {
+    if (storage == 4 && emitBorrowedNumberText(state, initializer)) { return; }
+    if (storage == 3 || storage == 5) {
+      const source = nodeAt(state.file, ungroup(state.file, initializer));
+      const syntax = source.syntax;
+      if (storage == 3 && syntax.kind == "new") {
+        const owner = typeAt(state.types, facts(state, initializer).annotation);
+        if (!ptrRead(ptrOffset(state.localStorage, owner.node)).escapingReceiver) {
+          emitNew(state, initializer, syntax.arguments, source.span, true); return;
+        }
+      } else if (storage == 5) {
+        if (syntax.kind == "template") { emitStringJoin(state, initializer, source.span, true); return; }
+        if (syntax.kind == "binary") { emitStringJoin(state, initializer, syntax.operator, true); return; }
+      }
+    }
+    emitValueFor(state, initializer);
+  });
+}
+
+fn allocateCell(state: Emitter, declaration: usize, id: usize, span: Span): void {
+  unsafe(() => {
+    emitType(state, id); std.print(" *"); cellName(declaration); std.print(" = xts_alloc_object(sizeof(");
+    emitType(state, id); std.print("), _Alignof("); emitType(state, id); std.print(")");
+    sourceLocation(state, span); std.print(");\n");
+  });
+}
+
+fn emitStatement(state: Emitter, node: usize): void {
+  unsafe(() => {
+    const source = nodeAt(state.file, node);
+    const syntax = source.syntax;
+    if (state.asyncLabels) {
+      const suspension = asyncSuspension(state.file, node);
+      if (suspension != 0) {
+        emitAsyncLabelWait(state, suspension - 1, suspension != node + 1);
+        if (suspension == node + 1) { return; }
+      }
+    }
+    if (syntax.kind == "binding") {
+      if (asyncFrameSlot(state, node + 1)) {
+        if (syntax.initializer != 0) { emitValueFor(state, syntax.initializer - 1); }
+        localSlot(state, node + 1); std.print(" = ");
+        if (syntax.initializer != 0) { valueRef(state, syntax.initializer - 1); }
+        else if (localType(state, node + 1) >= 9) {
+          std.print("("); emitType(state, localType(state, node + 1)); std.print("){0}");
+        } else { std.print("0"); }
+        std.print(";\n");
+        return;
+      }
+      if (state.text.vObject && ptrIsNull(state.asyncSlots) && bindingStorage(state, node + 1) == 6) {
+        emitScopedDynamicRecord(state, syntax.initializer - 1, node + 1);
+        return;
+      }
+      if (scopedCollectionBinding(state, node + 1)) {
+        const id = facts(state, syntax.initializer - 1).annotation;
+        std.print("struct xts_object_"); typeName(state, id); std.print(" "); scopedCollectionObjectName(node + 1); std.print(" = {0};\n");
+        std.print("xts_scoped_collection "); scopedCollectionName(node + 1);
+        std.print(" __attribute__((cleanup(xts_release_scoped_collection))) = { .table = &");
+        scopedCollectionObjectName(node + 1); std.print(".xts_map };\n");
+        emitType(state, id); std.print(" "); localName(node + 1); std.print(" = &"); scopedCollectionObjectName(node + 1);
+        std.print(";\n(void)"); localName(node + 1); std.print(";\n");
+        return;
+      }
+      let id: usize = 0;
+      if (syntax.initializer != 0) {
+        emitBindingValue(state, syntax.initializer - 1, bindingStorage(state, node + 1));
+        const known = facts(state, syntax.initializer - 1);
+        if (syntax.typeNode != 0) { id = facts(state, syntax.typeNode - 1).annotation; }
+        else if (known.conversion != 0) { id = known.conversion; }
+        else { id = known.annotation; }
+      } else { id = facts(state, syntax.typeNode - 1).annotation; }
+      const boxed = state.text.closures && facts(state, node).boxed;
+      if (boxed) {
+        allocateCell(state, node + 1, id, source.span);
+        localSlot(state, node + 1);
+      } else { emitType(state, id); std.print(" "); localName(node + 1); }
+      std.print(" = ");
+      if (syntax.initializer != 0) { valueRef(state, syntax.initializer - 1); }
+      else {
+        if (boxed) { std.print("("); emitType(state, id); std.print(")"); }
+        std.print("{0}");
+      }
+      std.print(";\n(void)"); localSlot(state, node + 1); std.print(";\n");
+    } else if (syntax.kind == "assignment") {
+      if (state.text.vObject && dynamicReceiver(state, syntax.target)) {
+        const slot = scopedDynamicSlot(state, syntax.target);
+        if (slot != 0) {
+          emitValueFor(state, syntax.value);
+          emitDynamicSlotRef(state, syntax.target, slot); std.print(" = ");
+          emitCapturedDynamicValue(state, syntax.value, source.span); std.print(";\n");
+          return;
+        }
+        const target = nodeAt(state.file, ungroup(state.file, syntax.target)).syntax;
+        const base = prepareDynamicProperty(state, syntax.target);
+        emitValueFor(state, syntax.value);
+        emitDynamicSet(state, base, syntax.target, syntax.value, source.span, target.kind == "member");
+        return;
+      }
+      prepareTarget(state, syntax.target);
+      emitValueFor(state, syntax.value);
+      emitTarget(state, syntax.target); std.print(" = ");
+      storedValueRef(state, syntax.value, classFieldTarget(state, syntax.target)); std.print(";\n");
+    } else if (syntax.kind == "inc_dec") { emitIncDec(state, syntax.target, syntax.delta, source.span); }
+    else if (syntax.kind == "return") {
+      if (!ptrIsNull(state.asyncSlots)) {
+        if (syntax.value != 0) {
+          const id = facts(state, syntax.value - 1).annotation;
+          if (id != 1) {
+            emitValueFor(state, syntax.value - 1);
+            std.print("if (xts_frame->task.result != NULL) *(");
+            emitType(state, id); std.print(" *)xts_frame->task.result = "); valueRef(state, syntax.value - 1); std.print(";\n");
+          }
+        }
+        emitAsyncFinish();
+        return;
+      }
+      if (syntax.value == 0) { std.print("return;\n"); }
+      else {
+        emitValueFor(state, syntax.value - 1);
+        std.print("return "); valueRef(state, syntax.value - 1); std.print(";\n");
+      }
+    } else if (syntax.kind == "expression_statement") {
+      emitExpression(state, syntax.expression);
+      if (facts(state, syntax.expression).annotation != 1) { std.print("(void)"); temp(syntax.expression); std.print(";\n"); }
+    } else if (syntax.kind == "block") { emitBlock(state, syntax.statements); }
+    else if (syntax.kind == "unsafe") { emitStatement(state, syntax.body); }
+    else if (syntax.kind == "if") {
+      emitExpression(state, syntax.condition);
+      std.print("if ("); temp(syntax.condition); std.print(") "); emitScoped(state, syntax.thenBranch);
+      if (syntax.elseBranch != 0) { std.print("else "); emitScoped(state, syntax.elseBranch - 1); }
+    } else if (syntax.kind == "switch") { emitSwitch(state, syntax.selector, syntax.cases, source.span); }
+    else if (syntax.kind == "while") { emitLoop(state, node, 0, syntax.condition + 1, 0, syntax.body); }
+    else if (syntax.kind == "for") { emitLoop(state, node, syntax.initializer, syntax.condition, syntax.update, syntax.body); }
+    else if (syntax.kind == "break") { std.print("break;\n"); }
+    else if (syntax.kind == "continue") { std.print("continue;\n"); }
+  });
+}
+
+fn emitBoundaryChecks(state: Emitter, parameters: usize, span: Span): void {
+  unsafe(() => {
+    let cursor = parameters;
+    while (cursor != 0) {
+      const entry = linkAt(state.file, cursor);
+      const syntax = nodeAt(state.file, entry.node).syntax;
+      if (syntax.kind == "parameter") {
+        const type = typeAt(state.types, facts(state, syntax.typeNode).annotation);
+        if (type.kind == 4 || type.kind == 10 || type.kind == 11) {
+          std.print("xts_check_slice("); localName(entry.node + 1); std.print(".data, ");
+          localName(entry.node + 1);
+          if (type.kind == 4) { std.print(".len, sizeof(uint16_t), _Alignof(uint16_t)"); }
+          else {
+            std.print(".length, sizeof("); emitType(state, type.element);
+            std.print("), _Alignof("); emitType(state, type.element); std.print(")");
+          }
+          sourceLocation(state, span); std.print(");\n");
+        }
+      }
+      cursor = entry.next;
+    }
+  });
+}
+
+fn emitAllocationScopes(runtime: RuntimeUses, net: boolean): void {
+  if (runtime.allocation) {
+    std.print("xts_string_scope xts_strings __attribute__((cleanup(xts_leave_string_scope))) = {0};\n");
+    std.print("xts_enter_string_scope(&xts_strings);\n");
+  }
+  if (runtime.objects) {
+    std.print("xts_object_scope xts_objects __attribute__((cleanup(xts_leave_object_scope))) = {0};\n");
+    std.print("xts_enter_object_scope(&xts_objects);\n");
+  }
+  if (net) {
+    std.print("xts_net_scope xts_sockets __attribute__((cleanup(xts_leave_net_scope))) = {0};\n");
+    std.print("xts_enter_net_scope(&xts_sockets);\n");
+  }
+}
+
+fn emitParameters(state: Emitter, first: usize, mode: i32): void {
+  unsafe(() => {
+    let parameter = first;
+    while (parameter != 0) {
+      const entry = linkAt(state.file, parameter);
+      const param = nodeAt(state.file, entry.node).syntax;
+      if (param.kind == "parameter") {
+        if (parameter != first) { std.print(", "); }
+        emitType(state, facts(state, param.typeNode).annotation);
+        if (mode != 2) { std.print(" "); localName(entry.node + 1); }
+      }
+      parameter = entry.next;
+    }
+  });
+}
+
+fn emitBoxedParameters(state: Emitter, first: usize): void {
+  if (!state.text.closures) { return; }
+  unsafe(() => {
+    let cursor = first;
+    while (cursor != 0) {
+      const entry = linkAt(state.file, cursor);
+      if (facts(state, entry.node).boxed) {
+        const declaration = entry.node + 1;
+        allocateCell(state, declaration, localType(state, declaration), nodeAt(state.file, entry.node).span);
+        localSlot(state, declaration); std.print(" = "); localName(declaration); std.print(";\n");
+      }
+      cursor = entry.next;
+    }
+  });
+}
+
+// Class bodies are private XTS symbols. Split units share their receiver by pointer.
+// For an implicit constructor, node is the class declaration itself.
+fn emitClassCallable(state: Emitter, owner: usize, node: usize, mode: i32): void {
+  unsafe(() => {
+    const type = typeAt(state.types, owner);
+    const declaration = nodeAt(state.file, type.node).syntax;
+    if (declaration.kind != "class_declaration") { exit(70); return; }
+    const initializer = node == type.node || declaration.constructorNode == node + 1;
+    const syntax = nodeAt(state.file, node).syntax;
+    let result: usize = 1;
+    let parameters: usize = 0;
+    let body: usize = 0;
+    if (syntax.kind == "function") {
+      if (syntax.returnType != 0) { result = facts(state, syntax.returnType - 1).annotation; }
+      parameters = syntax.parameters;
+      body = syntax.body;
+    }
+    if (ptrIsNull(state.symbols)) { std.print("static "); }
+    else { std.print("__attribute__((visibility(\"hidden\"))) "); }
+    emitType(state, result); std.print(" "); classCallableName(state, owner, node, initializer);
+    std.print("("); emitType(state, owner);
+    if (mode != 2) { std.print(" xts_self"); }
+    if (parameters != 0) { std.print(", "); emitParameters(state, parameters, mode); }
+    if (mode != 0) { std.print(");\n"); return; }
+    std.print(") {\n(void)xts_self;\n");
+    emitBoxedParameters(state, parameters);
+    if (initializer) {
+      let cursor = declaration.fields;
+      while (cursor != 0) {
+        const link = linkAt(state.file, cursor);
+        const field = nodeAt(state.file, link.node).syntax;
+        if (field.kind == "field" && field.initializer != 0) {
+          emitValueFor(state, field.initializer - 1);
+          std.print("xts_self->"); printFieldNodeName(state.file, link.node);
+          std.print(" = "); storedValueRef(state, field.initializer - 1, true); std.print(";\n");
+        }
+        cursor = link.next;
+      }
+    }
+    if (body != 0) { emitStatement(state, body - 1); }
+    std.print("}\n");
+  });
+}
+
+fn emitCallbackAdapter(state: Emitter, node: usize, parameters: usize, result: usize, exported: boolean, mode: i32): void {
+  unsafe(() => {
+    if (ptrIsNull(state.callbackAdapters)) { return; }
+    const marks = ptrRead(ptrOffset(state.callbackAdapters, state.module - 1));
+    if (ptrRead(ptrOffset(marks, node)) == 0) { return; }
+    if (!ptrIsNull(state.symbols) && exported) { std.print("__attribute__((visibility(\"hidden\"))) "); }
+    else { std.print("static "); }
+    emitType(state, result); std.print(" "); callbackAdapterName(state, state.module, node);
+    std.print("(void *");
+    if (mode != 2) { std.print("xts_environment"); }
+    if (parameters != 0) { std.print(", "); emitParameters(state, parameters, mode); }
+    std.print(")");
+    if (mode != 0) { std.print(";\n"); return; }
+    std.print(" {\n(void)xts_environment;\n");
+    if (result != 1) { std.print("return "); }
+    functionName(state, state.module, node); std.print("(");
+    let cursor = parameters;
+    while (cursor != 0) {
+      const entry = linkAt(state.file, cursor);
+      if (cursor != parameters) { std.print(", "); }
+      localName(entry.node + 1);
+      cursor = entry.next;
+    }
+    std.print(");\n}\n");
+  });
+}
+
+fn isAsyncMarker(state: Emitter, node: usize): boolean {
+  unsafe(() => {
+    return asyncIntrinsicDeclaration(state.file, node, state.module == state.types.graph.osModule,
+      state.module == state.types.graph.netModule, state.module == state.types.graph.httpModule) != 0;
+  });
+}
+
+// mode: 0 definition, 1 local prototype, 2 imported prototype.
+fn emitFunction(state: Emitter, node: usize, mode: i32): void {
+  unsafe(() => {
+    const functionNode = nodeAt(state.file, node);
+    const syntax = functionNode.syntax;
+    if (syntax.kind != "function" || syntax.typeParameters != 0 || isAsyncMarker(state, node) || (mode == 0 && syntax.body == 0)) { return; }
+    if (state.module == state.types.graph.httpModule && isHttpBodyView(state.file, node)) {
+      if (mode != 1) { return; }
+      const result = facts(state, syntax.returnType - 1).annotation;
+      const data = linkAt(state.file, syntax.parameters);
+      const length = linkAt(state.file, data.next).node + 1;
+      std.print("static "); emitType(state, result); std.print(" "); functionName(state, state.module, node);
+      std.print("("); emitParameters(state, syntax.parameters, mode); std.print(") {\nif (");
+      localName(length); std.print(" > "); localName(data.node + 1);
+      std.print(".length) xts_trap(\"invalid HTTP body length\", \"http\", 0);\nreturn (");
+      emitType(state, result); std.print("){ .data = "); localName(data.node + 1);
+      std.print(".data, .length = "); localName(length); std.print(" };\n}\n");
+      return;
+    }
+    if (syntax.body == 0 && state.module == state.types.graph.stringsModule
+        && isPrivateStringPrimitive(state.types.graph, state.module, nativeSymbol(state.file, syntax.name, syntax.linkName))) { return; }
+    if (syntax.asynchronous) {
+      if (state.module != 1 || !isMain(state.file, syntax.name)) {
+        emitAsyncFunction(state, node, syntax.parameters, syntax.body - 1, mode, syntax.exported);
+      }
+      return;
+    }
+    const prototype = mode != 0;
+    const specialized = node >= state.file.ast.parser.nodes.length;
+    const exported = syntax.exported && syntax.body != 0 && !isInternalLibrary(state.types.graph, state.module)
+        && signatureStatus(state.types, state.module, node) == 0;
+    let result: usize = 1;
+    if (syntax.returnType != 0) { result = facts(state, syntax.returnType - 1).annotation; }
+    if (syntax.body == 0) { std.print("extern "); }
+    else if (exported) { std.print("__attribute__((visibility(\"default\"))) "); }
+    else if (!ptrIsNull(state.symbols) && (syntax.exported || specialized)) { std.print("__attribute__((visibility(\"hidden\"))) "); }
+    else { std.print("static "); }
+    emitType(state, result); std.print(" ");
+    if (syntax.body == 0) { emitNativeName(nativeSymbol(state.file, syntax.name, syntax.linkName)); }
+    else { functionName(state, state.module, node); }
+    std.print("(");
+    if (syntax.parameters == 0) { std.print("void"); }
+    emitParameters(state, syntax.parameters, mode);
+    std.print(")");
+    if (syntax.body == 0) {
+      std.print(" __asm__(XTS_ASM_LABEL(\"");
+      emitSymbolBytes(nativeSymbol(state.file, syntax.name, syntax.linkName)); std.print("\"))");
+    } else if (exported && prototype) {
+      std.print(" __asm__(XTS_ASM_LABEL(\""); printExportName(state.types, state.module, node); std.print("\"))");
+    }
+    if (prototype) { std.print(";\n"); }
+    else if (exported) {
+      std.print(" {\n"); emitBoundaryChecks(state, syntax.parameters, functionNode.span);
+      emitAllocationScopes(state.text, state.types.graph.netModule != 0);
+      emitBoxedParameters(state, syntax.parameters);
+      emitStatement(state, syntax.body - 1); std.print("}\n");
+    } else if (state.text.closures) {
+      std.print(" {\n"); emitBoxedParameters(state, syntax.parameters);
+      emitStatement(state, syntax.body - 1); std.print("}\n");
+    } else { std.print(" "); emitStatement(state, syntax.body - 1); }
+    if (syntax.body != 0) { emitCallbackAdapter(state, node, syntax.parameters, result, syntax.exported || specialized, mode); }
+  });
+}
+
+fn emitClosureBindings(state: Emitter, first: usize): void {
+  unsafe(() => {
+    if (first == 0) { std.print("(void)xts_environment;\n"); return; }
+    std.print("void **xts_captures = xts_environment;\n");
+    let index: usize = 0;
+    for (let link = first; link != 0; link = captureAt(state.types, link).next) {
+      const capture = captureAt(state.types, link);
+      emitType(state, capture.typeId); std.print(" *"); cellName(capture.declaration);
+      std.print(" = xts_captures["); std.print(index); std.print("];\n"); index++;
+    }
+  });
+}
+
+fn emitArrow(state: Emitter, node: usize, mode: i32): void {
+  unsafe(() => {
+    const syntax = nodeAt(state.file, node).syntax;
+    if (syntax.kind != "arrow") { return; }
+    const id = facts(state, node).annotation;
+    if (id == 0) { return; }
+    const signature = typeAt(state.types, id);
+    std.print("static "); emitType(state, signature.element); std.print(" "); arrowName(state, node);
+    std.print("(");
+    let parameter = syntax.parameters;
+    if (state.text.closures) { std.print("void *xts_environment"); }
+    else if (parameter == 0) { std.print("void"); }
+    for (let index: usize = 0; parameter != 0; index++) {
+      const entry = linkAt(state.file, parameter);
+      if (state.text.closures || index != 0) { std.print(", "); }
+      emitType(state, functionParameter(state.types, id, index));
+      std.print(" "); localName(entry.node + 1);
+      parameter = entry.next;
+    }
+    if (mode != 0) { std.print(");\n"); return; }
+    std.print(") ");
+    if (!state.text.closures && !syntax.expressionBody) { emitStatement(state, syntax.body); return; }
+    std.print("{\n");
+    if (state.text.closures) {
+      emitClosureBindings(state, facts(state, node).captures);
+      emitBoxedParameters(state, syntax.parameters);
+    }
+    if (syntax.expressionBody) {
+      emitValueFor(state, syntax.body);
+      if (signature.element != 1) {
+        std.print("return "); valueRef(state, syntax.body); std.print(";\n");
+      }
+    } else { emitStatement(state, syntax.body); }
+    std.print("}\n");
+  });
+}
+
+fn emitFunctions(input: Emitter, mode: i32): void {
+  unsafe(() => {
+    let state = input;
+    if (mode == 0) { state.localStorage = findLocalStorage(state); }
+    if (state.text.arrows) {
+      const count = nodeCount(state.file);
+      for (let node: usize = 0; node < count; node++) {
+        if (emitsNode(state, node)) { emitArrow(state, node, mode); }
+      }
+    }
+    let cursor = firstModuleItem(state.file);
+    while (cursor != 0) {
+      const item = linkAt(state.file, cursor);
+      const syntax = nodeAt(state.file, item.node).syntax;
+      if (syntax.kind == "function" && emitsNode(state, item.node)) { emitFunction(state, item.node, mode); }
+      if (syntax.kind == "class_declaration") {
+        const owner = facts(state, item.node).annotation;
+        if (usesCollection(state, owner) || !isBuiltinCollection(state.types, owner)) {
+          let constructor = item.node;
+          if (syntax.constructorNode != 0) { constructor = syntax.constructorNode - 1; }
+          emitClassCallable(state, owner, constructor, mode);
+          let method = syntax.methods;
+          while (method != 0) {
+            const link = linkAt(state.file, method);
+            emitClassCallable(state, owner, link.node, mode);
+            method = link.next;
+          }
+        }
+      }
+      cursor = item.next;
+    }
+    for (let index: usize = 0; index < state.types.instanceCount; index++) {
+      const instance = functionInstanceAt(state.types, index);
+      if (instance.active && instance.module == state.module) { emitFunction(state, instance.node, mode); }
+    }
+    free(state.localStorage as Ptr<u8>);
+  });
+}
+
+fn moduleEmitter(root: Emitter, module: usize): Emitter {
+  unsafe(() => {
+    return { types: root.types, module: module, file: moduleAt(root.types.graph, module).file, text: root.text,
+      symbols: root.symbols, typeNames: root.typeNames, unusedStdNodes: root.unusedStdNodes, unusedJsonNodes: root.unusedJsonNodes,
+      unusedTimeNodes: root.unusedTimeNodes, unusedOsNodes: root.unusedOsNodes, unusedFsNodes: root.unusedFsNodes,
+      unusedHttpNodes: root.unusedHttpNodes, unusedStringsNodes: root.unusedStringsNodes,
+      localStorage: nullPtr() as Ptr<LocalStorage>, callbackAdapters: root.callbackAdapters, asyncSlots: nullPtr(), asyncLabels: false };
+  });
+}
+
+type LayoutFrame = { id: usize; variant: usize; field: usize; };
+type ForeignCall = { module: usize; node: usize; };
+type UnitUses = {
+  marks: Ptr<usize>; stack: Ptr<LayoutFrame>; tags: Ptr<u8>;
+  forwardMarks: Ptr<usize>; deferred: Ptr<usize>;
+  calls: Ptr<ForeignCall>; count: usize; capacity: usize;
+};
+
+fn activeLayoutMark(state: Emitter): usize {
+  return state.module + state.types.graph.moduleCount;
+}
+
+fn pushLayout(state: Emitter, uses: UnitUses, id: usize, depth: usize): usize {
+  unsafe(() => {
+    let base = id;
+    let type = typeAt(state.types, base);
+    while (type.kind == 9) { base = type.element; type = typeAt(state.types, base); }
+    if (base < 9 || type.kind == 18 || type.kind == 20 || type.kind == 21) { return depth; }
+    const mark = ptrOffset(uses.marks, base);
+    const phase = ptrRead(mark);
+    if (phase == state.module || phase == activeLayoutMark(state)) { return depth; }
+    ptrWrite(mark, activeLayoutMark(state));
+    let frame: LayoutFrame = { id: base, variant: 0, field: 0 };
+    if (type.kind == 19) { frame.field = 1; }
+    else if (type.kind == 17 && !nullableReference(state.types, type)) {
+      frame.field = type.element;
+    } else if (type.kind == 15) {
+      frame.field = interfaceFields(state.types, base);
+    } else if (type.kind == 13 || type.kind == 16) {
+      frame.field = recordOrClassFields(state, type);
+    } else if (type.kind == 14) {
+      const file = moduleAt(state.types.graph, type.module).file;
+      frame.variant = aggregateVariants(state.types, type);
+      frame.field = recordFields(file, frame.variant);
+    }
+    ptrWrite(ptrOffset(uses.stack, depth), frame);
+    return depth + 1;
+  });
+}
+
+// Function declarations can name incomplete aggregates even when their final
+// representation embeds that function. Defer the full layout until its users
+// have a complete callback type. The checker rules out recursive value fields.
+fn deferSignatureLayout(state: Emitter, uses: UnitUses, id: usize, pending: usize): usize {
+  unsafe(() => {
+    const mark = ptrOffset(uses.forwardMarks, id);
+    const phase = ptrRead(ptrOffset(uses.marks, id));
+    if (phase == state.module || ptrRead(mark) == state.module) { return pending; }
+    std.print("typedef struct "); emitLayoutTag(state, id); std.print(" "); emitType(state, id); std.print(";\n");
+    ptrWrite(mark, state.module);
+    if (phase == activeLayoutMark(state)) { return pending; }
+    ptrWrite(ptrOffset(uses.deferred, pending), id);
+    return pending + 1;
+  });
+}
+
+fn emitNeededType(state: Emitter, uses: UnitUses, id: usize): void {
+  unsafe(() => {
+    let depth = pushLayout(state, uses, id, 0);
+    let read: usize = 0;
+    let pending: usize = 0;
+    while (depth != 0 || read < pending) {
+      if (depth == 0) {
+        depth = pushLayout(state, uses, ptrRead(ptrOffset(uses.deferred, read)), 0);
+        read++;
+        continue;
+      }
+      const slot = ptrOffset(uses.stack, depth - 1);
+      let frame = ptrRead(slot);
+      const type = typeAt(state.types, frame.id);
+      if (type.kind == 19 && frame.field != 0) {
+        // Function frames visit the return type first, then the parameters.
+        let child = type.element;
+        if (frame.field > 1) { child = functionParameter(state.types, frame.id, frame.field - 2); }
+        if (frame.field > type.length) { frame.field = 0; }
+        else { frame.field++; }
+        ptrWrite(slot, frame);
+        if (ptrRead(ptrOffset(uses.tags, child)) != 0) {
+          pending = deferSignatureLayout(state, uses, child, pending);
+        } else { depth = pushLayout(state, uses, child, depth); }
+        continue;
+      }
+      if (type.kind == 17 && frame.field != 0) {
+        const element = frame.field;
+        frame.field = 0;
+        ptrWrite(slot, frame);
+        depth = pushLayout(state, uses, element, depth);
+        continue;
+      }
+      if (frame.field == 0) {
+        if (frame.variant != 0) {
+          const file = moduleAt(state.types.graph, type.module).file;
+          frame.variant = linkAt(file, frame.variant).next;
+          if (frame.variant != 0) {
+            frame.field = recordFields(file, frame.variant);
+            ptrWrite(slot, frame);
+            continue;
+          }
+        }
+        const tagged = ptrRead(ptrOffset(uses.tags, frame.id)) != 0;
+        const forwarded = ptrRead(ptrOffset(uses.forwardMarks, frame.id)) == state.module;
+        if (type.kind == 19) { emitFunctionType(state, frame.id, type); }
+        else if (type.kind == 17) { emitNullableType(state, frame.id, type, tagged, forwarded); }
+        else if (type.kind >= 13) { emitAggregateType(state, frame.id, tagged, forwarded); }
+        else { emitContainerType(state, frame.id); }
+        ptrWrite(ptrOffset(uses.marks, frame.id), state.module);
+        depth--;
+        continue;
+      }
+      let module = type.module;
+      let fieldNode: usize = 0;
+      if (type.kind == 15) {
+        const member = interfaceMemberAt(state.types, frame.field);
+        frame.field = member.next;
+        module = member.module;
+        fieldNode = member.node;
+      } else {
+        const file = moduleAt(state.types.graph, module).file;
+        const field = linkAt(file, frame.field);
+        frame.field = field.next;
+        fieldNode = field.node;
+      }
+      ptrWrite(slot, frame);
+      const syntax = nodeAt(moduleAt(state.types.graph, module).file, fieldNode).syntax;
+      if (syntax.kind == "field") {
+        depth = pushLayout(state, uses, fieldAnnotation(state.types, type, module, syntax.value), depth);
+      }
+    }
+  });
+}
+
+fn addForeignCall(uses: Ptr<UnitUses>, call: ForeignCall): void {
+  unsafe(() => {
+    let next = ptrRead(uses);
+    if (next.count == next.capacity) {
+      if (next.capacity == 0) { next.capacity = 16; } else { next.capacity = next.capacity * 2; }
+      next.calls = realloc(next.calls as Ptr<u8>, next.capacity * sizeOf(call)) as Ptr<ForeignCall>;
+      if (ptrIsNull(next.calls)) { exit(70); }
+    }
+    ptrWrite(ptrOffset(next.calls, next.count), call);
+    next.count++;
+    ptrWrite(uses, next);
+  });
+}
+
+fn emitSignatureTypes(state: Emitter, target: Emitter, call: ForeignCall, uses: UnitUses): void {
+  unsafe(() => {
+    const syntax = nodeAt(target.file, call.node).syntax;
+    const owner = facts(target, call.node).annotation;
+    if (owner != 0) { emitNeededType(state, uses, owner); }
+    if (syntax.kind == "class_declaration") { return; }
+    if (syntax.kind != "function") { exit(70); return; }
+    if (syntax.returnType != 0) { emitNeededType(state, uses, facts(target, syntax.returnType - 1).annotation); }
+    let parameter = syntax.parameters;
+    while (parameter != 0) {
+      const entry = linkAt(target.file, parameter);
+      const param = nodeAt(target.file, entry.node).syntax;
+      if (param.kind == "parameter") { emitNeededType(state, uses, facts(target, param.typeNode).annotation); }
+      parameter = entry.next;
+    }
+  });
+}
+
+fn emitUnitInterface(state: Emitter, scratch: Ptr<UnitUses>): void {
+  unsafe(() => {
+    let uses = ptrRead(scratch);
+    uses.count = 0;
+    const count = nodeCount(state.file);
+    for (let node: usize = 0; node < count; node++) {
+      if (!emitsNode(state, node)) { continue; }
+      const known = facts(state, node);
+      emitNeededType(state, uses, known.annotation);
+      if (known.conversion != 0) { emitNeededType(state, uses, known.conversion); }
+      if (known.target == 0 || known.target == state.module) { continue; }
+      const slot = callableAt(state, known.target, known.declaration);
+      let callable = ptrRead(slot);
+      if (callable.lastUse == state.module) { continue; }
+      callable.lastUse = state.module;
+      ptrWrite(slot, callable);
+      const call: ForeignCall = { module: known.target, node: known.declaration };
+      emitSignatureTypes(state, moduleEmitter(state, call.module), call, uses);
+      addForeignCall(addressOf(uses), call);
+    }
+    for (let index: usize = 0; index < uses.count; index++) {
+      const call = ptrRead(ptrOffset(uses.calls, index));
+      const target = moduleEmitter(state, call.module);
+      const owner = facts(target, call.node).annotation;
+      if (typeAt(state.types, owner).kind == 16) { emitClassCallable(target, owner, call.node, 2); }
+      else { emitFunction(target, call.node, 2); }
+    }
+    emitFunctions(state, 1);
+    ptrWrite(scratch, uses);
+  });
+}
+
+// A translation unit owns one writer per reachable aggregate. Both the worklist
+// and prototypes handle repeated nested record types without duplicating bodies.
+type JsonWriters = { marks: Ptr<u8>; ids: Ptr<usize>; count: usize; dynamicValue: boolean; };
+
+fn addJsonWriter(writers: Ptr<JsonWriters>, id: usize): void {
+  unsafe(() => {
+    if (id < 9) { return; }
+    let next = ptrRead(writers);
+    const mark = ptrOffset(next.marks, id);
+    if (ptrRead(mark) != 0) { return; }
+    ptrWrite(mark, 1);
+    ptrWrite(ptrOffset(next.ids, next.count), id);
+    next.count++;
+    ptrWrite(writers, next);
+  });
+}
+
+fn recordOrClassFields(state: Emitter, layout: TypeEntry): usize {
+  unsafe(() => {
+    const file = moduleAt(state.types.graph, layout.module).file;
+    const declaration = nodeAt(file, layout.node).syntax;
+    if (declaration.kind == "class_declaration") { return declaration.fields; }
+    return recordFields(file, aggregateVariants(state.types, layout));
+  });
+}
+
+fn jsonWriters(root: Emitter, first: usize, last: usize): JsonWriters {
+  unsafe(() => {
+    let writers: JsonWriters = { marks: nullPtr(), ids: nullPtr() as Ptr<usize>, count: 0, dynamicValue: false };
+    if (!root.text.jsonEncode) { return writers; }
+    const count = root.types.count + 9;
+    writers.marks = calloc(count, 1);
+    writers.ids = calloc(count, sizeOf(count)) as Ptr<usize>;
+    if (ptrIsNull(writers.marks) || ptrIsNull(writers.ids)) { exit(70); }
+    for (let module = first; module <= last; module++) {
+      const state = moduleEmitter(root, module);
+      const nodes = nodeCount(state.file);
+      for (let node: usize = 0; node < nodes; node++) {
+        if (facts(state, node).intrinsic != 15 || !emitsNode(state, node)) { continue; }
+        const call = nodeAt(state.file, node).syntax;
+        if (call.kind == "call") {
+          addJsonWriter(addressOf(writers), facts(state, linkAt(state.file, call.arguments).node).annotation);
+        }
+      }
+    }
+    for (let i: usize = 0; i < writers.count; i++) {
+      const id = ptrRead(ptrOffset(writers.ids, i));
+      const layout = typeAt(root.types, id);
+      if (isJsonValue(root.types, id)) { writers.dynamicValue = true; }
+      if (layout.kind == 17) { addJsonWriter(addressOf(writers), layout.element); }
+      if (layout.kind != 13 && layout.kind != 16) { continue; }
+      const file = moduleAt(root.types.graph, layout.module).file;
+      let cursor = recordOrClassFields(root, layout);
+      while (cursor != 0) {
+        const link = linkAt(file, cursor);
+        const field = nodeAt(file, link.node).syntax;
+        if (field.kind == "field") {
+          addJsonWriter(addressOf(writers), fieldAnnotation(root.types, layout, layout.module, field.value));
+        }
+        cursor = link.next;
+      }
+    }
+    return writers;
+  });
+}
+
+fn jsonWriterName(state: Emitter, id: usize): void {
+  unsafe(() => {
+    std.print("xts_json_write_");
+    if (id == 2) { std.print("boolean"); }
+    else if (id == 3) { std.print("number"); }
+    else if (id == 4) { std.print("string"); }
+    else if (id == 7) { std.print("i32"); }
+    else if (id < 9) { std.print("unsigned"); }
+    else { std.print("type_"); typeName(state, id); }
+  });
+}
+
+fn emitJsonRecord(state: Emitter, layout: TypeEntry): void {
+  unsafe(() => {
+    const file = moduleAt(state.types.graph, layout.module).file;
+    const first = recordOrClassFields(state, layout);
+    let cursor = first;
+    std.print("xts_json_ascii(w, \"{\");\n");
+    while (cursor != 0) {
+      const link = linkAt(file, cursor);
+      const field = nodeAt(file, link.node).syntax;
+      if (field.kind == "field") {
+        const id = fieldAnnotation(state.types, layout, layout.module, field.value);
+        std.print("xts_json_ascii(w, \"");
+        if (cursor != first) { std.print(","); }
+        std.print("\\\""); emitSymbolBytes(tokenName(file, field.name)); std.print("\\\":\");\n");
+        jsonWriterName(state, id); std.print("(w, ");
+        if (id >= 9) { std.print("&"); }
+        if (layout.kind == 16) { std.print("(*v)->"); } else { std.print("v->"); }
+        printFieldNodeName(file, link.node); std.print(");\n");
+      }
+      cursor = link.next;
+    }
+    std.print("xts_json_ascii(w, \"}\");\n");
+  });
+}
+
+fn emitJsonDynamic(state: Emitter, id: usize, layout: TypeEntry): void {
+  unsafe(() => {
+    const file = moduleAt(state.types.graph, layout.module).file;
+    let variant = aggregateVariants(state.types, layout);
+    let ordinal: usize = 0;
+    std.print("switch (v->tag) {\n");
+    while (variant != 0) {
+      std.print("case "); std.print(ordinal); std.print(": { ");
+      if (ordinal == 0) { std.print("xts_json_ascii(w, \"null\");"); }
+      else if (ordinal <= 3) {
+        if (ordinal == 1) { std.print("xts_json_write_boolean"); }
+        if (ordinal == 2) { std.print("xts_json_write_number"); }
+        if (ordinal == 3) { std.print("xts_json_write_string"); }
+        std.print("(w, v->payload."); armName(state, id, variant); std.print(".f_value);");
+      } else {
+        std.print("xts_string compact = xts_json_container(v->payload."); armName(state, id, variant);
+        if (ordinal == 4) { std.print(".f_raw, true);"); } else { std.print(".f_raw, false);"); }
+        std.print(" xts_json_units(w, compact.data, compact.len);");
+      }
+      std.print(" break; }\n");
+      ordinal++;
+      variant = linkAt(file, variant).next;
+    }
+    std.print("default: xts_trap(\"invalid JSON discriminant\", w->file, w->line);\n}\n");
+  });
+}
+
+fn emitJsonWriters(state: Emitter, writers: JsonWriters): void {
+  unsafe(() => {
+    for (let phase: usize = 0; phase < 2; phase++) {
+      for (let i: usize = 0; i < writers.count; i++) {
+        const id = ptrRead(ptrOffset(writers.ids, i));
+        const layout = typeAt(state.types, id);
+        std.print("static void "); jsonWriterName(state, id);
+        std.print("(xts_json_writer *w, const "); emitType(state, id); std.print(" *v)");
+        if (phase == 0) { std.print(";\n"); continue; }
+        std.print(" {\n");
+        if (layout.kind >= 10 && layout.kind <= 12) {
+          std.print("xts_json_ascii(w, \"[\");\nfor (size_t i = 0; i < ");
+          if (layout.kind == 12) { std.print(layout.length); } else { std.print("v->length"); }
+          std.print("; ++i) {\nif (i) xts_json_ascii(w, \",\");\n");
+          jsonWriterName(state, layout.element); std.print("(w, v->data[i]);\n}\nxts_json_ascii(w, \"]\");\n");
+        } else if (layout.kind == 18) { std.print("(void)v; xts_json_ascii(w, \"null\");\n"); }
+        else if (layout.kind == 17) {
+          if (nullableReference(state.types, layout)) { std.print("if (*v != NULL) { "); }
+          else { std.print("if (v->has) { "); }
+          jsonWriterName(state, layout.element); std.print("(w, ");
+          if (nullableReference(state.types, layout)) { std.print("v"); }
+          else {
+            if (layout.element >= 9) { std.print("&"); }
+            std.print("v->value");
+          }
+          std.print("); } else { xts_json_ascii(w, \"null\"); }\n");
+        } else if (isJsonValue(state.types, id)) { emitJsonDynamic(state, id, layout); }
+        else { emitJsonRecord(state, layout); }
+        std.print("}\n");
+      }
+    }
+    free(writers.ids as Ptr<u8>);
+    free(writers.marks);
+  });
+}
+
+fn markSignatureTag(state: Emitter, tags: Ptr<u8>, id: usize): void {
+  unsafe(() => {
+    const type = typeAt(state.types, id);
+    if ((type.kind >= 13 && type.kind <= 15) || (type.kind == 17 && !nullableReference(state.types, type))) {
+      ptrWrite(ptrOffset(tags, id), 1);
+    }
+  });
+}
+
+fn layoutScratch(root: Emitter): UnitUses {
+  unsafe(() => {
+    const slots = root.types.count + 9;
+    const frame: LayoutFrame = { id: 0, variant: 0, field: 0 };
+    const uses: UnitUses = { marks: calloc(slots, sizeOf(slots)) as Ptr<usize>,
+      stack: calloc(root.types.count, sizeOf(frame)) as Ptr<LayoutFrame>,
+      tags: calloc(slots, 1), forwardMarks: calloc(slots, sizeOf(slots)) as Ptr<usize>,
+      deferred: calloc(slots, sizeOf(slots)) as Ptr<usize>,
+      calls: nullPtr() as Ptr<ForeignCall>, count: 0, capacity: 0 };
+    if (ptrIsNull(uses.marks) || (root.types.count != 0 && ptrIsNull(uses.stack))
+        || ptrIsNull(uses.tags) || ptrIsNull(uses.forwardMarks) || ptrIsNull(uses.deferred)) { exit(70); }
+    // Tags have to agree across units even if their type emission order differs.
+    for (let id: usize = 9; id < slots; id++) {
+      const type = typeAt(root.types, id);
+      if (type.kind != 19) { continue; }
+      markSignatureTag(root, uses.tags, type.element);
+      for (let parameter: usize = 0; parameter < type.length; parameter++) {
+        markSignatureTag(root, uses.tags, functionParameter(root.types, id, parameter));
+      }
+    }
+    return uses;
+  });
+}
+
+fn disposeLayoutScratch(uses: UnitUses): void {
+  unsafe(() => {
+    free(uses.calls as Ptr<u8>); free(uses.stack as Ptr<u8>); free(uses.marks as Ptr<u8>);
+    free(uses.tags); free(uses.forwardMarks as Ptr<u8>); free(uses.deferred as Ptr<u8>);
+  });
+}
+
+// Allocate one adapter per named declaration whose address is taken.
+fn findCallbackAdapters(root: Emitter): Ptr<Ptr<u8>> {
+  unsafe(() => {
+    let sample = nullPtr();
+    const modules = root.types.graph.moduleCount;
+    const adapters = calloc(modules, sizeOf(sample)) as Ptr<Ptr<u8>>;
+    if (ptrIsNull(adapters)) { exit(70); }
+    for (let module: usize = 1; module <= modules; module++) {
+      const nodes = nodeCount(moduleAt(root.types.graph, module).file);
+      const marks = calloc(nodes, 1);
+      if (ptrIsNull(marks)) { exit(70); }
+      ptrWrite(ptrOffset(adapters, module - 1), marks);
+    }
+    for (let module: usize = 1; module <= modules; module++) {
+      const state = moduleEmitter(root, module);
+      const nodes = nodeCount(state.file);
+      for (let node: usize = 0; node < nodes; node++) {
+        if (!emitsNode(state, node)) { continue; }
+        const value = facts(state, node);
+        if (value.target == 0 || typeAt(state.types, value.annotation).kind != 19) { continue; }
+        const syntax = nodeAt(state.file, node).syntax;
+        if (syntax.kind == "identifier" || syntax.kind == "member") {
+          const marks = ptrRead(ptrOffset(adapters, value.target - 1));
+          ptrWrite(ptrOffset(marks, value.declaration), 1);
+        }
+      }
+    }
+    return adapters;
+  });
+}
+
+fn writeSplitProject(root: Emitter, entry: usize): void {
+  unsafe(() => {
+    let uses = layoutScratch(root);
+    for (let module: usize = 1; module <= root.types.graph.moduleCount; module++) {
+      const state = moduleEmitter(root, module);
+      std.print("#line 1 \"xts-unit-"); std.print(module); std.print(".c\"\n");
+      if (module == 1) {
+        std.print("size_t xts_argc;\nchar **xts_argv;\n");
+        if (root.text.allocation) { std.print("_Thread_local xts_string_scope *xts_active_string_scope;\n"); }
+        if (root.text.objects) { std.print("_Thread_local xts_object_scope *xts_active_object_scope;\n"); }
+        if (root.text.asynchronous) { std.print("#include \"runtime/gc.c\"\n"); }
+        if (root.text.vObject) { std.print("#include \"runtime/v_object.c\"\n"); }
+        if (root.types.graph.netModule != 0) { std.print("#include \"runtime/net.c\"\n"); }
+        if (root.text.asynchronous) { std.print("#include \"runtime/async_loop.c\"\n"); }
+        if (root.text.asyncTcp) { std.print("#include \"runtime/async_tcp.c\"\n"); }
+        if (root.text.httpFetch) { std.print("#include \"runtime/http_fetch.c\"\n"); }
+        if (root.text.httpServerText) { std.print("#include \"runtime/http_text.c\"\n"); }
+      }
+      if (root.text.stringTools && module == root.types.graph.stringsModule) { std.print("#include \"runtime/text.c\"\n"); }
+      emitUnitInterface(state, addressOf(uses));
+      if (root.text.jsonEncode) {
+        const writers = jsonWriters(state, module, module);
+        for (let i: usize = 0; i < writers.count; i++) {
+          emitNeededType(state, uses, ptrRead(ptrOffset(writers.ids, i)));
+        }
+        emitJsonWriters(state, writers);
+      }
+      emitFunctions(state, 0);
+      if (module == 1) { emitEntry(root, entry); }
+    }
+    disposeLayoutScratch(uses);
+  });
+}
+
+fn writeProject(types: TypeContext, root: Emitter, entry: usize): void {
+  unsafe(() => {
+    const split = !ptrIsNull(root.symbols);
+    if (split) { std.print("#define XTS_SPLIT_RUNTIME_STATE 1\n"); }
+    // Preprocessing runs before units split, so both users need the decoder in the prefix.
+    if (split && root.text.httpFetch && root.text.stringTools) { std.print("#include \"runtime/utf8.h\"\n"); }
+    if (root.text.asynchronous) { std.print("#define XTS_GC_COLLECTOR 1\n"); }
+    emitScalarRuntime(split);
+    emitTextRuntime(types.graph.stdModule != 0, root.text.format, root.text.allocation);
+    if (root.text.objects) { std.print("#include \"runtime/objects.c\"\n"); }
+    if (root.text.vObject) {
+      if (split) { std.print("#include \"runtime/v_object.h\"\n"); }
+      else { std.print("#include \"runtime/v_object.c\"\n"); }
+    }
+    if (root.text.collections) { std.print("#include \"runtime/map.c\"\n"); }
+    if (!split && root.text.asynchronous) { std.print("#include \"runtime/gc.c\"\n"); }
+    if (types.graph.netModule != 0) {
+      std.print("#include \"runtime/net_scope.h\"\n");
+      if (!split) { std.print("#include \"runtime/net.c\"\n"); }
+    }
+    if (root.text.asynchronous) {
+      if (split) { std.print("#include \"runtime/async_loop.h\"\n"); }
+      else { std.print("#include \"runtime/async_loop.c\"\n"); }
+    }
+    if (root.text.asyncTcp) {
+      if (split) { std.print("#include \"runtime/async_tcp.h\"\n"); }
+      else { std.print("#include \"runtime/async_tcp.c\"\n"); }
+    }
+    if (root.text.httpFetch) {
+      if (split) { std.print("#include \"runtime/http_fetch.h\"\n"); }
+      else { std.print("#include \"runtime/http_fetch.c\"\n"); }
+    }
+    if (!split && root.text.httpServerText) { std.print("#include \"runtime/http_text.c\"\n"); }
+    const writers = jsonWriters(root, 1, types.graph.moduleCount);
+    if (root.text.jsonRead || writers.dynamicValue) { std.print("#include \"runtime/json_parse.c\"\n"); }
+    if (root.text.jsonEncode) { std.print("#include \"runtime/json_encode.c\"\n"); }
+    // The string primitives have internal linkage in the unit containing their wrappers.
+    if (!split && root.text.stringTools) { std.print("#include \"runtime/text.c\"\n"); }
+    if (split) {
+      free(writers.ids as Ptr<u8>); free(writers.marks);
+      writeSplitProject(root, entry); return;
+    }
+    const uses = layoutScratch(root);
+    for (let id: usize = 9; id < types.count + 9; id++) {
+      if (supportedType(types, id)) { emitNeededType(root, uses, id); }
+    }
+    disposeLayoutScratch(uses);
+    emitJsonWriters(root, writers);
+    for (let module: usize = 1; module <= types.graph.moduleCount; module++) {
+      emitFunctions(moduleEmitter(root, module), 1);
+    }
+    std.print("\n");
+    for (let module: usize = 1; module <= types.graph.moduleCount; module++) {
+      emitFunctions(moduleEmitter(root, module), 0);
+    }
+    emitEntry(root, entry);
+  });
+}
+
+fn firstAsyncNode(file: ParsedSource, body: usize): usize {
+  unsafe(() => {
+    let first = body;
+    const start = nodeAt(file, body).span.start;
+    while (first != 0 && nodeAt(file, first - 1).span.start >= start) { first--; }
+    return first;
+  });
+}
+
+fn hasNestedAwait(file: ParsedSource, statements: usize): boolean {
+  unsafe(() => {
+    for (let cursor = statements; cursor != 0; cursor = linkAt(file, cursor).next) {
+      const statement = linkAt(file, cursor).node;
+      if (asyncSuspension(file, statement) == 0 && statementSuspends(file, statement)) { return true; }
+    }
+    return false;
+  });
+}
+
+fn markAsyncBinding(state: Emitter, node: usize, slot: u8): void {
+  unsafe(() => {
+    if (nodeAt(state.file, node).syntax.kind == "binding") { ptrWrite(ptrOffset(state.asyncSlots, node), slot); }
+  });
+}
+
+// A resume jumps into each enclosing C scope. Keep its bindings in the frame,
+// while sibling scopes without a suspension retain normal local storage.
+fn markSplitAsyncScopes(state: Emitter, node: usize): boolean {
+  unsafe(() => {
+    const syntax = nodeAt(state.file, node).syntax;
+    if (syntax.kind == "block") {
+      let splits = false;
+      for (let cursor = syntax.statements; cursor != 0; cursor = linkAt(state.file, cursor).next) {
+        if (markSplitAsyncScopes(state, linkAt(state.file, cursor).node)) { splits = true; }
+      }
+      if (splits) {
+        for (let cursor = syntax.statements; cursor != 0; cursor = linkAt(state.file, cursor).next) {
+          markAsyncBinding(state, linkAt(state.file, cursor).node, 2);
+        }
+      }
+      return splits;
+    }
+    if (syntax.kind == "if") {
+      const thenSplits = markSplitAsyncScopes(state, syntax.thenBranch);
+      if (syntax.elseBranch == 0) { return thenSplits; }
+      const elseSplits = markSplitAsyncScopes(state, syntax.elseBranch - 1);
+      return thenSplits || elseSplits;
+    }
+    if (syntax.kind == "while") { return markSplitAsyncScopes(state, syntax.body); }
+    if (syntax.kind == "for") {
+      const splits = markSplitAsyncScopes(state, syntax.body);
+      if (splits && syntax.initializer != 0) { markAsyncBinding(state, syntax.initializer - 1, 2); }
+      return splits;
+    }
+    if (asyncSuspension(state.file, node) == 0) { return false; }
+    markAsyncBinding(state, node, 2);
+    return true;
+  });
+}
+
+// Without nested awaits, parsed statements follow their children. A use in a
+// later segment needs the binding in the frame. TCP operands always need it.
+fn planAsyncFrame(state: Emitter, first: usize, body: usize, statements: usize, parameters: usize): void {
+  unsafe(() => {
+    for (let cursor = parameters; cursor != 0; cursor = linkAt(state.file, cursor).next) {
+      ptrWrite(ptrOffset(state.asyncSlots, linkAt(state.file, cursor).node), 2);
+    }
+    if (state.asyncLabels) { markSplitAsyncScopes(state, body); }
+    else {
+      for (let cursor = statements; cursor != 0; cursor = linkAt(state.file, cursor).next) {
+        markAsyncBinding(state, linkAt(state.file, cursor).node, 1);
+      }
+    }
+    let boundary: usize = 0;
+    for (let node = first; node < body; node++) {
+      const syntax = nodeAt(state.file, node).syntax;
+      const known = facts(state, node);
+      if (syntax.kind == "await") { boundary = node + 1; }
+      if (syntax.kind == "call" && (known.intrinsic == 24 || known.intrinsic == 25)) {
+        const buffer = linkAt(state.file, linkAt(state.file, syntax.arguments).next).node;
+        ptrWrite(ptrOffset(state.asyncSlots, facts(state, buffer).local - 1), 2);
+      }
+      const local = known.local;
+      if (local != 0 && local <= boundary && ptrRead(ptrOffset(state.asyncSlots, local - 1)) == 1) {
+        ptrWrite(ptrOffset(state.asyncSlots, local - 1), 2);
+      }
+    }
+  });
+}
+
+fn emitAsyncFinish(): void {
+  std.print("xts_async_finish(xts_loop, &xts_frame->task);\nreturn;\n");
+}
+
+fn asyncTcpCall(intrinsic: i32): boolean { return intrinsic == 24 || intrinsic == 25 || intrinsic == 27; }
+
+fn emitAsyncTcpResult(state: Emitter, node: usize, id: usize, operation: i32): void {
+  unsafe(() => {
+    const type = typeAt(state.types, id);
+    const file = moduleAt(state.types.graph, type.module).file;
+    const ok = aggregateVariants(state.types, type);
+    const read = operation == 24;
+    let error = linkAt(file, ok).next;
+    if (read) { error = linkAt(file, error).next; }
+    tempStart(state, node); std.print("{0};\nif (xts_frame->io.code != 0) {\n");
+    temp(node); std.print(".tag = ");
+    std.print(variantOrdinal(state.types, id, error)); std.print(";\n");
+    temp(node); std.print(".payload."); armName(state, id, error);
+    std.print(".f_code = xts_frame->io.code;\n}");
+    if (read) {
+      std.print(" else if (xts_frame->io.count == 0) {\n");
+      temp(node); std.print(".tag = 1;\n}");
+    }
+    std.print(" else {\n");
+    temp(node); std.print(".payload."); armName(state, id, ok);
+    if (operation == 27) { std.print(".f_stream.f_handle = xts_frame->io.accepted;\n"); }
+    else {
+      if (read) { std.print(".f_bytesRead"); } else { std.print(".f_bytesWritten"); }
+      std.print(" = xts_frame->io.count;\n");
+    }
+    std.print("}\n");
+  });
+}
+
+fn emitAsyncFetchResult(state: Emitter, node: usize, id: usize): void {
+  unsafe(() => {
+    const type = typeAt(state.types, id);
+    const file = moduleAt(state.types.graph, type.module).file;
+    const ok = aggregateVariants(state.types, type);
+    const error = linkAt(file, ok).next;
+    tempStart(state, node); std.print("{0};\nif (xts_frame->fetch.code != 0) {\n");
+    temp(node); std.print(".tag = "); std.print(variantOrdinal(state.types, id, error)); std.print(";\n");
+    temp(node); std.print(".payload."); armName(state, id, error);
+    std.print(".f_code = xts_frame->fetch.code;\n} else {\n");
+    temp(node); std.print(".payload."); armName(state, id, ok);
+    std.print(".f_status = xts_frame->fetch.status;\n");
+    temp(node); std.print(".payload."); armName(state, id, ok);
+    std.print(".f_body = xts_frame->fetch.body;\n}\n");
+  });
+}
+
+fn emitAsyncFetchWait(state: Emitter, arguments: usize): void {
+  unsafe(() => {
+    std.print("xts_http_fetch_start(xts_loop, &xts_frame->fetch, xts_job, ");
+    emitArgumentTemps(state, arguments);
+    if (linkAt(state.file, arguments).next == 0) { std.print(", 5000"); }
+    std.print(");\n");
+  });
+}
+
+fn emitAsyncChild(state: Emitter, inner: usize, arguments: usize, keepResult: boolean): void {
+  unsafe(() => {
+    const known = facts(state, inner);
+    functionName(state, known.target, known.declaration);
+    std.print("(xts_loop, &xts_frame->task, ");
+    if (keepResult && known.annotation != 1) {
+      std.print("&xts_frame->awaited.v"); std.print(known.annotation);
+    } else { std.print("NULL"); }
+    if (arguments != 0) { std.print(", "); emitArgumentTemps(state, arguments); }
+    std.print(");\n");
+  });
+}
+
+fn emitAsyncJoin(state: Emitter, first: usize): void {
+  unsafe(() => {
+    for (let cursor = first; cursor != 0; cursor = linkAt(state.file, cursor).next) {
+      const inner = ungroup(state.file, linkAt(state.file, cursor).node);
+      const child = nodeAt(state.file, inner).syntax;
+      if (child.kind != "call") { exit(70); return; }
+      evaluateArguments(state, child.arguments);
+      convertArguments(state, child.arguments);
+    }
+    for (let cursor = first; cursor != 0; cursor = linkAt(state.file, cursor).next) {
+      const inner = ungroup(state.file, linkAt(state.file, cursor).node);
+      const child = nodeAt(state.file, inner).syntax;
+      if (child.kind != "call") { exit(70); return; }
+      emitAsyncChild(state, inner, child.arguments, false);
+    }
+  });
+}
+
+fn emitAsyncWorkers(state: Emitter, arguments: usize): void {
+  unsafe(() => {
+    const count = linkAt(state.file, arguments);
+    const inner = ungroup(state.file, linkAt(state.file, count.next).node);
+    const worker = nodeAt(state.file, inner).syntax;
+    if (worker.kind != "call") { exit(70); return; }
+    emitValueFor(state, count.node);
+    evaluateArguments(state, worker.arguments);
+    convertArguments(state, worker.arguments);
+    std.print("if ("); valueRef(state, count.node); std.print(" == 0 || ");
+    valueRef(state, count.node); std.print(" > 1024) {\n");
+    std.print("xts_loop->failure = \"worker count must be between 1 and 1024\";\n");
+    std.print("} else {\nfor (uint32_t xts_worker = 0; xts_worker < ");
+    valueRef(state, count.node); std.print(" && xts_loop->failure == NULL; ++xts_worker) {\n");
+    emitAsyncChild(state, inner, worker.arguments, false);
+    std.print("}\n}\n");
+  });
+}
+
+fn emitAsyncTcpWait(state: Emitter, arguments: usize, operation: i32): void {
+  unsafe(() => {
+    const stream = linkAt(state.file, arguments);
+    emitValueFor(state, stream.node);
+    if (operation == 27) {
+      std.print("xts_async_tcp_accept_start(xts_loop, &xts_frame->io, xts_job, ");
+      valueRef(state, stream.node); std.print(".f_handle);\n");
+      return;
+    }
+    const buffer = linkAt(state.file, stream.next);
+    const local = facts(state, buffer.node).local;
+    let writeTimeout: usize = 0;
+    if (buffer.next != 0) {
+      const option = linkAt(state.file, buffer.next);
+      emitValueFor(state, option.node);
+      writeTimeout = option.next;
+      if (writeTimeout != 0) { emitValueFor(state, linkAt(state.file, writeTimeout).node); }
+    }
+    if (writeTimeout != 0) { std.print("xts_async_tcp_write_timeout_start"); }
+    else if (buffer.next != 0 && operation == 25) { std.print("xts_async_tcp_write_start"); }
+    else if (buffer.next != 0) { std.print("xts_async_tcp_read_start"); }
+    else { std.print("xts_async_tcp_start"); }
+    std.print("(xts_loop, &xts_frame->io, xts_job, ");
+    valueRef(state, stream.node); std.print(".f_handle, ");
+    localSlot(state, local); std.print(".data, sizeof(");
+    localSlot(state, local); std.print(".data), ");
+    if (buffer.next != 0) { valueRef(state, linkAt(state.file, buffer.next).node); }
+    else if (operation == 25) { std.print("true"); }
+    else { std.print("false"); }
+    if (writeTimeout != 0) { std.print(", "); valueRef(state, linkAt(state.file, writeTimeout).node); }
+    std.print(");\n");
+  });
+}
+
+fn emitAsyncOperation(state: Emitter, inner: usize, keepResult: boolean): void {
+  unsafe(() => {
+    const call = nodeAt(state.file, inner).syntax;
+    if (call.kind != "call") { exit(70); return; }
+    const known = facts(state, inner);
+    if (!asyncTcpCall(known.intrinsic) && known.intrinsic != 26 && known.intrinsic != 28) {
+      evaluateArguments(state, call.arguments);
+      convertArguments(state, call.arguments);
+    }
+    if (known.intrinsic == 23) {
+      std.print("if (!xts_async_after(xts_loop, xts_job, "); emitArgumentTemps(state, call.arguments);
+      std.print(")) xts_loop->failure = \"could not schedule timer\";\n");
+    } else if (asyncTcpCall(known.intrinsic)) {
+      emitAsyncTcpWait(state, call.arguments, known.intrinsic);
+    } else if (known.intrinsic == 29) {
+      emitAsyncFetchWait(state, call.arguments);
+    } else if (known.intrinsic == 26) {
+      emitAsyncJoin(state, call.arguments);
+    } else if (known.intrinsic == 28) {
+      emitAsyncWorkers(state, call.arguments);
+    } else {
+      emitAsyncChild(state, inner, call.arguments, keepResult);
+    }
+  });
+}
+
+fn emitAsyncWait(state: Emitter, awaitNode: usize, next: usize, keepResult: boolean): void {
+  unsafe(() => {
+    const awaited = nodeAt(state.file, awaitNode).syntax;
+    if (awaited.kind != "await") { exit(70); return; }
+    std.print("xts_frame->task.next = "); std.print(next); std.print(";\n");
+    emitAsyncOperation(state, ungroup(state.file, awaited.expression), keepResult);
+    std.print("return;\n}\ncase "); std.print(next); std.print(": {\n");
+  });
+}
+
+fn asyncFrameName(state: Emitter, node: usize, entry: boolean): void {
+  unsafe(() => {
+    std.print("struct xts_async_frame_");
+    if (entry) { std.print("main"); } else { functionName(state, state.module, node); }
+  });
+}
+
+fn asyncResumeName(state: Emitter, node: usize, entry: boolean): void {
+  unsafe(() => {
+    std.print("xts_async_resume_");
+    if (entry) { std.print("main"); } else { functionName(state, state.module, node); }
+  });
+}
+
+fn emitAsyncResume(root: Emitter, node: usize, body: usize, parameters: usize, entry: boolean): void {
+  unsafe(() => {
+    const block = nodeAt(root.file, body).syntax;
+    if (block.kind != "block") { exit(70); return; }
+    let state = root;
+    state.asyncLabels = hasNestedAwait(state.file, block.statements);
+    state.asyncSlots = calloc(body, 1);
+    if (ptrIsNull(state.asyncSlots)) { exit(70); return; }
+    const first = firstAsyncNode(state.file, body);
+    planAsyncFrame(state, first, body, block.statements, parameters);
+    std.print("\n"); asyncFrameName(state, node, entry); std.print(" {\nxts_async_task task;\n");
+    for (let cursor = parameters; cursor != 0; cursor = linkAt(state.file, cursor).next) {
+      const parameter = linkAt(state.file, cursor).node + 1;
+      emitType(state, localType(state, parameter)); std.print(" "); localName(parameter); std.print(";\n");
+    }
+    let usesResult = false;
+    let usesIo = false;
+    let usesFetch = false;
+    if (state.asyncLabels) {
+      for (let index = first; index < body; index++) {
+        const syntax = nodeAt(state.file, index).syntax;
+        if (syntax.kind == "await") {
+          const operation = facts(state, ungroup(state.file, syntax.expression)).intrinsic;
+          if (asyncTcpCall(operation)) { usesIo = true; }
+          if (operation == 29) { usesFetch = true; }
+        } else if (!usesResult && (syntax.kind == "binding" || syntax.kind == "return")) {
+          const suspension = asyncSuspension(state.file, index);
+          if (suspension != 0 && facts(state, suspension - 1).annotation != 1) {
+            const waited = nodeAt(state.file, suspension - 1).syntax;
+            if (waited.kind == "await") {
+              const operation = facts(state, ungroup(state.file, waited.expression)).intrinsic;
+              if (!asyncTcpCall(operation) && operation != 29) { usesResult = true; }
+            }
+          }
+        }
+        if (asyncFrameSlot(state, index + 1)) { emitAsyncSlot(state, index + 1); }
+      }
+    } else {
+      for (let cursor = block.statements; cursor != 0; cursor = linkAt(state.file, cursor).next) {
+        const statement = linkAt(state.file, cursor).node;
+        const suspension = asyncSuspension(state.file, statement);
+        if (suspension != 0) {
+          const wait = nodeAt(state.file, suspension - 1).syntax;
+          if (wait.kind == "await") {
+            const operation = facts(state, ungroup(state.file, wait.expression)).intrinsic;
+            if (asyncTcpCall(operation)) { usesIo = true; }
+            else if (operation == 29) { usesFetch = true; }
+            else if (suspension != statement + 1 && facts(state, suspension - 1).annotation != 1) { usesResult = true; }
+          }
+        }
+        if (asyncFrameSlot(state, statement + 1)) { emitAsyncSlot(state, statement + 1); }
+      }
+    }
+    if (usesResult) { std.print("xts_async_result awaited;\n"); }
+    if (usesIo) { std.print("xts_async_tcp_request io;\n"); }
+    if (usesFetch) { std.print("xts_http_fetch_request fetch;\n"); }
+    std.print("};\nstatic void "); asyncResumeName(state, node, entry);
+    std.print("(xts_async_loop *xts_loop, xts_async_job *xts_job) {\n");
+    asyncFrameName(state, node, entry); std.print(" *xts_frame = ("); asyncFrameName(state, node, entry);
+    std.print(" *)xts_job;\nswitch (xts_frame->task.next) {\n");
+    if (state.asyncLabels) {
+      std.print("case 0: break;\n");
+      for (let index = first; index < body; index++) {
+        if (nodeAt(state.file, index).syntax.kind == "await") {
+          std.print("case "); std.print(index + 1); std.print(": goto "); asyncResumeLabel(index); std.print(";\n");
+        }
+      }
+      std.print("default: abort();\n}\n");
+      for (let cursor = block.statements; cursor != 0; cursor = linkAt(state.file, cursor).next) {
+        emitStatement(state, linkAt(state.file, cursor).node);
+      }
+      emitAsyncFinish();
+      std.print("}\n");
+    } else {
+      std.print("case 0: {\n");
+      let next: usize = 0;
+      for (let cursor = block.statements; cursor != 0; cursor = linkAt(state.file, cursor).next) {
+        const statement = linkAt(state.file, cursor).node;
+        const suspension = asyncSuspension(state.file, statement);
+        if (suspension != 0) {
+          next++;
+          emitAsyncWait(state, suspension - 1, next, suspension != statement + 1);
+        }
+        if (suspension != statement + 1) { emitStatement(state, statement); }
+      }
+      emitAsyncFinish();
+      std.print("}\ndefault: abort();\n}\n}\n");
+    }
+    free(state.asyncSlots);
+  });
+}
+
+fn emitAsyncSlot(state: Emitter, declaration: usize): void {
+  unsafe(() => {
+    emitType(state, localType(state, declaration)); std.print(" "); localName(declaration); std.print(";\n");
+  });
+}
+
+fn asyncResumeLabel(awaitNode: usize): void {
+  std.print("xts_resume_at_"); std.print(awaitNode);
+}
+
+fn emitAsyncLabelWait(state: Emitter, awaitNode: usize, keepResult: boolean): void {
+  unsafe(() => {
+    const syntax = nodeAt(state.file, awaitNode).syntax;
+    if (syntax.kind != "await") { exit(70); return; }
+    std.print("xts_frame->task.next = "); std.print(awaitNode + 1); std.print(";\n");
+    emitAsyncOperation(state, ungroup(state.file, syntax.expression), keepResult);
+    std.print("return;\n"); asyncResumeLabel(awaitNode); std.print(":;\n");
+  });
+}
+
+fn emitAsyncFunction(state: Emitter, node: usize, parameters: usize, body: usize, mode: i32, exported: boolean): void {
+  unsafe(() => {
+    if (mode == 0) { emitAsyncResume(state, node, body, parameters, false); }
+    if (!ptrIsNull(state.symbols) && exported) { std.print("__attribute__((visibility(\"hidden\"))) "); }
+    else { std.print("static "); }
+    std.print("void "); functionName(state, state.module, node);
+    std.print("(xts_async_loop *xts_loop, xts_async_task *xts_parent, void *xts_result");
+    if (parameters != 0) { std.print(", "); emitParameters(state, parameters, mode); }
+    std.print(")");
+    if (mode != 0) { std.print(";\n"); return; }
+    std.print(" {\n"); asyncFrameName(state, node, false);
+    std.print(" *xts_frame = xts_async_spawn(xts_loop, xts_parent, xts_result, sizeof(*xts_frame), ");
+    asyncResumeName(state, node, false); std.print(");\n");
+    if (parameters == 0) { std.print("(void)xts_frame;\n"); }
+    else {
+      std.print("if (xts_frame == NULL) return;\n");
+      for (let cursor = parameters; cursor != 0; cursor = linkAt(state.file, cursor).next) {
+        const parameter = linkAt(state.file, cursor).node + 1;
+        std.print("xts_frame->"); localName(parameter); std.print(" = "); localName(parameter); std.print(";\n");
+      }
+    }
+    std.print("}\n");
+  });
+}
+
+fn emitEntry(root: Emitter, entry: usize): void {
+  unsafe(() => {
+    if (entry == 0) { return; }
+    const signature = nodeAt(root.file, entry - 1).syntax;
+    const asynchronous = signature.kind == "function" && signature.asynchronous;
+    if (signature.kind == "function" && signature.asynchronous) { emitAsyncResume(root, entry - 1, signature.body - 1, 0, true); }
+    std.print("\nint main(int argc, char **argv) {\nxts_argv = argv;\nxts_argc = (size_t)argc;\n");
+    emitAllocationScopes(root.text, root.types.graph.netModule != 0);
+    if (asynchronous) {
+      std.print("xts_async_loop xts_loop = {0};\nint32_t xts_status = 0;\n");
+      if (root.text.asyncTcp) { std.print("xts_async_tcp_attach(&xts_loop, &xts_sockets);\n"); }
+      std.print("struct xts_async_frame_main xts_frame = { .task = { .job = { .resume = xts_async_resume_main }, .result = &xts_status } };\n");
+      std.print("xts_gc_begin(&xts_loop);\nxts_async_resume_main(&xts_loop, &xts_frame.task.job);\nif (!xts_async_run(&xts_loop)) {\n");
+      std.print("fprintf(stderr, \"xts async: %s\\n\", xts_loop.failure == NULL ? \"event loop failed\" : xts_loop.failure);\nxts_status = 70;\n}\n");
+      std.print("xts_async_dispose(&xts_loop);\nxts_gc_end();\n");
+      if (root.text.asyncTcp) { std.print("xts_async_tcp_attach(NULL, &xts_sockets);\n"); }
+      std.print("return (int)xts_status;\n}\n");
+    } else if (signature.kind == "function" && signature.returnType != 0 && facts(root, signature.returnType - 1).annotation == 7) {
+      std.print("return (int)"); functionName(root, 1, entry - 1); std.print("();\n}\n");
+    } else { functionName(root, 1, entry - 1); std.print("();\nreturn 0;\n}\n"); }
+  });
+}
+
+fn assignFunctionOrdinals(types: TypeContext, module: usize, file: ParsedSource, calls: Ptr<Callable>): void {
+  unsafe(() => {
+    const scope = ptrRead(ptrOffset(types.bindings.scopes, module - 1));
+    for (let index: usize = 0; index < scope.slotCapacity; index++) {
+      const symbol = ptrRead(ptrOffset(scope.slots, index));
+      if (symbol.kind != 2 || symbol.imported) { continue; }
+      let local: usize = 0;
+      let exported: usize = 0;
+      let handle = symbol.first;
+      while (handle != 0) {
+        const entry = ptrRead(ptrOffset(scope.declarations, handle - 1));
+        const syntax = nodeAt(file, entry.node).syntax;
+        if (syntax.kind == "function") {
+          let ordinal = local;
+          if (syntax.exported) { ordinal = exported; exported++; } else { local++; }
+          ptrWrite(ptrOffset(calls, entry.node), { ordinal: ordinal, lastUse: 0 });
+        }
+        handle = entry.next;
+      }
+    }
+  });
+}
+
+// Function ordinals are local to each name and visibility, and independent of body size.
+fn splitSymbols(types: TypeContext): Ptr<Ptr<Callable>> {
+  unsafe(() => {
+    let sample = nullPtr() as Ptr<Callable>;
+    const symbols = calloc(types.graph.moduleCount, sizeOf(sample)) as Ptr<Ptr<Callable>>;
+    if (ptrIsNull(symbols)) { exit(70); }
+    const example: Callable = { ordinal: 0, lastUse: 0 };
+    for (let module: usize = 1; module <= types.graph.moduleCount; module++) {
+      const file = moduleAt(types.graph, module).file;
+      const slots = calloc(nodeCount(file), sizeOf(example)) as Ptr<Callable>;
+      if (ptrIsNull(slots)) { exit(70); }
+      ptrWrite(ptrOffset(symbols, module - 1), slots);
+      assignFunctionOrdinals(types, module, file, slots);
+    }
+    return symbols;
+  });
+}
+
+type NativeDeclaration = { name: Bytes; module: usize; node: usize; };
+
+fn sameNativeSignature(a: Emitter, left: usize, b: Emitter, right: usize): boolean {
+  unsafe(() => {
+    const first = nodeAt(a.file, left).syntax;
+    const second = nodeAt(b.file, right).syntax;
+    if (first.kind != "function" || second.kind != "function") { return false; }
+    let lhs: usize = 1;
+    let rhs: usize = 1;
+    if (first.returnType != 0) { lhs = facts(a, first.returnType - 1).annotation; }
+    if (second.returnType != 0) { rhs = facts(b, second.returnType - 1).annotation; }
+    if (lhs != rhs) { return false; }
+    lhs = first.parameters; rhs = second.parameters;
+    while (lhs != 0 && rhs != 0) {
+      const leftParam = linkAt(a.file, lhs);
+      const rightParam = linkAt(b.file, rhs);
+      const p = nodeAt(a.file, leftParam.node).syntax;
+      const q = nodeAt(b.file, rightParam.node).syntax;
+      if (p.kind != "parameter" || q.kind != "parameter" || facts(a, p.typeNode).annotation != facts(b, q.typeNode).annotation) { return false; }
+      lhs = leftParam.next; rhs = rightParam.next;
+    }
+    return lhs == rhs;
+  });
+}
+
+// Separate C units no longer see all prototypes together. Preserve the single
+// signature invariant for any native symbol across the complete module graph.
+fn validateSplitNatives(root: Emitter): boolean {
+  unsafe(() => {
+    let count: usize = 0;
+    for (let module: usize = 0; module < root.types.bindings.count; module++) {
+      count = count + ptrRead(ptrOffset(root.types.bindings.scopes, module)).declarationCount;
+    }
+    const capacity = count * 2 + 1;
+    const example: NativeDeclaration = { name: emptyBytes(), module: 0, node: 0 };
+    const entries = calloc(capacity, sizeOf(example)) as Ptr<NativeDeclaration>;
+    if (ptrIsNull(entries)) { exit(70); }
+    let valid = true;
+    for (let module: usize = 1; module <= root.types.graph.moduleCount && valid; module++) {
+      const state = moduleEmitter(root, module);
+      let cursor = firstModuleItem(state.file);
+      while (cursor != 0) {
+        const item = linkAt(state.file, cursor);
+        cursor = item.next;
+        const syntax = nodeAt(state.file, item.node).syntax;
+        if (syntax.kind != "function" || syntax.body != 0 || isAsyncMarker(state, item.node)
+            || (module == state.types.graph.httpModule && isHttpBodyView(state.file, item.node))) { continue; }
+        const name = nativeSymbol(state.file, syntax.name, syntax.linkName);
+        if (isPrivateStringPrimitive(state.types.graph, module, name)) { continue; }
+        let index = hashBytes(name) % capacity;
+        let prior = ptrRead(ptrOffset(entries, index));
+        while (prior.module != 0 && !equalNames(prior.name, name)) {
+          index = (index + 1) % capacity;
+          prior = ptrRead(ptrOffset(entries, index));
+        }
+        if (prior.module == 0) {
+          ptrWrite(ptrOffset(entries, index), { name: name, module: module, node: item.node });
+        } else if (!sameNativeSignature(state, item.node, moduleEmitter(root, prior.module), prior.node)) {
+          report(state, item.node, "conflicting_c_extern", "native symbol has conflicting C signatures");
+          valid = false;
+          break;
+        }
+      }
+    }
+    free(entries as Ptr<u8>);
+    return valid;
+  });
+}
+
+fn flushOutput(stream: Ptr<u8>): boolean {
+  unsafe(() => {
+    const flushed = fflush(stream);
+    const failed = ferror(stream);
+    if (flushed == 0 && failed == 0) { return true; }
+    // Darwin may retain unwritten bytes after a failed flush. Drop them before restoring the descriptor.
+    fpurge(stream);
+    clearerr(stream);
+    return false;
+  });
+}
+
+fn abiBoundary(kind: i32): boolean {
+  return kind == 2 || kind == 3 || kind == 4 || kind == 5 || kind == 7;
+}
+
+fn validateExports(state: Emitter, kind: i32, requireAbi: boolean): boolean {
+  unsafe(() => {
+    if (isInternalLibrary(state.types.graph, state.module)) { return true; }
+    let cursor = firstModuleItem(state.file);
+    while (cursor != 0) {
+      const entry = linkAt(state.file, cursor);
+      const syntax = nodeAt(state.file, entry.node).syntax;
+      if (syntax.kind == "function" && syntax.asynchronous && abiBoundary(kind)) {
+        report(state, entry.node, "unsupported_async_artifact", "async functions are only supported in executable output"); return false;
+      }
+      if (syntax.kind == "function" && syntax.typeParameters == 0 && syntax.exported && syntax.body != 0) {
+        const status = signatureStatus(state.types, state.module, entry.node);
+        if (status == 10 && kind == 5) {
+          report(state, entry.node, "unsupported_c_generic_export", "generic instances cannot cross the C ABI"); return false;
+        }
+        if (status == 9 && requireAbi) {
+          report(state, entry.node, "unsupported_c_dynamic_export", "dynamic objects and values cannot cross the C ABI"); return false;
+        }
+        if (status == 8 && requireAbi) {
+          report(state, entry.node, "unsupported_c_borrowed_record_export", "borrowed records cannot cross the C ABI"); return false;
+        }
+        if (status == 6 && requireAbi) {
+          report(state, entry.node, "unsupported_c_function_export", "XTS function values cannot cross the C ABI"); return false;
+        }
+        if (status == 5 && requireAbi) {
+          report(state, entry.node, "unsupported_c_nullable_export", "nullable types cannot cross the C ABI"); return false;
+        }
+        if (status == 4 && requireAbi) {
+          report(state, entry.node, "unsupported_c_class_export", "managed class references cannot cross the C ABI"); return false;
+        }
+        if (status == 1 || (status == 2 && kind == 5) || (status == 3 && requireAbi)) {
+          if (status == 3) {
+            report(state, entry.node, "unsupported_c_interface_export", "interface types cannot cross the C ABI"); return false;
+          }
+          report(state, entry.node, "unsupported_c_export", "exported signature cannot cross the C ABI"); return false;
+        }
+      }
+      cursor = entry.next;
+    }
+    return true;
+  });
+}
+
+fn writeOutput(types: TypeContext, root: Emitter, entry: usize, kind: i32, marked: Ptr<u8>): void {
+  unsafe(() => {
+    if (kind == 4 || kind == 5) { printInterface(types, marked, kind == 5); }
+    else { writeProject(types, root, entry); }
+  });
+}
+
+fn emitToDescriptor(types: TypeContext, root: Emitter, entry: usize, kind: i32, marked: Ptr<u8>, descriptor: i32): i32 {
+  unsafe(() => {
+    const stream = stdoutStream();
+    if (ptrIsNull(stream)) { return 74; }
+    if (descriptor == 1) {
+      writeOutput(types, root, entry, kind, marked);
+      if (!flushOutput(stream)) { return 74; }
+      return 0;
+    }
+
+    // The compiler CLI emits C synchronously. Redirect only after validation to keep diagnostics on stdout.
+    if (!flushOutput(stream)) { return 74; }
+    const saved = dup(1);
+    if (saved < 0) { return 74; }
+    if (dup2(descriptor, 1) < 0) { close(saved); return 74; }
+    writeOutput(types, root, entry, kind, marked);
+    const flushed = flushOutput(stream);
+    const restored = dup2(saved, 1);
+    close(saved);
+    if (restored < 0) { exit(74); }
+    if (!flushed) { return 74; }
+    return 0;
+  });
+}
+
+export type Emission = { status: i32; header: boolean; };
+
+fn disposeEmissionPlan(root: Emitter): void {
+  unsafe(() => {
+    free(root.unusedStdNodes); free(root.unusedJsonNodes);
+    free(root.unusedTimeNodes); free(root.unusedOsNodes); free(root.unusedFsNodes);
+    free(root.unusedHttpNodes); free(root.unusedStringsNodes);
+    free(root.text.collectionUses);
+  });
+}
+
+fn emitProject(types: TypeContext, descriptor: i32, kind: i32, header: i32): Emission {
+  unsafe(() => {
+    let text: RuntimeUses = { format: false, allocation: false, objects: false, collections: false, collectionUses: nullPtr(), jsonEncode: false, jsonRead: false, arrows: false, closures: false, asynchronous: false, asyncTcp: false, httpFetch: false, httpServerText: false, stringTools: false, vObject: false };
+    let root: Emitter = { types: types, module: 1, file: moduleAt(types.graph, 1).file, text: text,
+      symbols: nullPtr() as Ptr<Ptr<Callable>>, typeNames: nullPtr(), unusedStdNodes: nullPtr(), unusedJsonNodes: nullPtr(),
+      unusedTimeNodes: nullPtr(), unusedOsNodes: nullPtr(), unusedFsNodes: nullPtr(), unusedHttpNodes: nullPtr(), unusedStringsNodes: nullPtr(),
+      localStorage: nullPtr() as Ptr<LocalStorage>, callbackAdapters: nullPtr() as Ptr<Ptr<u8>>, asyncSlots: nullPtr(), asyncLabels: false };
+    const rejected: Emission = { status: 1, header: false };
+    let entry: Entry = { node: 0, valid: true };
+    if (kind <= 1 || kind == 6) { entry = entryPoint(root, kind != 1); }
+    if (!entry.valid) { return rejected; }
+    if (kind != 4 && kind != 5) {
+      if (types.graph.collectModule != 0) {
+        text.collectionUses = calloc(types.count + 9, 1);
+        if (ptrIsNull(text.collectionUses)) { exit(70); }
+      }
+      root.text.collectionUses = text.collectionUses;
+      root.unusedStdNodes = unusedLibraryNodes(types, types.graph.stdModule);
+      root.unusedJsonNodes = unusedLibraryNodes(types, types.graph.jsonModule);
+      root.unusedTimeNodes = unusedLibraryNodes(types, types.graph.timeModule);
+      root.unusedOsNodes = unusedLibraryNodes(types, types.graph.osModule);
+      root.unusedFsNodes = unusedLibraryNodes(types, types.graph.fsModule);
+      root.unusedHttpNodes = unusedLibraryNodes(types, types.graph.httpModule);
+      root.unusedStringsNodes = unusedLibraryNodes(types, types.graph.stringsModule);
+    }
+    for (let module: usize = 1; module <= types.graph.moduleCount; module++) {
+      const state = moduleEmitter(root, module);
+      const requireAbi = module == 1 && abiBoundary(kind);
+      if ((kind != 4 && kind != 5 && !validateModule(state, addressOf(text))) || !validateExports(state, kind, requireAbi)) {
+        disposeEmissionPlan(root); return rejected;
+      }
+    }
+    if (kind >= 6 && !validateSplitNatives(root)) { disposeEmissionPlan(root); return rejected; }
+    root.text = text;
+    let marked = nullPtr();
+    let attached = false;
+    if (kind >= 4 || header >= 0) {
+      marked = calloc(types.count + 9, 1);
+      if (ptrIsNull(marked)) { exit(70); return { status: 70, header: false }; }
+      const exports = collectExportTypes(types, marked);
+      attached = header >= 0 && exports != 0;
+      if (kind == 5) {
+        if (hasAmbiguousRecordNames(types, marked)) {
+          report(root, root.file.ast.index, "ambiguous_abi_record", "records in the generated declarations must have unique names");
+          free(marked); return rejected;
+        }
+        const conflict = declarationConflict(types, marked);
+        if (conflict.module != 0) {
+          const state = moduleEmitter(root, conflict.module);
+          report(state, conflict.node, "ambiguous_abi_declaration", "exports would conflict in the generated declaration module");
+          free(marked); return rejected;
+        }
+      }
+    }
+    if (kind >= 6) {
+      root.symbols = splitSymbols(types);
+      root.typeNames = startTypeNames(types);
+    }
+    if (text.closures) { root.callbackAdapters = findCallbackAdapters(root); }
+    let status = emitToDescriptor(types, root, entry.node, kind, marked, descriptor);
+    if (status == 0 && attached) { status = emitToDescriptor(types, root, 0, 4, marked, header); }
+    if (!ptrIsNull(root.symbols)) {
+      for (let module: usize = 0; module < types.graph.moduleCount; module++) {
+        free(ptrRead(ptrOffset(root.symbols, module)) as Ptr<u8>);
+      }
+      free(root.symbols as Ptr<u8>);
+      free(root.typeNames);
+    }
+    if (!ptrIsNull(root.callbackAdapters)) {
+      for (let module: usize = 0; module < types.graph.moduleCount; module++) {
+        free(ptrRead(ptrOffset(root.callbackAdapters, module)));
+      }
+      free(root.callbackAdapters as Ptr<u8>);
+    }
+    free(marked);
+    disposeEmissionPlan(root);
+    return { status: status, header: attached };
+  });
+}
+
+// 0 executable C, 1 optional entry, 2 object, 3 dylib, 4 header, 5 XTS declarations, 6/7 split executable/dylib.
+export fn generateOutput(graph: Graph, descriptor: i32, kind: i32, header: i32): Emission {
+  unsafe(() => {
+    const bindings = bindProject(graph);
+    let emission: Emission = { status: bindings.status, header: false };
+    if (emission.status == 0) {
+      let types = startTypes(graph, bindings);
+      emission.status = checkProjectTypes(addressOf(types));
+      if (emission.status == 0) { emission = emitProject(types, descriptor, kind, header); }
+      disposeTypes(types);
+    }
+    disposeBindings(bindings);
+    return emission;
+  });
+}
+
+fn main(): i32 {
+  unsafe(() => {
+    const project = loadFromArguments("xts-emit-c");
+    let status = project.status;
+    if (status == 0) { status = generateOutput(project.graph, 1, 0, -1).status; }
+    disposeGraph(project.graph);
+    return status;
+  });
+}

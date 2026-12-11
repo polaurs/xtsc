@@ -1,0 +1,129 @@
+--- a/compiler/check_types.xts
++++ b/compiler/check_types.xts
+@@ -14,6 +14,8 @@
+   interfaceState: i32; interfaceDepth: usize; fields: usize; methods: usize;
+ };
+ export type TypeMember = { module: usize; node: usize; next: usize; };
++// On class declarations, field holds the field count; on class field declarations, the zero-based ordinal.
++// Member expressions retain the linked field handle in field.
+ // annotation holds the resolved type or coerced expression type; local is a 1-based declaration node.
+ export type NodeFacts = {
+   binding: usize; annotation: usize; inferred: usize; target: usize; declaration: usize;
+--- a/compiler/typecheck.xts
++++ b/compiler/typecheck.xts
+@@ -19,7 +19,7 @@
+   locals: Ptr<Local>; localCount: usize; localCapacity: usize; scopeStart: usize;
+   refinements: Ptr<Refinement>; refinementCount: usize; refinementCapacity: usize;
+   returns: usize; unsafeDepth: usize;
+-  receiver: usize; uninitialized: usize; initializedFields: Ptr<u8>;
++  receiver: usize; uninitialized: usize; initializedFields: Ptr<u8>; initializedCapacity: usize;
+ };
+ 
+ function accepted(typeId: usize): Checked {
+@@ -933,6 +933,10 @@
+   });
+ }
+ 
++function fieldBitMask(ordinal: usize): u8 {
++  return (1 as u8) << ((ordinal % 8) as u8);
++}
++
+ function classField(state: Checker, node: usize, ty: TypeEntry, name: Span, initializing: boolean,
+     writing: boolean, publish: boolean): Checked {
+   unsafe(() => {
+@@ -945,8 +949,10 @@
+     const fieldNode = linkAt(file, handle).node;
+     const field = nodeAt(file, fieldNode).syntax;
+     if (field.kind != "field") { return rejected(9, node); }
+-    if (initializing && !writing && ptrRead(ptrOffset(state.initializedFields, fieldNode)) == 0) {
+-      return rejected(86, node);
++    if (initializing && !writing) {
++      const ordinal = ptrRead(factsAt(types, ty.module, fieldNode)).field;
++      const bits = ptrRead(ptrOffset(state.initializedFields, ordinal / 8));
++      if ((bits & fieldBitMask(ordinal)) == 0) { return rejected(86, node); }
+     }
+     if (publish) { publishField(state, node, ty.module, handle, fieldNode, 0); }
+     let value = accepted(annotationType(state.types, ty.module, field.value));
+@@ -2128,12 +2134,15 @@
+       if (result.error != 0) { return result; }
+       publishValue(state, assignment.target, result.typeId, 0);
+       const known = ptrRead(factsAt(ptrRead(state.types), state.module, target));
+-      const flag = ptrOffset(state.initializedFields, known.fieldNode);
+-      if (ptrRead(flag) != 0 && readonlyFieldTarget(state, target)) { return rejected(78, target); }
++      const ordinal = ptrRead(factsAt(ptrRead(state.types), state.module, known.fieldNode)).field;
++      const slot = ptrOffset(state.initializedFields, ordinal / 8);
++      const mask = fieldBitMask(ordinal);
++      const bits = ptrRead(slot);
++      if ((bits & mask) != 0 && readonlyFieldTarget(state, target)) { return rejected(78, target); }
+       const value = checkExpr(context, assignment.value, result.typeId, 0, true);
+       if (value.error != 0) { return value; }
+-      if (ptrRead(flag) == 0) {
+-        ptrWrite(flag, 1);
++      if ((bits & mask) == 0) {
++        ptrWrite(slot, bits | mask);
+         let next = ptrRead(context);
+         next.uninitialized--;
+         ptrWrite(context, next);
+@@ -2443,6 +2452,7 @@
+     const declaration = nodeAt(file, index).syntax;
+     if (declaration.kind != "class_declaration") { return rejected(1, index); }
+     const id = aggregateType(types, module, index);
++    let ordinal: usize = 0;
+     let cursor = declaration.fields;
+     while (cursor != 0) {
+       const entry = linkAt(file, cursor);
+@@ -2453,8 +2463,13 @@
+       if (!primitive(fieldType) && typeAt(ptrRead(types), fieldType).kind != 13) { return rejected(85, field.value); }
+       const name = nameBytes(file, tokenAt(file.lexer.tokens, field.name).span);
+       if (fieldNamed(file, declaration.fields, name) != cursor) { return rejected(43, entry.node); }
++      const slot = factsAt(ptrRead(types), module, entry.node);
++      let known = ptrRead(slot); known.field = ordinal; ptrWrite(slot, known);
++      ordinal++;
+       cursor = entry.next;
+     }
++    const classSlot = factsAt(ptrRead(types), module, index);
++    let classFacts = ptrRead(classSlot); classFacts.field = ordinal; ptrWrite(classSlot, classFacts);
+     if (declaration.constructorNode != 0) {
+       const slot = factsAt(ptrRead(types), module, declaration.constructorNode - 1);
+       let known = ptrRead(slot); known.annotation = id; ptrWrite(slot, known);
+@@ -2492,11 +2507,15 @@
+     state.localCount = 0;
+     state.scopeStart = 0;
+     state.refinementCount = 0;
+-    state.uninitialized = listLength(state.file, declaration.fields);
+-    if (ptrIsNull(state.initializedFields)) {
+-      // Node indices are disjoint across classes within this module.
+-      state.initializedFields = calloc(state.file.ast.parser.nodes.length, 1);
+-      if (ptrIsNull(state.initializedFields)) { exit(70); }
++    state.uninitialized = ptrRead(factsAt(ptrRead(state.types), state.module, index)).field;
++    if (state.uninitialized != 0) {
++      const bytes = (state.uninitialized - 1) / 8 + 1;
++      if (bytes > state.initializedCapacity) {
++        state.initializedFields = realloc(state.initializedFields, bytes);
++        if (ptrIsNull(state.initializedFields)) { exit(70); }
++        state.initializedCapacity = bytes;
++      }
++      for (let byte: usize = 0; byte < bytes; byte++) { ptrWrite(ptrOffset(state.initializedFields, byte), 0); }
+     }
+     ptrWrite(context, state);
+     let result = accepted(1);
+@@ -2507,7 +2526,9 @@
+       if (field.kind == "field" && field.initializer != 0) {
+         result = checkExpr(context, field.initializer - 1, annotationType(state.types, state.module, field.value), 0, true);
+         if (result.error != 0) { break; }
+-        ptrWrite(ptrOffset(state.initializedFields, entry.node), 1);
++        const ordinal = ptrRead(factsAt(ptrRead(state.types), state.module, entry.node)).field;
++        const slot = ptrOffset(state.initializedFields, ordinal / 8);
++        ptrWrite(slot, ptrRead(slot) | fieldBitMask(ordinal));
+         state = ptrRead(context);
+         state.uninitialized--;
+         ptrWrite(context, state);
+@@ -2577,7 +2598,7 @@
+       types: types, module: module, file: file, locals: nullPtr() as Ptr<Local>,
+       localCount: 0, localCapacity: 0, scopeStart: 0,
+       refinements: nullPtr() as Ptr<Refinement>, refinementCount: 0, refinementCapacity: 0,
+-      returns: 1, unsafeDepth: 0, receiver: 0, uninitialized: 0, initializedFields: nullPtr(),
++      returns: 1, unsafeDepth: 0, receiver: 0, uninitialized: 0, initializedFields: nullPtr(), initializedCapacity: 0,
+     };
+     let cursor = firstModuleItem(file);
+     let result = accepted(1);

@@ -1,0 +1,65 @@
+import * as http from "http";
+import { PathParam, Request, RequestHead, Response } from "http";
+import * as json from "json";
+import * as net from "net";
+import * as std from "std";
+
+type Payload = { message: string; ok: boolean; };
+
+fn health(req: Request<Slice<u8>>): Response {
+  return http.empty(204);
+}
+
+fn helloHead(req: Request<Slice<u8>>): Response {
+  return http.text("显式 HEAD", 202);
+}
+
+fn hello(req: Request<Slice<u8>>): Response {
+  return http.text("你好，XTS！");
+}
+
+fn metadata(req: Request<Slice<u8>>): Response {
+  const payload: Payload = { message: "上海 🌲", ok: true };
+  return http.jsonResponse(json.stringify(payload));
+}
+
+fn item(req: Request<Slice<u8>>): Response {
+  const id = http.param(req.data, req.param);
+  if (!id.ok) { return http.empty(400); }
+  return http.text(id.text);
+}
+
+fn latestItem(data: Slice<u8>, head: RequestHead, body: Slice<u8>, param: PathParam): Response {
+  return http.text("latest item");
+}
+
+fn createItem(req: Request<Slice<u8>>): Response {
+  const id = http.param(req.data, req.param);
+  if (!id.ok) { return http.empty(400); }
+  const value = http.bodyText(req.body);
+  if (!value.ok) { return http.empty(400); }
+  return http.text(`${id.text}:${value.text}`, 201);
+}
+
+async fn main(): Promise<i32> {
+  const listening = net.listen(net.ipv4(127, 0, 0, 1, 0));
+  if (!listening.ok) { return 1; }
+  const listener = listening.listener;
+  std.println(listener.port);
+
+  let app = http.router();
+  app = http.route(app, "GET", "/health", health);
+  app = http.route(app, "HEAD", "/hello", helloHead);
+  app = http.route(app, "GET", "/hello", hello);
+  app = http.route(app, "GET", "/data", metadata);
+  app = http.route(app, "GET", "/items/:id", item);
+  app = http.route(app, "POST", "/items/:id", createItem);
+  app = http.route(app, "DELETE", "/items/:id", health);
+  app = http.route(app, "GET", "/items/latest", item);
+  app = http.route(app, "GET", "/items/latest", latestItem);
+  const served = await http.serveRoutes(listener, 2, app);
+
+  if (!net.close(listener).ok) { return 2; }
+  if (!served) { return 3; }
+  return 0;
+}

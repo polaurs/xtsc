@@ -1,0 +1,35 @@
+export class Map<K, V> {
+  readonly size: usize = 0;
+
+  set(key: K, value: V): void {
+    mapSet(this, key, value);
+  }
+
+  get(key: K): V | null {
+    return mapGet(this, key);
+  }
+
+  has(key: K): boolean {
+    return mapHas(this, key);
+  }
+
+  delete(key: K): boolean {
+    return mapDelete(this, key);
+  }
+}
+
+export class Set<K> {
+  readonly size: usize = 0;
+
+  add(key: K): void {
+    setAdd(this, key);
+  }
+
+  has(key: K): boolean {
+    return setHas(this, key);
+  }
+
+  delete(key: K): boolean {
+    return setDelete(this, key);
+  }
+}

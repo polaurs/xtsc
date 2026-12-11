@@ -1,0 +1,32 @@
+import * as net from "net";
+import { TcpListener } from "net";
+import * as os from "os";
+import * as std from "std";
+
+async fn worker(listener: TcpListener): Promise<void> {
+  for (let served: u32 = 0; served < 2; served++) {
+    const accepted = await net.acceptAsync(listener);
+    if (!accepted.ok) { return; }
+    const stream = accepted.stream;
+    std.println("accepted");
+    let request: Array<u8, 1>;
+    const read = await net.readAsync(stream, request, 2000);
+    if (read.kind == "ok" && read.bytesRead == 1 && request[0] == 42) {
+      const reply: Array<u8, 1> = [43];
+      await net.writeAsync(stream, reply);
+    } else if (read.kind == "error" && read.code == 7) {
+      std.println("read timeout");
+    }
+    net.close(stream);
+  }
+}
+
+async fn main(): Promise<i32> {
+  const listening = net.listen(net.ipv4(127, 0, 0, 1, 0));
+  if (!listening.ok) { return 1; }
+  const listener = listening.listener;
+  std.println(listener.port);
+  await os.workers(2, worker(listener));
+  if (!net.close(listener).ok) { return 2; }
+  return 0;
+}

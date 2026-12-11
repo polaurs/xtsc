@@ -1,0 +1,29 @@
+import * as std from "std";
+
+class Counter {
+  value: i32;
+
+  constructor(value: i32) {
+    this.value = value;
+  }
+
+  increment(): i32 {
+    this.value++;
+    return this.value;
+  }
+}
+
+fn describe(value: i32): string {
+  const line = `saved=${value}`;
+  return line;
+}
+
+fn main(): void {
+  {
+    const counter = new Counter(41);
+    const digits = counter.increment().toString();
+    const line = `local=${digits}`;
+    std.println(line);
+  }
+  std.println(describe(42));
+}

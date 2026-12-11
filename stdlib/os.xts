@@ -1,0 +1,199 @@
+// The compiler lowers these markers only as awaited operations.
+export declare fn sleep(milliseconds: u32): void;
+export declare fn join(): void;
+export declare fn workers(): void;
+
+type Timespec = { seconds: usize; nanoseconds: usize; };
+
+declare fn nativeNanosleep(request: Ptr<u8>, remaining: Ptr<u8>): i32 from "nanosleep";
+declare fn nativeErrno(): Ptr<i32> from "__error";
+declare fn nativeAbort(): void from "abort";
+
+// Sleeps at least the requested duration, retrying after signals. Negative elapsed time is impossible.
+export fn sleepMillis(milliseconds: usize): void {
+  unsafe(() => {
+    let request: Timespec = { seconds: milliseconds / 1000, nanoseconds: (milliseconds % 1000) * 1000000 };
+    let remaining: Timespec = { seconds: 0, nanoseconds: 0 };
+    while (nativeNanosleep(addressOf(request) as Ptr<u8>, addressOf(remaining) as Ptr<u8>) != 0) {
+      if (ptrRead(nativeErrno()) != 4) { nativeAbort(); }
+      request.seconds = remaining.seconds;
+      request.nanoseconds = remaining.nanoseconds;
+    }
+  });
+}
+
+// Process execution for the current macOS acceptance slice. The caller supplies argv
+// as one byte slice of NUL-separated UTF-8 tokens; empty segments are ignored. Tokens
+// are copied into a stack buffer, so the caller may release its storage immediately
+// after the call. The child inherits the parent's stdin, stdout and stderr.
+//
+// Limits are fixed to keep this layer allocation-free: at most 16 arguments and at
+// most 512 copied bytes including one terminator per non-empty argument. Exceeding
+// either returns code 6 without starting a process.
+// A normal exit is reported as status 0..255. Death by signal N is reported as
+// 128 + N, matching shell conventions. Both functions block until the child exits.
+//
+// Stable process error codes:
+// 1 = invalid argument list, 2 = program not found, 3 = permission denied,
+// 6 = argument list or memory limit, 7 = spawn, wait, pipe or read failure.
+declare fn nativeProcessClose(descriptor: i32): i32 from "close";
+declare fn nativeProcessPipe(descriptors: Ptr<i32>): i32 from "pipe";
+declare fn nativeProcessRead(descriptor: i32, data: Ptr<u8>, count: usize): i32 from "read";
+declare fn nativeProcessSpawn(process: Ptr<i32>, file: Ptr<u8>, actions: Ptr<u8>,
+  attributes: Ptr<u8>, arguments: Ptr<Ptr<u8>>, environment: Ptr<Ptr<u8>>): i32 from "posix_spawnp";
+declare fn nativeProcessWait(process: i32, status: Ptr<i32>, options: i32): i32 from "waitpid";
+declare fn nativeProcessEnviron(): Ptr<Ptr<Ptr<u8>>> from "_NSGetEnviron";
+declare fn nativeProcessActionsInit(actions: Ptr<Ptr<u8>>): i32 from "posix_spawn_file_actions_init";
+declare fn nativeProcessActionsDestroy(actions: Ptr<Ptr<u8>>): i32 from "posix_spawn_file_actions_destroy";
+declare fn nativeProcessActionsDup2(actions: Ptr<Ptr<u8>>, source: i32, target: i32): i32 from "posix_spawn_file_actions_adddup2";
+declare fn nativeProcessActionsClose(actions: Ptr<Ptr<u8>>, descriptor: i32): i32 from "posix_spawn_file_actions_addclose";
+
+export type ProcessResult =
+  | { readonly ok: true; status: i32; }
+  | { readonly ok: false; code: u8; };
+
+export type ProcessCaptureResult =
+  | { readonly ok: true; status: i32; bytesRead: usize; truncated: boolean; }
+  | { readonly ok: false; code: u8; };
+
+// Copies the token text into words and records one pointer per non-empty token.
+// Returns the argument count, or -1 when the fixed limits are exceeded.
+fn processArguments(tokens: Slice<u8>, words: Ptr<u8>, arguments: Ptr<Ptr<u8>>): i32 {
+  unsafe(() => {
+    let count: usize = 0;
+    let offset: usize = 0;
+    let written: usize = 0;
+    while (offset < tokens.length) {
+      let start = offset;
+      while (offset < tokens.length && tokens[offset] != 0) { offset = offset + 1; }
+      const length = offset - start;
+      if (length != 0) {
+        if (count >= 16 || written >= 512 || length > 511 - written) { return -1; }
+        ptrWrite(ptrOffset(arguments, count), ptrOffset(words, written));
+        for (let index: usize = 0; index < length; index++) {
+          ptrWrite(ptrOffset(words, written + index), tokens[start + index]);
+        }
+        ptrWrite(ptrOffset(words, written + length), 0);
+        written = written + length + 1;
+        count = count + 1;
+      }
+      offset = offset + 1;
+    }
+    ptrWrite(ptrOffset(arguments, count), nullPtr());
+    return count as i32;
+  });
+}
+
+fn processSpawnError(error: i32): u8 {
+  if (error == 2) { return 2; } // ENOENT
+  if (error == 1 || error == 13) { return 3; } // EPERM or EACCES
+  if (error == 7 || error == 12) { return 6; } // E2BIG or ENOMEM
+  return 7;
+}
+
+// Returns the exit status or -1 when waitpid failed.
+fn processWait(process: i32): i32 {
+  unsafe(() => {
+    let status: i32 = 0;
+    while (nativeProcessWait(process, addressOf(status), 0) < 0) {
+      if (ptrRead(nativeErrno()) != 4) { return -1; } // EINTR
+    }
+    const signal = status % 128;
+    if (signal != 0) { return 128 + signal; }
+    return (status / 256) % 256;
+  });
+}
+
+fn processClose(descriptor: i32): void {
+  unsafe(() => {
+    let status = nativeProcessClose(descriptor);
+    while (status != 0 && ptrRead(nativeErrno()) == 4) { status = nativeProcessClose(descriptor); }
+  });
+}
+
+export fn runCommand(tokens: Slice<u8>): ProcessResult {
+  unsafe(() => {
+    let words: Array<u8, 512>;
+    let arguments: Array<usize, 17>;
+    const count = processArguments(tokens, addressOf(words[0]), addressOf(arguments[0]) as Ptr<Ptr<u8>>);
+    if (count < 0) { return { ok: false, code: 6 }; }
+    if (count == 0) { return { ok: false, code: 1 }; }
+    let process: i32 = 0;
+    const error = nativeProcessSpawn(addressOf(process), ptrRead(addressOf(arguments[0]) as Ptr<Ptr<u8>>),
+      nullPtr(), nullPtr(), addressOf(arguments[0]) as Ptr<Ptr<u8>>, ptrRead(nativeProcessEnviron()));
+    if (error != 0) { return { ok: false, code: processSpawnError(error) }; }
+    const status = processWait(process);
+    if (status < 0) { return { ok: false, code: 7 }; }
+    return { ok: true, status: status };
+  });
+}
+
+// runCommandCapture redirects the child's stdout into a pipe and copies at most
+// capacity bytes into output. Reading continues after the buffer is full so the child
+// cannot block on a full pipe; truncated marks discarded output. stderr is inherited.
+// A null output is accepted only with zero capacity.
+export fn runCommandCapture(tokens: Slice<u8>, output: Ptr<u8>, capacity: usize): ProcessCaptureResult {
+  unsafe(() => {
+    if (ptrIsNull(output) && capacity != 0) { return { ok: false, code: 1 }; }
+    let words: Array<u8, 512>;
+    let arguments: Array<usize, 17>;
+    const count = processArguments(tokens, addressOf(words[0]), addressOf(arguments[0]) as Ptr<Ptr<u8>>);
+    if (count < 0) { return { ok: false, code: 6 }; }
+    if (count == 0) { return { ok: false, code: 1 }; }
+    let descriptors: Array<i32, 2>;
+    if (nativeProcessPipe(addressOf(descriptors[0])) != 0) { return { ok: false, code: 7 }; }
+    let actions = nullPtr();
+    const initialized = nativeProcessActionsInit(addressOf(actions));
+    if (initialized != 0) {
+      processClose(descriptors[0]);
+      processClose(descriptors[1]);
+      return { ok: false, code: 7 };
+    }
+    let error = nativeProcessActionsDup2(addressOf(actions), descriptors[1], 1);
+    if (error == 0) { error = nativeProcessActionsClose(addressOf(actions), descriptors[0]); }
+    if (error == 0) { error = nativeProcessActionsClose(addressOf(actions), descriptors[1]); }
+    if (error != 0) {
+      nativeProcessActionsDestroy(addressOf(actions));
+      processClose(descriptors[0]);
+      processClose(descriptors[1]);
+      return { ok: false, code: 7 };
+    }
+    let process: i32 = 0;
+    error = nativeProcessSpawn(addressOf(process), ptrRead(addressOf(arguments[0]) as Ptr<Ptr<u8>>),
+      addressOf(actions) as Ptr<u8>, nullPtr(), addressOf(arguments[0]) as Ptr<Ptr<u8>>,
+      ptrRead(nativeProcessEnviron()));
+    nativeProcessActionsDestroy(addressOf(actions));
+    processClose(descriptors[1]);
+    if (error != 0) {
+      processClose(descriptors[0]);
+      return { ok: false, code: processSpawnError(error) };
+    }
+
+    let total: usize = 0;
+    let truncated = false;
+    let buffer: Array<u8, 256>;
+    while (true) {
+      const received = nativeProcessRead(descriptors[0], addressOf(buffer[0]), 256);
+      if (received < 0) {
+        if (ptrRead(nativeErrno()) == 4) { continue; } // EINTR
+        processClose(descriptors[0]);
+        processWait(process);
+        return { ok: false, code: 7 };
+      }
+      if (received == 0) { break; }
+      let amount = received as usize;
+      if (amount > capacity - total) {
+        truncated = true;
+        amount = capacity - total;
+      }
+      for (let index: usize = 0; index < amount; index++) {
+        ptrWrite(ptrOffset(output, total + index), buffer[index]);
+      }
+      total = total + amount;
+    }
+    processClose(descriptors[0]);
+    const status = processWait(process);
+    if (status < 0) { return { ok: false, code: 7 }; }
+    return { ok: true, status: status, bytesRead: total, truncated: truncated };
+  });
+}

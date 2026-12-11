@@ -1,0 +1,21 @@
+import * as std from "std";
+
+fn label(value?: string): string {
+  if (value == null) { return "(missing)"; }
+  return value;
+}
+
+fn orZero(value: i32 | null): i32 {
+  if (value != null) { return value; }
+  return 0;
+}
+
+fn main(): i32 {
+  std.println(label());
+  std.println(label(null));
+  std.println(label(""));
+  std.println(label("present"));
+  std.println(orZero(null));
+  std.println(orZero(7));
+  return 0;
+}

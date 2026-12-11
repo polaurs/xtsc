@@ -1,0 +1,37 @@
+import { Option, Result } from "result";
+import { println } from "std";
+
+type Reading<T> = { readonly value: T; };
+type InputError = { readonly message: string; };
+
+fn checkReading(input: i32): Result<Reading<i32>, InputError> {
+  if (input < 0) { return { kind: "err", error: { message: "negative reading" } }; }
+  return { kind: "ok", value: { value: input } };
+}
+
+fn describe(result: Result<Reading<i32>, InputError>): string {
+  switch (result.kind) {
+    case "ok": { return result.value.value.toString(); }
+    case "err": { return result.error.message; }
+  }
+}
+
+fn lookup(available: boolean): Option<i32> {
+  if (available) { return { kind: "some", value: 0 }; }
+  return { kind: "none" };
+}
+
+fn printLookup(result: Option<i32>): void {
+  switch (result.kind) {
+    case "some": { println(result.value); }
+    case "none": { println("missing reading"); }
+  }
+}
+
+fn main(): i32 {
+  println(describe(checkReading(42)));
+  println(describe(checkReading(-1)));
+  printLookup(lookup(true));
+  printLookup(lookup(false));
+  return 0;
+}

@@ -1,0 +1,17 @@
+import * as std from "std";
+
+fn main(): i32 {
+  const left: u32 = 12;
+  const right: u32 = 10;
+  const inverse: u8 = ~(15 as u8);
+  const shifted: u8 = (1 as u8) << (4 as u8);
+  const signed: i32 = -8;
+
+  std.println(left & right);
+  std.println(left ^ right);
+  std.println(left | right);
+  std.println(inverse);
+  std.println(shifted);
+  std.println(signed >> (2 as i32));
+  return 0;
+}

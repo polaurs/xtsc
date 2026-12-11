@@ -1,0 +1,772 @@
+// Public system file I/O for the current macOS acceptance slice. POSIX supplies the API
+// model, but the stat layout used below has only been verified on macOS. Paths are UTF-8
+// byte slices; this layer never converts UTF-16 strings to C strings. Empty paths,
+// embedded NUL bytes, and paths of 1024 bytes or more are rejected before calling libc.
+//
+// Stable file error codes:
+// 1 = invalid path, 2 = not found, 3 = permission denied, 4 = not a regular file,
+// 5 = path too long, 6 = no space, 7 = I/O failure, 8 = close failure.
+// Directory and filesystem mutation APIs extend the same table with 9 = already
+// exists, 10 = directory not empty and 11 = cross-device rename. File publication
+// adds 12 = a staging entry or created staging directory changed unexpectedly.
+//
+// readFileInto writes at most destination.length bytes. truncated is true exactly when
+// at least one file byte remains after the destination is filled. On error the destination
+// may contain bytes from the failed attempt. Temporary path storage is on the stack; the
+// caller owns the read buffer and no allocation is retained after a call.
+// The pointer overload writes to capacity caller-owned bytes. It accepts a null
+// destination only when capacity is zero and requires an unsafe call.
+//
+// writeFile(path, data, length) writes the first length bytes, and returns code 1
+// before any I/O if length exceeds data.length. Omitting length writes the full slice.
+// writeFile publishes a complete file from a private staging directory with one
+// renameat call, so a reader sees either the old destination entry or the complete new
+// inode. The parent directory is not synchronized, so this publication does not promise
+// durability across a system crash. New regular files use mode 0600 without widening
+// permissions through the caller's umask. Replacing an existing regular file restores
+// its complete 07777 mode when the staging inode can carry it. If the host silently
+// drops SUID or SGID, the call returns code 3 before publication and leaves the old
+// destination unchanged. Owner, group, ACL, extended attributes and timestamps are not
+// preserved. If path names a symbolic link whose target is a regular file, or a dangling
+// symbolic link, the link itself is replaced and its target is not modified. A link
+// whose target is not a regular file is rejected with code 4 and is left untouched.
+//
+// Reading and size queries open the path once with O_NONBLOCK and O_CLOEXEC, then
+// check the resulting descriptor with fstat. A path swapped to a FIFO, device or
+// directory between those steps is rejected with code 4 instead of blocking the
+// process or reading something other than the verified regular file.
+//
+// The staged directory and file are checked with (st_dev, st_ino, type) before
+// publication. A guard descriptor keeps the staged inode from being reused during that
+// check. A changed entry returns code 12. Cleanup removes staging entries by name only
+// when the parent has no group/other write permission or has the sticky bit. This is a
+// best-effort cleanup policy: an unprotected writable parent may retain an empty staging
+// directory, and an unowned entry is never removed. Other UIDs cannot replace the staged
+// file once the 0700 directory is open, unless they already held a descriptor to a
+// replacement directory. Same-euid processes, root and principals with effective ACL
+// access to the staging directory are outside this isolation boundary and can replace
+// the source after the final check. Darwin has no rename-from-fd operation. Any writer
+// with access to the destination name can replace the published result, so writeFile
+// provides neither exclusive final-name ownership nor serialization between writers.
+//
+// The accepted destination path is limited to 1,023 bytes. The final component is
+// subject to the host file system's own name limit.
+declare fn nativeErrno(): Ptr<i32> from "__error";
+declare fn nativeIOOpen(path: Ptr<u8>, flags: i32): i32 from "open";
+declare fn nativeIOFstat(descriptor: i32, metadata: Ptr<u8>): i32 from "fstat";
+declare fn nativeIOFdopen(descriptor: i32, mode: Ptr<u8>): Ptr<u8> from "fdopen";
+declare fn nativeIOFread(data: Ptr<u8>, size: usize, count: usize, stream: Ptr<u8>): usize from "fread";
+declare fn nativeIOFwrite(data: Ptr<u8>, size: usize, count: usize, stream: Ptr<u8>): usize from "fwrite";
+declare fn nativeIOFgetc(stream: Ptr<u8>): i32 from "fgetc";
+declare fn nativeIOFerror(stream: Ptr<u8>): i32 from "ferror";
+declare fn nativeIOClearerr(stream: Ptr<u8>): void from "clearerr";
+declare fn nativeIOFflush(stream: Ptr<u8>): i32 from "fflush";
+declare fn nativeIOFclose(stream: Ptr<u8>): i32 from "fclose";
+declare fn nativeIOOpenat(directory: i32, path: Ptr<u8>, flags: i32, mode: u32): i32 from "openat";
+declare fn nativeIOMkdtempAt(directory: i32, template: Ptr<u8>): Ptr<u8> from "mkdtempat_np";
+declare fn nativeIOMkostempsAt(directory: i32, template: Ptr<u8>, suffixLength: i32, flags: i32): i32 from "mkostempsat_np";
+declare fn nativeIOFstatat(directory: i32, path: Ptr<u8>, metadata: Ptr<u8>, flags: i32): i32 from "fstatat";
+declare fn nativeIORenameAt(sourceDirectory: i32, source: Ptr<u8>, destinationDirectory: i32, destination: Ptr<u8>): i32 from "renameat";
+declare fn nativeIOUnlinkat(directory: i32, path: Ptr<u8>, flags: i32): i32 from "unlinkat";
+declare fn nativeIOGeteuid(): u32 from "geteuid";
+declare fn nativeIODup(descriptor: i32): i32 from "dup";
+declare fn nativeIOFchmod(descriptor: i32, mode: u32): i32 from "fchmod";
+declare fn nativeIOFsync(descriptor: i32): i32 from "fsync";
+declare fn nativeIOClose(descriptor: i32): i32 from "close";
+declare fn nativeIORename(source: Ptr<u8>, destination: Ptr<u8>): i32 from "rename";
+declare fn nativeIOOpendir(path: Ptr<u8>): Ptr<u8> from "opendir";
+declare fn nativeIOReaddir(stream: Ptr<u8>): Ptr<u8> from "readdir";
+declare fn nativeIOClosedir(stream: Ptr<u8>): i32 from "closedir";
+declare fn nativeIOMkdir(path: Ptr<u8>, mode: u32): i32 from "mkdir";
+declare fn nativeIORmdir(path: Ptr<u8>): i32 from "rmdir";
+
+export type FileReadResult =
+  | { readonly ok: true; bytesRead: usize; truncated: boolean; }
+  | { readonly ok: false; code: u8; };
+
+export type FileWriteResult =
+  | { readonly ok: true; bytesWritten: usize; }
+  | { readonly ok: false; code: u8; };
+
+export type FileSizeResult =
+  | { readonly ok: true; size: usize; }
+  | { readonly ok: false; code: u8; };
+
+export type DirEntryListResult =
+  | { readonly ok: true; bytesWritten: usize; entryCount: usize; truncated: boolean; }
+  | { readonly ok: false; code: u8; };
+
+export type FsResult =
+  | { readonly ok: true; }
+  | { readonly ok: false; code: u8; };
+
+fn ioErrorCode(): u8 {
+  unsafe(() => {
+    const value = ptrRead(nativeErrno());
+    if (value == 2) { return 2; } // ENOENT
+    if (value == 1 || value == 13) { return 3; } // EPERM or EACCES
+    if (value == 21) { return 4; } // EISDIR
+    if (value == 20 || value == 22) { return 1; } // ENOTDIR or EINVAL
+    if (value == 63) { return 5; } // ENAMETOOLONG
+    if (value == 28 || value == 69) { return 6; } // ENOSPC or EDQUOT
+    return 7;
+  });
+}
+
+fn ioInterrupted(): boolean {
+  unsafe(() => { return ptrRead(nativeErrno()) == 4; }); // EINTR
+}
+
+// output has room for path.length + 1 bytes. The path slice is copied without conversion.
+fn ioPath(path: Slice<u8>, output: Ptr<u8>): u8 {
+  unsafe(() => {
+    if (path.length == 0) { return 1; }
+    if (path.length >= 1024) { return 5; }
+    for (let index: usize = 0; index < path.length; index++) {
+      if (path[index] == 0) { return 1; }
+    }
+    for (let index: usize = 0; index < path.length; index++) {
+      ptrWrite(ptrOffset(output, index), path[index]);
+    }
+    ptrWrite(ptrOffset(output, path.length), 0);
+    return 0;
+  });
+}
+
+fn ioOpen(path: Ptr<u8>): i32 {
+  unsafe(() => {
+    let descriptor = nativeIOOpen(path, 16777220); // O_CLOEXEC | O_NONBLOCK
+    while (descriptor < 0 && ioInterrupted()) { descriptor = nativeIOOpen(path, 16777220); }
+    return descriptor;
+  });
+}
+
+fn ioOpenat(directory: i32, path: Ptr<u8>, flags: i32): i32 {
+  unsafe(() => {
+    let descriptor = nativeIOOpenat(directory, path, flags, 0);
+    while (descriptor < 0 && ioInterrupted()) { descriptor = nativeIOOpenat(directory, path, flags, 0); }
+    return descriptor;
+  });
+}
+
+fn ioMkdtempAt(directory: i32, template: Ptr<u8>): Ptr<u8> {
+  unsafe(() => { return nativeIOMkdtempAt(directory, template); });
+}
+
+fn ioMkostempsAt(directory: i32, template: Ptr<u8>): i32 {
+  unsafe(() => {
+    return nativeIOMkostempsAt(directory, template, 0, 16777216); // O_CLOEXEC
+  });
+}
+
+fn ioFstatat(directory: i32, path: Ptr<u8>, metadata: Ptr<u8>, flags: i32): i32 {
+  unsafe(() => {
+    let status = nativeIOFstatat(directory, path, metadata, flags);
+    while (status != 0 && ioInterrupted()) { status = nativeIOFstatat(directory, path, metadata, flags); }
+    return status;
+  });
+}
+
+fn ioRenameAt(sourceDirectory: i32, source: Ptr<u8>, destinationDirectory: i32, destination: Ptr<u8>): i32 {
+  unsafe(() => {
+    let status = nativeIORenameAt(sourceDirectory, source, destinationDirectory, destination);
+    while (status != 0 && ioInterrupted()) {
+      status = nativeIORenameAt(sourceDirectory, source, destinationDirectory, destination);
+    }
+    return status;
+  });
+}
+
+fn ioUnlinkat(directory: i32, path: Ptr<u8>, flags: i32): i32 {
+  unsafe(() => {
+    let status = nativeIOUnlinkat(directory, path, flags);
+    while (status != 0 && ioInterrupted()) { status = nativeIOUnlinkat(directory, path, flags); }
+    return status;
+  });
+}
+
+fn ioFstat(descriptor: i32, metadata: Ptr<u8>): i32 {
+  unsafe(() => {
+    let status = nativeIOFstat(descriptor, metadata);
+    while (status != 0 && ioInterrupted()) { status = nativeIOFstat(descriptor, metadata); }
+    return status;
+  });
+}
+
+fn ioFchmod(descriptor: i32, mode: u32): i32 {
+  unsafe(() => {
+    let status = nativeIOFchmod(descriptor, mode);
+    while (status != 0 && ioInterrupted()) { status = nativeIOFchmod(descriptor, mode); }
+    return status;
+  });
+}
+
+fn ioFsync(descriptor: i32): i32 {
+  unsafe(() => {
+    let status = nativeIOFsync(descriptor);
+    while (status != 0 && ioInterrupted()) { status = nativeIOFsync(descriptor); }
+    return status;
+  });
+}
+
+fn ioFlush(stream: Ptr<u8>): i32 {
+  unsafe(() => {
+    let status = nativeIOFflush(stream);
+    while (status != 0 && ioInterrupted()) {
+      nativeIOClearerr(stream);
+      status = nativeIOFflush(stream);
+    }
+    return status;
+  });
+}
+
+// The usize metadata buffer keeps struct stat 8-byte aligned. Darwin arm64 places
+// st_mode at byte offset 4, immediately after dev_t.
+fn ioStatType(modeWord: u32): u32 { return (modeWord % 65536) / 4096; }
+fn ioStatPermissions(modeWord: u32): u32 { return (modeWord % 65536) % 4096; }
+
+type IoFileIdentity = { device: u32; inode: usize; kind: u32; };
+
+// Darwin arm64 places st_dev at byte offset 0 and the 64-bit st_ino at offset 8.
+fn ioFileIdentity(metadata: Ptr<u8>): IoFileIdentity {
+  unsafe(() => {
+    const modeWord = ptrRead(ptrOffset(metadata, 4) as Ptr<u32>);
+    return {
+      device: ptrRead(metadata as Ptr<u32>),
+      inode: ptrRead(ptrOffset(metadata, 8) as Ptr<usize>),
+      kind: ioStatType(modeWord),
+    };
+  });
+}
+
+fn ioSameIdentity(left: IoFileIdentity, right: IoFileIdentity): boolean {
+  return left.device == right.device && left.inode == right.inode && left.kind == right.kind;
+}
+
+fn ioPathMatches(directory: i32, path: Ptr<u8>, expected: IoFileIdentity): boolean {
+  unsafe(() => {
+    let metadata: Array<usize, 32>;
+    const bytes = addressOf(metadata[0]) as Ptr<u8>;
+    if (ioFstatat(directory, path, bytes, 32) != 0) { return false; } // AT_SYMLINK_NOFOLLOW
+    return ioSameIdentity(ioFileIdentity(bytes), expected);
+  });
+}
+
+type RegularOpen = { descriptor: i32; code: u8; size: usize; };
+
+// O_NONBLOCK keeps a FIFO or device replacement from blocking the open. The descriptor
+// is checked with fstat before it is used, so a concurrent path replacement cannot
+// turn a regular-file API into a stream read. Darwin arm64 places st_size at byte
+// offset 96.
+fn ioOpenRegular(path: Ptr<u8>): RegularOpen {
+  unsafe(() => {
+    const descriptor = ioOpen(path);
+    if (descriptor < 0) { return { descriptor: -1, code: ioErrorCode(), size: 0 }; }
+    let metadata: Array<usize, 32>;
+    const metadataBytes = addressOf(metadata[0]) as Ptr<u8>;
+    if (ioFstat(descriptor, metadataBytes) != 0) {
+      const code = ioErrorCode();
+      nativeIOClose(descriptor);
+      return { descriptor: -1, code: code, size: 0 };
+    }
+    const modeWord = ptrRead(ptrOffset(metadataBytes, 4) as Ptr<u32>);
+    if (ioStatType(modeWord) != 8) {
+      nativeIOClose(descriptor);
+      return { descriptor: -1, code: 4, size: 0 };
+    }
+    const size = ptrRead(ptrOffset(metadataBytes, 96) as Ptr<usize>);
+    return { descriptor: descriptor, code: 0, size: size };
+  });
+}
+
+fn ioOpendir(path: Ptr<u8>): Ptr<u8> {
+  unsafe(() => {
+    let stream = nativeIOOpendir(path);
+    while (ptrIsNull(stream) && ioInterrupted()) { stream = nativeIOOpendir(path); }
+    return stream;
+  });
+}
+
+// Directory and mutation calls map the "wrong node type" errno values to code 4 and
+// expose EEXIST, ENOTEMPTY and EXDEV so callers can distinguish common failures.
+fn ioFsErrorCode(): u8 {
+  unsafe(() => {
+    const value = ptrRead(nativeErrno());
+    if (value == 2) { return 2; } // ENOENT
+    if (value == 1 || value == 13) { return 3; } // EPERM or EACCES
+    if (value == 20 || value == 21) { return 4; } // ENOTDIR or EISDIR
+    if (value == 63) { return 5; } // ENAMETOOLONG
+    if (value == 28 || value == 69) { return 6; } // ENOSPC or EDQUOT
+    if (value == 17) { return 9; } // EEXIST
+    if (value == 66) { return 10; } // ENOTEMPTY
+    if (value == 18) { return 11; } // EXDEV
+    if (value == 22) { return 1; } // EINVAL
+    return 7;
+  });
+}
+
+// The stage name was just created, so missing or symlink-loop results indicate a
+// name replacement. Other failures retain their normal I/O classification.
+fn ioStageErrorCode(): u8 {
+  unsafe(() => {
+    const value = ptrRead(nativeErrno());
+    if (value == 2 || value == 62) { return 12; } // ENOENT or ELOOP
+    return ioFsErrorCode();
+  });
+}
+
+export fn readFileInto(path: Slice<u8>, destination: MutSlice<u8>): FileReadResult {
+  unsafe(() => {
+    if (destination.length == 0) { return readFileInto(path, nullPtr(), 0); }
+    return readFileInto(path, addressOf(destination[0]), destination.length);
+  });
+}
+
+export fn readFileInto(path: Slice<u8>, destination: Ptr<u8>, capacity: usize): FileReadResult {
+  unsafe(() => {
+    if (ptrIsNull(destination) && capacity != 0) { return { ok: false, code: 1 }; }
+    let staged: Array<u8, 1024>;
+    const pathCode = ioPath(path, addressOf(staged[0]));
+    if (pathCode != 0) { return { ok: false, code: pathCode }; }
+    const opened = ioOpenRegular(addressOf(staged[0]));
+    if (opened.descriptor < 0) { return { ok: false, code: opened.code }; }
+    let mode: Array<u8, 3> = [114, 98, 0];
+    const stream = nativeIOFdopen(opened.descriptor, addressOf(mode[0]));
+    if (ptrIsNull(stream)) {
+      const code = ioErrorCode();
+      nativeIOClose(opened.descriptor);
+      return { ok: false, code: code };
+    }
+
+    let offset: usize = 0;
+    let failed: u8 = 0;
+    let truncated = false;
+    while (offset < capacity) {
+      let chunk = capacity - offset;
+      if (chunk > 4096) { chunk = 4096; }
+      const count = nativeIOFread(ptrOffset(destination, offset), 1, chunk, stream);
+      offset = offset + count;
+      if (nativeIOFerror(stream) != 0) {
+        if (ioInterrupted()) { nativeIOClearerr(stream); continue; }
+        failed = ioErrorCode();
+        break;
+      }
+      if (count == 0) { break; }
+    }
+
+    if (failed == 0 && offset == capacity) {
+      while (true) {
+        const next = nativeIOFgetc(stream);
+        if (next >= 0) { truncated = true; break; }
+        if (nativeIOFerror(stream) != 0) {
+          if (ioInterrupted()) { nativeIOClearerr(stream); continue; }
+          failed = ioErrorCode();
+        }
+        break;
+      }
+    }
+
+    if (nativeIOFclose(stream) != 0 && failed == 0) { failed = 8; }
+    if (failed != 0) { return { ok: false, code: failed }; }
+    return { ok: true, bytesRead: offset, truncated: truncated };
+  });
+}
+
+fn ioWriteStream(stream: Ptr<u8>, data: Slice<u8>, length: usize): u8 {
+  unsafe(() => {
+    let buffer: Array<u8, 4096>;
+    let offset: usize = 0;
+    while (offset < length) {
+      let chunk = length - offset;
+      if (chunk > 4096) { chunk = 4096; }
+      for (let index: usize = 0; index < chunk; index++) { buffer[index] = data[offset + index]; }
+      let written: usize = 0;
+      while (written < chunk) {
+        const count = nativeIOFwrite(ptrOffset(addressOf(buffer[0]), written), 1, chunk - written, stream);
+        if (count > 0) { written = written + count; }
+        if (nativeIOFerror(stream) != 0) {
+          if (ioInterrupted()) { nativeIOClearerr(stream); continue; }
+          return ioErrorCode();
+        }
+        if (count == 0) { return 7; }
+      }
+      offset = offset + chunk;
+    }
+    return 0;
+  });
+}
+
+fn ioRemoveOwnedPath(directory: i32, path: Ptr<u8>, expected: IoFileIdentity): void {
+  unsafe(() => {
+    if (ioPathMatches(directory, path, expected)) { ioUnlinkat(directory, path, 0); }
+  });
+}
+
+fn ioFinishStage(
+  parent: i32, stage: i32, name: Ptr<u8>, identity: IoFileIdentity, canRemove: boolean
+): void {
+  unsafe(() => {
+    if (parent >= 0 && canRemove && ioPathMatches(parent, name, identity)) {
+      ioUnlinkat(parent, name, 128); // AT_REMOVEDIR
+    }
+    if (stage >= 0) { nativeIOClose(stage); }
+    if (parent >= 0) { nativeIOClose(parent); }
+  });
+}
+
+export fn writeFile(path: Slice<u8>, data: Slice<u8>): FileWriteResult {
+  return writeFile(path, data, data.length);
+}
+
+export fn writeFile(path: Slice<u8>, data: Slice<u8>, length: usize): FileWriteResult {
+  if (length > data.length) { return { ok: false, code: 1 }; }
+  unsafe(() => {
+    let staged: Array<u8, 1024>;
+    const pathCode = ioPath(path, addressOf(staged[0]));
+    if (pathCode != 0) { return { ok: false, code: pathCode }; }
+    if (path[path.length - 1] == 47) { return { ok: false, code: 4 }; }
+
+    let separator = path.length;
+    while (separator > 0 && path[separator - 1] != 47) { separator--; }
+    let parentLiteral: Array<u8, 2> = [46, 0];
+    let parentPath = addressOf(parentLiteral[0]);
+    let baseOffset: usize = 0;
+    if (separator > 0) {
+      baseOffset = separator;
+      if (separator > 1) {
+        ptrWrite(ptrOffset(addressOf(staged[0]), separator - 1), 0);
+        parentPath = addressOf(staged[0]);
+      } else {
+        parentLiteral[0] = 47;
+      }
+    }
+    const basename = ptrOffset(addressOf(staged[0]), baseOffset);
+    const parent = ioOpenat(-2, parentPath, 17825792); // O_DIRECTORY | O_CLOEXEC
+    if (parent < 0) { return { ok: false, code: ioFsErrorCode() }; }
+
+    let metadata: Array<usize, 32>;
+    const metadataBytes = addressOf(metadata[0]) as Ptr<u8>;
+    if (ioFstat(parent, metadataBytes) != 0) {
+      nativeIOClose(parent);
+      return { ok: false, code: 7 };
+    }
+    const parentPermissions = ioStatPermissions(ptrRead(ptrOffset(metadataBytes, 4) as Ptr<u32>));
+    // Named cleanup is safe from other UIDs only when they cannot replace entries
+    // in the parent, or the sticky bit protects the stage directory that we own.
+    const canRemoveStage = (parentPermissions & 18) == 0 || (parentPermissions & 512) != 0;
+    let mode: u32 = 384; // 0600 for a new file.
+    const statStatus = ioFstatat(parent, basename, metadataBytes, 0);
+    if (statStatus == 0) {
+      const modeWord = ptrRead(ptrOffset(metadataBytes, 4) as Ptr<u32>);
+      if (ioStatType(modeWord) != 8) {
+        nativeIOClose(parent);
+        return { ok: false, code: 4 };
+      }
+      mode = ioStatPermissions(modeWord);
+    } else if (ptrRead(nativeErrno()) != 2) {
+      const code = ioErrorCode();
+      nativeIOClose(parent);
+      return { ok: false, code: code };
+    }
+
+    // Stage inside the pinned parent directory. A 0700 directory isolates the staged
+    // file from other UIDs unless they already held a descriptor to a replacement
+    // directory, which requires them to control a directory owned by this euid.
+    let stageName: Array<u8, 15> = [46, 120, 116, 115, 45, 105, 111, 46, 88, 88, 88, 88, 88, 88, 0];
+    if (ptrIsNull(ioMkdtempAt(parent, addressOf(stageName[0])))) {
+      const code = ioFsErrorCode();
+      nativeIOClose(parent);
+      return { ok: false, code: code };
+    }
+    // Capture the created directory before opening it. If the name is replaced in
+    // the small create-to-open window, cleanup only removes an entry that still has
+    // this exact identity.
+    if (ioFstatat(parent, addressOf(stageName[0]), metadataBytes, 32) != 0) {
+      if (canRemoveStage) {
+        ioUnlinkat(parent, addressOf(stageName[0]), 128); // AT_REMOVEDIR
+      }
+      nativeIOClose(parent);
+      return { ok: false, code: 12 };
+    }
+    const createdStageIdentity = ioFileIdentity(metadataBytes);
+    const stageOwner = ptrRead(ptrOffset(metadataBytes, 16) as Ptr<u32>);
+    if (createdStageIdentity.kind != 4 || stageOwner != nativeIOGeteuid()) {
+      nativeIOClose(parent);
+      return { ok: false, code: 12 };
+    }
+    const stage = ioOpenat(parent, addressOf(stageName[0]), 17826048); // O_DIRECTORY | O_CLOEXEC | O_NOFOLLOW
+    if (stage < 0) {
+      const code = ioStageErrorCode();
+      ioFinishStage(parent, -1, addressOf(stageName[0]), createdStageIdentity, canRemoveStage);
+      return { ok: false, code: code };
+    }
+    if (ioFstat(stage, metadataBytes) != 0) {
+      ioFinishStage(parent, stage, addressOf(stageName[0]), createdStageIdentity, canRemoveStage);
+      return { ok: false, code: 7 };
+    }
+    const stageIdentity = ioFileIdentity(metadataBytes);
+    const owner = ptrRead(ptrOffset(metadataBytes, 16) as Ptr<u32>);
+    if (!ioSameIdentity(stageIdentity, createdStageIdentity) || stageIdentity.kind != 4 || owner != nativeIOGeteuid()
+        || ioFchmod(stage, 448) != 0 || !ioPathMatches(parent, addressOf(stageName[0]), stageIdentity)) {
+      ioFinishStage(parent, stage, addressOf(stageName[0]), createdStageIdentity, canRemoveStage);
+      return { ok: false, code: 12 };
+    }
+
+    let temporaryName: Array<u8, 15> = [112, 117, 98, 108, 105, 115, 104, 46, 88, 88, 88, 88, 88, 88, 0];
+    const descriptor = ioMkostempsAt(stage, addressOf(temporaryName[0]));
+    if (descriptor < 0) {
+      const code = ioFsErrorCode();
+      ioFinishStage(parent, stage, addressOf(stageName[0]), stageIdentity, canRemoveStage);
+      return { ok: false, code: code };
+    }
+    if (ioFstat(descriptor, metadataBytes) != 0) {
+      nativeIOClose(descriptor);
+      // The private staging directory prevents another UID from replacing this
+      // just-created entry. Remove it by its random name even though its identity
+      // could not be captured, so a failed metadata read cannot leave a permanent
+      // non-empty staging directory behind.
+      ioUnlinkat(stage, addressOf(temporaryName[0]), 0);
+      ioFinishStage(parent, stage, addressOf(stageName[0]), stageIdentity, canRemoveStage);
+      return { ok: false, code: 7 };
+    }
+    const temporaryIdentity = ioFileIdentity(metadataBytes);
+    // Keep a duplicate descriptor until publication so the temporary inode cannot be
+    // released and have its identity reused before the final entry check.
+    const guard = nativeIODup(descriptor);
+    if (guard < 0) {
+      nativeIOClose(descriptor);
+      ioRemoveOwnedPath(stage, addressOf(temporaryName[0]), temporaryIdentity);
+      ioFinishStage(parent, stage, addressOf(stageName[0]), stageIdentity, canRemoveStage);
+      return { ok: false, code: 7 };
+    }
+    let binary: Array<u8, 3> = [119, 98, 0];
+    const stream = nativeIOFdopen(descriptor, addressOf(binary[0]));
+    if (ptrIsNull(stream)) {
+      const code = ioErrorCode();
+      nativeIOClose(descriptor);
+      nativeIOClose(guard);
+      ioRemoveOwnedPath(stage, addressOf(temporaryName[0]), temporaryIdentity);
+      ioFinishStage(parent, stage, addressOf(stageName[0]), stageIdentity, canRemoveStage);
+      return { ok: false, code: code };
+    }
+
+    let failed = ioWriteStream(stream, data, length);
+    if (failed == 0 && ioFlush(stream) != 0) { failed = ioErrorCode(); }
+    // Writing through the descriptor clears setuid and setgid on Darwin, so restore
+    // the complete existing mode after the data is flushed and before the final fsync.
+    if (failed == 0 && ioFchmod(descriptor, mode) != 0) { failed = ioErrorCode(); }
+    // Darwin can accept fchmod while silently clearing SGID when the staging file's
+    // group cannot carry the destination mode. Verify the requested mode before
+    // publishing; otherwise the old destination must remain untouched.
+    if (failed == 0 && ioFstat(descriptor, metadataBytes) != 0) { failed = ioErrorCode(); }
+    if (failed == 0) {
+      const actualModeWord = ptrRead(ptrOffset(metadataBytes, 4) as Ptr<u32>);
+      if (ioStatPermissions(actualModeWord) != mode) { failed = 3; }
+    }
+    if (failed == 0 && ioFsync(descriptor) != 0) { failed = ioErrorCode(); }
+    if (nativeIOFclose(stream) != 0 && failed == 0) { failed = 8; }
+    if (failed != 0) {
+      ioRemoveOwnedPath(stage, addressOf(temporaryName[0]), temporaryIdentity);
+      nativeIOClose(guard);
+      ioFinishStage(parent, stage, addressOf(stageName[0]), stageIdentity, canRemoveStage);
+      return { ok: false, code: failed };
+    }
+
+    // Darwin has no rename-from-fd. Check the entry against the descriptor identity
+    // immediately before renameat. Same-euid writers remain outside this check's
+    // security boundary; a protected destination directory is still required.
+    if (!ioPathMatches(stage, addressOf(temporaryName[0]), temporaryIdentity)) {
+      nativeIOClose(guard);
+      ioFinishStage(parent, stage, addressOf(stageName[0]), stageIdentity, canRemoveStage);
+      return { ok: false, code: 12 };
+    }
+    if (ioRenameAt(stage, addressOf(temporaryName[0]), parent, basename) != 0) {
+      const error = ptrRead(nativeErrno());
+      let code: u8 = 7;
+      if (error == 2) { code = 12; } else { code = ioFsErrorCode(); }
+      ioRemoveOwnedPath(stage, addressOf(temporaryName[0]), temporaryIdentity);
+      nativeIOClose(guard);
+      ioFinishStage(parent, stage, addressOf(stageName[0]), stageIdentity, canRemoveStage);
+      return { ok: false, code: code };
+    }
+    nativeIOClose(guard);
+    ioFinishStage(parent, stage, addressOf(stageName[0]), stageIdentity, canRemoveStage);
+    return { ok: true, bytesWritten: length };
+  });
+}
+
+export fn fileSize(path: Slice<u8>): FileSizeResult {
+  unsafe(() => {
+    let staged: Array<u8, 1024>;
+    const pathCode = ioPath(path, addressOf(staged[0]));
+    if (pathCode != 0) { return { ok: false, code: pathCode }; }
+    const opened = ioOpenRegular(addressOf(staged[0]));
+    if (opened.descriptor < 0) { return { ok: false, code: opened.code }; }
+    let failed: u8 = 0;
+    if (nativeIOClose(opened.descriptor) != 0) { failed = 8; }
+    if (failed != 0) { return { ok: false, code: failed }; }
+    return { ok: true, size: opened.size };
+  });
+}
+
+// listDirectory writes UTF-8 entry names separated by a single 0x00 byte and skips
+// "." and "..". POSIX file names cannot contain NUL, so the output is reversible even
+// when a name contains a newline. Order is the host directory order and is not sorted.
+// An entry is written completely or not at all; truncated is true when at least one
+// further entry did not fit. entryCount counts the names written in full. destination
+// must point to capacity writable bytes; a null destination is accepted only with zero
+// capacity. The pointer parameter keeps the caller's unsafe obligation visible until
+// XTS can build mutable slices over local storage. On Darwin arm64 the directory entry
+// name length is a little-endian u16 at byte offset 18 and the name starts at byte
+// offset 21; the rest of the dirent layout is not inspected.
+export fn listDirectory(path: Slice<u8>, destination: Ptr<u8>, capacity: usize): DirEntryListResult {
+  unsafe(() => {
+    let staged: Array<u8, 1024>;
+    const pathCode = ioPath(path, addressOf(staged[0]));
+    if (pathCode != 0) { return { ok: false, code: pathCode }; }
+    if (ptrIsNull(destination) && capacity != 0) { return { ok: false, code: 1 }; }
+    const stream = ioOpendir(addressOf(staged[0]));
+    if (ptrIsNull(stream)) { return { ok: false, code: ioFsErrorCode() }; }
+
+    let offset: usize = 0;
+    let count: usize = 0;
+    let truncated = false;
+    let failed: u8 = 0;
+    while (true) {
+      ptrWrite(nativeErrno(), 0);
+      const entry = nativeIOReaddir(stream);
+      if (ptrIsNull(entry)) {
+        const error = ptrRead(nativeErrno());
+        if (error == 4) { continue; } // EINTR
+        if (error != 0) { failed = ioFsErrorCode(); }
+        break;
+      }
+      const nameLength = (ptrRead(ptrOffset(entry, 18)) as usize) + (ptrRead(ptrOffset(entry, 19)) as usize) * 256;
+      const name = ptrOffset(entry, 21);
+      if (nameLength == 1 && ptrRead(name) == 46) { continue; }
+      if (nameLength == 2 && ptrRead(name) == 46 && ptrRead(ptrOffset(name, 1)) == 46) { continue; }
+      let needed = nameLength;
+      if (count != 0) { needed = needed + 1; }
+      if (offset + needed > capacity) { truncated = true; break; }
+      if (count != 0) {
+        ptrWrite(ptrOffset(destination, offset), 0);
+        offset = offset + 1;
+      }
+      for (let index: usize = 0; index < nameLength; index++) {
+        ptrWrite(ptrOffset(destination, offset + index), ptrRead(ptrOffset(name, index)));
+      }
+      offset = offset + nameLength;
+      count = count + 1;
+    }
+    if (nativeIOClosedir(stream) != 0 && failed == 0) { failed = 8; }
+    if (failed != 0) { return { ok: false, code: failed }; }
+    return { ok: true, bytesWritten: offset, entryCount: count, truncated: truncated };
+  });
+}
+
+// removeFile pins the parent directory before inspecting and removing the final
+// component. This prevents a parent-path symlink replacement from redirecting the
+// operation to another directory. Directories are rejected with code 4. The final
+// name remains subject to the ordinary same-directory replacement race because Darwin
+// has no unlink-by-descriptor operation.
+export fn removeFile(path: Slice<u8>): FsResult {
+  unsafe(() => {
+    let staged: Array<u8, 1024>;
+    const pathCode = ioPath(path, addressOf(staged[0]));
+    if (pathCode != 0) { return { ok: false, code: pathCode }; }
+    if (path[path.length - 1] == 47) { return { ok: false, code: 4 }; }
+
+    let separator = path.length;
+    while (separator > 0 && path[separator - 1] != 47) { separator--; }
+    let parentLiteral: Array<u8, 2> = [46, 0];
+    let parentPath = addressOf(parentLiteral[0]);
+    let baseOffset: usize = 0;
+    if (separator > 0) {
+      baseOffset = separator;
+      if (separator > 1) {
+        ptrWrite(ptrOffset(addressOf(staged[0]), separator - 1), 0);
+        parentPath = addressOf(staged[0]);
+      } else {
+        parentLiteral[0] = 47;
+      }
+    }
+    const basename = ptrOffset(addressOf(staged[0]), baseOffset);
+    const parent = ioOpenat(-2, parentPath, 17825792); // O_DIRECTORY | O_CLOEXEC
+    if (parent < 0) { return { ok: false, code: ioFsErrorCode() }; }
+
+    let metadata: Array<usize, 32>;
+    const metadataBytes = addressOf(metadata[0]) as Ptr<u8>;
+    if (ioFstatat(parent, basename, metadataBytes, 32) != 0) { // AT_SYMLINK_NOFOLLOW
+      const code = ioFsErrorCode();
+      nativeIOClose(parent);
+      return { ok: false, code: code };
+    }
+    const modeWord = ptrRead(ptrOffset(metadataBytes, 4) as Ptr<u32>);
+    const kind = ioStatType(modeWord);
+    if (kind != 8 && kind != 10) { // regular file or symbolic link
+      nativeIOClose(parent);
+      return { ok: false, code: 4 };
+    }
+
+    const status = ioUnlinkat(parent, basename, 0);
+    if (status != 0) {
+      let code = ioFsErrorCode();
+      // Darwin reports unlinkat on a directory as EPERM. Recheck the pinned
+      // parent's entry so a file-to-directory replacement still returns code 4.
+      if (code == 3 && ioFstatat(parent, basename, metadataBytes, 32) == 0) {
+        const currentMode = ptrRead(ptrOffset(metadataBytes, 4) as Ptr<u32>);
+        if (ioStatType(currentMode) == 4) { code = 4; }
+      }
+      nativeIOClose(parent);
+      return { ok: false, code: code };
+    }
+    if (nativeIOClose(parent) != 0) { return { ok: false, code: 8 }; }
+    return { ok: true };
+  });
+}
+
+// makeDirectory creates one directory with mode 0777 before the process umask and
+// does not create missing parents.
+export fn makeDirectory(path: Slice<u8>): FsResult {
+  unsafe(() => {
+    let staged: Array<u8, 1024>;
+    const pathCode = ioPath(path, addressOf(staged[0]));
+    if (pathCode != 0) { return { ok: false, code: pathCode }; }
+    let status = nativeIOMkdir(addressOf(staged[0]), 511);
+    while (status != 0 && ioInterrupted()) { status = nativeIOMkdir(addressOf(staged[0]), 511); }
+    if (status != 0) { return { ok: false, code: ioFsErrorCode() }; }
+    return { ok: true };
+  });
+}
+
+// removeDirectory only removes empty directories and reports code 10 otherwise.
+export fn removeDirectory(path: Slice<u8>): FsResult {
+  unsafe(() => {
+    let staged: Array<u8, 1024>;
+    const pathCode = ioPath(path, addressOf(staged[0]));
+    if (pathCode != 0) { return { ok: false, code: pathCode }; }
+    let status = nativeIORmdir(addressOf(staged[0]));
+    while (status != 0 && ioInterrupted()) { status = nativeIORmdir(addressOf(staged[0])); }
+    if (status != 0) { return { ok: false, code: ioFsErrorCode() }; }
+    return { ok: true };
+  });
+}
+
+// renamePath replaces the destination entry atomically on the same file system and
+// reports code 11 across devices.
+export fn renamePath(source: Slice<u8>, target: Slice<u8>): FsResult {
+  unsafe(() => {
+    let stagedSource: Array<u8, 1024>;
+    const sourceCode = ioPath(source, addressOf(stagedSource[0]));
+    if (sourceCode != 0) { return { ok: false, code: sourceCode }; }
+    let stagedTarget: Array<u8, 1024>;
+    const targetCode = ioPath(target, addressOf(stagedTarget[0]));
+    if (targetCode != 0) { return { ok: false, code: targetCode }; }
+    let status = nativeIORename(addressOf(stagedSource[0]), addressOf(stagedTarget[0]));
+    while (status != 0 && ioInterrupted()) {
+      status = nativeIORename(addressOf(stagedSource[0]), addressOf(stagedTarget[0]));
+    }
+    if (status != 0) { return { ok: false, code: ioFsErrorCode() }; }
+    return { ok: true };
+  });
+}

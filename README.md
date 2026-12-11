@@ -1,0 +1,547 @@
+# XTS
+
+XTS (`xtsc`) is a native TypeScript dialect for systems programming. The current implementation compiles a statically checked subset to C11, then uses Clang to produce native executables and libraries. Both implementations and native declarations use `.xts`.
+
+The implementation is intentionally narrow while the safety, ABI and code-generation boundaries settle.
+
+The XTS compiler can build itself on macOS arm64. The pinned Rust seed supplies initial bootstrap and recovery. See the [project status](docs/status.md) for verified builds and features, and the [roadmap](docs/roadmap.md) for TypeScript compatibility and release milestones.
+
+## Current slice
+
+- Named and namespace ESM imports for relative modules and the bundled `std`, `json`, `collect`, `strings`, `time`, `os`, `fs`, `net` and `http` modules.
+- Named record types, nested fields, value copying, field-level `readonly`, type imports and generated record declarations for the C and XTS ABIs.
+- Native reference classes support constructors, direct methods, strings, numbers, booleans and inline records with numeric or boolean leaves. Run `xtsc run examples/player-position.xts` to see a coordinate copied by value and a player shared through two references. [Inline record example](examples/player-position.xts) · [String field example](examples/Player.xts)
+- Native `v_object` supports shared identity, mutable own properties, `Object.hasOwn`, and checked extraction from `v_value`. Run `xtsc run examples/v-object.xts`. [Dynamic object semantics](docs/spec.md#216-原生动态对象)
+- Native `Map<K, V>` with integer or UTF-16 string keys and seven scalar value types. `get` returns the stored value or `null`. Run `xtsc run examples/typed-map.xts`. [Typed Map example](examples/typed-map.xts)
+- Native `Set<K>` with the same five key types as Map. Supports `add`, `has`, `delete`, and a read-only `size`. [Set example](examples/set.xts)
+- Explicit JSON serialization and parsing. `json.stringify(oc)` encodes declared fields and `json.parse(text)` returns a tagged result. Run [examples/json.xts](examples/json.xts) for a class round trip.
+- Structural interfaces with single or multiple `extends` bases, canonical field projection and field contracts.
+- Discriminated unions with string-literal tags, native value layout, branch narrowing for immutable bindings and exhaustive `switch`.
+- Checked exact `as` numeric conversions, unsafe pointer conversions, process arguments and target `sizeOf`. `u8`, `u32` and `i32` convert to `number` without loss. `usize` converts to `number` only through `2^53`. Integer-to-integer and `number`-to-integer casts check the target range. Implicit numeric widening is not added.
+- Nullable values (`T | null`), trailing optional parameters (`value?: T`) and null guards. Use `expr!` when a missing value must stop the program. `std.println(null)` writes `null` and a newline. [Optional parameter example](examples/nullable.xts) · [Map lookup and assertion](examples/non-null.xts)
+- Functions, `const`, `let`, assignment, `if`, exhaustive union `switch`, `while`, `for`, unlabeled `break` and `continue`, `return`, `++` and `--`.
+- Local type inference from initializers for `let` and `const`, including strings, arrays, calls and indexed values.
+- Native declarations and implementations in the same `.xts` module. Calls to native declarations require `unsafe`.
+- `xtsc --check --json` for editor diagnostics and inferred-type hints without running C generation or Clang.
+- `xtsc fmt` for deterministic structural formatting and `xtsc lint --json` for formatter-owned style warnings.
+- `boolean`, `number`, `u8`, `u32`, `i32`, `usize` and `string` literals.
+- Fixed `Array<T, N>` locals, read-only `Slice<T>` parameters and `MutSlice<T>` parameters for caller-owned writable buffers. The self-hosted compiler enforces exclusive lexical reborrows of mutable slices.
+- Checked integer arithmetic, checked indexing and compile-time rejection of constant out-of-range indices.
+- `number` keeps binary64 operations with floating-point contraction disabled.
+- UTF-16 strings, primitive `toString()`, concatenation and interpolated template literals.
+- Native function declarations use `fn`. C interoperability uses `declare fn` and exported `.o` files with generated headers.
+- macOS `.dylib` output with hidden internal symbols and exported C ABI entry points.
+- Explicit `unsafe(() => { ... })` blocks for raw pointer and native operations.
+- Typed `Ptr<T>` reads and writes, volatile access, pointer offsets and null checks.
+- A conservatively gated `asm("nop")` form; templates with operands or register clobbers remain future work.
+- Left-to-right evaluation of binary expressions, call arguments, indexed assignment and increment targets, and pointer writes.
+- Exported-slice and string ABI precondition checks for null data, length overflow and alignment.
+- Bundled `std` file operations for caller-buffered reads, atomic writes, regular-file size, directory listing, single-directory creation, file removal, empty-directory removal and same-filesystem rename.
+- Development and release optimization profiles (`-O0` and `-O2`).
+- Content-addressed build caches. The Rust seed enables its cache by default, and the self-hosted compiler enables caching with `--cache-dir` or `XTSC_CACHE_DIR`.
+
+The project status tracks pending work on ECMAScript object semantics, user-declared generics, operand-bearing assembly, dynamic loading, static archives, and the npm compatibility process.
+
+## Usage
+
+On macOS arm64 with the [bootstrap toolchain](bootstrap/README.md#离线自编与复用-stage2), build a local bundle in a fresh directory on first setup. If you already have a verified bundle, point `xtsc` at its `stage2/xtsc`.
+
+```sh
+python3 bootstrap/self_host.py --output target/self-host/first
+xtsc=./target/self-host/first/stage2/xtsc
+"$xtsc" run examples/main.xts
+"$xtsc" examples/main.xts -o /tmp/hello --release
+/tmp/hello
+"$xtsc" examples/api.xts --emit=obj -o /tmp/api.o --release
+"$xtsc" examples/api.xts --emit=dylib -o /tmp/api.dylib --release
+"$xtsc" examples/api.xts --emit=decl -o /tmp/api.d.xts
+"$xtsc" examples/main.xts --emit=c -o /tmp/main.c
+"$xtsc" --check --json examples/main.xts
+"$xtsc" fmt examples/main.xts
+"$xtsc" fmt --check examples/main.xts
+"$xtsc" lint --json examples/main.xts
+```
+
+The CLI uses `clang` by default. Set `XTSC_CC` or pass `--cc <path>` to select another C11 compiler.
+
+`xtsc run main.xts --release -- arg1 "arg with spaces"` compiles or restores a native executable using the build cache, then runs it in the current directory with inherited terminal streams. Arguments after `--` and the program's exit code are passed through. The temporary executable is cleaned up when `xtsc` finishes. Use the regular build command to keep a binary, header or generated C file.
+
+The default native build uses Clang `-O0`. `--release` selects `-O2`. To time a program without including compilation, build it once and time the executable.
+
+Browse the [example index](examples/README.md) for runnable XTS programs and the [15 TypeScript compatibility examples](examples/typescript-compatibility/README.md) for a repeatable comparison with `tsc` and Node.js.
+
+## Install a verified bundle
+
+Install a complete verified self-host bundle with:
+
+```sh
+python3 bootstrap/install.py --bundle target/self-host/work-1-http-chunked-candidate
+xtsc --check --json examples/main.xts
+```
+
+The installer verifies the bundle resource marker and the stage2 digest recorded in `report.json`, copies the whole bundle into `~/.local/share/xtsc/versions/`, switches `~/.local/share/xtsc/current`, and links `~/.local/bin/xtsc` to its stage2 compiler. It then checks the installed compiler against the installed resource snapshot. Keep the complete version directory because the compiler resolves its bundled standard library and runtime relative to that location.
+
+Use `--prefix` or `--bin-dir` to select different installation and command directories. Ensure the selected command directory is on `PATH`.
+
+## Convert and run TypeScript
+
+Install the adapter and its pinned TypeScript dependency into the user-wide command directory.
+
+```sh
+node tools/typescript/install.cjs
+xtsc run --source=ts examples/typescript-compatibility/convert/hello.ts
+xtsc --source=ts examples/typescript-compatibility/convert/hello.ts -o /tmp/hello
+xtsc --source=ts examples/typescript-compatibility/convert/hello.ts --check --json
+```
+
+The default source mode is XTS. With `--source=ts`, `xtsc` locates `ts2xts` on PATH and passes its own executable path to the adapter. TypeScript inputs use `function`, and the adapter emits XTS declarations with `fn`. It runs the TypeScript module's top-level statements, so call `main()` explicitly when the module defines one. Use `--out-dir` to retain the generated XTS.
+
+The TypeScript adapter uses the TypeScript 6.0.3 Compiler API to check a supported `.ts` subset, infer function returns, resolve relative imports and re-exports, and generate a `.xts` entry with module symbols renamed. Generic functions and closures support callbacks, shared mutable captures and nested recursion. Arrays preserve shared identity, holes, undefined values and length changes, with `map`, `filter`, `forEach`, `reduce`, `push`, `pop`, `join` and `for-of`. Ordinary classes support constructors, primitive instance fields, direct methods and shared identity. Module initialization preserves ESM dependency order and CommonJS require positions, with live exported bindings and default-expression snapshots. Primitive `console.log` calls use `std.println`.
+
+```sh
+node tools/typescript/cli.cjs run examples/typescript-compatibility/convert/hello.ts \
+  --compiler target/self-host/work-1-v33-source-fn-candidate/stage2/xtsc
+node tools/typescript/cli.cjs run examples/typescript-compatibility/convert/generics.ts \
+  --compiler target/self-host/work-1-v33-source-fn-candidate/stage2/xtsc
+node tools/typescript/cli.cjs run examples/typescript-compatibility/convert/closures.ts
+node tools/typescript/cli.cjs run examples/typescript-compatibility/convert/arrays.ts
+node tools/typescript/cli.cjs run --project examples/typescript-compatibility/convert/project
+node tools/typescript/cli.cjs run examples/typescript-compatibility/convert/module-state/main.ts
+node tools/typescript/cli.cjs convert examples/typescript-compatibility/convert/main.ts \
+  --out-dir target/typescript-main
+```
+
+The adapter loads TypeScript from its local dependency or the installed `tsc`. It requires Node.js 22 or newer and TypeScript 6.0.3. It discovers the nearest `tsconfig.json` or uses `--project`, including JSONC, inherited configuration and module path aliases. Install the dependency with `npm install --prefix tools/typescript` when needed. Array and dynamic-value programs include a C helper linked automatically by `run`. Arrays and closure environments remain allocated until the native entry finishes and are then released together. Shared-object mutation, heterogeneous arrays, generic containers, async functions, npm compatibility and multi-project references are pending. See the [adapter guide](tools/typescript/README.md) for supported operations, entry behavior and regression commands.
+
+The [overload example](examples/typescript-compatibility/convert/overloads.ts) exercises static calls to TypeScript overload signatures. The [upstream package probes](examples/typescript-compatibility/packages/README.md) compare two pinned inputs with Node.
+
+## Files and inference
+
+XTS source files use `.xts`. An import such as `./foo` tries `foo.xts` and then `foo/index.xts`. For an explicit path, use the full filename including `.xts`.
+
+A single `.xts` module can mix function bodies with explicit native declarations. A declaration without a body uses `declare fn`.
+
+```ts
+declare fn abs(value: i32): i32;
+
+export fn absoluteExample(): i32 {
+  unsafe(() => { return abs(-42); });
+}
+```
+
+The optional `from "symbol"` clause maps a declaration to its linker symbol. A declaration without `from` uses its function name. A native declaration can be marked `export` for use by other XTS modules. Native calls require `unsafe` whether the declaration is local or imported.
+
+For binary distribution, `xtsc math.xts --emit=decl` generates `math.d.xts` from exported implementations with ABI-compatible signatures. Import it explicitly with `from "./math.d.xts"` and link the corresponding native artifact. The generated declarations map source-level names to native symbols. Use `-o api/math.xts` to put the interface in a different directory and import it as `./api/math`. C consumers use the generated `.h` file. Package identity, versions and link inputs belong in a separate manifest once package support is available.
+
+`let` and `const` declarations infer their type from the initializer when the annotation is omitted:
+
+```ts
+let total = score(20, 22); // u32, from the function result
+let values = [1, 2, 3];    // Array<number, 3>
+let first = values[0];     // number, from the element type
+```
+
+Explicit annotations remain available and are checked against the initializer. Function parameters and return types are still explicit, matching Rust's ordinary function requirements. This is local, one-way inference from an already checked expression. It is not whole-program Hindley-Milner inference, and a local initialized from an unconstrained numeric literal has type `number`; use a fixed-width annotation when integer semantics are required.
+
+## Formatting and linting
+
+`xtsc fmt <file>` validates the module with the XTS lexer and parser before writing the source. It applies brace-based block indentation with two spaces per level, aligns leading closing braces, and normalizes inline spacing around operators, commas, colons, optional markers, arrows and braces. It uses LF line endings, collapses runs of blank lines, removes trailing whitespace outside protected text, and ends a non-empty file with one newline. Each shift operator stays together, and nested generic angle brackets retain their original spacing. A changed file is written to a same-directory temporary file, flushed, assigned its original permission bits, and atomically renamed into place.
+
+Lines occupied by template literal text or block comments keep their characters, internal blank lines, and trailing whitespace while all line endings are normalized to LF. An invalid source file is diagnosed without being rewritten. `xtsc fmt --check` exits with 1 when the file would change and does not write it. `xtsc fmt --stdin` reads an unsaved editor buffer and writes the canonical text to stdout.
+
+`xtsc lint <file>` reports formatter-owned style warnings.
+
+- `lint/indentation`
+- `lint/operator-spacing`
+- `lint/punctuation-spacing`
+- `lint/trailing-whitespace`
+- `lint/blank-line`
+- `lint/final-newline`
+- `lint/line-ending`
+
+The command exits with 1 when it reports a warning. `xtsc lint --json` uses the same versioned envelope as `xtsc --check --json` and adds `severity` and `code` to each diagnostic:
+
+```json
+{
+  "version": 1,
+  "success": false,
+  "diagnostics": [
+    {
+      "path": "/project/main.xts",
+      "line": 2,
+      "column": 1,
+      "endLine": 2,
+      "endColumn": 14,
+      "severity": "warning",
+      "code": "lint/indentation",
+      "message": "use two spaces per block indentation level"
+    }
+  ],
+  "hints": []
+}
+```
+
+The formatter keeps tokens on their original lines and edits structural whitespace and inline gaps. Use `xtsc --check` for syntax, type and ABI diagnostics. Both the Rust CLI and the self-hosted XTS compiler provide `fmt` and `lint`. Syntax error wording can vary between the two compilers.
+
+## Record composition
+
+Fixed-layout records use object literals for construction. Assignment copies their fields, including nested records. Ordinary functions can take and return the resulting values. See [record copying](examples/value-copy.xts) and [nested components](examples/composition.xts).
+
+## Interfaces and structural composition
+
+The self-hosted XTS compiler supports this syntax. Point the VS Code extension's `staticTs.compilerPath` at the current bundle's stage2 compiler for interface diagnostics. [Current bundle](docs/status.md#当前自举包和复现)
+
+```ts
+import * as std from "std";
+
+interface Measured { distance: u32; }
+type Movement = { distance: u32; speed: u32; };
+
+fn main(): void {
+  const movement: Movement = { distance: 3, speed: 1 };
+  const measured: Measured = movement;
+  std.println(measured.distance);
+}
+```
+
+An `interface` declares required fields and read-only method signatures. It may extend one or more interface bases with `extends Base` or `extends Left, Right`. The base list is flattened from left to right with a depth-first traversal. Inherited fields are appended before the next base, and the derived interface's own fields come last. A field reached through multiple inheritance paths is emitted once when its name and exact declared type match. Diamond inheritance therefore does not duplicate fields. Identical inherited method signatures are also deduplicated. Optional fields remain outside this slice.
+
+```ts
+interface Root { id: u32; }
+interface Left extends Root { left: u32; }
+interface Right extends Root { right: u32; }
+interface Diamond extends Left, Right { top: u32; }
+```
+
+The canonical field order for `Diamond` is `id`, `left`, `right`, `top`. A derived interface cannot redeclare an inherited member. A non-interface base, a direct duplicate base, conflicting field or method declarations, an inheritance cycle and inheritance with more than 128 `extends` edges are rejected as `invalid_interface_base`, `duplicate_interface_base`, `interface_member_conflict`, `interface_inheritance_cycle` and `interface_inheritance_depth`. Every interface, including a base interface, needs at least one field after its own inheritance is resolved. Records satisfy field-only interfaces by field name and exact field type. A direct object literal can construct a fields-only interface. Interfaces can declare method signatures. Records supply fields only. Conversion copies the resolved fields into the interface's field layout, preserving evaluation order. Its fields are read-only through the interface view.
+
+Method declarations form a compile-time witness. Calling a method through an interface value is rejected because this slice has no dynamic dispatch. An interface used as a value must contain at least one field after inheritance is resolved. Field-level `readonly` is supported in records, discriminated unions and interfaces. After literal initialization, assignment, increment, decrement or direct `addressOf` on a read-only field produces `readonly_field_assignment`; explicit `unsafe` pointer writes remain outside that static check. Optional fields and `this` parameters on interface methods are outside this slice. A nested interface field currently requires the exact same declared field type.
+
+Pointer types do not gain structural conversions. `Ptr<Concrete>` does not become `Ptr<Interface>`. A value written through an existing `Ptr<Interface>` uses the usual field projection. XTS source modules can call interface signatures through hidden native symbols. Generated headers and `.d.xts` declarations omit these dependency helpers. Public C ABI signatures declared by the entry module reject interfaces, including inherited interfaces, and require concrete ABI-compatible types.
+
+## Discriminated unions
+
+```ts
+type Expr =
+  | { kind: "number"; value: number; }
+  | { kind: "identifier"; name: string; };
+
+fn describe(expr: Expr): string {
+  if (expr.kind === "number") { return expr.value.toString(); }
+  return expr.name;
+}
+```
+
+Object literals use the expected union type and select a variant by its tag, as in `const expr: Expr = { kind: "number", value: 42 };`. A typed `const` or parameter supports payload access when the branch resolves to a single variant. For a `let` binding, copy the value to a `const` before checking its tag. Unions are copied by value and work across source imports. Signatures containing unions are limited to XTS source modules.
+
+An exhaustive `switch` reads the discriminant once and narrows each case to its variant. Its selector must be the discriminant field of an immutable union local or function parameter. Every case label is one string literal, and every case body must be a separate block. A case ends after its block and never falls through. A case block cannot leave the switch with `break`; `break` and `continue` remain loop-only statements.
+
+Omitting `default` requires every variant. A single `default` may appear last and narrows to the variants not listed by earlier cases. A default after all variants are covered is rejected. When every branch of an exhaustive switch exits, the switch itself guarantees function exit.
+
+The stable diagnostics are `invalid_switch_selector`, `invalid_switch_case`, `duplicate_switch_case`, `non_exhaustive_switch`, `unreachable_switch_default` and `invalid_switch_default`. An unknown case string uses `unknown_union_tag`. Interface methods remain static witnesses and do not gain dynamic dispatch through `switch`.
+
+```ts
+fn render(expr: Expr): string {
+  switch (expr.kind) {
+    case "number": {
+      return expr.value.toString();
+    }
+    case "identifier": {
+      return expr.name;
+    }
+  }
+}
+```
+
+## Native generics and return values
+
+Declare named generic records and discriminated unions with `type Name<T>`. Give each use explicit type arguments. The compiler reuses each declaration and type argument combination and emits its concrete native layout.
+
+Synchronous top-level functions can declare type parameters with `fn identity<T>(value: T): T`. Call `identity<i32>(42)` with explicit arguments or let the compiler infer them from typed values and callback signatures. The HTTP example uses this to type-check a decode and validation pipeline. [Typed HTTP example](examples/http-typed-pipeline.xts)
+
+```ts
+import { Result } from "result";
+import * as strings from "strings";
+
+fn describe(result: Result<i32, u8>): string {
+  switch (result.kind) {
+    case "ok": { return result.value.toString(); }
+    case "err": { return `parse error ${result.error}`; }
+  }
+}
+
+fn describeNumber(text: string): string { return describe(strings.parseInt(text)); }
+```
+
+`Option<T>` from the same module uses `some` with `value`, or `none`. Use it when a value can be absent. `Result<T, E>` represents a fallible operation, such as `strings.parseInt`. The HTTP router passes `Request<Slice<u8>>` to its synchronous callback. Application code can pass a decoded body to a helper typed as `Request<Body>`. [Runnable example](examples/generic-results.xts) · [Language spec](docs/spec.md#原生静态泛型与返回值)
+
+## Function overloads
+
+```ts
+fn format(value: number): string { return `number=${value}`; }
+fn format(value: string): string { return `text=${value}`; }
+```
+
+Overloads are separate functions with distinct parameter lists. The compiler first matches argument count, then selects a candidate whose matches are at least as good at each argument position and better at some position. Exact types rank ahead of implicit conversions. For ambiguous calls, use a typed binding or explicit conversion to identify the desired overload. Imports expose the overloads marked `export`.
+
+Native declarations can share an XTS name by binding distinct signatures to separate native symbols. For multiple XTS implementations of a name, `--emit=decl` records each exported signature and its native symbol. Regenerate the declarations and native artifacts together when adding the first overload to a previously exported function.
+
+## Strings
+
+```ts
+fn label(count: u32): string {
+  const ratio = 0.1;
+  const header = "count=" + count;
+  return `${header}, ratio=${ratio.toString()}, ready=${true}`;
+}
+```
+
+`string`, `boolean`, `number`, `u8`, `u32`, `i32` and `usize` share the same decimal and boolean conversion rules for `.toString()`, `+` with a string operand and `${...}`. Template expressions are evaluated once, from left to right, and `.length` counts UTF-16 code units. Numeric `toString()` takes no radix argument.
+
+Generated strings can use storage scoped to a local binding when the compiler can verify every use. A numeric conversion fits in a stack buffer. A local concatenation uses a stack buffer for short results and releases larger buffers at scope exit. Strings that cross the local scope use the thread-local arena of the outermost native entry. When passing strings through native interfaces, keep buffers borrowed for the call or copy the contents into caller-owned storage. [Local storage example](examples/local-storage.xts)
+
+## Standard library
+
+The `net` module provides synchronous IPv4 and IPv6 TCP and UDP on macOS arm64. Run `xtsc run examples/net-ipv6-loopback.xts` for a TCP exchange on `::1`, or `xtsc run examples/net-udp-ipv6-loopback.xts` to send a datagram and reply to its sender. [TCP API](docs/spec.md#28-原生-tcp-标准模块) · [UDP API](docs/spec.md#210-原生-udp-数据报)
+
+Established TCP streams support `await net.readAsync(stream, buffer)` and `await net.writeAsync(stream, buffer)` with local fixed byte arrays. Run `xtsc run examples/net-async-loopback.xts` to see a timer trigger while another task waits for the first TCP byte. [Async TCP API](docs/spec.md#212-异步-tcp-收发)
+
+TCP servers can await `net.acceptAsync` in a loop, use `os.workers` to bound active connections and pass a timeout to `net.readAsync`. [Bounded TCP server](examples/net-async-server.xts) · [Server API](docs/spec.md#213-异步-tcp-服务端)
+
+Use the official `http` router to register methods and paths and return text,
+JSON, or an empty response. In an async function with an open listener:
+
+```ts
+const app = http.route(http.router(), "GET", "/hello", (req) => http.text("Hello"));
+await http.serveRoutes(listener, 2, app);
+```
+
+Pass `"/items/:id"` to capture a final segment and read it with
+`http.param(req.data, req.param)`. `http.bodyText(req.body)` returns an owned
+string when the request body is valid UTF-8. `http.jsonResponse(json.stringify(value))` sends the encoded
+value with `application/json`. Run `xtsc run examples/http-router-server.xts`
+and use the printed port to try `/hello`, `/data`, or `/items/example`.
+[Router example](examples/http-router-server.xts) · [Router contract](docs/spec.md#http-应用路由)
+
+Run `xtsc run examples/http-health-server.xts` to start a small HTTP/1.1 server. Set `PORT` to the printed loopback port.
+
+```sh
+curl -i "http://127.0.0.1:$PORT/health"
+curl "http://127.0.0.1:$PORT/hello"
+curl --data-binary 'hello' "http://127.0.0.1:$PORT/echo"
+curl --http1.1 -H 'Transfer-Encoding: chunked' --data-binary 'hello' "http://127.0.0.1:$PORT/echo"
+```
+
+Each connection can serve up to 16 requests in order. The echo route accepts up to 16 KiB of decoded body with `Content-Length` or chunked transfer encoding. [HTTP server example](examples/http-health-server.xts)
+
+`await http.createServer(listener, workers, handler)` runs a synchronous handler
+after reading the request head. Use `await http.createServerWithBody(listener,
+workers, handler)` to receive up to 16 KiB of decoded body in a read-only slice
+valid for the handler call. `strings.decodeUtf8` copies that slice into an owned
+string and reports invalid UTF-8 via `.ok`. Run `xtsc run examples/http-kv-server.xts`
+and use `PUT` and `GET` on `/kv/<key>` to store and retrieve text for the current
+process. [KV example](examples/http-kv-server.xts) · [HTTP APIs](docs/spec.md#http-服务端与客户端入口)
+
+To save the KV state across process restarts, run from a directory dedicated to
+one server process and pass `--snapshot` to the program:
+
+```sh
+xtsc run /path/to/static_ts/examples/http-kv-server.xts -- --snapshot
+```
+
+Each accepted `PUT` atomically replaces `kv.json` in the working directory.
+A failed save returns HTTP 500 and keeps the previous values in memory and on
+disk. Restart from the same directory to load the saved JSON. A snapshot can
+hold up to 64 keys and 256 KiB of serialized JSON. Writes are synchronous and
+the process stops before listening if an existing snapshot cannot be restored.
+[Snapshot implementation](examples/http-kv-snapshot.xts)
+
+`await http.fetch(url)` issues an HTTP or HTTPS GET and returns the status and
+UTF-8 body. Pass a second argument to set a timeout in milliseconds. Run
+`xtsc run examples/http-fetch-async.xts` to see a timer and local HTTP peer run
+while the client is waiting. [HTTP fetch example](examples/http-fetch-async.xts)
+
+Import `std` explicitly wherever you write to standard output.
+
+```ts
+import * as std from "std";
+
+fn main(): void {
+  std.print("ready=");
+  std.println(true);
+}
+```
+
+Named imports such as `import { print, println } from "std";` also work. `print(value)` writes UTF-8 without a trailing newline. `println(value)` appends a newline, and `println()` writes just the newline. Both functions accept `string`, `boolean`, `number`, `u8`, `u32`, `i32` and `usize` using the same formatting as `.toString()`. They format primitive values without allocating in the string arena. The compiler bundles `std` and includes its output code on import.
+
+The standard library also exposes `abs`, `min`, `max`, `floor`, `ceil`, `round`, `trunc`, `sqrt`, `cbrt`, `pow`, `exp`, `log`, `log2`, `log10`, `sin`, `cos`, `tan`, `asin`, `acos`, `atan`, `atan2`, `hypot` and `fmod`. These functions use the host C math library and retain its NaN, infinity, domain and rounding behavior. `abs` has `number` and `i32` overloads. The `i32` overload traps on the minimum value instead of invoking undefined C behavior. Import the functions from `std` or call them through its namespace.
+
+Import `time` for clocks, UTC conversion and formatting. `unixMillis()` reads the wall clock in milliseconds since the Unix epoch. `monotonicNanos()` returns nanoseconds from a monotonic clock for elapsed-time measurements. `utcFromUnixSeconds(seconds)` and `utcFromUnixMillis(milliseconds)` return the exported `DateTime` record with `year`, `month`, `day`, `hour`, `minute`, `second` and `weekday` fields. Weekday uses 0 for Sunday through 6 for Saturday.
+
+`DateTime` is a type for annotations and record fields, not a callable constructor. Import it by name for a local annotation, and construct values through one of the UTC factories:
+
+```ts
+import * as time from "time";
+import { DateTime } from "time";
+
+const date: DateTime = time.utcFromUnixSeconds(1_700_000_000);
+```
+
+`unixSecondsFromUtc(year, month, day, hour, minute, second)` performs the reverse conversion for Proleptic Gregorian UTC fields. It returns `UnixSecondsResult` with `ok: true` and `seconds: usize` on success, or `ok: false` and a stable error code. Code 1 rejects years before 1970, code 2 rejects an invalid month, code 3 rejects an invalid day, code 4 rejects an invalid time and code 5 rejects a value beyond the `usize` second range. If several fields are invalid, the error code follows the order `1 > 5 > 2 > 3 > 4`. The function validates leap years and does not trap for invalid input.
+
+```ts
+import * as std from "std";
+import * as time from "time";
+
+const converted = time.unixSecondsFromUtc(2023, 11, 14, 22, 13, 20);
+if converted.ok {
+  std.println(`unix-seconds=${converted.seconds}`);
+}
+```
+
+Standard library results with two outcomes expose a read-only `ok` discriminant. The checker narrows an immutable result in `if result.ok { ... }` and `if (result.ok) { ... }`. TCP reads and JSON lookups use `kind` to distinguish `eof` and `missing` from success and failure.
+
+`utcIso(date)` formats `DateTime` fields as `YYYY-MM-DDTHH:mm:ssZ` with at least four year digits. ISO expanded years use a leading `+` above 9999, for example `+10000-01-02T03:04:05Z`. `formatUtc(date)` uses the readable `YYYY-MM-DD HH:mm:ss UTC` form. Readable output retains the complete decimal year without a sign. Formatting trusts the supplied record and does not revalidate fields from a hand-constructed `DateTime`.
+
+Calendar conversion uses integer Gregorian arithmetic and accepts non-negative Unix timestamps. `DateTime.year` is `usize`, so conversion covers the full `usize` second range. It does not read the process time zone or C `tm`. `unixMillis()` returns `usize` and traps with `integer overflow` if the host wall clock is earlier than the Unix epoch. The current native clock binding uses `clock_gettime` on macOS arm64. Clock reads and calendar conversion require no allocation. ISO and readable formatting use the runtime string arena. The compiler emits only the reached `time` functions.
+
+Import `os` to sleep or launch a process. `os.sleepMillis(milliseconds: usize)` blocks the current thread and retries with the remaining duration after `EINTR`. `await os.sleep(milliseconds)` suspends the current async task. Native clock and blocking sleep errors abort the process.
+
+Import `fs` for file and directory operations. Paths use UTF-8 byte slices. `fs.readFileInto(path, destination)` fills caller-owned `MutSlice<u8>` storage and returns `FileReadResult` with `bytesRead` and `truncated`. `fs.writeFile(path, data)` returns `FileWriteResult`; it stages a complete file in a private `.xts-io.*` directory, flushes it, restores the complete destination mode, fsyncs it, compares the staged entry with the opened inode and publishes it with one `renameat` call. A guard descriptor keeps that inode alive through the final check. A changed staging entry returns code 12 and leaves the old destination unchanged. Cleanup by name runs only when the parent has no group or other write permission, or has the sticky bit. `fs.fileSize(path)` returns `FileSizeResult`. Reads and size checks open the path once with `O_NONBLOCK|O_CLOEXEC` and verify that descriptor with `fstat`, so a FIFO, device or directory replacement returns code 4 instead of blocking. `fs.listDirectory(path, destination, capacity)` writes complete NUL-separated entry names into caller-owned storage and reports `bytesWritten`, `entryCount` and `truncated`. POSIX names cannot contain NUL, so entry names containing newlines remain recoverable without escaping or ambiguous collisions. `fs.makeDirectory` creates one directory. `fs.removeFile` pins the parent directory, accepts a file or symbolic link, and rejects directories with code 4. `fs.removeDirectory` removes only an empty directory, and `fs.renamePath` atomically replaces a destination on the same filesystem.
+
+Errors use stable codes 1 through 8 for invalid paths, missing files, permissions, wrong node type, long paths, exhausted space, other I/O failures and close failures. Directory and mutation APIs add 9 for an existing target, 10 for a non-empty directory and 11 for a cross-device rename. File publication adds 12 when its staging directory or temporary entry changes unexpectedly. Paths must be shorter than 1,024 UTF-8 bytes, with a maximum accepted length of 1,023 bytes. The implementation currently targets macOS arm64 regular files and directories; append, streaming and offset I/O, recursive deletion, metadata and parent-directory sync are not provided.
+
+The 0700 staging directory prevents another UID from replacing its `publish.*` entry after the directory is opened. A destination parent that is writable by group or other users without the sticky bit does not provide unconditional cross-UID isolation, and its empty staging directory may remain after a successful publish. Same-euid processes, root and principals with effective ACL access to the staging directory are outside the identity-check boundary and can replace the source between the final check and `renameat`. Darwin has no rename-from-fd, so that window cannot be removed. Any writer with access to the destination name can also replace the published result.
+
+Process APIs use a length-bounded, NUL-separated argument slice. `os.runCommand(tokens)` waits for the child and returns `ProcessResult`. `os.runCommandCapture(tokens, output, capacity)` redirects only stdout, copies up to the caller's capacity and continues draining the pipe so a large output cannot deadlock the child. An exit status is reported as 0 through 255, and signal termination as `128 + signal`. Empty tokens are ignored. The allocation-free wrapper accepts at most 16 non-empty arguments and 512 copied bytes including terminators. Codes 1, 2, 3, 6 and 7 report an invalid argument list, a missing program, permission denial, a resource limit and a spawn/pipe/wait failure. The child inherits stdin, stderr, environment and the current directory. This macOS arm64 slice does not invoke a shell and does not provide timeouts, process groups, signal forwarding or separate stderr capture.
+
+## VS Code
+
+The zero-dependency extension in `editors/vscode` registers `.xts`, highlights native types and intrinsics, provides snippets, completes namespace functions after `.`, checks and lints files on save, shows inferred local types as inlay hints, and exposes a document formatting provider backed by `xtsc fmt --stdin`. Checks use the Rust seed's persistent `xtsc check-server` when available, reusing parsed modules and unchanged function checks within one VS Code window. A compiler that does not support the protocol automatically falls back to one process per request. The extension contributes itself as the default `static-ts` formatter and adds Format and Lint buttons to the editor title bar. The editor's Run button saves the current file and runs `xtsc run` in the integrated terminal.
+
+```sh
+code --extensionDevelopmentPath="$PWD/editors/vscode"
+./editors/vscode/package-vsix.sh
+code --install-extension dist/static-ts-vscode-0.1.30.vsix
+```
+
+Set `staticTs.compilerPath` to the absolute path of the verified `stage2/xtsc`. When the compiler path is left as `xtsc`, the extension selects `xtsc` from `PATH`, then falls back to the workspace release or debug build. The Rust workspace build provides the persistent check protocol. Set `staticTs.checkServer` to `false` to force one process per check or lint. A packaged `.vsix` can be installed with `code --install-extension <file>.vsix`. Enable VS Code's standard `editor.formatOnSave` setting to format through the registered provider on each save.
+
+## Bootstrap lexer
+
+The first compiler module written in XTS is `compiler/lexer.xts`. It reads a UTF-8 source file and produces tokens, values, spans and lexical diagnostics as JSON. `compiler/buffer.xts` owns the byte-buffer growth logic. Native allocation and I/O use the libc declarations in `compiler/platform.xts`.
+
+```sh
+cargo build --release
+python3 bootstrap/bootstrap.py verify seed-v0
+python3 bootstrap/bootstrap.py verify seed-v1-lexer-r2
+./target/release/xtsc compiler/lexer.xts --release --no-cache -o /tmp/xts-lexer
+/tmp/xts-lexer examples/main.xts
+python3 bootstrap/verify_lexer.py --output /tmp/xts-lexer-check.json
+```
+
+On macOS arm64, `python3 bootstrap/self_host.py --output target/self-host/first` builds and verifies two generations from the pinned seed. Run `python3 bootstrap/self_host.py --from-stage target/self-host/first --output target/self-host/next` to rebuild from a verified XTS stage2. Both commands run without Cargo or rustc. The XTS bootstrap driver builds executables, objects and dynamic libraries and emits C and ABI declarations. See [bootstrap/README.md](bootstrap/README.md) for the compiler bundles, ABI checks and remaining release gates.
+
+The XTS parser in `compiler/parser.xts` uses the XTS lexer and emits JSON ASTs with source spans. It handles arithmetic, comparison and logical expressions, postfix chains and basic literals. Its `--module` mode parses functions with named type annotations and bodies containing bindings, branches, returns, assignments and expression statements. [Bootstrap commands](bootstrap/README.md)
+
+## Unsafe and native operations
+
+Pointers cannot be formed or dereferenced in safe code. The current low-level surface is explicit:
+
+```ts
+import * as std from "std";
+
+declare fn malloc(size: usize): Ptr<u8>;
+declare fn free(pointer: Ptr<u8>): void;
+
+fn main(): i32 {
+  let value: u32 = 41;
+  unsafe(() => {
+    const pointer: Ptr<u32> = addressOf(value);
+    ptrWrite(pointer, ptrRead(pointer) + 1);
+    const bytes: Ptr<u8> = malloc(4);
+    if (ptrIsNull(bytes)) {
+      return 1;
+    }
+    ptrWriteVolatile(pointer, ptrReadVolatile(pointer));
+    free(bytes);
+    asm("nop");
+  });
+  std.println(value);
+  return 0;
+}
+```
+
+`addressOf`, pointer access, `ptrOffset`, `asm` and every native extern call require an unsafe block. `addressOf` accepts mutable locals or mutable array elements. `Ptr<T>` supports boolean, number, fixed-width integer and fixed-layout `string` slots. Pointer lifetime, null, alignment and provenance are trusted at this unsafe boundary. `ptrOffset` computes element offsets through `uintptr_t` and traps when the byte offset overflows. The current `asm` form accepts only empty, `nop` or `nop;` so unmodeled register clobbers cannot break generated code. C externs get an internal C identifier with the original link symbol, which avoids conflicting with system headers for names such as `malloc` and `free`.
+
+Exported functions check every `Slice<T>`, `MutSlice<T>` and `string` argument before entering the function body. A non-empty value must have non-null storage, a length that cannot overflow the element-size multiplication, and suitable alignment. These failures trap with a source location. The C caller supplies valid storage and gives each `MutSlice<T>` argument exclusive access to its storage for the duration of the call.
+
+## Build cache
+
+The self-hosted XTS compiler uses opt-in C/ABI and object caches via `--cache-dir` or `XTSC_CACHE_DIR`. Add `--incremental` to reuse individual module objects when building an executable or dynamic library. Each module tracks the function signatures and type layouts it uses. Linking always reads the current inputs. [XTS cache behavior and benchmarks](bootstrap/README.md#xts-驱动构建原生产物)
+
+### Rust seed cache
+
+Identical builds reuse a cached executable, object or `.dylib`, generated header and optional `--keep-c` source without running type checking, C generation or Clang. The key covers the path and contents of every loaded module, output kind, optimization profile, `--keep-c`, the current working directory, the `.dylib` install name, the final executable basename on macOS, the Unix process umask, the C compiler identifier and version, an allowlist of compiler-related environment variables, host OS and architecture, the full SHA-256 of the running `xtsc`, and the compiler executable identity. Compiler files up to 1 MiB are also content-hashed. Candidate Clang system and user configuration directories, including `CLANG_CONFIG_FILE_SYSTEM_DIR` and `CLANG_CONFIG_FILE_USER_DIR` overrides, are content-hashed as part of the compiler identity. The compiler version probe is cached by identity and an explicit `XTSC_TOOLCHAIN_FINGERPRINT` value, so repeated hits do not launch `clang --version`.
+
+Caching is enabled by default. `XTSC_CACHE_DIR` or `--cache-dir <path>` selects its location; the default is a stable directory under the system temporary directory. Pass `--no-cache` to bypass it. Cache entries are staged and atomically published. Each manifest records the cache key, the size, SHA-256 and permission mode of the artifact, header and generated C source, plus a footer checksum and record count. A modified, truncated, permission-changed or misplaced entry is treated as a miss, discarded and rebuilt.
+
+The manifest snapshots the recursive contents of every include search root named by `CPATH`, `C_INCLUDE_PATH`, `CPLUS_INCLUDE_PATH`, `OBJC_INCLUDE_PATH` and `OBJCPLUS_INCLUDE_PATH`, including roots that do not exist yet. Adding a shadow header at any depth, creating a previously missing root or retargeting a directory symlink invalidates the entry before Clang runs.
+
+On a cache miss, `xtsc` runs `clang -M` first to discover the header dependency set and hash each file. The real build still uses `-MD -MF`. After compilation, the dependency set, header hashes, include directories and compiler configuration are checked again. If anything changed during the build, cache publication is skipped instead of binding an artifact to a different input version. Inputs or Clang configurations that use `__TIME__`, `__DATE__`, `__TIMESTAMP__` or `__BASE_FILE__` bypass cache publication because their preprocessed result can change without an input-file change. Both declared and canonical dependency paths are recorded. Make depfile escapes for spaces and literal `$$` are decoded, and tabs remain part of path names. A depfile with an unescaped CR or LF in a dependency path is rejected for caching. New cache roots are created with mode `0700` on Unix.
+
+Cache restore and normal compilation validate every destination before copying or linking and stage the generated header, optional C source and primary artifact first. Publication backs up all previous destinations, then renames the staged files, and rolls every completed rename back if any step fails. The primary artifact is published last, so a failed build does not leave a new ABI header or C source paired with an old binary.
+
+Builds with a non-empty `LIBRARY_PATH`, `COMPILER_PATH` or `CCC_OVERRIDE_OPTIONS` bypass the cache, because those mechanisms can inject arbitrary archive, object, response-file or configuration inputs that are not tracked. Primary output paths that collide with a generated `.h` or `--keep-c` `.c` sidecar are rejected before writing, including case-insensitive collisions on macOS and Windows.
+
+The cache directory is an executable-content trust boundary. SHA-256 detects accidental corruption, not an attacker who can rewrite both artifacts and manifests. Do not point `--cache-dir` at a directory writable by untrusted users. A custom compiler wrapper is a trusted build input. When its behavior depends on external configuration, set `XTSC_TOOLCHAIN_FINGERPRINT` to a value that changes with that configuration. Compiler and SDK installations and ordinary input files must remain stable while a build runs. The pre/post snapshots reject observed concurrent changes, but they do not isolate the build from a hostile process that can repeatedly swap inputs.
+
+A successful rebuild without exports removes a derived `<output>.h` only when it carries the xtsc marker or generated guard. User-owned headers with other contents are left untouched.
+
+The Rust seed cache reuses complete builds. It still loads and hashes every module, and any source edit invalidates the whole program.
+
+On the same one-file sample used below, nine cold misses measured a 424.6 ms median (`p95` 469.5 ms), nine `--no-cache` builds measured 205.4 ms (`p95` 232.0 ms), and twenty-one warm cache hits measured 39.9 ms (`p95` 49.7 ms). The preflight and complete input checks used for a race-safe fill add about 219 ms to a cold fill. The hit path is about 10.6x faster than a cold cached build but does not represent the 10,000-line acceptance workload.
+
+## Performance baseline
+
+`python3 bench/run.py` compares one exported `Slice<usize>` kernel against an equivalent C function linked with the same C harness. On macOS 27.2.1 arm64 with Homebrew Clang 22.1.6, the two most recent sets of five post-warmup runs at 20,000,000 repetitions measured XTS at 0.971x and 0.963x the C control. The tests covered 320,000,000 element additions; the generated object was 1,536 bytes and the resulting stripped executable was 33,928 bytes.
+
+An assembly inspection of the same checked `sum` loop showed the slice length test hoisted into the loop condition. The loop retained the required integer-overflow check and had no separate per-element bounds branch. These are measurements of the current narrow slice, not a claim about every future kernel.
+
+## Example
+
+```ts
+export fn sum(values: Slice<u32>): u32 {
+  let total: u32 = 0;
+  for (let index: usize = 0; index < values.length; index++) {
+    total = total + values[index];
+  }
+  return total;
+}
+```
+
+```ts
+import * as std from "std";
+import { sum } from "./core";
+
+fn main(): i32 {
+  const values: Array<u32, 5> = [1, 2, 3, 4, 5];
+  const total: u32 = sum(values);
+  std.println(total);
+  return 0;
+}
+```
+
+## Verification
+
+```sh
+cargo fmt --check
+cargo test
+cargo clippy --all-targets -- -D warnings
+python3 bench/run.py
+```
+
+The current suite has 37 unit, 68 CLI, 15 record and 6 unsafe integration tests. It compiles and runs cross-module executables from `.xts`, verifies local type inference and JSON check hints, checks exhaustive union switches and their diagnostic positions, exercises idempotent formatting, empty files, comment boundaries, line endings, multibyte templates, operator spacing, atomic replacement and lint JSON, tests source and declaration extensions, links XTS consumers against generated ABI declarations for slices and records, verifies runtime bounds and overflow traps, checks left-to-right evaluation and single evaluation of indexed targets, exercises raw and volatile pointers, calls libc through aliased extern declarations, links an exported `.o` from C, checks exported-slice ABI rejection, verifies object output does not export host `main`, loads a generated `.dylib` through `dlopen`/`dlsym`, and covers cache hits, corruption, truncation, key binding, output-sidecar collisions, custom link inputs, complete umask permissions, working-directory changes, relative and system headers, new and nested shadow headers, tab and control-character dependency paths, Clang default configuration changes, volatile predefined macros, symlink retargeting, concurrent header changes, transactional multi-output rollback and concurrent fills.
+
+The design scope and acceptance targets live in [docs/spec.md](docs/spec.md).
+

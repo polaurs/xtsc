@@ -1,0 +1,45 @@
+import * as http from "http";
+import * as net from "net";
+import { TcpListener } from "net";
+import * as os from "os";
+import * as std from "std";
+
+async fn peer(listener: TcpListener): Promise<void> {
+  const accepted = await net.acceptAsync(listener);
+  if !accepted.ok { return; }
+  const stream = accepted.stream;
+  let request: Array<u8, 512>;
+  const first = await net.readAsync(stream, request, 2000);
+  if (first.kind != "ok") { net.close(stream); return; }
+
+  await os.sleep(25);
+  std.println("timer fired while fetch waited");
+  // HTTP/1.1 response with Content-Length: 3 and body "OK\n".
+  const response: Array<u8, 60> = [72, 84, 84, 80, 47, 49, 46, 49, 32, 50, 48, 48, 32, 79, 75, 13, 10, 67, 111, 110, 116, 101, 110, 116, 45, 76, 101, 110, 103, 116, 104, 58, 32, 51, 13, 10, 67, 111, 110, 110, 101, 99, 116, 105, 111, 110, 58, 32, 99, 108, 111, 115, 101, 13, 10, 13, 10, 79, 75, 10];
+  let offset: usize = 0;
+  while (offset < response.length) {
+    const sent = await net.writeAsync(stream, response, offset, 2000);
+    if (!sent.ok || sent.bytesWritten == 0) { break; }
+    offset = offset + sent.bytesWritten;
+  }
+  net.close(stream);
+}
+
+async fn request(port: u32): Promise<void> {
+  const result = await http.fetch(`http://127.0.0.1:${port}/`, 2000);
+  if result.ok {
+    std.println(result.status);
+    std.print(result.body);
+  } else {
+    std.println(`fetch error: ${result.code}`);
+  }
+}
+
+async fn main(): Promise<i32> {
+  const listening = net.listen(net.ipv4(127, 0, 0, 1, 0));
+  if !listening.ok { return 1; }
+  const listener = listening.listener;
+  await os.join(peer(listener), request(listener.port));
+  if (!net.close(listener).ok) { return 2; }
+  return 0;
+}

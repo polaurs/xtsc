@@ -1,0 +1,15 @@
+import * as std from "std";
+
+type Head = { status: u32; };
+type Request = { readonly head: Head; readonly body: Slice<u8>; };
+
+fn item(req: Request): usize {
+  if (req.head.status != 200) { return 0; }
+  return req.body.length;
+}
+
+fn main(): void {
+  const head: Head = { status: 200 };
+  const body: Array<u8, 3> = [97, 98, 99];
+  std.println(item({ head, body }));
+}

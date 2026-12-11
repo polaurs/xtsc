@@ -1,0 +1,2754 @@
+import * as std from "std";
+import { Bytes, emptyBytes } from "./buffer.xts";
+import { Span, Token, Tokens, Lexer, lex, appendToken, readSource, printInputError, printError, printLexErrorMessage, dispose, printDiagnosticSpan, printSpan, quoteBytes } from "./lexer.xts";
+import { calloc, realloc, free, memcmp, exit } from "./platform.xts";
+
+export type Syntax =
+  | { kind: "number"; value: number; }
+  | { kind: "boolean"; value: boolean; }
+  | { kind: "null"; }
+  | { kind: "undefined"; }
+  | { kind: "string"; token: usize; }
+  | { kind: "template"; parts: usize; }
+  | { kind: "identifier"; }
+  | { kind: "this"; }
+  | { kind: "new"; typeNode: usize; arguments: usize; }
+  | { kind: "group"; child: usize; }
+  | { kind: "unary"; operator: Span; operand: usize; }
+  | { kind: "non_null"; operator: Span; operand: usize; }
+  | { kind: "binary"; operator: Span; left: usize; right: usize; }
+  | { kind: "call"; callee: usize; arguments: usize; typeArguments: usize; }
+  | { kind: "arrow"; parameters: usize; returnType: usize; body: usize; expressionBody: boolean; }
+  | { kind: "member"; base: usize; name: Span; }
+  | { kind: "index"; base: usize; index: usize; }
+  | { kind: "cast"; value: usize; typeNode: usize; }
+  | { kind: "array"; elements: usize; }
+  | { kind: "record"; fields: usize; }
+  | { kind: "field"; name: usize; value: usize; readonly: boolean; initializer: usize; }
+  | { kind: "module"; items: usize; }
+  | { kind: "import"; namespace: usize; bindings: usize; path: usize; }
+  | { kind: "function"; name: usize; exported: boolean; parameters: usize; returnType: usize; body: usize; linkName: usize; asynchronous: boolean; typeParameters: usize; templateStart: usize; templateLinks: usize; }
+  | { kind: "parameter"; name: usize; typeNode: usize; optional: boolean; }
+  | { kind: "nullable_type"; child: usize; }
+  | { kind: "function_type"; parameters: usize; returnType: usize; }
+  | { kind: "type"; name: usize; arguments: usize; }
+  | { kind: "type_declaration"; name: usize; exported: boolean; variants: usize; typeParameters: usize; templateStart: usize; }
+  | { kind: "type_alias"; name: usize; exported: boolean; target: usize; }
+  | { kind: "class_template"; name: usize; exported: boolean; }
+  | { kind: "class_declaration"; name: usize; typeArguments: usize; exported: boolean; fields: usize; methods: usize; constructorNode: usize; }
+  | { kind: "interface_declaration"; name: usize; exported: boolean; bases: usize; variants: usize; methods: usize; }
+  | { kind: "record_type"; fields: usize; }
+  | { kind: "block"; statements: usize; }
+  | { kind: "binding"; name: usize; mutable: boolean; typeNode: usize; initializer: usize; }
+  | { kind: "if"; condition: usize; thenBranch: usize; elseBranch: usize; }
+  | { kind: "switch"; selector: usize; cases: usize; }
+  | { kind: "switch_case"; label: usize; body: usize; }
+  | { kind: "while"; condition: usize; body: usize; }
+  | { kind: "for"; initializer: usize; condition: usize; update: usize; body: usize; }
+  | { kind: "break"; }
+  | { kind: "continue"; }
+  | { kind: "unsafe"; body: usize; }
+  | { kind: "return"; value: usize; }
+  | { kind: "assignment"; target: usize; value: usize; }
+  | { kind: "inc_dec"; target: usize; delta: i32; }
+  | { kind: "expression_statement"; expression: usize; }
+  | { kind: "await"; expression: usize; };
+
+export type Node = { span: Span; syntax: Syntax; };
+type Nodes = { data: Ptr<Node>; length: usize; capacity: usize; };
+// List links use 1-based handles. Zero ends a list, and reallocation keeps handles valid.
+export type NodeLink = { node: usize; next: usize; };
+type NodeLinks = { data: Ptr<NodeLink>; length: usize; capacity: usize; };
+type NodeList = { head: usize; tail: usize; };
+type Parser = { source: Ptr<u8>; tokens: Tokens; offset: usize; nodes: Nodes; links: NodeLinks; error: i32; receiver: boolean; arrowDepth: usize; asyncBody: boolean; };
+type Parsed = { parser: Parser; index: usize; span: Span; };
+type AstExtensions = { nodes: Nodes; links: NodeLinks; };
+export type ParsedSource = { lexer: Lexer; ast: Parsed; status: i32; extensions: Ptr<AstExtensions>; };
+export type AstInstance = { start: usize; end: usize; declaration: usize; };
+export type ImportRef = { present: boolean; node: usize; path: Bytes; span: Span; next: usize; };
+
+export fn tokenAt(tokens: Tokens, index: usize): Token {
+  unsafe(() => { return ptrRead(ptrOffset(tokens.data, index)); });
+}
+
+export fn nodeAt(source: ParsedSource, index: usize): Node {
+  unsafe(() => {
+    const original = source.ast.parser.nodes;
+    if (index < original.length) { return ptrRead(ptrOffset(original.data, index)); }
+    return ptrRead(ptrOffset(ptrRead(source.extensions).nodes.data, index - original.length));
+  });
+}
+
+export fn linkAt(file: ParsedSource, handle: usize): NodeLink {
+  unsafe(() => {
+    const original = file.ast.parser.links;
+    if (handle <= original.length) { return ptrRead(ptrOffset(original.data, handle - 1)); }
+    return ptrRead(ptrOffset(ptrRead(file.extensions).links.data, handle - original.length - 1));
+  });
+}
+
+export fn nodeCount(file: ParsedSource): usize {
+  unsafe(() => {
+    const original = file.ast.parser.nodes.length;
+    if (ptrIsNull(file.extensions)) { return original; }
+    return original + ptrRead(file.extensions).nodes.length;
+  });
+}
+
+export fn startAstExtensions(file: ParsedSource): ParsedSource {
+  unsafe(() => {
+    if (!ptrIsNull(file.extensions)) { return file; }
+    const empty: AstExtensions = {
+      nodes: { data: nullPtr() as Ptr<Node>, length: 0, capacity: 0 },
+      links: { data: nullPtr() as Ptr<NodeLink>, length: 0, capacity: 0 },
+    };
+    const storage = calloc(1, sizeOf(empty)) as Ptr<AstExtensions>;
+    if (ptrIsNull(storage)) { exit(70); return file; }
+    ptrWrite(storage, empty);
+    let source = file;
+    source.extensions = storage;
+    return source;
+  });
+}
+
+export fn disposeAstExtensions(file: ParsedSource): ParsedSource {
+  unsafe(() => {
+    if (ptrIsNull(file.extensions)) { return file; }
+    const storage = ptrRead(file.extensions);
+    free(storage.nodes.data as Ptr<u8>);
+    free(storage.links.data as Ptr<u8>);
+    free(file.extensions as Ptr<u8>);
+    let source = file;
+    source.extensions = nullPtr() as Ptr<AstExtensions>;
+    return source;
+  });
+}
+
+fn resultSource(lexer: Lexer, ast: Parsed, status: i32): ParsedSource {
+  unsafe(() => { return { lexer: lexer, ast: ast, status: status, extensions: nullPtr() as Ptr<AstExtensions> }; });
+}
+
+fn shiftedHandle(handle: usize, amount: usize): usize {
+  if (handle == 0) { return 0; }
+  return handle + amount;
+}
+
+// A function owns a contiguous node range. Node indices in that range and
+// handles to its contiguous list-link range translate by fixed offsets.
+fn specializeSyntax(syntax: Syntax, nodes: usize, links: usize): Syntax {
+  if (syntax.kind == "template") { return { kind: "template", parts: shiftedHandle(syntax.parts, links) }; }
+  if (syntax.kind == "new") { return { kind: "new", typeNode: syntax.typeNode + nodes, arguments: shiftedHandle(syntax.arguments, links) }; }
+  if (syntax.kind == "group") { return { kind: "group", child: syntax.child + nodes }; }
+  if (syntax.kind == "unary") { return { kind: "unary", operator: syntax.operator, operand: syntax.operand + nodes }; }
+  if (syntax.kind == "non_null") { return { kind: "non_null", operator: syntax.operator, operand: syntax.operand + nodes }; }
+  if (syntax.kind == "binary") { return { kind: "binary", operator: syntax.operator, left: syntax.left + nodes, right: syntax.right + nodes }; }
+  if (syntax.kind == "call") {
+    return { kind: "call", callee: syntax.callee + nodes, arguments: shiftedHandle(syntax.arguments, links),
+      typeArguments: shiftedHandle(syntax.typeArguments, links) };
+  }
+  if (syntax.kind == "arrow") {
+    return { kind: "arrow", parameters: shiftedHandle(syntax.parameters, links),
+      returnType: shiftedHandle(syntax.returnType, nodes), body: syntax.body + nodes, expressionBody: syntax.expressionBody };
+  }
+  if (syntax.kind == "member") { return { kind: "member", base: syntax.base + nodes, name: syntax.name }; }
+  if (syntax.kind == "index") { return { kind: "index", base: syntax.base + nodes, index: syntax.index + nodes }; }
+  if (syntax.kind == "cast") { return { kind: "cast", value: syntax.value + nodes, typeNode: syntax.typeNode + nodes }; }
+  if (syntax.kind == "array") { return { kind: "array", elements: shiftedHandle(syntax.elements, links) }; }
+  if (syntax.kind == "record") { return { kind: "record", fields: shiftedHandle(syntax.fields, links) }; }
+  if (syntax.kind == "field") {
+    return { kind: "field", name: syntax.name, value: syntax.value + nodes, readonly: syntax.readonly,
+      initializer: shiftedHandle(syntax.initializer, nodes) };
+  }
+  if (syntax.kind == "function") {
+    return { kind: "function", name: syntax.name, exported: false, parameters: shiftedHandle(syntax.parameters, links),
+      returnType: shiftedHandle(syntax.returnType, nodes), body: shiftedHandle(syntax.body, nodes), linkName: 0,
+      asynchronous: false, typeParameters: 0, templateStart: 0, templateLinks: 0 };
+  }
+  if (syntax.kind == "parameter") {
+    let annotation = syntax.typeNode;
+    if (hasParameterType(annotation)) { annotation = annotation + nodes; }
+    return { kind: "parameter", name: syntax.name, typeNode: annotation, optional: syntax.optional };
+  }
+  if (syntax.kind == "nullable_type") { return { kind: "nullable_type", child: syntax.child + nodes }; }
+  if (syntax.kind == "function_type") {
+    return { kind: "function_type", parameters: shiftedHandle(syntax.parameters, links), returnType: syntax.returnType + nodes };
+  }
+  if (syntax.kind == "type") { return { kind: "type", name: syntax.name, arguments: shiftedHandle(syntax.arguments, links) }; }
+  if (syntax.kind == "block") { return { kind: "block", statements: shiftedHandle(syntax.statements, links) }; }
+  if (syntax.kind == "binding") {
+    return { kind: "binding", name: syntax.name, mutable: syntax.mutable, typeNode: shiftedHandle(syntax.typeNode, nodes),
+      initializer: shiftedHandle(syntax.initializer, nodes) };
+  }
+  if (syntax.kind == "if") {
+    return { kind: "if", condition: syntax.condition + nodes, thenBranch: syntax.thenBranch + nodes,
+      elseBranch: shiftedHandle(syntax.elseBranch, nodes) };
+  }
+  if (syntax.kind == "switch") { return { kind: "switch", selector: syntax.selector + nodes, cases: shiftedHandle(syntax.cases, links) }; }
+  if (syntax.kind == "switch_case") { return { kind: "switch_case", label: shiftedHandle(syntax.label, nodes), body: syntax.body + nodes }; }
+  if (syntax.kind == "while") { return { kind: "while", condition: syntax.condition + nodes, body: syntax.body + nodes }; }
+  if (syntax.kind == "for") {
+    return { kind: "for", initializer: shiftedHandle(syntax.initializer, nodes), condition: shiftedHandle(syntax.condition, nodes),
+      update: shiftedHandle(syntax.update, nodes), body: syntax.body + nodes };
+  }
+  if (syntax.kind == "unsafe") { return { kind: "unsafe", body: syntax.body + nodes }; }
+  if (syntax.kind == "return") { return { kind: "return", value: shiftedHandle(syntax.value, nodes) }; }
+  if (syntax.kind == "assignment") { return { kind: "assignment", target: syntax.target + nodes, value: syntax.value + nodes }; }
+  if (syntax.kind == "inc_dec") { return { kind: "inc_dec", target: syntax.target + nodes, delta: syntax.delta }; }
+  if (syntax.kind == "expression_statement") { return { kind: "expression_statement", expression: syntax.expression + nodes }; }
+  if (syntax.kind == "await") { return { kind: "await", expression: syntax.expression + nodes }; }
+  return syntax;
+}
+
+export fn specializeFunction(file: ParsedSource, declaration: usize): AstInstance {
+  unsafe(() => {
+    const syntax = nodeAt(file, declaration).syntax;
+    if (syntax.kind != "function" || syntax.typeParameters == 0 || ptrIsNull(file.extensions)) {
+      exit(70); return { start: 0, end: 0, declaration: 0 };
+    }
+    let storage = ptrRead(file.extensions);
+    const original = file.ast.parser;
+    const start = original.nodes.length + storage.nodes.length;
+    const nodeShift = start - syntax.templateStart;
+    const linkShift = original.links.length + storage.links.length - syntax.templateLinks;
+    // The first link outside the range is the module item for this declaration.
+    let linkEnd = syntax.templateLinks;
+    while (linkEnd < original.links.length) {
+      const entry = linkAt(file, linkEnd + 1);
+      if (entry.node < syntax.templateStart || entry.node >= declaration) { break; }
+      linkEnd++;
+    }
+    const nodeLength = storage.nodes.length + declaration + 1 - syntax.templateStart;
+    const linkLength = storage.links.length + linkEnd - syntax.templateLinks;
+    if (nodeLength > storage.nodes.capacity) {
+      const elem = nodeAt(file, declaration);
+      storage.nodes.capacity = nodeLength * 2;
+      storage.nodes.data = realloc(storage.nodes.data as Ptr<u8>, storage.nodes.capacity * sizeOf(elem)) as Ptr<Node>;
+      if (ptrIsNull(storage.nodes.data)) { exit(70); }
+    }
+    if (linkLength > storage.links.capacity) {
+      const elem: NodeLink = { node: 0, next: 0 };
+      storage.links.capacity = linkLength * 2;
+      storage.links.data = realloc(storage.links.data as Ptr<u8>, storage.links.capacity * sizeOf(elem)) as Ptr<NodeLink>;
+      if (ptrIsNull(storage.links.data)) { exit(70); }
+    }
+    for (let node = syntax.templateStart; node <= declaration; node++) {
+      const originalNode = nodeAt(file, node);
+      const copy: Node = { span: originalNode.span, syntax: specializeSyntax(originalNode.syntax, nodeShift, linkShift) };
+      ptrWrite(ptrOffset(storage.nodes.data, storage.nodes.length), copy);
+      storage.nodes.length++;
+    }
+    for (let link = syntax.templateLinks; link < linkEnd; link++) {
+      const entry = linkAt(file, link + 1);
+      ptrWrite(ptrOffset(storage.links.data, storage.links.length), {
+        node: entry.node + nodeShift, next: shiftedHandle(entry.next, linkShift),
+      });
+      storage.links.length++;
+    }
+    ptrWrite(file.extensions, storage);
+    return { start: start, end: declaration + nodeShift + 1, declaration: declaration + nodeShift };
+  });
+}
+
+export fn firstModuleItem(file: ParsedSource): usize {
+  unsafe(() => {
+    if (file.status != 0) { return 0; }
+    const syntax = nodeAt(file, file.ast.index).syntax;
+    if (syntax.kind == "module") { return syntax.items; }
+    return 0;
+  });
+}
+
+// The path borrows decoded string storage from file until it is disposed.
+export fn nextImport(file: ParsedSource, handle: usize): ImportRef {
+  unsafe(() => {
+    let cursor = handle;
+    while (cursor != 0 && cursor <= file.ast.parser.links.length) {
+      const link = linkAt(file, cursor);
+      const syntax = nodeAt(file, link.node).syntax;
+      if (syntax.kind == "import") {
+        const path = nodeAt(file, syntax.path).syntax;
+        if (path.kind == "string") {
+          const token = tokenAt(file.lexer.tokens, path.token);
+          return { present: true, node: link.node, path: token.text, span: token.span, next: link.next };
+        }
+      }
+      cursor = link.next;
+    }
+    const empty: Bytes = { data: nullPtr(), length: 0, capacity: 0 };
+    return { present: false, node: 0, path: empty, span: file.ast.span, next: 0 };
+  });
+}
+
+fn current(parser: Parser): Token {
+  unsafe(() => { return tokenAt(parser.tokens, parser.offset); });
+}
+
+fn fail(parser: Parser, span: Span, error: i32): Parsed {
+  let failed = parser;
+  failed.error = error;
+  return { parser: failed, index: 0, span: span };
+}
+
+fn appendNode(parser: Parser, node: Node): Parsed {
+  let result = parser;
+  unsafe(() => {
+    const index = result.nodes.length;
+    if (index == result.nodes.capacity) {
+      let capacity: usize = 64;
+      if (index > 0) { capacity = index * 2; }
+      const data = realloc(result.nodes.data as Ptr<u8>, capacity * sizeOf(node));
+      if (ptrIsNull(data)) { return fail(result, node.span, 4); }
+      result.nodes.data = data as Ptr<Node>;
+      result.nodes.capacity = capacity;
+    }
+    ptrWrite(ptrOffset(result.nodes.data, index), node);
+    result.nodes.length++;
+    return { parser: result, index: index, span: node.span };
+  });
+}
+
+fn appendLink(parser: Parser, node: usize, list: Ptr<NodeList>): Parser {
+  let next = parser;
+  unsafe(() => {
+    const index = next.links.length;
+    const entry: NodeLink = { node: node, next: 0 };
+    if (index == next.links.capacity) {
+      let capacity: usize = 64;
+      if (index > 0) { capacity = index * 2; }
+      const data = realloc(next.links.data as Ptr<u8>, capacity * sizeOf(entry));
+      if (ptrIsNull(data)) { next.error = 4; return next; }
+      next.links.data = data as Ptr<NodeLink>;
+      next.links.capacity = capacity;
+    }
+    ptrWrite(ptrOffset(next.links.data, index), entry);
+    next.links.length++;
+    let updated = ptrRead(list);
+    if (updated.tail != 0) {
+      const slot = ptrOffset(next.links.data, updated.tail - 1);
+      let link = ptrRead(slot);
+      link.next = next.links.length;
+      ptrWrite(slot, link);
+    } else {
+      updated.head = next.links.length;
+    }
+    updated.tail = next.links.length;
+    ptrWrite(list, updated);
+    return next;
+  });
+}
+
+fn spanThrough(first: Span, last: Span): Span {
+  return { start: first.start, end: last.end, line: first.line, column: first.column };
+}
+
+fn matchesBytes(data: Ptr<u8>, word: Slice<u8>): boolean {
+  unsafe(() => {
+    for (let index: usize = 0; index < word.length; index++) {
+      if (ptrRead(ptrOffset(data, index)) != word[index]) { return false; }
+    }
+    return true;
+  });
+}
+
+fn wordIs(source: Ptr<u8>, token: Token, word: Slice<u8>): boolean {
+  unsafe(() => {
+    // The lexer has validated the identifier's byte range in source.
+    if (token.kind != 0 || token.span.end - token.span.start != word.length) { return false; }
+    return matchesBytes(ptrOffset(source, token.span.start), word);
+  });
+}
+
+// The numeric codes here are the lexer module's token representation.
+fn precedence(kind: i32): i32 {
+  if (kind == 30) { return 1; }
+  if (kind == 29) { return 2; }
+  if (kind == 39) { return 3; }
+  if (kind == 42) { return 4; }
+  if (kind == 41) { return 5; }
+  if (kind >= 25 && kind <= 28) { return 6; }
+  if (kind >= 21 && kind <= 24) { return 7; }
+  if (kind == 15 || kind == 16) { return 9; }
+  if (kind == 17 || kind == 18 || kind == 19) { return 10; }
+  return 0;
+}
+
+fn isReadonlyModifier(parser: Parser): boolean {
+  unsafe(() => {
+    const readonlyWord: Array<u8, 8> = [114, 101, 97, 100, 111, 110, 108, 121];
+    return wordIs(parser.source, current(parser), readonlyWord)
+      && tokenAt(parser.tokens, parser.offset + 1).kind == 0;
+  });
+}
+
+fn parseField(parser: Parser, depth: usize, typeField: boolean, classField: boolean): Parsed {
+  unsafe(() => {
+    const start = current(parser);
+    let next = parser;
+    let readonly = false;
+    if (typeField && isReadonlyModifier(next)) {
+      readonly = true;
+      next.offset++;
+    }
+    const name = current(next);
+    if (name.kind != 0) { return fail(next, name.span, 32); }
+    const nameIndex = next.offset;
+    next.offset++;
+    const colon = current(next);
+    if (!typeField && (colon.kind == 10 || colon.kind == 4)) {
+      const trueWord: Array<u8, 4> = [116, 114, 117, 101];
+      const falseWord: Array<u8, 5> = [102, 97, 108, 115, 101];
+      if (!isBindingName(next.source, name) || wordIs(next.source, name, trueWord) || wordIs(next.source, name, falseWord)) {
+        return fail(next, colon.span, 10);
+      }
+      const value = appendNode(next, { span: name.span, syntax: { kind: "identifier" } });
+      if (value.parser.error != 0) { return value; }
+      return appendNode(value.parser, {
+        span: name.span,
+        syntax: { kind: "field", name: nameIndex, value: value.index, readonly: false, initializer: 0 },
+      });
+    }
+    if (colon.kind != 11) { return fail(next, colon.span, 10); }
+    next.offset++;
+    const token = current(next);
+    const value = parseFieldValue(next, token, depth, typeField);
+    if (value.parser.error != 0) { return value; }
+    next = value.parser;
+    let initializer: usize = 0;
+    let end = value.span;
+    if (classField && current(next).kind == 13) {
+      next.offset++;
+      next.receiver = true;
+      const expression = parsePrecedence(next, 1, depth);
+      if (expression.parser.error != 0) { return expression; }
+      initializer = expression.index + 1;
+      end = expression.span;
+      next = expression.parser;
+      next.receiver = false;
+    }
+    return appendNode(next, {
+      span: spanThrough(start.span, end),
+      syntax: { kind: "field", name: nameIndex, value: value.index, readonly: readonly, initializer: initializer },
+    });
+  });
+}
+
+fn parseFieldValue(parser: Parser, token: Token, depth: usize, typeField: boolean): Parsed {
+  unsafe(() => {
+    if (!typeField) { return parsePrecedence(parser, 1, depth); }
+    if (token.kind == 2) {
+      let next = parser;
+      next.offset++;
+      return appendNode(next, { span: token.span, syntax: { kind: "string", token: parser.offset } });
+    }
+    const trueWord: Array<u8, 4> = [116, 114, 117, 101];
+    const falseWord: Array<u8, 5> = [102, 97, 108, 115, 101];
+    if (wordIs(parser.source, token, trueWord) || wordIs(parser.source, token, falseWord)) {
+      return parsePrimary(parser, token, depth);
+    }
+    return parseTypeName(parser, depth);
+  });
+}
+
+fn parseRecord(parser: Parser, depth: usize, typeRecord: boolean): Parsed {
+  unsafe(() => {
+    const opening = current(parser);
+    if (opening.kind != 3) { return fail(parser, opening.span, 12); }
+    let next = parser;
+    next.offset++;
+    let fields: NodeList = { head: 0, tail: 0 };
+    let token = current(next);
+    while (token.kind != 4) {
+      if (token.kind == 33) { return fail(next, token.span, 17); }
+      const field = parseField(next, depth + 1, typeRecord, false);
+      if (field.parser.error != 0) { return field; }
+      next = appendLink(field.parser, field.index, addressOf(fields));
+      if (next.error != 0) { return fail(next, field.span, next.error); }
+      token = current(next);
+      if (token.kind == 4) { break; }
+      if (token.kind == 33) { return fail(next, token.span, 17); }
+      if (token.kind != 10 && !(typeRecord && token.kind == 9)) { return fail(next, token.span, 19); }
+      next.offset++;
+      token = current(next);
+    }
+    next.offset++;
+    const span = spanThrough(opening.span, token.span);
+    if (typeRecord) { return appendNode(next, { span: span, syntax: { kind: "record_type", fields: fields.head } }); }
+    return appendNode(next, { span: span, syntax: { kind: "record", fields: fields.head } });
+  });
+}
+
+fn parseTemplate(parser: Parser, opening: Span, depth: usize): Parsed {
+  unsafe(() => {
+    let next = parser;
+    next.offset++;
+    let parts: NodeList = { head: 0, tail: 0 };
+    while (true) {
+      const token = current(next);
+      if (token.kind == 38) {
+        next.offset++;
+        return appendNode(next, { span: spanThrough(opening, token.span), syntax: { kind: "template", parts: parts.head } });
+      }
+      const index = next.offset;
+      next.offset++;
+      let part: Parsed = { parser: next, index: 0, span: token.span };
+      if (token.kind == 35) {
+        part = appendNode(next, { span: token.span, syntax: { kind: "string", token: index } });
+      } else if (token.kind == 36) {
+        part = parsePrecedence(next, 1, depth + 1);
+        if (part.parser.error != 0) { return part; }
+        const closing = current(part.parser);
+        if (closing.kind != 37) { return fail(part.parser, closing.span, 34); }
+        let after = part.parser;
+        after.offset++;
+        part.parser = after;
+      } else { return fail(parser, token.span, 34); }
+      if (part.parser.error != 0) { return part; }
+      next = appendLink(part.parser, part.index, addressOf(parts));
+      if (next.error != 0) { return fail(next, part.span, next.error); }
+    }
+    return fail(next, opening, 34);
+  });
+}
+
+fn parsePrimary(parser: Parser, token: Token, depth: usize): Parsed {
+  let next = parser;
+  unsafe(() => {
+    if (token.kind == 0) {
+      const trueWord: Array<u8, 4> = [116, 114, 117, 101];
+      const falseWord: Array<u8, 5> = [102, 97, 108, 115, 101];
+      const thisWord: Array<u8, 4> = [116, 104, 105, 115];
+      const newWord: Array<u8, 3> = [110, 101, 119];
+      next.offset++;
+      if (isNullWord(parser.source, token)) { return appendNode(next, { span: token.span, syntax: { kind: "null" } }); }
+      if (isUndefinedWord(parser.source, token)) {
+        return appendNode(next, { span: token.span, syntax: { kind: "undefined" } });
+      }
+      if (wordIs(parser.source, token, thisWord)) {
+        if (next.arrowDepth != 0) { return fail(parser, token.span, 54); }
+        if (!next.receiver) { return fail(parser, token.span, 47); }
+        return appendNode(next, { span: token.span, syntax: { kind: "this" } });
+      }
+      if (wordIs(parser.source, token, newWord)) {
+        if (!isBindingName(next.source, current(next))) { return fail(next, current(next).span, 8); }
+        const typeNode = parseNamedType(next, depth + 1);
+        if (typeNode.parser.error != 0) { return typeNode; }
+        next = typeNode.parser;
+        if (current(next).kind != 5) { return fail(next, current(next).span, 9); }
+        next.offset++;
+        let arguments: NodeList = { head: 0, tail: 0 };
+        const closed = parseExpressionList(next, depth, 6, addressOf(arguments));
+        if (closed.parser.error != 0) { return closed; }
+        return appendNode(closed.parser, { span: spanThrough(token.span, closed.span),
+          syntax: { kind: "new", typeNode: typeNode.index, arguments: arguments.head } });
+      }
+      if (wordIs(parser.source, token, trueWord)) {
+        return appendNode(next, { span: token.span, syntax: { kind: "boolean", value: true } });
+      }
+      if (wordIs(parser.source, token, falseWord)) {
+        return appendNode(next, { span: token.span, syntax: { kind: "boolean", value: false } });
+      }
+      return appendNode(next, { span: token.span, syntax: { kind: "identifier" } });
+    }
+    if (token.kind == 1) {
+      next.offset++;
+      return appendNode(next, { span: token.span, syntax: { kind: "number", value: token.number } });
+    }
+    if (token.kind == 2) {
+      next.offset++;
+      return appendNode(next, { span: token.span, syntax: { kind: "string", token: parser.offset } });
+    }
+    if (token.kind == 34) { return parseTemplate(parser, token.span, depth); }
+    if (token.kind == 5) {
+      next.offset++;
+      const child = parsePrecedence(next, 1, depth + 1);
+      if (child.parser.error != 0) { return child; }
+      next = child.parser;
+      const close = current(next);
+      if (close.kind != 6) { return fail(next, close.span, 2); }
+      next.offset++;
+      return appendNode(next, { span: spanThrough(token.span, close.span), syntax: { kind: "group", child: child.index } });
+    }
+    if (token.kind == 3) { return parseRecord(parser, depth, false); }
+    if (token.kind == 7) {
+      next.offset++;
+      let elements: NodeList = { head: 0, tail: 0 };
+      const closed = parseExpressionList(next, depth, 8, addressOf(elements));
+      if (closed.parser.error != 0) { return closed; }
+      return appendNode(closed.parser, {
+        span: spanThrough(token.span, closed.span), syntax: { kind: "array", elements: elements.head },
+      });
+    }
+    return fail(next, token.span, 1);
+  });
+}
+
+fn parseExpressionList(parser: Parser, depth: usize, closeKind: i32, items: Ptr<NodeList>): Parsed {
+  unsafe(() => {
+    let next = parser;
+    if (current(next).kind != closeKind) {
+      while (true) {
+        const argument = parsePrecedence(next, 1, depth + 1);
+        if (argument.parser.error != 0) { return argument; }
+        next = appendLink(argument.parser, argument.index, items);
+        if (next.error != 0) { return fail(next, argument.span, next.error); }
+        if (current(next).kind != 10) { break; }
+        next.offset++;
+      }
+    }
+    const close = current(next);
+    if (close.kind != closeKind) {
+      if (closeKind == 6) { return fail(next, close.span, 2); }
+      return fail(next, close.span, 5);
+    }
+    next.offset++;
+    return { parser: next, index: 0, span: close.span };
+  });
+}
+
+fn parseCall(callee: Parsed, depth: usize, typeArguments: usize): Parsed {
+  unsafe(() => {
+    let next = callee.parser;
+    next.offset++;
+    let arguments: NodeList = { head: 0, tail: 0 };
+    const closed = parseExpressionList(next, depth, 6, addressOf(arguments));
+    if (closed.parser.error != 0) { return closed; }
+    return appendNode(closed.parser, {
+      span: spanThrough(callee.span, closed.span),
+      syntax: { kind: "call", callee: callee.index, arguments: arguments.head, typeArguments: typeArguments },
+    });
+  });
+}
+
+// A type-argument list needs both an adjacent '<' and a following '('.
+// Inspect tokens without allocating nodes or mutating the parser on failure.
+fn looksLikeGenericCall(base: Parsed): boolean {
+  unsafe(() => {
+    const parser = base.parser;
+    if (current(parser).span.start != base.span.end) { return false; }
+    const callee = ptrRead(ptrOffset(parser.nodes.data, base.index)).syntax;
+    if (callee.kind != "identifier" && callee.kind != "member") { return false; }
+    let angles: usize = 1;
+    let groups: usize = 0;
+    let index = parser.offset + 1;
+    while (index < parser.tokens.length) {
+      const kind = tokenAt(parser.tokens, index).kind;
+      if (kind == 21) { angles++; }
+      else if (kind == 22) {
+        angles--;
+        if (angles == 0) { return groups == 0 && tokenAt(parser.tokens, index + 1).kind == 5; }
+      } else if (kind == 5) { groups++; }
+      else if (kind == 6) {
+        if (groups == 0) { return false; }
+        groups--;
+      } else if (kind != 0 && kind != 1 && kind != 10 && kind != 11 && kind != 14 && kind != 39) {
+        return false;
+      }
+      if (angles + groups > 128) { return false; }
+      index++;
+    }
+    return false;
+  });
+}
+
+fn parseUnary(parser: Parser, depth: usize): Parsed {
+  unsafe(() => {
+    let next = parser;
+    const token = current(next);
+    if (depth > 128) { return fail(next, token.span, 3); }
+    if (token.kind == 16 || token.kind == 20 || token.kind == 43) {
+      next.offset++;
+      const operand = parseUnary(next, depth + 1);
+      if (operand.parser.error != 0) { return operand; }
+      return appendNode(operand.parser, {
+        span: spanThrough(token.span, operand.span),
+        syntax: { kind: "unary", operator: token.span, operand: operand.index },
+      });
+    }
+
+    return parsePostfix(parsePrimary(next, token, depth), depth);
+  });
+}
+
+fn parsePostfix(base: Parsed, depth: usize): Parsed {
+  unsafe(() => {
+    let lhs = base;
+    while (lhs.parser.error == 0) {
+      let next = lhs.parser;
+      const suffix = current(next);
+      if (suffix.kind == 5) {
+        lhs = parseCall(lhs, depth, 0);
+      } else if (suffix.kind == 21 && looksLikeGenericCall(lhs)) {
+        let typeArguments: NodeList = { head: 0, tail: 0 };
+        const closed = parseTypeArguments(next, depth, addressOf(typeArguments));
+        if (closed.parser.error != 0) { return closed; }
+        lhs.parser = closed.parser;
+        lhs = parseCall(lhs, depth, typeArguments.head);
+      } else if (suffix.kind == 20) {
+        next.offset++;
+        lhs = appendNode(next, {
+          span: spanThrough(lhs.span, suffix.span),
+          syntax: { kind: "non_null", operator: suffix.span, operand: lhs.index },
+        });
+      } else if (suffix.kind == 7) {
+        next.offset++;
+        const subscript = parsePrecedence(next, 1, depth + 1);
+        if (subscript.parser.error != 0) { return subscript; }
+        next = subscript.parser;
+        const close = current(next);
+        if (close.kind != 8) { return fail(next, close.span, 5); }
+        next.offset++;
+        lhs = appendNode(next, {
+          span: spanThrough(lhs.span, close.span),
+          syntax: { kind: "index", base: lhs.index, index: subscript.index },
+        });
+      } else if (suffix.kind == 12) {
+        next.offset++;
+        const name = current(next);
+        if (name.kind != 0) { return fail(next, name.span, 6); }
+        next.offset++;
+        lhs = appendNode(next, {
+          span: spanThrough(lhs.span, name.span),
+          syntax: { kind: "member", base: lhs.index, name: name.span },
+        });
+      } else { break; }
+    }
+    return lhs;
+  });
+}
+
+fn parsePrecedence(parser: Parser, minimum: i32, depth: usize): Parsed {
+  unsafe(() => {
+    if (minimum == 1 && looksLikeArrow(parser)) { return parseArrow(parser, depth); }
+    return parseInfix(parseUnary(parser, depth), minimum, depth);
+  });
+}
+
+fn parseInfix(base: Parsed, minimum: i32, depth: usize): Parsed {
+  unsafe(() => {
+    let lhs = base;
+    while (lhs.parser.error == 0) {
+      let next = lhs.parser;
+      const operator = current(next);
+      if (operator.kind == 0 && minimum <= 4) {
+        const asWord: Array<u8, 2> = [97, 115];
+        if (wordIs(next.source, operator, asWord)) {
+          next.offset++;
+          const target = parseTypeName(next, 0);
+          if (target.parser.error != 0) { return target; }
+          lhs = appendNode(target.parser, {
+            span: spanThrough(lhs.span, target.span),
+            syntax: { kind: "cast", value: lhs.index, typeNode: target.index },
+          });
+          continue;
+        }
+      }
+      if (minimum <= 8 && (operator.kind == 21 || operator.kind == 22)) {
+        const second = tokenAt(next.tokens, next.offset + 1);
+        if (second.kind == operator.kind && operator.span.end == second.span.start) {
+          next.offset = next.offset + 2;
+          const rhs = parsePrecedence(next, 9, depth);
+          if (rhs.parser.error != 0) { return rhs; }
+          lhs = appendNode(rhs.parser, {
+            span: spanThrough(lhs.span, rhs.span),
+            syntax: { kind: "binary", operator: spanThrough(operator.span, second.span), left: lhs.index, right: rhs.index },
+          });
+          continue;
+        }
+      }
+      const rank = precedence(operator.kind);
+      if (rank < minimum) { break; }
+      next.offset++;
+      const rhs = parsePrecedence(next, rank + 1, depth);
+      if (rhs.parser.error != 0) { return rhs; }
+      lhs = appendNode(rhs.parser, {
+        span: spanThrough(lhs.span, rhs.span),
+        syntax: { kind: "binary", operator: operator.span, left: lhs.index, right: rhs.index },
+      });
+    }
+    return lhs;
+  });
+}
+
+// A colon after a parameter name commits the group to an arrow head. The
+// other ambiguous groups are just lists of bare names followed by ')' and '=>'.
+fn looksLikeArrow(parser: Parser): boolean {
+  unsafe(() => {
+    const first = current(parser);
+    if (first.kind == 0) { return tokenAt(parser.tokens, parser.offset + 1).kind == 14; }
+    if (first.kind != 5) { return false; }
+    let index = parser.offset + 1;
+    let kind = tokenAt(parser.tokens, index).kind;
+    while (kind == 0) {
+      index++;
+      kind = tokenAt(parser.tokens, index).kind;
+      if (kind == 11 || kind == 44) { return true; }
+      if (kind != 10) { break; }
+      index++;
+      kind = tokenAt(parser.tokens, index).kind;
+    }
+    if (kind != 6) { return false; }
+    const next = tokenAt(parser.tokens, index + 1).kind;
+    return next == 14 || next == 11;
+  });
+}
+
+fn parseArrow(parser: Parser, depth: usize): Parsed {
+  unsafe(() => {
+    const start = current(parser);
+    const nesting = parser.arrowDepth + depth;
+    if (nesting > 128) { return fail(parser, start.span, 3); }
+    let next = parser;
+    let parameters: NodeList = { head: 0, tail: 0 };
+    let returnType: usize = 0;
+    next.offset++;
+    if (start.kind == 5) {
+      const parameterList = parseParameters(next, addressOf(parameters), 2, 0);
+      if (parameterList.parser.error != 0) { return parameterList; }
+      next = parameterList.parser;
+      if (current(next).kind == 11) {
+        next.offset++;
+        const annotation = parseTypeName(next, 0);
+        if (annotation.parser.error != 0) { return annotation; }
+        returnType = annotation.index + 1;
+        next = annotation.parser;
+      }
+    } else {
+      if (!isBindingName(parser.source, start)) { return fail(parser, start.span, 45); }
+      const parameter = appendNode(next, { span: start.span,
+        syntax: { kind: "parameter", name: parser.offset, typeNode: ~(0 as usize), optional: false } });
+      if (parameter.parser.error != 0) { return parameter; }
+      next = appendLink(parameter.parser, parameter.index, addressOf(parameters));
+      if (next.error != 0) { return fail(next, start.span, next.error); }
+    }
+    const arrow = current(next);
+    if (arrow.kind != 14) { return fail(next, arrow.span, 52); }
+    next.offset++;
+    next.receiver = false;
+    next.arrowDepth = nesting + 1;
+    const expressionBody = current(next).kind != 3;
+    let body: Parsed = { parser: next, index: 0, span: arrow.span };
+    if (expressionBody) { body = parsePrecedence(next, 1, 0); }
+    else { body = parseBlock(next, 0, false); }
+    if (body.parser.error != 0) { return body; }
+    next = body.parser;
+    next.receiver = parser.receiver;
+    next.arrowDepth = parser.arrowDepth;
+    return appendNode(next, { span: spanThrough(start.span, body.span), syntax: { kind: "arrow",
+      parameters: parameters.head, returnType: returnType, body: body.index, expressionBody: expressionBody } });
+  });
+}
+
+// Statement and expression budgets stay independent outside arrow bodies.
+fn statementExpression(parser: Parser, depth: usize): Parsed {
+  unsafe(() => {
+    let localDepth: usize = 0;
+    if (parser.arrowDepth != 0) { localDepth = depth; }
+    return parsePrecedence(parser, 1, localDepth);
+  });
+}
+
+fn isNullWord(source: Ptr<u8>, token: Token): boolean {
+  const name: Array<u8, 4> = [110, 117, 108, 108];
+  unsafe(() => { return wordIs(source, token, name); });
+}
+
+fn isUndefinedWord(source: Ptr<u8>, token: Token): boolean {
+  const name: Array<u8, 9> = [117, 110, 100, 101, 102, 105, 110, 101, 100];
+  unsafe(() => { return wordIs(source, token, name); });
+}
+
+fn isBindingName(source: Ptr<u8>, token: Token): boolean {
+  if (token.kind != 0) { return false; }
+  const thisWord: Array<u8, 4> = [116, 104, 105, 115];
+  const newWord: Array<u8, 3> = [110, 101, 119];
+  const breakWord: Array<u8, 5> = [98, 114, 101, 97, 107];
+  const continueWord: Array<u8, 8> = [99, 111, 110, 116, 105, 110, 117, 101];
+  unsafe(() => {
+    return !isNullWord(source, token) && !isUndefinedWord(source, token) && !wordIs(source, token, thisWord) && !wordIs(source, token, newWord)
+      && !wordIs(source, token, breakWord) && !wordIs(source, token, continueWord);
+  });
+}
+
+fn isPrimitiveType(source: Ptr<u8>, token: Token): boolean {
+  unsafe(() => { return scalarType(source, token) != 0; });
+}
+
+// Scalar IDs are also used by the XTS type checker.
+fn scalarType(source: Ptr<u8>, token: Token): usize {
+  const voidWord: Array<u8, 4> = [118, 111, 105, 100];
+  const booleanWord: Array<u8, 7> = [98, 111, 111, 108, 101, 97, 110];
+  const numberWord: Array<u8, 6> = [110, 117, 109, 98, 101, 114];
+  const u8Word: Array<u8, 2> = [117, 56];
+  const u32Word: Array<u8, 3> = [117, 51, 50];
+  const i32Word: Array<u8, 3> = [105, 51, 50];
+  const usizeWord: Array<u8, 5> = [117, 115, 105, 122, 101];
+  const stringWord: Array<u8, 6> = [115, 116, 114, 105, 110, 103];
+  unsafe(() => {
+    if (wordIs(source, token, voidWord)) { return 1; }
+    if (wordIs(source, token, booleanWord)) { return 2; }
+    if (wordIs(source, token, numberWord)) { return 3; }
+    if (wordIs(source, token, stringWord)) { return 4; }
+    if (wordIs(source, token, u8Word)) { return 5; }
+    if (wordIs(source, token, u32Word)) { return 6; }
+    if (wordIs(source, token, i32Word)) { return 7; }
+    if (wordIs(source, token, usizeWord)) { return 8; }
+    return 0;
+  });
+}
+
+// The forms are user-defined, primitive, pointer, slice, array and void, in that order.
+export fn builtinTypeForm(file: ParsedSource, name: usize): i32 {
+  unsafe(() => {
+    const kind = builtinTypeKind(file, name);
+    if (kind == 9) { return 2; }
+    if (kind == 10 || kind == 11) { return 3; }
+    if (kind == 12) { return 4; }
+    if (kind == 1) { return 5; }
+    if (kind != 0) { return 1; }
+    return 0;
+  });
+}
+
+export fn builtinTypeKind(file: ParsedSource, name: usize): usize {
+  unsafe(() => { return builtinTokenKind(file.ast.parser.source, tokenAt(file.ast.parser.tokens, name)); });
+}
+
+fn builtinTokenKind(source: Ptr<u8>, token: Token): usize {
+  unsafe(() => {
+    if (token.kind < 0) { return (0 - token.kind) as usize; }
+    const ptrWord: Array<u8, 3> = [80, 116, 114];
+    const sliceWord: Array<u8, 5> = [83, 108, 105, 99, 101];
+    const mutSliceWord: Array<u8, 8> = [77, 117, 116, 83, 108, 105, 99, 101];
+    const arrayWord: Array<u8, 5> = [65, 114, 114, 97, 121];
+    const objectWord: Array<u8, 8> = [118, 95, 111, 98, 106, 101, 99, 116];
+    const valueWord: Array<u8, 7> = [118, 95, 118, 97, 108, 117, 101];
+    if (wordIs(source, token, ptrWord)) { return 9; }
+    if (wordIs(source, token, sliceWord)) { return 10; }
+    if (wordIs(source, token, mutSliceWord)) { return 11; }
+    if (wordIs(source, token, arrayWord)) { return 12; }
+    if (wordIs(source, token, objectWord)) { return 20; }
+    if (wordIs(source, token, valueWord)) { return 21; }
+    return scalarType(source, token);
+  });
+}
+
+fn parseTypeArgument(parser: Parser, depth: usize): Parsed {
+  unsafe(() => {
+    const token = current(parser);
+    if (token.kind != 1) { return parseTypeName(parser, depth); }
+    if (token.number < 0 || token.number % 1 != 0) {
+      return fail(parser, token.span, 22);
+    }
+    let next = parser;
+    next.offset++;
+    return appendNode(next, { span: token.span, syntax: { kind: "number", value: token.number } });
+  });
+}
+
+fn parseTypeArguments(parser: Parser, depth: usize, arguments: Ptr<NodeList>): Parsed {
+  unsafe(() => {
+    let next = parser;
+    next.offset++;
+    if (current(next).kind == 22) { return fail(next, current(next).span, 30); }
+    while (true) {
+      const argument = parseTypeArgument(next, depth + 1);
+      if (argument.parser.error != 0) { return argument; }
+      next = appendLink(argument.parser, argument.index, arguments);
+      if (next.error != 0) { return fail(next, argument.span, next.error); }
+      if (current(next).kind != 10) { break; }
+      next.offset++;
+    }
+    const closing = current(next);
+    if (closing.kind != 22) { return fail(next, closing.span, 21); }
+    next.offset++;
+    return { parser: next, index: 0, span: closing.span };
+  });
+}
+
+fn parseNamedType(parser: Parser, depth: usize): Parsed {
+  unsafe(() => {
+    const name = current(parser);
+    if (depth > 128) { return fail(parser, name.span, 23); }
+    if (name.kind != 0) { return fail(parser, name.span, 11); }
+    let next = parser;
+    next.offset++;
+    let end = name.span;
+    let arguments: NodeList = { head: 0, tail: 0 };
+    if (current(next).kind == 21 && !isPrimitiveType(parser.source, name)) {
+      const closed = parseTypeArguments(next, depth, addressOf(arguments));
+      if (closed.parser.error != 0) { return closed; }
+      next = closed.parser;
+      end = closed.span;
+    }
+    return appendNode(next, {
+      span: spanThrough(name.span, end),
+      syntax: { kind: "type", name: parser.offset, arguments: arguments.head },
+    });
+  });
+}
+
+fn parseTypeName(parser: Parser, depth: usize): Parsed {
+  unsafe(() => {
+    const token = current(parser);
+    if (depth > 128) { return fail(parser, token.span, 23); }
+    let base: Parsed = { parser: parser, index: 0, span: token.span };
+    if (token.kind == 5) { base = parseFunctionType(parser, depth); }
+    else { base = parseNamedType(parser, depth); }
+    if (base.parser.error != 0 || current(base.parser).kind != 39) { return base; }
+    let next = base.parser;
+    const tag = tokenAt(next.tokens, next.offset + 1);
+    // A following pipe can also be the binary operator after an 'as' cast.
+    if (!isNullWord(next.source, tag)) { return base; }
+    next.offset = next.offset + 2;
+    return appendNode(next, { span: spanThrough(base.span, tag.span), syntax: { kind: "nullable_type", child: base.index } });
+  });
+}
+
+fn parseFunctionType(parser: Parser, depth: usize): Parsed {
+  unsafe(() => {
+    const opening = current(parser);
+    let next = parser;
+    next.offset++;
+    let parameters: NodeList = { head: 0, tail: 0 };
+    const list = parseParameters(next, addressOf(parameters), 3, depth + 1);
+    if (list.parser.error != 0) { return list; }
+    next = list.parser;
+    const arrow = current(next);
+    if (arrow.kind != 14) { return fail(next, arrow.span, 52); }
+    next.offset++;
+    const result = parseTypeName(next, depth + 1);
+    if (result.parser.error != 0) { return result; }
+    return appendNode(result.parser, { span: spanThrough(opening.span, result.span),
+      syntax: { kind: "function_type", parameters: parameters.head, returnType: result.index } });
+  });
+}
+
+fn finishStatement(parser: Parser, start: Span, syntax: Syntax, semicolon: boolean): Parsed {
+  unsafe(() => {
+    if (!semicolon) {
+      const previous = tokenAt(parser.tokens, parser.offset - 1);
+      return appendNode(parser, { span: spanThrough(start, previous.span), syntax: syntax });
+    }
+    const end = current(parser);
+    if (end.kind != 9) { return fail(parser, end.span, 14); }
+    let next = parser;
+    next.offset++;
+    return appendNode(next, { span: spanThrough(start, end.span), syntax: syntax });
+  });
+}
+
+fn awaitExpression(parser: Parser, depth: usize): Parsed {
+  unsafe(() => {
+    const token = current(parser);
+    const awaitWord: Array<u8, 5> = [97, 119, 97, 105, 116];
+    if (!parser.asyncBody || !wordIs(parser.source, token, awaitWord)) { return statementExpression(parser, depth); }
+    let next = parser;
+    next.offset++;
+    const operand = current(next);
+    if (operand.kind != 0 && operand.kind != 5) {
+      return statementExpression(parser, depth);
+    }
+    const value = statementExpression(next, depth);
+    if (value.parser.error != 0) { return value; }
+    return appendNode(value.parser, { span: spanThrough(token.span, value.span), syntax: { kind: "await", expression: value.index } });
+  });
+}
+
+// Optional node references use index + 1. Zero represents an absent child.
+fn parseBinding(parser: Parser, mutable: boolean, depth: usize): Parsed {
+  unsafe(() => {
+    const start = current(parser).span;
+    let next = parser;
+    next.offset++;
+    const nameIndex = next.offset;
+    const name = current(next);
+    if (!isBindingName(parser.source, name)) { return fail(next, name.span, 8); }
+    next.offset++;
+    let typeNode: usize = 0;
+    if (current(next).kind == 11) {
+      next.offset++;
+      const annotation = parseTypeName(next, 0);
+      if (annotation.parser.error != 0) { return annotation; }
+      typeNode = annotation.index + 1;
+      next = annotation.parser;
+    }
+    let initializer: usize = 0;
+    if (current(next).kind == 13) {
+      next.offset++;
+      const value = awaitExpression(next, depth);
+      if (value.parser.error != 0) { return value; }
+      initializer = value.index + 1;
+      next = value.parser;
+    }
+    return finishStatement(next, start, {
+      kind: "binding", name: nameIndex, mutable: mutable, typeNode: typeNode, initializer: initializer,
+    }, true);
+  });
+}
+
+fn parseReturn(parser: Parser, depth: usize): Parsed {
+  unsafe(() => {
+    const start = current(parser).span;
+    let next = parser;
+    next.offset++;
+    let value: usize = 0;
+    if (current(next).kind != 9) {
+      const expression = awaitExpression(next, depth);
+      if (expression.parser.error != 0) { return expression; }
+      value = expression.index + 1;
+      next = expression.parser;
+    }
+    return finishStatement(next, start, { kind: "return", value: value }, true);
+  });
+}
+
+fn parseCondition(parser: Parser, depth: usize): Parsed {
+  unsafe(() => {
+    let next = parser;
+    const open = current(next);
+    if (open.kind != 5) { return fail(next, open.span, 9); }
+    next.offset++;
+    const condition = statementExpression(next, depth);
+    if (condition.parser.error != 0) { return condition; }
+    next = condition.parser;
+    const close = current(next);
+    if (close.kind != 6) { return fail(next, close.span, 2); }
+    next.offset++;
+    return { parser: next, index: condition.index, span: condition.span };
+  });
+}
+
+fn parseIfCondition(parser: Parser, depth: usize): Parsed {
+  unsafe(() => {
+    const start = current(parser);
+    if (start.kind == 5) {
+      let enclosed = parseCondition(parser, depth);
+      if (enclosed.parser.error != 0) { return enclosed; }
+      const following = current(enclosed.parser);
+      const asWord: Array<u8, 2> = [97, 115];
+      if (following.kind != 5 && following.kind != 7 && following.kind != 12 && following.kind != 20
+          && precedence(following.kind) == 0 && !wordIs(parser.source, following, asWord)) { return enclosed; }
+      const close = tokenAt(parser.tokens, enclosed.parser.offset - 1);
+      const grouped = appendNode(enclosed.parser, {
+        span: spanThrough(start.span, close.span), syntax: { kind: "group", child: enclosed.index },
+      });
+      let localDepth: usize = 0;
+      if (parser.arrowDepth != 0) { localDepth = depth; }
+      const extended = parseInfix(parsePostfix(grouped, localDepth), 1, localDepth);
+      if (extended.parser.error == 4 || (extended.parser.error == 0 && current(extended.parser).kind == 3)) { return extended; }
+      // A legacy single-statement body can begin with (, [, ! or -. Keep the
+      // original condition and discard speculative nodes, retaining grown buffers.
+      enclosed.parser.nodes.data = extended.parser.nodes.data;
+      enclosed.parser.nodes.capacity = extended.parser.nodes.capacity;
+      enclosed.parser.links.data = extended.parser.links.data;
+      enclosed.parser.links.capacity = extended.parser.links.capacity;
+      return enclosed;
+    }
+    const condition = statementExpression(parser, depth);
+    if (condition.parser.error != 0) { return condition; }
+    const opening = current(condition.parser);
+    if (opening.kind != 3) { return fail(condition.parser, opening.span, 12); }
+    return condition;
+  });
+}
+
+fn parseIf(parser: Parser, depth: usize, inLoop: boolean): Parsed {
+  unsafe(() => {
+    const start = current(parser).span;
+    let next = parser;
+    next.offset++;
+    const condition = parseIfCondition(next, depth);
+    if (condition.parser.error != 0) { return condition; }
+    const branch = parseStatement(condition.parser, depth + 1, inLoop);
+    if (branch.parser.error != 0) { return branch; }
+    next = branch.parser;
+    let end = branch.span;
+    let elseBranch: usize = 0;
+    const elseWord: Array<u8, 4> = [101, 108, 115, 101];
+    if (wordIs(parser.source, current(next), elseWord)) {
+      next.offset++;
+      const alternative = parseStatement(next, depth + 1, inLoop);
+      if (alternative.parser.error != 0) { return alternative; }
+      next = alternative.parser;
+      end = alternative.span;
+      elseBranch = alternative.index + 1;
+    }
+    return appendNode(next, {
+      span: spanThrough(start, end),
+      syntax: { kind: "if", condition: condition.index, thenBranch: branch.index, elseBranch: elseBranch },
+    });
+  });
+}
+
+fn parseSwitchCase(parser: Parser, depth: usize, withLabel: boolean): Parsed {
+  unsafe(() => {
+    const start = current(parser).span;
+    let next = parser;
+    next.offset++;
+    let label: usize = 0;
+    if (withLabel) {
+      // The case delimiter after a grouped name belongs to switch, rather
+      // than an arrow return annotation. Nested expressions still parse normally.
+      const parsed = parseInfix(parseUnary(next, depth + 1), 1, depth + 1);
+      if (parsed.parser.error != 0) { return parsed; }
+      label = parsed.index + 1;
+      next = parsed.parser;
+    }
+    const colon = current(next);
+    if (colon.kind != 11) { return fail(next, colon.span, 10); }
+    next.offset++;
+    const body = parseBlock(next, depth + 1, false);
+    if (body.parser.error != 0) { return body; }
+    return appendNode(body.parser, {
+      span: spanThrough(start, body.span),
+      syntax: { kind: "switch_case", label: label, body: body.index },
+    });
+  });
+}
+
+fn parseSwitch(parser: Parser, depth: usize): Parsed {
+  unsafe(() => {
+    const start = current(parser).span;
+    let next = parser;
+    next.offset++;
+    const selector = parseCondition(next, depth);
+    if (selector.parser.error != 0) { return selector; }
+    next = selector.parser;
+    const opening = current(next);
+    if (opening.kind != 3) { return fail(next, opening.span, 12); }
+    next.offset++;
+    let cases: NodeList = { head: 0, tail: 0 };
+    let token = current(next);
+    while (token.kind != 4) {
+      if (token.kind == 33) { return fail(next, token.span, 13); }
+      const caseWord: Array<u8, 4> = [99, 97, 115, 101];
+      const defaultWord: Array<u8, 7> = [100, 101, 102, 97, 117, 108, 116];
+      let item: Parsed = { parser: next, index: 0, span: token.span };
+      if (token.kind == 0 && wordIs(parser.source, token, caseWord)) {
+        item = parseSwitchCase(next, depth, true);
+      } else if (token.kind == 0 && wordIs(parser.source, token, defaultWord)) {
+        item = parseSwitchCase(next, depth, false);
+      } else {
+        return fail(next, token.span, 16);
+      }
+      if (item.parser.error != 0) { return item; }
+      next = appendLink(item.parser, item.index, addressOf(cases));
+      if (next.error != 0) { return fail(next, item.span, next.error); }
+      token = current(next);
+    }
+    next.offset++;
+    return appendNode(next, {
+      span: spanThrough(start, token.span),
+      syntax: { kind: "switch", selector: selector.index, cases: cases.head },
+    });
+  });
+}
+
+fn parseWhile(parser: Parser, depth: usize): Parsed {
+  unsafe(() => {
+    const start = current(parser).span;
+    let next = parser;
+    next.offset++;
+    const condition = parseCondition(next, depth);
+    if (condition.parser.error != 0) { return condition; }
+    const body = parseStatement(condition.parser, depth + 1, true);
+    if (body.parser.error != 0) { return body; }
+    return appendNode(body.parser, {
+      span: spanThrough(start, body.span), syntax: { kind: "while", condition: condition.index, body: body.index },
+    });
+  });
+}
+
+fn parseForInitializer(parser: Parser, token: Token, depth: usize): Parsed {
+  const letWord: Array<u8, 3> = [108, 101, 116];
+  const constWord: Array<u8, 5> = [99, 111, 110, 115, 116];
+  unsafe(() => {
+    if (wordIs(parser.source, token, letWord)) { return parseBinding(parser, true, depth); }
+    if (wordIs(parser.source, token, constWord)) { return parseBinding(parser, false, depth); }
+    return parseExpressionStatement(parser, true, depth);
+  });
+}
+
+fn parseFor(parser: Parser, depth: usize): Parsed {
+  unsafe(() => {
+    const start = current(parser).span;
+    let next = parser;
+    next.offset++;
+    const open = current(next);
+    if (open.kind != 5) { return fail(next, open.span, 9); }
+    next.offset++;
+    let initializer: usize = 0;
+    const first = current(next);
+    if (first.kind == 9) { next.offset++; }
+    else {
+      const parsed = parseForInitializer(next, first, depth);
+      if (parsed.parser.error != 0) { return parsed; }
+      next = parsed.parser;
+      initializer = parsed.index + 1;
+    }
+    let condition: usize = 0;
+    if (current(next).kind != 9) {
+      const parsed = statementExpression(next, depth);
+      if (parsed.parser.error != 0) { return parsed; }
+      next = parsed.parser;
+      condition = parsed.index + 1;
+    }
+    const separator = current(next);
+    if (separator.kind != 9) { return fail(next, separator.span, 14); }
+    next.offset++;
+    let update: usize = 0;
+    if (current(next).kind != 6) {
+      const parsed = parseExpressionStatement(next, false, depth);
+      if (parsed.parser.error != 0) { return parsed; }
+      next = parsed.parser;
+      update = parsed.index + 1;
+    }
+    const close = current(next);
+    if (close.kind != 6) { return fail(next, close.span, 2); }
+    next.offset++;
+    const body = parseStatement(next, depth + 1, true);
+    if (body.parser.error != 0) { return body; }
+    return appendNode(body.parser, {
+      span: spanThrough(start, body.span),
+      syntax: { kind: "for", initializer: initializer, condition: condition, update: update, body: body.index },
+    });
+  });
+}
+
+fn parseUnsafe(parser: Parser, depth: usize, inLoop: boolean): Parsed {
+  unsafe(() => {
+    const start = current(parser).span;
+    let next = parser;
+    next.offset++;
+    for (let index: usize = 0; index < 2; index++) {
+      const open = current(next);
+      if (open.kind != 5) { return fail(next, open.span, 9); }
+      next.offset++;
+    }
+    const parameters = current(next);
+    if (parameters.kind != 6) { return fail(next, parameters.span, 2); }
+    next.offset++;
+    const arrow = current(next);
+    if (arrow.kind != 14) { return fail(next, arrow.span, 28); }
+    next.offset++;
+    const body = parseBlock(next, depth, inLoop);
+    if (body.parser.error != 0) { return body; }
+    next = body.parser;
+    const close = current(next);
+    if (close.kind != 6) { return fail(next, close.span, 2); }
+    next.offset++;
+    if (current(next).kind == 9) { next.offset++; }
+    return appendNode(next, { span: spanThrough(start, close.span), syntax: { kind: "unsafe", body: body.index } });
+  });
+}
+
+fn parseStatement(parser: Parser, depth: usize, inLoop: boolean): Parsed {
+  unsafe(() => {
+    const token = current(parser);
+    if (depth > 128) { return fail(parser, token.span, 15); }
+    if (token.kind == 3) { return parseBlock(parser, depth, inLoop); }
+    if (token.kind == 0) {
+      const letWord: Array<u8, 3> = [108, 101, 116];
+      const constWord: Array<u8, 5> = [99, 111, 110, 115, 116];
+      const awaitWord: Array<u8, 5> = [97, 119, 97, 105, 116];
+      const returnWord: Array<u8, 6> = [114, 101, 116, 117, 114, 110];
+      const ifWord: Array<u8, 2> = [105, 102];
+      const switchWord: Array<u8, 6> = [115, 119, 105, 116, 99, 104];
+      if (wordIs(parser.source, token, letWord)) { return parseBinding(parser, true, depth); }
+      if (wordIs(parser.source, token, constWord)) { return parseBinding(parser, false, depth); }
+      if (wordIs(parser.source, token, awaitWord)) {
+        let next = parser;
+        next.offset++;
+        const expression = statementExpression(next, depth);
+        if (expression.parser.error != 0) { return expression; }
+        return finishStatement(expression.parser, token.span, { kind: "await", expression: expression.index }, true);
+      }
+      if (wordIs(parser.source, token, returnWord)) { return parseReturn(parser, depth); }
+      if (wordIs(parser.source, token, ifWord)) { return parseIf(parser, depth, inLoop); }
+      if (wordIs(parser.source, token, switchWord)) { return parseSwitch(parser, depth); }
+
+      const whileWord: Array<u8, 5> = [119, 104, 105, 108, 101];
+      const forWord: Array<u8, 3> = [102, 111, 114];
+      const unsafeWord: Array<u8, 6> = [117, 110, 115, 97, 102, 101];
+      if (wordIs(parser.source, token, whileWord)) { return parseWhile(parser, depth); }
+      if (wordIs(parser.source, token, forWord)) { return parseFor(parser, depth); }
+      if (wordIs(parser.source, token, unsafeWord)) { return parseUnsafe(parser, depth, inLoop); }
+      const breakWord: Array<u8, 5> = [98, 114, 101, 97, 107];
+      const continueWord: Array<u8, 8> = [99, 111, 110, 116, 105, 110, 117, 101];
+      const breaks = wordIs(parser.source, token, breakWord);
+      if (breaks || wordIs(parser.source, token, continueWord)) {
+        if (!inLoop) { return fail(parser, token.span, 29); }
+        let next = parser;
+        next.offset++;
+        if (breaks) { return finishStatement(next, token.span, { kind: "break" }, true); }
+        return finishStatement(next, token.span, { kind: "continue" }, true);
+      }
+    }
+    return parseExpressionStatement(parser, true, depth);
+  });
+}
+
+fn parseExpressionStatement(parser: Parser, semicolon: boolean, depth: usize): Parsed {
+  unsafe(() => {
+    const expression = statementExpression(parser, depth);
+    if (expression.parser.error != 0) { return expression; }
+    let next = expression.parser;
+    const operator = current(next);
+    if (operator.kind == 13) {
+      next.offset++;
+      const value = statementExpression(next, depth);
+      if (value.parser.error != 0) { return value; }
+      return finishStatement(value.parser, expression.span, { kind: "assignment", target: expression.index, value: value.index }, semicolon);
+    }
+    if (operator.kind == 31 || operator.kind == 32) {
+      next.offset++;
+      let delta: i32 = 1;
+      if (operator.kind == 32) { delta = -1; }
+      return finishStatement(next, expression.span, { kind: "inc_dec", target: expression.index, delta: delta }, semicolon);
+    }
+    return finishStatement(next, expression.span, { kind: "expression_statement", expression: expression.index }, semicolon);
+  });
+}
+
+fn parseBlock(parser: Parser, depth: usize, inLoop: boolean): Parsed {
+  unsafe(() => {
+    const opening = current(parser);
+    if (opening.kind != 3) { return fail(parser, opening.span, 12); }
+    let next = parser;
+    next.offset++;
+    let statements: NodeList = { head: 0, tail: 0 };
+    let token = current(next);
+    while (token.kind != 4) {
+      if (token.kind == 33) { return fail(next, token.span, 13); }
+      const statement = parseStatement(next, depth + 1, inLoop);
+      if (statement.parser.error != 0) { return statement; }
+      next = appendLink(statement.parser, statement.index, addressOf(statements));
+      if (next.error != 0) { return fail(next, statement.span, next.error); }
+      token = current(next);
+    }
+    next.offset++;
+    return appendNode(next, {
+      span: spanThrough(opening.span, token.span),
+      syntax: { kind: "block", statements: statements.head },
+    });
+  });
+}
+
+export fn hasParameterType(typeNode: usize): boolean {
+  return typeNode != ~(0 as usize);
+}
+
+// mode: 0 named function or method, 1 interface method, 2 arrow, 3 function type.
+fn parseParameters(parser: Parser, parameters: Ptr<NodeList>, mode: i32, depth: usize): Parsed {
+  unsafe(() => {
+    let next = parser;
+    let optionalSeen = false;
+    const thisWord: Array<u8, 4> = [116, 104, 105, 115];
+    if (current(next).kind != 6) {
+      while (true) {
+        const name = current(next);
+        const nameIndex = next.offset;
+        if (mode == 1 && wordIs(next.source, name, thisWord)) { return fail(next, name.span, 44); }
+        if (!isBindingName(next.source, name)) { return fail(next, name.span, 45); }
+        next.offset++;
+        const optional = current(next).kind == 44;
+        if (optional) {
+          if (mode >= 2) { return fail(next, current(next).span, 53); }
+          optionalSeen = true;
+          next.offset++;
+        }
+        else if (optionalSeen) { return fail(next, name.span, 49); }
+        const colon = current(next);
+        let annotation: Parsed = { parser: next, index: ~(0 as usize), span: name.span };
+        if (colon.kind == 11) {
+          next.offset++;
+          annotation = parseTypeName(next, depth);
+          if (annotation.parser.error != 0) { return annotation; }
+          if (optional && ptrRead(ptrOffset(annotation.parser.nodes.data, annotation.index)).syntax.kind != "nullable_type") {
+            annotation = appendNode(annotation.parser, { span: annotation.span, syntax: { kind: "nullable_type", child: annotation.index } });
+            if (annotation.parser.error != 0) { return annotation; }
+          }
+        } else if (mode != 2) { return fail(next, colon.span, 10); }
+        const parameter = appendNode(annotation.parser, { span: spanThrough(name.span, annotation.span),
+          syntax: { kind: "parameter", name: nameIndex, typeNode: annotation.index, optional: optional } });
+        if (parameter.parser.error != 0) { return parameter; }
+        next = appendLink(parameter.parser, parameter.index, parameters);
+        if (next.error != 0) { return fail(next, parameter.span, next.error); }
+        if (current(next).kind != 10) { break; }
+        next.offset++;
+      }
+    }
+    const close = current(next);
+    if (close.kind != 6) { return fail(next, close.span, 2); }
+    next.offset++;
+    return { parser: next, index: 0, span: close.span };
+  });
+}
+
+// Store the inner value type. Promise is currently a function signature wrapper.
+fn parseAsyncReturn(parser: Parser): Parsed {
+  unsafe(() => {
+    let next = parser;
+    if (current(next).kind != 11) { return fail(next, current(next).span, 55); }
+    next.offset++;
+    const promiseWord: Array<u8, 7> = [80, 114, 111, 109, 105, 115, 101];
+    if (!wordIs(next.source, current(next), promiseWord)) { return fail(next, current(next).span, 55); }
+    next.offset++;
+    if (current(next).kind != 21) { return fail(next, current(next).span, 55); }
+    next.offset++;
+    const valueType = parseTypeName(next, 0);
+    if (valueType.parser.error != 0) { return valueType; }
+    next = valueType.parser;
+    const closing = current(next);
+    if (closing.kind != 22) { return fail(next, closing.span, 21); }
+    next.offset++;
+    return { parser: next, index: valueType.index, span: valueType.span };
+  });
+}
+
+fn parseFunction(parser: Parser, start: Span, exported: boolean, external: boolean, signatureOnly: boolean, asynchronous: boolean): Parsed {
+  unsafe(() => {
+    let next = parser;
+    const fnWord: Array<u8, 2> = [102, 110];
+    const keyword = current(next);
+    if (!wordIs(parser.source, keyword, fnWord)) {
+      if (external) { return fail(next, keyword.span, 31); }
+      return fail(next, keyword.span, 7);
+    }
+    next.offset++;
+    const name = current(next);
+    if (!isBindingName(parser.source, name)) { return fail(next, name.span, 8); }
+    const nameIndex = next.offset;
+    next.offset++;
+    let typeParameters: NodeList = { head: 0, tail: 0 };
+    let templateStart: usize = 0;
+    let templateLinks: usize = 0;
+    if (current(next).kind == 21) {
+      if (external || asynchronous) { return fail(next, current(next).span, 58); }
+      const closed = parseTypeParameters(next, addressOf(typeParameters));
+      if (closed.parser.error != 0) { return closed; }
+      next = closed.parser;
+      templateStart = next.nodes.length;
+      templateLinks = next.links.length;
+    }
+    const open = current(next);
+    if (open.kind != 5) { return fail(next, open.span, 9); }
+    next.offset++;
+    let parameters: NodeList = { head: 0, tail: 0 };
+    const parameterList = parseParameters(next, addressOf(parameters), 0, 0);
+    if (parameterList.parser.error != 0) { return parameterList; }
+    next = parameterList.parser;
+    let returnType: usize = 0;
+    if (asynchronous) {
+      const annotation = parseAsyncReturn(next);
+      if (annotation.parser.error != 0) { return annotation; }
+      returnType = annotation.index + 1;
+      next = annotation.parser;
+    } else if (current(next).kind == 11) {
+      next.offset++;
+      const annotation = parseTypeName(next, 0);
+      if (annotation.parser.error != 0) { return annotation; }
+      returnType = annotation.index + 1;
+      next = annotation.parser;
+    }
+    if (external) {
+      let linkName: usize = 0;
+      const fromWord: Array<u8, 4> = [102, 114, 111, 109];
+      if (wordIs(parser.source, current(next), fromWord)) {
+        next.offset++;
+        const symbol = parseStringLiteral(next);
+        if (symbol.parser.error != 0) { return symbol; }
+        linkName = symbol.index + 1;
+        next = symbol.parser;
+      }
+      return finishStatement(next, start, {
+        kind: "function", name: nameIndex, exported: exported, parameters: parameters.head,
+        returnType: returnType, body: 0, linkName: linkName, asynchronous: false,
+        typeParameters: 0, templateStart: 0, templateLinks: 0,
+      }, true);
+    }
+    if (signatureOnly) {
+      const opening = current(next);
+      if (opening.kind != 3) { return fail(next, opening.span, 16); }
+      return finishStatement(next, start, {
+        kind: "function", name: nameIndex, exported: exported, parameters: parameters.head,
+        returnType: returnType, body: 0, linkName: 0, asynchronous: asynchronous,
+        typeParameters: typeParameters.head, templateStart: templateStart, templateLinks: templateLinks,
+      }, false);
+    }
+    next.asyncBody = asynchronous;
+    const body = parseBlock(next, 0, false);
+    if (body.parser.error != 0) { return body; }
+    next = body.parser;
+    next.asyncBody = parser.asyncBody;
+    return appendNode(next, {
+      span: spanThrough(start, body.span),
+      syntax: {
+        kind: "function", name: nameIndex, exported: exported, parameters: parameters.head,
+        returnType: returnType, body: body.index + 1, linkName: 0, asynchronous: asynchronous,
+        typeParameters: typeParameters.head, templateStart: templateStart, templateLinks: templateLinks,
+      },
+    });
+  });
+}
+
+fn parseStringLiteral(parser: Parser): Parsed {
+  unsafe(() => {
+    const token = current(parser);
+    if (token.kind != 2) { return fail(parser, token.span, 27); }
+    let next = parser;
+    next.offset++;
+    return appendNode(next, { span: token.span, syntax: { kind: "string", token: parser.offset } });
+  });
+}
+
+fn parseImportName(parser: Parser): Parsed {
+  unsafe(() => {
+    const token = current(parser);
+    if (!isBindingName(parser.source, token)) { return fail(parser, token.span, 8); }
+    let next = parser;
+    next.offset++;
+    return appendNode(next, { span: token.span, syntax: { kind: "identifier" } });
+  });
+}
+
+fn parseImport(parser: Parser): Parsed {
+  unsafe(() => {
+    const start = current(parser).span;
+    let next = parser;
+    next.offset++;
+    const opening = current(next);
+    let namespace: usize = 0;
+    let bindings: NodeList = { head: 0, tail: 0 };
+    if (opening.kind == 17) {
+      next.offset++;
+      const asWord: Array<u8, 2> = [97, 115];
+      const alias = current(next);
+      if (!wordIs(parser.source, alias, asWord)) { return fail(next, alias.span, 25); }
+      next.offset++;
+      const name = parseImportName(next);
+      if (name.parser.error != 0) { return name; }
+      next = name.parser;
+      namespace = name.index + 1;
+    } else if (opening.kind == 3) {
+      next.offset++;
+      if (current(next).kind != 4) {
+        while (true) {
+          const name = parseImportName(next);
+          if (name.parser.error != 0) { return name; }
+          next = appendLink(name.parser, name.index, addressOf(bindings));
+          if (next.error != 0) { return fail(next, name.span, next.error); }
+          if (current(next).kind != 10) { break; }
+          next.offset++;
+        }
+      }
+      const closing = current(next);
+      if (closing.kind != 4) { return fail(next, closing.span, 17); }
+      next.offset++;
+    } else { return fail(next, opening.span, 24); }
+    const fromWord: Array<u8, 4> = [102, 114, 111, 109];
+    const from = current(next);
+    if (!wordIs(parser.source, from, fromWord)) { return fail(next, from.span, 26); }
+    next.offset++;
+    const path = parseStringLiteral(next);
+    if (path.parser.error != 0) { return path; }
+    return finishStatement(path.parser, start, {
+      kind: "import", namespace: namespace, bindings: bindings.head, path: path.index,
+    }, true);
+  });
+}
+
+fn parseTypeParameters(parser: Parser, parameters: Ptr<NodeList>): Parsed {
+  unsafe(() => {
+    let next = parser;
+    next.offset++;
+    while (true) {
+      const token = current(next);
+      if (!isBindingName(next.source, token) || builtinTokenKind(next.source, token) != 0) {
+        return fail(next, token.span, 56);
+      }
+      const parameter = parseImportName(next);
+      if (parameter.parser.error != 0) { return parameter; }
+      next = appendLink(parameter.parser, parameter.index, parameters);
+      if (next.error != 0) { return fail(next, token.span, next.error); }
+      if (current(next).kind != 10) { break; }
+      next.offset++;
+    }
+    const closing = current(next);
+    if (closing.kind != 22) { return fail(next, closing.span, 21); }
+    next.offset++;
+    return { parser: next, index: 0, span: closing.span };
+  });
+}
+
+fn parseTypeDeclaration(parser: Parser, start: Span, exported: boolean): Parsed {
+  unsafe(() => {
+    let next = parser;
+    next.offset++;
+    const nameIndex = next.offset;
+    const name = current(next);
+    if (!isBindingName(parser.source, name)) { return fail(next, name.span, 8); }
+    next.offset++;
+    let parameters: NodeList = { head: 0, tail: 0 };
+    if (current(next).kind == 21) {
+      const closed = parseTypeParameters(next, addressOf(parameters));
+      if (closed.parser.error != 0) { return closed; }
+      next = closed.parser;
+    }
+    const equals = current(next);
+    if (equals.kind != 13) { return fail(next, equals.span, 18); }
+    next.offset++;
+    const opening = current(next);
+    if (opening.kind == 5 || opening.kind == 0) {
+      if (parameters.head != 0) { return fail(next, opening.span, 57); }
+      const target = parseTypeName(next, 0);
+      if (target.parser.error != 0) { return target; }
+      next = target.parser;
+      if (current(next).kind == 9) { next.offset++; }
+      return appendNode(next, { span: spanThrough(start, target.span),
+        syntax: { kind: "type_alias", name: nameIndex, exported: exported, target: target.index } });
+    }
+    const leadingPipe = current(next).kind == 39;
+    if (leadingPipe) { next.offset++; }
+    let templateStart: usize = 0;
+    if (parameters.head != 0) { templateStart = next.nodes.length; }
+    let end = name.span;
+    let variants: NodeList = { head: 0, tail: 0 };
+    let count: usize = 0;
+    while (true) {
+      const variant = parseRecord(next, 0, true);
+      if (variant.parser.error != 0) { return variant; }
+      next = appendLink(variant.parser, variant.index, addressOf(variants));
+      if (next.error != 0) { return fail(next, variant.span, next.error); }
+      end = variant.span;
+      count++;
+      if (current(next).kind != 39) { break; }
+      next.offset++;
+    }
+    const endToken = current(next);
+    if (leadingPipe && count < 2) { return fail(next, endToken.span, 20); }
+    if (endToken.kind == 9) { next.offset++; }
+    return appendNode(next, {
+      span: spanThrough(start, end),
+      syntax: { kind: "type_declaration", name: nameIndex, exported: exported, variants: variants.head,
+        typeParameters: parameters.head, templateStart: templateStart },
+    });
+  });
+}
+
+fn parseMemberFunction(parser: Parser, start: Span, nameIndex: usize, signature: boolean, constructor: boolean, outline: boolean): Parsed {
+  unsafe(() => {
+    let next = parser;
+    next.offset++;
+    const open = current(next);
+    if (open.kind != 5) { return fail(next, open.span, 9); }
+    next.offset++;
+    let parameters: NodeList = { head: 0, tail: 0 };
+    let mode: i32 = 0;
+    if (signature) { mode = 1; }
+    const parameterList = parseParameters(next, addressOf(parameters), mode, 0);
+    if (parameterList.parser.error != 0) { return parameterList; }
+    next = parameterList.parser;
+    let returnType: usize = 0;
+    if (current(next).kind == 11) {
+      if (constructor) { return fail(next, current(next).span, 48); }
+      next.offset++;
+      const annotation = parseTypeName(next, 0);
+      if (annotation.parser.error != 0) { return annotation; }
+      returnType = annotation.index + 1;
+      next = annotation.parser;
+    }
+    let end = current(next).span;
+    let body: usize = 0;
+    if (signature) {
+      if (current(next).kind != 9) { return fail(next, end, 14); }
+      next.offset++;
+    } else {
+      if (!constructor && returnType == 0) { return fail(next, end, 10); }
+      next.receiver = true;
+      let block: Parsed = { parser: next, index: 0, span: end };
+      if (outline) { block = parseBlockOutline(next); }
+      else { block = parseBlock(next, 0, false); }
+      if (block.parser.error != 0) { return block; }
+      next = block.parser;
+      next.receiver = false;
+      body = block.index + 1;
+      end = block.span;
+    }
+    return appendNode(next, {
+      span: spanThrough(start, end),
+      syntax: { kind: "function", name: nameIndex, exported: false, parameters: parameters.head,
+        returnType: returnType, body: body, linkName: 0, asynchronous: false,
+        typeParameters: 0, templateStart: 0, templateLinks: 0 },
+    });
+  });
+}
+
+fn parseInterface(parser: Parser, start: Span, exported: boolean): Parsed {
+  unsafe(() => {
+    let next = parser;
+    next.offset++;
+    const nameIndex = next.offset;
+    const name = current(next);
+    if (!isBindingName(parser.source, name)) { return fail(next, name.span, 8); }
+    next.offset++;
+    let bases: NodeList = { head: 0, tail: 0 };
+    const extendsWord: Array<u8, 7> = [101, 120, 116, 101, 110, 100, 115];
+    if (wordIs(next.source, current(next), extendsWord)) {
+      next.offset++;
+      while (true) {
+        const base = parseNamedType(next, 0);
+        if (base.parser.error != 0) { return base; }
+        next = appendLink(base.parser, base.index, addressOf(bases));
+        if (next.error != 0) { return fail(next, base.span, next.error); }
+        if (current(next).kind != 10) { break; }
+        next.offset++;
+      }
+    }
+    const opening = current(next);
+    if (opening.kind != 3) { return fail(next, opening.span, 12); }
+    next.offset++;
+    let fields: NodeList = { head: 0, tail: 0 };
+    let methods: NodeList = { head: 0, tail: 0 };
+    while (current(next).kind != 4) {
+      const member = current(next);
+      if (member.kind == 9) { next.offset++; continue; }
+      if (member.kind != 0) { return fail(next, member.span, 43); }
+      const memberIndex = next.offset;
+      const following = tokenAt(next.tokens, memberIndex + 1);
+      if (following.kind == 11 || isReadonlyModifier(next)) {
+        const field = parseField(next, 0, true, false);
+        if (field.parser.error != 0) { return field; }
+        next = appendLink(field.parser, field.index, addressOf(fields));
+        if (next.error != 0) { return fail(next, member.span, next.error); }
+        if (current(next).kind == 9) { next.offset++; }
+        else if (current(next).kind != 4) { return fail(next, current(next).span, 14); }
+      } else {
+        const method = parseMemberFunction(next, member.span, memberIndex, true, false, false);
+        if (method.parser.error != 0) { return method; }
+        next = appendLink(method.parser, method.index, addressOf(methods));
+        if (next.error != 0) { return fail(next, member.span, next.error); }
+      }
+    }
+    const closing = current(next);
+    next.offset++;
+    const record = appendNode(next, {
+      span: spanThrough(opening.span, closing.span), syntax: { kind: "record_type", fields: fields.head },
+    });
+    if (record.parser.error != 0) { return record; }
+    let variants: NodeList = { head: 0, tail: 0 };
+    next = appendLink(record.parser, record.index, addressOf(variants));
+    if (next.error != 0) { return fail(next, opening.span, next.error); }
+    return appendNode(next, {
+      span: spanThrough(start, closing.span),
+      syntax: { kind: "interface_declaration", name: nameIndex, exported: exported,
+        bases: bases.head, variants: variants.head, methods: methods.head },
+    });
+  });
+}
+
+fn parseClass(parser: Parser, start: Span, exported: boolean, outline: boolean): Parsed {
+  unsafe(() => {
+    let next = parser;
+    next.offset++;
+    const nameIndex = next.offset;
+    if (!isBindingName(next.source, current(next))) { return fail(next, current(next).span, 8); }
+    next.offset++;
+    let typeArguments: NodeList = { head: 0, tail: 0 };
+    if (current(next).kind == 21) {
+      const closed = parseTypeArguments(next, 0, addressOf(typeArguments));
+      if (closed.parser.error != 0) { return closed; }
+      next = closed.parser;
+    }
+    if (current(next).kind != 3) { return fail(next, current(next).span, 12); }
+    next.offset++;
+    let fields: NodeList = { head: 0, tail: 0 };
+    let methods: NodeList = { head: 0, tail: 0 };
+    let constructorNode: usize = 0;
+    const ctorWord: Array<u8, 11> = [99, 111, 110, 115, 116, 114, 117, 99, 116, 111, 114];
+    while (current(next).kind != 4 && !(outline && current(next).kind == 33)) {
+      const member = current(next);
+      if (member.kind == 9) { next.offset++; continue; }
+      if (member.kind != 0) { return fail(next, member.span, 42); }
+      if (tokenAt(next.tokens, next.offset + 1).kind == 5) {
+        const constructor = wordIs(next.source, member, ctorWord);
+        if (constructor && constructorNode != 0) { return fail(next, member.span, 46); }
+        const method = parseMemberFunction(next, member.span, next.offset, false, constructor, outline);
+        if (method.parser.error != 0) { return method; }
+        if (constructor) { constructorNode = method.index + 1; next = method.parser; }
+        else { next = appendLink(method.parser, method.index, addressOf(methods)); }
+      } else {
+        if (wordIs(next.source, member, ctorWord)) { return fail(next, member.span, 9); }
+        const field = parseField(next, 0, true, true);
+        if (field.parser.error != 0) { return field; }
+        next = appendLink(field.parser, field.index, addressOf(fields));
+        if (current(next).kind == 9) { next.offset++; }
+        else if (current(next).kind != 4) { return fail(next, current(next).span, 14); }
+      }
+      if (next.error != 0) { return fail(next, member.span, next.error); }
+    }
+    const closing = current(next);
+    if (closing.kind == 4) { next.offset++; }
+    return appendNode(next, { span: spanThrough(start, closing.span),
+      syntax: { kind: "class_declaration", name: nameIndex, typeArguments: typeArguments.head, exported: exported,
+        fields: fields.head, methods: methods.head, constructorNode: constructorNode } });
+  });
+}
+
+fn parseDeclaration(parser: Parser): Parsed {
+  unsafe(() => {
+    let next = parser;
+    const start = current(parser);
+    const importWord: Array<u8, 6> = [105, 109, 112, 111, 114, 116];
+    if (wordIs(parser.source, start, importWord)) { return parseImport(parser); }
+    const exportWord: Array<u8, 6> = [101, 120, 112, 111, 114, 116];
+    const exported = wordIs(parser.source, start, exportWord);
+    if (exported) { next.offset++; }
+    const keyword = current(next);
+    if (keyword.kind == 40) { return fail(next, keyword.span, 41); }
+    const classWord: Array<u8, 5> = [99, 108, 97, 115, 115];
+    if (wordIs(parser.source, keyword, classWord)) { return parseClass(next, start.span, exported, false); }
+    const typeWord: Array<u8, 4> = [116, 121, 112, 101];
+    if (wordIs(parser.source, keyword, typeWord)) { return parseTypeDeclaration(next, start.span, exported); }
+    const interfaceWord: Array<u8, 9> = [105, 110, 116, 101, 114, 102, 97, 99, 101];
+    if (wordIs(parser.source, keyword, interfaceWord)) { return parseInterface(next, start.span, exported); }
+    const declareWord: Array<u8, 7> = [100, 101, 99, 108, 97, 114, 101];
+    const external = wordIs(parser.source, keyword, declareWord);
+    const asyncWord: Array<u8, 5> = [97, 115, 121, 110, 99];
+    const asynchronous = wordIs(parser.source, keyword, asyncWord);
+    if (external || asynchronous) { next.offset++; }
+    return parseFunction(next, start.span, exported, external, false, asynchronous);
+  });
+}
+
+fn parseModule(parser: Parser): Parsed {
+  unsafe(() => {
+    let next = parser;
+    const start = current(next).span;
+    let items: NodeList = { head: 0, tail: 0 };
+    while (true) {
+      const token = current(next);
+      if (token.kind == 33) { break; }
+      if (token.kind == 9) { next.offset++; continue; }
+      const declaration = parseDeclaration(next);
+      if (declaration.parser.error != 0) { return declaration; }
+      next = appendLink(declaration.parser, declaration.index, addressOf(items));
+      if (next.error != 0) { return fail(next, declaration.span, next.error); }
+    }
+    return appendNode(next, { span: spanThrough(start, current(next).span), syntax: { kind: "module", items: items.head } });
+  });
+}
+
+fn printLinks(links: NodeLinks, head: usize): void {
+  std.print("[");
+  unsafe(() => {
+    let handle = head;
+    while (handle != 0) {
+      const link = ptrRead(ptrOffset(links.data, handle - 1));
+      std.print(link.node);
+      handle = link.next;
+      if (handle != 0) { std.print(","); }
+    }
+  });
+  std.print("]");
+}
+
+fn printName(source: Bytes, name: Span): void {
+  unsafe(() => {
+    std.print(",\"name\":"); quoteBytes(source, name.start, name.end);
+    std.print(",\"nameSpan\":{"); printSpan(name); std.print("}");
+  });
+}
+
+fn printOptionalNode(handle: usize): void {
+  if (handle == 0) { std.print("null"); }
+  else { std.print(handle - 1); }
+}
+
+fn printNode(source: Bytes, node: Node, parser: Parser): void {
+  const syntax = node.syntax;
+  std.print("{\"kind\":\""); std.print(syntax.kind); std.print("\",");
+  printSpan(node.span);
+  unsafe(() => {
+    if (syntax.kind == "number") {
+      std.print(",\"value\":");
+      if (syntax.value > 1.7976931348623157e308) { std.print("\"Infinity\""); }
+      else { std.print(syntax.value); }
+    } else if (syntax.kind == "boolean") {
+      std.print(",\"value\":"); std.print(syntax.value);
+    } else if (syntax.kind == "string") {
+      const text = tokenAt(parser.tokens, syntax.token).text;
+      std.print(",\"value\":"); quoteBytes(text, 0, text.length);
+    } else if (syntax.kind == "template") {
+      std.print(",\"parts\":"); printLinks(parser.links, syntax.parts);
+    } else if (syntax.kind == "identifier") {
+      std.print(",\"name\":"); quoteBytes(source, node.span.start, node.span.end);
+    } else if (syntax.kind == "new") {
+      std.print(",\"type\":"); std.print(syntax.typeNode);
+      std.print(",\"arguments\":"); printLinks(parser.links, syntax.arguments);
+    } else if (syntax.kind == "group") {
+      std.print(",\"child\":"); std.print(syntax.child);
+    } else if (syntax.kind == "unary") {
+      std.print(",\"operator\":"); quoteBytes(source, syntax.operator.start, syntax.operator.end);
+      std.print(",\"operand\":"); std.print(syntax.operand);
+    } else if (syntax.kind == "non_null") {
+      std.print(",\"operand\":"); std.print(syntax.operand);
+    } else if (syntax.kind == "binary") {
+      std.print(",\"operator\":"); quoteBytes(source, syntax.operator.start, syntax.operator.end);
+      std.print(",\"left\":"); std.print(syntax.left);
+      std.print(",\"right\":"); std.print(syntax.right);
+    } else if (syntax.kind == "call") {
+      std.print(",\"callee\":"); std.print(syntax.callee);
+      std.print(",\"arguments\":"); printLinks(parser.links, syntax.arguments);
+      if (syntax.typeArguments != 0) {
+        std.print(",\"typeArguments\":"); printLinks(parser.links, syntax.typeArguments);
+      }
+    } else if (syntax.kind == "arrow") {
+      std.print(",\"parameters\":"); printLinks(parser.links, syntax.parameters);
+      std.print(",\"returnType\":"); printOptionalNode(syntax.returnType);
+      std.print(",\"body\":"); std.print(syntax.body);
+      std.print(",\"expressionBody\":"); std.print(syntax.expressionBody);
+    } else if (syntax.kind == "member") {
+      std.print(",\"base\":"); std.print(syntax.base);
+      printName(source, syntax.name);
+    } else if (syntax.kind == "index") {
+      std.print(",\"base\":"); std.print(syntax.base);
+      std.print(",\"index\":"); std.print(syntax.index);
+    } else if (syntax.kind == "cast") {
+      std.print(",\"value\":"); std.print(syntax.value);
+      std.print(",\"type\":"); std.print(syntax.typeNode);
+    } else if (syntax.kind == "array") {
+      std.print(",\"elements\":"); printLinks(parser.links, syntax.elements);
+    } else if (syntax.kind == "record") {
+      std.print(",\"fields\":"); printLinks(parser.links, syntax.fields);
+    } else if (syntax.kind == "field") {
+      printName(source, tokenAt(parser.tokens, syntax.name).span);
+      std.print(",\"readonly\":"); std.print(syntax.readonly);
+      if (syntax.initializer != 0) { std.print(",\"initializer\":"); printOptionalNode(syntax.initializer); }
+      std.print(",\"value\":"); std.print(syntax.value);
+    } else if (syntax.kind == "module") {
+      std.print(",\"items\":"); printLinks(parser.links, syntax.items);
+    } else if (syntax.kind == "import") {
+      std.print(",\"namespace\":"); printOptionalNode(syntax.namespace);
+      std.print(",\"bindings\":"); printLinks(parser.links, syntax.bindings);
+      std.print(",\"path\":"); std.print(syntax.path);
+    } else if (syntax.kind == "function") {
+      const name = tokenAt(parser.tokens, syntax.name).span;
+      printName(source, name);
+      std.print(",\"exported\":"); std.print(syntax.exported);
+      if (syntax.asynchronous) { std.print(",\"asynchronous\":true"); }
+      if (syntax.typeParameters != 0) {
+        std.print(",\"typeParameters\":"); printLinks(parser.links, syntax.typeParameters);
+      }
+      std.print(",\"parameters\":"); printLinks(parser.links, syntax.parameters);
+      std.print(",\"returnType\":"); printOptionalNode(syntax.returnType);
+      std.print(",\"body\":"); printOptionalNode(syntax.body);
+      std.print(",\"linkName\":"); printOptionalNode(syntax.linkName);
+      // Members start at their name, top-level functions at a declaration keyword.
+      if (node.span.start == name.start) { std.print(",\"receiver\":1"); }
+    } else if (syntax.kind == "nullable_type") {
+      std.print(",\"child\":"); std.print(syntax.child);
+    } else if (syntax.kind == "function_type") {
+      std.print(",\"parameters\":"); printLinks(parser.links, syntax.parameters);
+      std.print(",\"returnType\":"); std.print(syntax.returnType);
+    } else if (syntax.kind == "parameter") {
+      if (syntax.optional) { std.print(",\"optional\":true"); }
+      printName(source, tokenAt(parser.tokens, syntax.name).span);
+      std.print(",\"type\":");
+      if (hasParameterType(syntax.typeNode)) { std.print(syntax.typeNode); }
+      else { std.print("null"); }
+    } else if (syntax.kind == "type") {
+      const token = tokenAt(parser.tokens, syntax.name);
+      printName(source, token.span);
+      if (token.kind < 0) { std.print(",\"concrete\":\""); std.print(scalarSpelling((0 - token.kind) as usize)); std.print("\""); }
+      std.print(",\"arguments\":"); printLinks(parser.links, syntax.arguments);
+    } else if (syntax.kind == "type_declaration") {
+      printName(source, tokenAt(parser.tokens, syntax.name).span);
+      std.print(",\"exported\":"); std.print(syntax.exported);
+      if (syntax.typeParameters != 0) {
+        std.print(",\"typeParameters\":"); printLinks(parser.links, syntax.typeParameters);
+      }
+      std.print(",\"variants\":"); printLinks(parser.links, syntax.variants);
+    } else if (syntax.kind == "type_alias") {
+      printName(source, tokenAt(parser.tokens, syntax.name).span);
+      std.print(",\"exported\":"); std.print(syntax.exported);
+      std.print(",\"target\":"); std.print(syntax.target);
+    } else if (syntax.kind == "class_template") {
+      printName(source, tokenAt(parser.tokens, syntax.name).span);
+      std.print(",\"exported\":"); std.print(syntax.exported);
+    } else if (syntax.kind == "class_declaration") {
+      printName(source, tokenAt(parser.tokens, syntax.name).span);
+      std.print(",\"exported\":"); std.print(syntax.exported);
+      if (syntax.typeArguments != 0) {
+        std.print(",\"typeArguments\":"); printLinks(parser.links, syntax.typeArguments);
+      }
+      std.print(",\"fields\":"); printLinks(parser.links, syntax.fields);
+      std.print(",\"methods\":"); printLinks(parser.links, syntax.methods);
+      std.print(",\"constructor\":"); printOptionalNode(syntax.constructorNode);
+    } else if (syntax.kind == "interface_declaration") {
+      printName(source, tokenAt(parser.tokens, syntax.name).span);
+      std.print(",\"exported\":"); std.print(syntax.exported);
+      std.print(",\"bases\":"); printLinks(parser.links, syntax.bases);
+      std.print(",\"variants\":"); printLinks(parser.links, syntax.variants);
+      std.print(",\"methods\":"); printLinks(parser.links, syntax.methods);
+    } else if (syntax.kind == "record_type") {
+      std.print(",\"fields\":"); printLinks(parser.links, syntax.fields);
+    } else if (syntax.kind == "block") {
+      std.print(",\"statements\":"); printLinks(parser.links, syntax.statements);
+    } else if (syntax.kind == "binding") {
+      printName(source, tokenAt(parser.tokens, syntax.name).span);
+      std.print(",\"mutable\":"); std.print(syntax.mutable);
+      std.print(",\"type\":"); printOptionalNode(syntax.typeNode);
+      std.print(",\"initializer\":"); printOptionalNode(syntax.initializer);
+    } else if (syntax.kind == "if") {
+      std.print(",\"condition\":"); std.print(syntax.condition);
+      std.print(",\"then\":"); std.print(syntax.thenBranch);
+      std.print(",\"else\":"); printOptionalNode(syntax.elseBranch);
+    } else if (syntax.kind == "switch") {
+      std.print(",\"selector\":"); std.print(syntax.selector);
+      std.print(",\"cases\":"); printLinks(parser.links, syntax.cases);
+    } else if (syntax.kind == "switch_case") {
+      std.print(",\"label\":"); printOptionalNode(syntax.label);
+      std.print(",\"body\":"); std.print(syntax.body);
+    } else if (syntax.kind == "while") {
+      std.print(",\"condition\":"); std.print(syntax.condition);
+      std.print(",\"body\":"); std.print(syntax.body);
+    } else if (syntax.kind == "for") {
+      std.print(",\"initializer\":"); printOptionalNode(syntax.initializer);
+      std.print(",\"condition\":"); printOptionalNode(syntax.condition);
+      std.print(",\"update\":"); printOptionalNode(syntax.update);
+      std.print(",\"body\":"); std.print(syntax.body);
+    } else if (syntax.kind == "unsafe") {
+      std.print(",\"body\":"); std.print(syntax.body);
+    } else if (syntax.kind == "return") {
+      std.print(",\"value\":"); printOptionalNode(syntax.value);
+    } else if (syntax.kind == "assignment") {
+      std.print(",\"target\":"); std.print(syntax.target);
+      std.print(",\"value\":"); std.print(syntax.value);
+    } else if (syntax.kind == "inc_dec") {
+      std.print(",\"target\":"); std.print(syntax.target);
+      std.print(",\"delta\":"); std.print(syntax.delta);
+    } else if (syntax.kind == "expression_statement") {
+      std.print(",\"expression\":"); std.print(syntax.expression);
+    } else if (syntax.kind == "await") {
+      std.print(",\"expression\":"); std.print(syntax.expression);
+    }
+  });
+  std.print("}");
+}
+
+export fn printSyntaxDiagnostic(file: ParsedSource): void {
+  unsafe(() => {
+    if (file.lexer.error != 0) {
+      printDiagnosticSpan(file.lexer.source, file.lexer.errorSpan);
+      std.print(",\"message\":"); printLexErrorMessage(file.lexer);
+    } else {
+      printDiagnosticSpan(file.lexer.source, file.ast.span);
+      std.print(",\"message\":\""); std.print(parseErrorMessage(file.ast.parser.error)); std.print("\"");
+    }
+  });
+}
+
+fn parseErrorMessage(code: i32): string {
+  if (code == 1) { return "expected an expression"; }
+  if (code == 2) { return "expected closing parenthesis"; }
+  if (code == 3) { return "expression nesting exceeds 128 levels"; }
+  if (code == 4) { return "cannot allocate AST storage"; }
+  if (code == 5) { return "expected closing bracket"; }
+  if (code == 6) { return "expected member name"; }
+  if (code == 7) { return "expected an import, type or 'fn' declaration"; }
+  if (code == 8) { return "expected binding name"; }
+  if (code == 9) { return "expected opening parenthesis"; }
+  if (code == 10) { return "expected colon"; }
+  if (code == 11) { return "expected type name"; }
+  if (code == 12) { return "expected opening brace"; }
+  if (code == 13) { return "unterminated block"; }
+  if (code == 14) { return "expected semicolon"; }
+  if (code == 15) { return "statement nesting exceeds 128 levels"; }
+  if (code == 16) { return "unsupported statement"; }
+  if (code == 17) { return "expected closing brace"; }
+  if (code == 18) { return "expected equals sign"; }
+  if (code == 19) { return "expected field separator or closing brace"; }
+  if (code == 20) { return "a discriminated union requires at least two variants"; }
+  if (code == 21) { return "expected closing angle bracket"; }
+  if (code == 22) { return "numeric type arguments must be non-negative integers"; }
+  if (code == 23) { return "type nesting exceeds 128 levels"; }
+  if (code == 24) { return "expected '{' or '* as' after import"; }
+  if (code == 25) { return "expected 'as' after '*'"; }
+  if (code == 26) { return "expected 'from' after import bindings"; }
+  if (code == 27) { return "expected string literal"; }
+  if (code == 28) { return "expected '=>' in unsafe block"; }
+  if (code == 29) { return "break and continue require an enclosing loop"; }
+  if (code == 30) { return "generic type arguments cannot be empty"; }
+  if (code == 31) { return "expected 'fn' after 'declare'"; }
+  if (code == 32) { return "expected field name"; }
+  if (code == 33) { return "expected end of expression"; }
+  if (code == 34) { return "expected closing brace after template interpolation"; }
+  if (code == 41) { return "decorators are not supported"; }
+  if (code == 42) { return "expected a class field, method or closing brace"; }
+  if (code == 43) { return "expected an interface field, method or closing brace"; }
+  if (code == 44) { return "interface methods cannot declare this explicitly"; }
+  if (code == 45) { return "expected parameter name"; }
+  if (code == 46) { return "duplicate class constructor"; }
+  if (code == 48) { return "constructors cannot declare a return type"; }
+  if (code == 50) { return "duplicate Map template declaration"; }
+  if (code == 51) { return "duplicate Set template declaration"; }
+  if (code == 49) { return "required parameter cannot follow an optional parameter"; }
+  if (code == 52) { return "expected '=>' in arrow function or function type"; }
+  if (code == 53) { return "optional parameters require a named function or method"; }
+  if (code == 54) { return "an arrow function cannot capture this"; }
+  if (code == 55) { return "async fn requires a Promise<T> return type"; }
+  if (code == 56) { return "expected a type parameter name distinct from built-in types"; }
+  if (code == 57) { return "generic type declarations require a record or discriminated union"; }
+  if (code == 58) { return "type parameters require a synchronous function implementation"; }
+  if (code == 47) { return "this requires a supported instance method"; }
+  return "unknown parser error";
+}
+
+export fn syntaxText(file: ParsedSource): string {
+  return parseErrorMessage(file.ast.parser.error);
+}
+
+export fn printSyntaxMessage(file: ParsedSource): void {
+  unsafe(() => {
+    if (file.lexer.error != 0) {
+      printLexErrorMessage(file.lexer);
+    } else {
+      std.print("\"");
+      std.print(parseErrorMessage(file.ast.parser.error));
+      std.print("\"");
+    }
+  });
+}
+
+fn parseRoot(parser: Parser, module: boolean): Parsed {
+  unsafe(() => {
+    if (module) { return parseModule(parser); }
+    return parsePrecedence(parser, 1, 0);
+  });
+}
+
+fn emptyParser(state: Lexer): Parser {
+  unsafe(() => {
+    const nodes: Nodes = { data: nullPtr() as Ptr<Node>, length: 0, capacity: 0 };
+    const links: NodeLinks = { data: nullPtr() as Ptr<NodeLink>, length: 0, capacity: 0 };
+    return { source: state.source.data, tokens: state.tokens, offset: 0, nodes: nodes, links: links, error: 0, receiver: false, arrowDepth: 0, asyncBody: false };
+  });
+}
+
+fn nesting(depth: usize, kind: i32): usize {
+  if (kind == 3 || kind == 36) { return depth + 1; }
+  if (depth > 0 && (kind == 4 || kind == 37)) { return depth - 1; }
+  return depth;
+}
+
+// Completion can use member signatures even while the method body is being edited.
+fn parseBlockOutline(parser: Parser): Parsed {
+  unsafe(() => {
+    let next = parser;
+    const opening = current(next);
+    if (opening.kind != 3) { return fail(next, opening.span, 12); }
+    let depth: usize = 1;
+    next.offset++;
+    let end = opening.span;
+    while (depth != 0) {
+      const token = current(next);
+      end = token.span;
+      if (token.kind == 33) { break; }
+      depth = nesting(depth, token.kind);
+      next.offset++;
+    }
+    return appendNode(next, { span: spanThrough(opening.span, end), syntax: { kind: "block", statements: 0 } });
+  });
+}
+
+// Takes ownership of the completion lexer. Only the enclosing class is parsed.
+export fn parseClassOutline(state: Lexer, receiver: Span): ParsedSource {
+  unsafe(() => {
+    let parser = emptyParser(state);
+    let depth: usize = 0;
+    let classOffset: usize = 0;
+    const classWord: Array<u8, 5> = [99, 108, 97, 115, 115];
+    while (current(parser).kind != 33 && current(parser).span.start < receiver.start) {
+      const token = current(parser);
+      if (depth == 0) {
+        if (wordIs(parser.source, token, classWord) && parser.offset + 2 < parser.tokens.length
+            && tokenAt(parser.tokens, parser.offset + 1).kind == 0
+            && (tokenAt(parser.tokens, parser.offset + 2).kind == 3 || tokenAt(parser.tokens, parser.offset + 2).kind == 21)) {
+          classOffset = parser.offset + 1;
+        }
+      }
+      depth = nesting(depth, token.kind);
+      if (token.kind == 4 && depth == 0) { classOffset = 0; }
+      parser.offset++;
+    }
+    if (classOffset != 0 && depth != 0) {
+      parser.offset = classOffset - 1;
+      const ast = parseClass(parser, current(parser).span, false, true);
+      if (ast.parser.error == 0) { return resultSource(state, ast, 0); }
+      return resultSource(state, ast, 1);
+    }
+    return resultSource(state, fail(parser, receiver, 42), 1);
+  });
+}
+
+// Type declarations and named imports are enough to follow a record field in
+// an unsaved method. Skip executable bodies, including the incomplete edit.
+// When the caller owns the lexer separately, release only the AST with disposeAst.
+export fn parseRecordOutline(state: Lexer): ParsedSource {
+  unsafe(() => {
+    let parser = emptyParser(state);
+    const start = current(parser).span;
+    let items: NodeList = { head: 0, tail: 0 };
+    let depth: usize = 0;
+    const exportWord: Array<u8, 6> = [101, 120, 112, 111, 114, 116];
+    const typeWord: Array<u8, 4> = [116, 121, 112, 101];
+    const importWord: Array<u8, 6> = [105, 109, 112, 111, 114, 116];
+    while (current(parser).kind != 33) {
+      const token = current(parser);
+      let exported = false;
+      if (depth == 0 && wordIs(parser.source, token, exportWord)) {
+        parser.offset++;
+        exported = true;
+      }
+      const keyword = current(parser);
+      if (depth == 0 && (wordIs(parser.source, keyword, typeWord) || wordIs(parser.source, keyword, importWord))) {
+        let item: Parsed = { parser: parser, index: 0, span: token.span };
+        if (wordIs(parser.source, keyword, typeWord)) { item = parseTypeDeclaration(parser, token.span, exported); }
+        else { item = parseImport(parser); }
+        if (item.parser.error != 0) { return resultSource(state, item, 1); }
+        parser = appendLink(item.parser, item.index, addressOf(items));
+        if (parser.error != 0) { return resultSource(state, fail(parser, token.span, parser.error), 70); }
+      } else if (!exported) {
+        depth = nesting(depth, keyword.kind);
+        parser.offset++;
+      }
+    }
+    const ast = appendNode(parser, { span: spanThrough(start, current(parser).span), syntax: { kind: "module", items: items.head } });
+    if (ast.parser.error != 0) { return resultSource(state, ast, 70); }
+    return resultSource(state, ast, 0);
+  });
+}
+
+// The returned module specifier borrows decoded string storage from the lexer.
+export fn namespaceSpecifier(state: Lexer, receiver: Span): Bytes {
+  unsafe(() => {
+    const importWord: Array<u8, 6> = [105, 109, 112, 111, 114, 116];
+    let parser = emptyParser(state);
+    let depth: usize = 0;
+    let specifier = emptyBytes();
+    while (current(parser).kind != 33) {
+      const token = current(parser);
+      if (depth == 0 && wordIs(parser.source, token, importWord)) {
+        const offset = parser.offset;
+        const parsed = parseImport(parser);
+        parser = parsed.parser;
+        if (parser.error == 0) {
+          const declaration = ptrRead(ptrOffset(parser.nodes.data, parsed.index)).syntax;
+          if (declaration.kind == "import" && declaration.namespace != 0) {
+            const alias = ptrRead(ptrOffset(parser.nodes.data, declaration.namespace - 1)).span;
+            if (alias.end - alias.start == receiver.end - receiver.start
+                && memcmp(ptrOffset(parser.source, alias.start), ptrOffset(parser.source, receiver.start), alias.end - alias.start) == 0) {
+              const path = ptrRead(ptrOffset(parser.nodes.data, declaration.path)).syntax;
+              if (path.kind == "string") { specifier = tokenAt(parser.tokens, path.token).text; break; }
+            }
+          }
+          continue;
+        }
+        parser.offset = offset;
+        parser.error = 0;
+      }
+      depth = nesting(depth, token.kind);
+      parser.offset++;
+    }
+    free(parser.nodes.data as Ptr<u8>);
+    free(parser.links.data as Ptr<u8>);
+    return specifier;
+  });
+}
+
+// Completion needs callable headers even when the backend cannot lower their bodies.
+// This AST is only for completion. A function's body is never populated here.
+export fn parseExportSignatures(source: Bytes): ParsedSource {
+  unsafe(() => {
+    const state = lex(source);
+    let parser = emptyParser(state);
+    let parsed: Parsed = { parser: parser, index: 0, span: state.errorSpan };
+    if (state.error != 0) { return resultSource(state, parsed, 1); }
+    const exportWord: Array<u8, 6> = [101, 120, 112, 111, 114, 116];
+    const declareWord: Array<u8, 7> = [100, 101, 99, 108, 97, 114, 101];
+    const asyncWord: Array<u8, 5> = [97, 115, 121, 110, 99];
+    const fnWord: Array<u8, 2> = [102, 110];
+    const start = current(parser).span;
+    let items: NodeList = { head: 0, tail: 0 };
+    let depth: usize = 0;
+    while (current(parser).kind != 33) {
+      const token = current(parser);
+      if (depth == 0 && wordIs(parser.source, token, exportWord)) {
+        parser.offset++;
+        const external = wordIs(parser.source, current(parser), declareWord);
+        const asynchronous = wordIs(parser.source, current(parser), asyncWord);
+        if (external || asynchronous) { parser.offset++; }
+        if (wordIs(parser.source, current(parser), fnWord)) {
+          parsed = parseFunction(parser, token.span, true, external, true, asynchronous);
+          if (parsed.parser.error != 0) { return resultSource(state, parsed, 1); }
+          parser = appendLink(parsed.parser, parsed.index, addressOf(items));
+          if (parser.error != 0) {
+            return resultSource(state, fail(parser, token.span, parser.error), 70);
+          }
+        }
+        continue;
+      }
+      depth = nesting(depth, token.kind);
+      parser.offset++;
+    }
+    parsed = appendNode(parser, { span: spanThrough(start, current(parser).span), syntax: { kind: "module", items: items.head } });
+    let status: i32 = 0;
+    if (parsed.parser.error != 0) { status = 70; }
+    return resultSource(state, parsed, status);
+  });
+}
+
+fn scalarSpelling(kind: usize): string {
+  if (kind == 1) { return "void"; }
+  if (kind == 2) { return "boolean"; }
+  if (kind == 3) { return "number"; }
+  if (kind == 4) { return "string"; }
+  if (kind == 5) { return "u8"; }
+  if (kind == 6) { return "u32"; }
+  if (kind == 7) { return "i32"; }
+  if (kind == 8) { return "usize"; }
+  return "";
+}
+
+export fn printScalarSpelling(kind: usize): void { std.print(scalarSpelling(kind)); }
+
+export fn collectionArity(source: Ptr<u8>, span: Span): usize {
+  const map: Array<u8, 3> = [77, 97, 112];
+  const set: Array<u8, 3> = [83, 101, 116];
+  unsafe(() => {
+    if (span.end - span.start != 3) { return 0; }
+    const start = ptrOffset(source, span.start);
+    if (matchesBytes(start, map)) { return 2; }
+    if (matchesBytes(start, set)) { return 1; }
+    return 0;
+  });
+}
+
+fn argumentKind(file: ParsedSource, index: usize, enclosing: usize): usize {
+  unsafe(() => {
+    const argument = nodeAt(file, index).syntax;
+    if (argument.kind != "type" || argument.arguments != 0) { return 0; }
+    if (enclosing != 0) {
+      if (templateVariable(file, index, 75)) { return enclosing / 9; }
+      if (templateVariable(file, index, 86)) { return enclosing % 9; }
+    }
+    return builtinTypeKind(file, argument.name);
+  });
+}
+
+// A nonzero ID is key * 9 plus value. Set uses the zero value slot.
+fn resolvedCollectionPair(file: ParsedSource, args: usize, arity: usize, enclosing: usize): usize {
+  unsafe(() => {
+    if (args == 0 || arity == 0) { return 0; }
+    const key = linkAt(file, args);
+    const k = argumentKind(file, key.node, enclosing);
+    if (k < 4 || k > 8) { return 0; }
+    if (arity == 1) {
+      if (key.next == 0) { return k * 9; }
+      return 0;
+    }
+    if (key.next == 0) { return 0; }
+    const value = linkAt(file, key.next);
+    if (value.next != 0) { return 0; }
+    const v = argumentKind(file, value.node, enclosing);
+    if (v < 2 || v > 8) { return 0; }
+    return k * 9 + v;
+  });
+}
+
+export fn collectionPair(file: ParsedSource, args: usize, arity: usize): usize {
+  unsafe(() => { return resolvedCollectionPair(file, args, arity, 0); });
+}
+
+fn templateVariable(file: ParsedSource, index: usize, letter: u8): boolean {
+  unsafe(() => {
+    const syntax = nodeAt(file, index).syntax;
+    if (syntax.kind != "type" || syntax.arguments != 0) { return false; }
+    const name = tokenAt(file.lexer.tokens, syntax.name).span;
+    return name.end == name.start + 1 && ptrRead(ptrOffset(file.lexer.source.data, name.start)) == letter;
+  });
+}
+
+fn collectionTemplate(file: ParsedSource, head: usize, arity: usize): usize {
+  unsafe(() => {
+    let item = head;
+    while (item != 0) {
+      const entry = linkAt(file, item);
+      const decl = nodeAt(file, entry.node).syntax;
+      if (decl.kind == "class_declaration" && decl.exported && decl.typeArguments != 0
+          && collectionArity(file.lexer.source.data, tokenAt(file.lexer.tokens, decl.name).span) == arity) {
+        const key = linkAt(file, decl.typeArguments);
+        if (templateVariable(file, key.node, 75)) {
+          if (arity == 1 && key.next == 0) { return item; }
+          if (arity == 2 && key.next != 0) {
+            const value = linkAt(file, key.next);
+            if (value.next == 0 && templateVariable(file, value.node, 86)) { return item; }
+          }
+        }
+      }
+      item = entry.next;
+    }
+    return 0;
+  });
+}
+
+type CollectionTemplate = { arity: usize; name: usize; start: usize; end: usize; span: Span; };
+
+fn templateLocation(file: ParsedSource, handle: usize, arity: usize): CollectionTemplate {
+  unsafe(() => {
+    const absent: CollectionTemplate = {arity: 0, name: 0, start: 0, end: 0, span: {start: 0, end: 0, line: 0, column: 0}};
+    if (handle == 0) { return absent; }
+    const template = nodeAt(file, linkAt(file, handle).node);
+    const decl = template.syntax;
+    if (decl.kind != "class_declaration") { return absent; }
+    const start = decl.name - 2; // export class Map or export class Set
+    let end = start;
+    while (tokenAt(file.lexer.tokens, end).span.start < template.span.end) { end++; }
+    return {arity: arity, name: decl.name, start: start, end: end, span: template.span};
+  });
+}
+
+fn insideTemplate(template: CollectionTemplate, span: Span): boolean {
+  return template.arity != 0 && span.start >= template.span.start && span.end <= template.span.end;
+}
+
+fn pairArity(pair: usize): usize {
+  if (pair % 9 == 0) { return 1; }
+  return 2;
+}
+
+// Other top-level declarations create ordinary demands. Resolve references
+// inside each requested template until no new Map or Set instance is needed.
+fn includeCollectionReferences(file: ParsedSource, map: CollectionTemplate, set: CollectionTemplate, requested: Ptr<boolean>): void {
+  unsafe(() => {
+    let nested = false;
+    for (let i: usize = 0; i < file.ast.parser.nodes.length; i++) {
+      const node = nodeAt(file, i);
+      const ty = node.syntax;
+      if (ty.kind != "type") { continue; }
+      const arity = collectionArity(file.lexer.source.data, tokenAt(file.lexer.tokens, ty.name).span);
+      if (arity == 0) { continue; }
+      if (insideTemplate(map, node.span) || insideTemplate(set, node.span)) { nested = true; continue; }
+      const pair = collectionPair(file, ty.arguments, arity);
+      if (pair != 0) { ptrWrite(ptrOffset(requested, pair), true); }
+    }
+    if (!nested) { return; }
+    let visited: Array<boolean, 81>;
+    for (let i: usize = 0; i < visited.length; i++) { visited[i] = false; }
+    let added = true;
+    while (added) {
+      added = false;
+      for (let pair: usize = 1; pair < visited.length; pair++) {
+        if (!ptrRead(ptrOffset(requested, pair)) || visited[pair]) { continue; }
+        visited[pair] = true;
+        let template = map;
+        if (pairArity(pair) == 1) { template = set; }
+        if (template.arity == 0) { continue; }
+        for (let i: usize = 0; i < file.ast.parser.nodes.length; i++) {
+          const node = nodeAt(file, i);
+          const ty = node.syntax;
+          if (!insideTemplate(template, node.span) || ty.kind != "type") { continue; }
+          const arity = collectionArity(file.lexer.source.data, tokenAt(file.lexer.tokens, ty.name).span);
+          const other = resolvedCollectionPair(file, ty.arguments, arity, pair);
+          if (other != 0 && !ptrRead(ptrOffset(requested, other))) {
+            ptrWrite(ptrOffset(requested, other), true);
+            added = true;
+          }
+        }
+      }
+    }
+  });
+}
+
+// Each concrete body owns its nodes, links and type facts. Its identifiers and
+// source spans still point into the single real source file. Identifier tokens
+// after EOF encode the negated scalar ID as their kind and own no decoded text.
+fn substituteCollection(parser: Parser, first: usize, pair: usize): Parser {
+  unsafe(() => {
+    let next = parser;
+    for (let i = first; i < next.nodes.length; i++) {
+      const slot = ptrOffset(next.nodes.data, i);
+      let node = ptrRead(slot);
+      const syntax = node.syntax;
+      if (syntax.kind != "type") { continue; }
+      let token = tokenAt(next.tokens, syntax.name);
+      if (token.span.end != token.span.start + 1) { continue; }
+      const letter = ptrRead(ptrOffset(next.source, token.span.start));
+      if (letter == 75) { token.kind = 0 - ((pair / 9) as i32); }
+      else if (letter == 86 && pairArity(pair) == 2) { token.kind = 0 - ((pair % 9) as i32); }
+      else { continue; }
+      const name = next.tokens.length;
+      next.tokens = appendToken(next.tokens, token);
+      node.syntax = {kind: "type", name: name, arguments: syntax.arguments};
+      ptrWrite(slot, node);
+    }
+    return next;
+  });
+}
+
+// A canonical collect module can define one template for each arity.
+export fn specializeCollection(file: ParsedSource, pairs: Slice<boolean>): ParsedSource {
+  unsafe(() => {
+    const itemsHead = firstModuleItem(file);
+    const mapHandle = collectionTemplate(file, itemsHead, 2);
+    const setHandle = collectionTemplate(file, itemsHead, 1);
+    if (mapHandle == 0 && setHandle == 0) { return file; }
+    for (let arity: usize = 1; arity <= 2; arity++) {
+      let handle = mapHandle;
+      if (arity == 1) { handle = setHandle; }
+      if (handle == 0) { continue; }
+      const duplicate = collectionTemplate(file, linkAt(file, handle).next, arity);
+      if (duplicate != 0) {
+        const span = nodeAt(file, linkAt(file, duplicate).node).span;
+        let error: i32 = 50;
+        if (arity == 1) { error = 51; }
+        return resultSource(file.lexer, fail(file.ast.parser, span, error), 1);
+      }
+    }
+    const map = templateLocation(file, mapHandle, 2);
+    const set = templateLocation(file, setHandle, 1);
+    let requested: Array<boolean, 81>;
+    for (let i: usize = 0; i < requested.length; i++) {
+      requested[i] = i < pairs.length && pairs[i];
+    }
+    includeCollectionReferences(file, map, set, addressOf(requested[0]));
+    disposeAst(file);
+    let next = emptyParser(file.lexer);
+    const beginning = current(next).span;
+    let items: NodeList = { head: 0, tail: 0 };
+    let result: Parsed = {parser: next, index: 0, span: beginning};
+    while (current(next).kind != 33) {
+      if (current(next).kind == 9) { next.offset++; continue; }
+      let template = map;
+      if (set.start == next.offset && set.arity != 0) { template = set; }
+      if (template.arity != 0 && next.offset == template.start) {
+        let emitted = false;
+        for (let pair: usize = 1; pair < requested.length; pair++) {
+          if (!requested[pair] || pairArity(pair) != template.arity) { continue; }
+          next.offset = template.start;
+          const first = next.nodes.length;
+          result = parseDeclaration(next);
+          next = result.parser;
+          if (next.error != 0) { break; }
+          next = substituteCollection(next, first, pair);
+          next = appendLink(next, result.index, addressOf(items));
+          if (next.error != 0) { break; }
+          emitted = true;
+        }
+        if (next.error != 0) { break; }
+        if (!emitted) {
+          result = appendNode(next, {span: template.span, syntax: {kind: "class_template", name: template.name, exported: true}});
+          next = result.parser;
+          if (next.error != 0) { break; }
+          next = appendLink(next, result.index, addressOf(items));
+        }
+        next.offset = template.end;
+      } else {
+        result = parseDeclaration(next);
+        next = result.parser;
+        if (next.error != 0) { break; }
+        next = appendLink(next, result.index, addressOf(items));
+      }
+      if (next.error != 0) { break; }
+    }
+    if (next.error == 0) {
+      result = appendNode(next, {span: spanThrough(beginning, current(next).span), syntax: {kind: "module", items: items.head}});
+    } else { result.parser = next; }
+    let lexer = file.lexer;
+    lexer.tokens = result.parser.tokens;
+    let status: i32 = 0;
+    if (result.parser.error != 0) { status = 1; }
+    if (result.parser.error == 4) { status = 70; }
+    return resultSource(lexer, result, status);
+  });
+}
+
+// The result owns source, tokens and AST storage even when parsing fails.
+export fn parseSource(source: Bytes, module: boolean): ParsedSource {
+  unsafe(() => {
+    const state = lex(source);
+    const parser = emptyParser(state);
+    if (state.error != 0) {
+      const empty: Parsed = { parser: parser, index: 0, span: state.errorSpan };
+      return resultSource(state, empty, 1);
+    }
+    const parsed = parseRoot(parser, module);
+    if (parsed.parser.error == 4) { return resultSource(state, parsed, 70); }
+    if (parsed.parser.error != 0) { return resultSource(state, parsed, 1); }
+    let end = parsed.parser;
+    if (!module && current(end).kind == 9) { end.offset++; }
+    if (current(end).kind != 33) {
+      return resultSource(state, fail(end, current(end).span, 33), 1);
+    }
+    return resultSource(state, parsed, 0);
+  });
+}
+
+export fn printAstFields(file: ParsedSource): void {
+  const ast = file.ast;
+  std.print("\"root\":"); std.print(ast.index);
+  std.print(",\"nodes\":[");
+  unsafe(() => {
+    for (let index: usize = 0; index < ast.parser.nodes.length; index++) {
+      if (index != 0) { std.print(","); }
+      printNode(file.lexer.source, nodeAt(file, index), ast.parser);
+    }
+  });
+  std.print("]");
+}
+
+export fn disposeAst(file: ParsedSource): void {
+  unsafe(() => {
+    free(file.ast.parser.nodes.data as Ptr<u8>);
+    free(file.ast.parser.links.data as Ptr<u8>);
+  });
+}
+
+export fn disposeParsedSource(file: ParsedSource): void {
+  unsafe(() => {
+    disposeAst(file);
+    dispose(file.lexer);
+  });
+}
+
+fn isModuleFlag(argument: Ptr<u8>): boolean {
+  const flag: Array<u8, 8> = [45, 45, 109, 111, 100, 117, 108, 101];
+  unsafe(() => {
+    return matchesBytes(argument, flag) && ptrRead(ptrOffset(argument, flag.length)) == 0;
+  });
+}
+
+fn main(): i32 {
+  unsafe(() => {
+    const count = argumentCount();
+    let path: usize = 1;
+    if (count == 3 && isModuleFlag(argument(1))) { path = 2; }
+    else if (count != 2) { std.print("usage: xts-parser [--module] <input.xts>\n"); return 2; }
+    const input = readSource(argument(path));
+    if (input.error != 0) { printInputError(input.error); return 2; }
+    const file = parseSource(input.bytes, path == 2);
+    if (file.status == 0) {
+      std.print("{\"version\":1,\"success\":true,");
+      printAstFields(file);
+      std.print(",\"diagnostics\":[]}\n");
+    } else if (file.lexer.error != 0) { printError(file.lexer); }
+    else {
+      std.print("{\"version\":1,\"success\":false,\"diagnostics\":[{");
+      printSyntaxDiagnostic(file);
+      std.print("}]}\n");
+    }
+    disposeParsedSource(file);
+    return file.status;
+  });
+}

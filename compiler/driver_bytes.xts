@@ -1,0 +1,83 @@
+import { Bytes, emptyBytes, appendByte, byteAt } from "./buffer.xts";
+import { cBytes, appendRange } from "./loader.xts";
+import { free, copyBytes, exit } from "./platform.xts";
+import { getenv } from "./driver_posix.xts";
+
+// The bootstrap C backends share the string ABI: UTF-16 data followed by the code-unit count.
+// Use memcpy to read the representation without aliasing. This helper only handles ASCII tool literals.
+type StringView = { data: Ptr<u8>; length: usize; };
+
+export fn stringView(text: string): StringView {
+  unsafe(() => {
+    let value = text;
+    let view: StringView = { data: nullPtr(), length: 0 };
+    if (sizeOf(view) != sizeOf(value)) { exit(70); return view; }
+    copyBytes(addressOf(view) as Ptr<u8>, addressOf(value) as Ptr<u8>, sizeOf(view));
+    return view;
+  });
+}
+
+export fn asciiByte(view: StringView, index: usize): u8 {
+  unsafe(() => {
+    const unit = ptrOffset(view.data, index * 2);
+    const value = ptrRead(unit);
+    if (ptrRead(ptrOffset(unit, 1)) != 0 || value == 0 || value >= 128) { exit(70); }
+    return value;
+  });
+}
+
+export fn terminate(bytes: Bytes): Bytes {
+  unsafe(() => {
+    let result = appendByte(bytes, 0);
+    result.length--;
+    return result;
+  });
+}
+
+export fn appendAscii(bytes: Bytes, text: string): Bytes {
+  unsafe(() => {
+    let result = bytes;
+    const view = stringView(text);
+    for (let i: usize = 0; i < view.length; i++) { result = appendByte(result, asciiByte(view, i)); }
+    return result;
+  });
+}
+
+export fn ascii(text: string): Bytes {
+  unsafe(() => { return terminate(appendAscii(emptyBytes(), text)); });
+}
+
+export fn matches(bytes: Bytes, text: string): boolean {
+  unsafe(() => {
+    if (bytes.length != text.length) { return false; }
+    const view = stringView(text);
+    for (let i: usize = 0; i < view.length; i++) {
+      if (byteAt(bytes, i) != asciiByte(view, i)) { return false; }
+    }
+    return true;
+  });
+}
+
+export fn environment(key: string): Bytes {
+  unsafe(() => {
+    const name = ascii(key);
+    const value = getenv(name.data);
+    free(name.data);
+    if (ptrIsNull(value)) { return emptyBytes(); }
+    return cBytes(value);
+  });
+}
+
+export fn disposeBytes(bytes: Bytes): void {
+  unsafe(() => { if (bytes.capacity != 0) { free(bytes.data); } });
+}
+
+export fn concatenateDirectory(directory: Bytes, name: string): Bytes {
+  unsafe(() => {
+    let result = emptyBytes();
+    if (directory.length > 0 && byteAt(directory, 0) != 47) { result = appendAscii(result, "./"); }
+    result = appendRange(result, directory, 0, directory.length);
+    if (directory.length > 0 && byteAt(directory, directory.length - 1) != 47) { result = appendByte(result, 47); }
+    return terminate(appendAscii(result, name));
+  });
+}

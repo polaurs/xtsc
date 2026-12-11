@@ -1,0 +1,300 @@
+{
+  "XTS standard library import": {
+    "scope": "static-ts",
+    "prefix": "import-std",
+    "body": ["import * as ${1:std} from \"std\";", "$0"],
+    "description": "Import the XTS standard library namespace"
+  },
+  "XTS time import": {
+    "scope": "static-ts",
+    "prefix": "import-time",
+    "body": ["import * as ${1:time} from \"time\";", "$0"],
+    "description": "Import clocks and UTC date utilities"
+  },
+  "XTS operating system import": {
+    "scope": "static-ts",
+    "prefix": "import-os",
+    "body": ["import * as ${1:os} from \"os\";", "$0"],
+    "description": "Import sleep and process APIs"
+  },
+  "XTS filesystem import": {
+    "scope": "static-ts",
+    "prefix": "import-fs",
+    "body": ["import * as ${1:fs} from \"fs\";", "$0"],
+    "description": "Import file and directory APIs"
+  },
+  "XTS HTTP import": {
+    "scope": "static-ts",
+    "prefix": "import-http",
+    "body": ["import * as ${1:http} from \"http\";", "$0"],
+    "description": "Import the XTS HTTP module"
+  },
+  "XTS await HTTP fetch": {
+    "scope": "static-ts",
+    "prefix": "http-fetch",
+    "body": ["const ${1:response} = await http.fetch(\"${2:http://127.0.0.1:8080/}\");", "$0"],
+    "description": "Await an HTTP GET request"
+  },
+  "XTS function": {
+    "scope": "static-ts",
+    "prefix": "fn",
+    "body": [
+      "fn ${1:main}(${2}): ${3:i32} {",
+      "\t$0",
+      "}"
+    ],
+    "description": "Define a function in an XTS module"
+  },
+  "XTS if block": {
+    "scope": "static-ts",
+    "prefix": "if-bare",
+    "body": ["if ${1:condition} {", "\t$0", "}"],
+    "description": "Insert an if block with an unparenthesized condition"
+  },
+  "XTS async function": {
+    "scope": "static-ts",
+    "prefix": "async-fn",
+    "body": [
+      "async fn ${1:name}(${2:value}: ${3:u32}): Promise<${4:u32}> {",
+      "\treturn ${5:value};",
+      "}"
+    ],
+    "description": "Define an asynchronous XTS function"
+  },
+  "XTS async main": {
+    "scope": "static-ts",
+    "prefix": "async-main",
+    "body": [
+      "import * as os from \"os\";",
+      "",
+      "async fn main(): Promise<void> {",
+      "\tawait os.sleep(${1:10});",
+      "\t$0",
+      "}"
+    ],
+    "description": "Define an asynchronous entry point with a timer"
+  },
+  "XTS async workers": {
+    "scope": "static-ts",
+    "prefix": "async-workers",
+    "body": ["await os.workers(${1:2}, ${2:serve}(${3:listener}));"],
+    "description": "Run a fixed number of async workers and wait for them"
+  },
+  "XTS exported function": {
+    "scope": "static-ts",
+    "prefix": "export-fn",
+    "body": [
+      "export fn ${1:name}(${2:value}: ${3:u32}): ${4:u32} {",
+      "\t$0",
+      "}"
+    ],
+    "description": "Define an exported function in an XTS module"
+  },
+  "XTS arrow callback": {
+    "scope": "static-ts",
+    "prefix": "arrow-callback",
+    "body": ["const ${1:callback} = () => {", "\t$0", "};"],
+    "description": "Define an arrow function"
+  },
+  "XTS function type alias": {
+    "scope": "static-ts",
+    "prefix": "function-type",
+    "body": ["type ${1:Handler} = (${2:value}: ${3:i32}) => ${4:i32};", "$0"],
+    "description": "Name a synchronous function signature"
+  },
+  "XTS generic record": {
+    "scope": "static-ts",
+    "prefix": "type-generic",
+    "body": ["type ${1:Box}<${2:T}> = {", "\treadonly ${3:value}: ${2};", "};", "$0"],
+    "description": "Declare a generic value record"
+  },
+  "XTS generic function": {
+    "scope": "static-ts",
+    "prefix": "fn-generic",
+    "body": ["fn ${1:identity}<${2:T}>(${3:value}: ${2}): ${2} {", "\treturn ${3};", "}", "$0"],
+    "description": "Declare a synchronous generic function"
+  },
+  "XTS outcome types import": {
+    "scope": "static-ts",
+    "prefix": "import-result",
+    "body": ["import { Option, Result } from \"result\";", "$0"],
+    "description": "Import the Option and Result types"
+  },
+  "XTS extern declaration": {
+    "scope": "static-ts",
+    "prefix": "declare-extern",
+    "body": [
+      "declare fn ${1:abs}(value: ${2:i32}): ${3:i32};",
+      "$0"
+    ],
+    "description": "Declare an external C function"
+  },
+  "XTS exported extern declaration": {
+    "scope": "static-ts",
+    "prefix": "export-declare",
+    "body": [
+      "export declare fn ${1:name}(${2:value}: ${3:u32}): ${4:u32};",
+      "$0"
+    ],
+    "description": "Declare an importable native function in an XTS module"
+  },
+  "XTS interface": {
+    "scope": "static-ts",
+    "prefix": "interface",
+    "body": [
+      "interface ${1:Name} {",
+      "\t${2:field}: ${3:u32};",
+      "\t${4:read}(): ${5:u32};",
+      "\t$0",
+      "}"
+    ],
+    "description": "Declare a structural interface with a field and a read-only method signature"
+  },
+  "XTS class": {
+    "scope": "static-ts",
+    "prefix": "class",
+    "body": [
+      "class ${1:Counter} {",
+      "\t${2:value}: ${3:number};",
+      "\tconstructor(initial: ${3}) {",
+      "\t\tthis.${2} = initial;",
+      "\t}",
+      "\t$0",
+      "}"
+    ],
+    "description": "Declare a reference class and initialize its field"
+  },
+  "XTS dynamic object": {
+    "scope": "static-ts",
+    "prefix": "v-object",
+    "body": [
+      "const ${1:object}: v_object = { ${2:count}: ${3:1} };",
+      "const ${4:count} = ${1}.${2} as number;",
+      "$0"
+    ],
+    "description": "Create a dynamic object and read a property with a checked cast"
+  },
+  "XTS readonly field": {
+    "scope": "static-ts",
+    "prefix": "readonly-field",
+    "body": [
+      "readonly ${1:name}: ${2:u32};",
+      "$0"
+    ],
+    "description": "Declare a field that can be initialized but not rebound after construction"
+  },
+  "XTS interface extension": {
+    "scope": "static-ts",
+    "prefix": "interface-extends",
+    "body": [
+      "interface ${1:Name} extends ${2:Base} {",
+      "\t${3:field}: ${4:u32};",
+      "\t$0",
+      "}"
+    ],
+    "description": "Extend one or more structural interfaces"
+  },
+  "XTS interface multiple extension": {
+    "scope": "static-ts",
+    "prefix": "interface-extends-multiple",
+    "body": [
+      "interface ${1:Derived} extends ${2:Left}, ${3:Right} {",
+      "\t${4:field}: ${5:u32};",
+      "\t$0",
+      "}"
+    ],
+    "description": "Extend multiple structural interfaces with a deterministic base list"
+  },
+  "XTS unsafe pointer block": {
+    "scope": "static-ts",
+    "prefix": "unsafe-ptr",
+    "body": [
+      "unsafe(() => {",
+      "\tconst ${1:pointer}: Ptr<${2:u32}> = addressOf(${3:value});",
+      "\tptrWrite(${1:pointer}, ptrRead(${1:pointer}));",
+      "\t$0",
+      "});"
+    ],
+    "description": "Wrap pointer operations in an unsafe block"
+  },
+  "XTS for loop": {
+    "scope": "static-ts",
+    "prefix": "for",
+    "body": [
+      "for (let ${1:index}: usize = 0; ${1:index} < ${2:length}; ${1:index}++) {",
+      "\t$0",
+      "}"
+    ],
+    "description": "Iterate with a usize index"
+  },
+  "XTS exhaustive union switch": {
+    "scope": "static-ts",
+    "prefix": "switch",
+    "body": [
+      "switch (${1:value}.kind) {",
+      "\tcase \"${2:first}\": {",
+      "\t\t$0",
+      "\t}",
+      "\tdefault: {",
+      "\t\treturn;",
+      "\t}",
+      "}"
+    ],
+    "description": "Dispatch on an immutable discriminated-union value with a block case and a final default"
+  },
+  "XTS union switch case": {
+    "scope": "static-ts",
+    "prefix": "switch-case",
+    "body": [
+      "case \"${1:tag}\": {",
+      "\t$0",
+      "}"
+    ],
+    "description": "Add a block-bodied case to an exhaustive union switch"
+  },
+  "XTS non-null assertion": {
+    "scope": "static-ts",
+    "prefix": "non-null",
+    "body": ["${1:value}!$0"],
+    "description": "Assert that a value is present; a missing value traps at this expression"
+  },
+  "XTS nullable guard": {
+    "scope": "static-ts",
+    "prefix": "if-present",
+    "body": ["if (${1:value} != null) {", "\t$0", "}"],
+    "description": "Use a value after checking it is present"
+  },
+  "XTS typed set": {
+    "scope": "static-ts",
+    "prefix": "set",
+    "body": ["const ${1:seen} = new Set<${2:string}>();", "$0"],
+    "description": "Create a typed Set after importing Set from collect"
+  },
+  "XTS typed map": {
+    "scope": "static-ts",
+    "prefix": "map",
+    "body": ["const ${1:items} = new Map<${2:string}, ${3:i32}>();", "$0"],
+    "description": "Create a typed Map after importing Map from collect"
+  },
+  "XTS integer map": {
+    "scope": "static-ts",
+    "prefix": "map-i32",
+    "body": ["const ${1:scores} = new Map<i32, i32>();", "$0"],
+    "description": "Create an integer Map after importing Map from collect"
+  },
+  "XTS TCP import": {
+    "scope": "static-ts",
+    "prefix": "net-import",
+    "body": ["import * as ${1:net} from \"net\";", "$0"],
+    "description": "Import the native TCP module"
+  },
+  "XTS fixed-length array": {
+    "scope": "static-ts",
+    "prefix": "array",
+    "body": [
+      "const ${1:values}: Array<${2:u32}, ${3:3}> = [${4:1, 2, 3}];",
+      "$0"
+    ],
+    "description": "Declare a fixed-length Array"
+  }
+}

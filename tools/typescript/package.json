@@ -1,0 +1,11 @@
+{
+  "name": "@xts/typescript",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Convert the supported TypeScript subset to native XTS",
+  "bin": { "ts2xts": "cli.cjs" },
+  "scripts": { "test": "node --test test/*.test.cjs" },
+  "dependencies": { "typescript": "6.0.3" },
+  "xtsCompiler": "target/self-host/work-1-v33-source-fn-candidate/stage2/xtsc",
+  "engines": { "node": ">=22" }
+}

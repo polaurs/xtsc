@@ -1,0 +1,31 @@
+import * as json from "json";
+import * as std from "std";
+
+class OC {
+  value: number;
+
+  constructor(value: number) {
+    this.value = value;
+  }
+}
+
+fn main(): i32 {
+  const oc = new OC(1);
+  const text = json.stringify(oc);
+  std.println(text);
+
+  const parsed = json.parse(text);
+  if (!parsed.ok) {
+    std.println(`Invalid JSON at offset ${parsed.offset}`);
+    return 1;
+  }
+  const field = json.get(parsed.value, "value");
+  if (field.kind == "ok") {
+    const value = field.value;
+    if (value.kind == "number") {
+      std.println(value.value);
+      return 0;
+    }
+  }
+  return 1;
+}

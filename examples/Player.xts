@@ -1,0 +1,29 @@
+import * as json from "json";
+import * as std from "std";
+
+class Player {
+  name: string;
+
+  constructor(name: string) {
+    this.name = name;
+  }
+
+  rename(name: string): void {
+    this.name = name;
+  }
+}
+
+fn makePlayer(id: u32): Player {
+  return new Player(`player-${id}`);
+}
+
+fn main(): void {
+  const first = makePlayer(42);
+  const second = makePlayer(73);
+  std.println(json.stringify(first));
+  std.println(json.stringify(second));
+
+  const alias = first;
+  alias.rename("Ada");
+  std.println(first.name);
+}

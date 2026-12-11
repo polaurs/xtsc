@@ -1,0 +1,24 @@
+import { Map } from "collect";
+import * as std from "std";
+
+fn main(): i32 {
+  const scores = new Map<string, i32>();
+  scores.set("red", 0);
+  const red = scores.get("red");
+  if (red == null) { return 1; }
+  std.println(`red = ${red}`);
+
+  const names = new Map<i32, string>();
+  names.set(7, "");
+  const name = names.get(7);
+  if (name == null) { return 2; }
+  std.println(`name length = ${name.length}`);
+
+  const flags = new Map<u32, boolean>();
+  flags.set(42, false);
+  const enabled = flags.get(42);
+  if (enabled == null) { return 3; }
+  std.println(`enabled = ${enabled}`);
+  if (flags.get(43) == null) { std.println("missing"); }
+  return 0;
+}

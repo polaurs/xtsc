@@ -1,0 +1,7 @@
+import { sum } from "./core";
+
+fn main(): i32 {
+  let values: Array<u32, 3> = [10, 20, 3];
+  values[2] = 12;
+  return sum(values) as i32;
+}

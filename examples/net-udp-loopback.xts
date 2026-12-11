@@ -1,0 +1,24 @@
+import * as net from "net";
+import * as std from "std";
+
+fn main(): i32 {
+  const source = net.bindUdp(net.ipv4(127, 0, 0, 1, 0));
+  if (!source.ok) { return 1; }
+  const target = net.bindUdp(net.ipv4(127, 0, 0, 1, 0));
+  if (!target.ok) { return 2; }
+  const payload: Array<u8, 4> = [112, 105, 110, 103];
+  const sent = net.sendTo(source.socket, payload, net.ipv4(127, 0, 0, 1, target.socket.localPort));
+  if (!sent.ok || sent.bytesWritten != 4) { return 3; }
+  let buffer: Array<u8, 4>;
+  unsafe(() => {
+    const packet = net.receiveFrom(target.socket, addressOf(buffer[0]), buffer.length);
+    if (!packet.ok || packet.bytesRead != 4 || packet.truncated) { return 4; }
+    if (packet.sender.a != 127 || packet.sender.d != 1 || packet.sender.port != source.socket.localPort) {
+      return 5;
+    }
+    if (buffer[0] != 112 || buffer[1] != 105 || buffer[2] != 110 || buffer[3] != 103) { return 6; }
+  });
+  if (!net.close(source.socket).ok || !net.close(target.socket).ok) { return 7; }
+  std.println("UDP ping");
+  return 0;
+}

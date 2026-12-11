@@ -1,0 +1,23 @@
+import * as std from "std";
+
+type Movement = { distance: u32; };
+type Player = { movement: Movement; stamina: u32; };
+
+fn moveBy(player: Player, step: u32): Player {
+  let next = player;
+  if (step <= next.stamina) {
+    next.movement.distance = next.movement.distance + step;
+    next.stamina = next.stamina - step;
+  }
+  return next;
+}
+
+fn main(): i32 {
+  const player: Player = { movement: { distance: 0 }, stamina: 5 };
+  const moved = moveBy(player, 3);
+  const tired = moveBy(moved, 4);
+  if (player.movement.distance != 0) { return 1; }
+  if (moved.stamina != 2 || tired.movement.distance != 3) { return 1; }
+  std.println(tired.movement.distance);
+  return 0;
+}

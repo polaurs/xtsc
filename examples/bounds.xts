@@ -1,0 +1,7 @@
+import * as std from "std";
+
+fn main(): i32 {
+  const values: Array<u32, 3> = [10, 20, 30];
+  std.print(values[3]);
+  return 0;
+}

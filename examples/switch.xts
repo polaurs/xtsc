@@ -1,0 +1,30 @@
+import * as std from "std";
+
+type Packet =
+  | { kind: "number"; value: u32; }
+  | { kind: "text"; text: string; }
+  | { kind: "empty"; };
+
+fn describe(packet: Packet): string {
+  switch (packet.kind) {
+    case "number": {
+      return packet.value.toString();
+    }
+    case "text": {
+      return packet.text;
+    }
+    case "empty": {
+      return "empty";
+    }
+  }
+}
+
+fn main(): i32 {
+  const number: Packet = { kind: "number", value: 42 };
+  const text: Packet = { kind: "text", text: "hello" };
+  const empty: Packet = { kind: "empty" };
+  std.println(describe(number));
+  std.println(describe(text));
+  std.println(describe(empty));
+  return 0;
+}

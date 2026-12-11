@@ -1,0 +1,52 @@
+import * as std from "std";
+import * as os from "os";
+import { ProcessCaptureResult, ProcessResult } from "os";
+
+fn matches(data: Slice<u8>, length: usize, expected: Slice<u8>): boolean {
+  if (length != expected.length) { return false; }
+  for (let index: usize = 0; index < length; index++) {
+    if (data[index] != expected[index]) { return false; }
+  }
+  return true;
+}
+
+fn main(): i32 {
+  const command: Array<u8, 20> = [
+  47, 98, 105, 110, 47, 101, 99, 104, 111, 0, 112, 114, 111, 99, 101, 115, 115, 45, 111, 107
+  ];
+  const captureCommand: Array<u8, 18> = [
+  47, 98, 105, 110, 47, 101, 99, 104, 111, 0, 99, 97, 112, 116, 117, 114, 101, 100
+  ];
+  const expected: Array<u8, 9> = [99, 97, 112, 116, 117, 114, 101, 100, 10];
+
+  const commandResult: ProcessResult = os.runCommand(command);
+  if (!commandResult.ok) {
+    std.println(`command error=${commandResult.code}`);
+    return 1;
+  }
+  if (commandResult.status != 0) {
+    std.println(`command status=${commandResult.status}`);
+    return 1;
+  }
+
+  let buffer: Array<u8, 32> = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0];
+  let pending: ProcessCaptureResult = { ok: false, code: 7 };
+  unsafe(() => {
+    pending = os.runCommandCapture(captureCommand, addressOf(buffer[0]), buffer.length);
+  });
+  const captured: ProcessCaptureResult = pending;
+  if (!captured.ok) {
+    std.println(`capture error=${captured.code}`);
+    return 1;
+  }
+  if (captured.status != 0 || captured.bytesRead != expected.length || captured.truncated) {
+    std.println(`capture status=${captured.status} bytes=${captured.bytesRead}`);
+    return 1;
+  }
+  if (!matches(buffer, captured.bytesRead, expected)) {
+    std.println("unexpected captured output");
+    return 1;
+  }
+  std.println("capture-ok");
+  return 0;
+}

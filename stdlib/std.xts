@@ -1,0 +1,68 @@
+export fn print(value: string): void { writeStdout(value, false); }
+export fn print(value: boolean): void { writeStdout(value, false); }
+export fn print(value: number): void { writeStdout(value, false); }
+export fn print(value: u8): void { writeStdout(value, false); }
+export fn print(value: u32): void { writeStdout(value, false); }
+export fn print(value: i32): void { writeStdout(value, false); }
+export fn print(value: usize): void { writeStdout(value, false); }
+
+export fn println(): void { writeStdout("", true); }
+export fn println(value: string): void { writeStdout(value, true); }
+export fn println(value: boolean): void { writeStdout(value, true); }
+export fn println(value: number): void { writeStdout(value, true); }
+export fn println(value: u8): void { writeStdout(value, true); }
+export fn println(value: u32): void { writeStdout(value, true); }
+export fn println(value: i32): void { writeStdout(value, true); }
+export fn println(value: usize): void { writeStdout(value, true); }
+
+declare fn nativeFabs(value: number): number from "fabs";
+declare fn nativeFmin(left: number, right: number): number from "fmin";
+declare fn nativeFmax(left: number, right: number): number from "fmax";
+declare fn nativeFloor(value: number): number from "floor";
+declare fn nativeCeil(value: number): number from "ceil";
+declare fn nativeRound(value: number): number from "round";
+declare fn nativeTrunc(value: number): number from "trunc";
+declare fn nativeSqrt(value: number): number from "sqrt";
+declare fn nativeCbrt(value: number): number from "cbrt";
+declare fn nativePow(base: number, exponent: number): number from "pow";
+declare fn nativeExp(value: number): number from "exp";
+declare fn nativeLog(value: number): number from "log";
+declare fn nativeLog2(value: number): number from "log2";
+declare fn nativeLog10(value: number): number from "log10";
+declare fn nativeSin(value: number): number from "sin";
+declare fn nativeCos(value: number): number from "cos";
+declare fn nativeTan(value: number): number from "tan";
+declare fn nativeAsin(value: number): number from "asin";
+declare fn nativeAcos(value: number): number from "acos";
+declare fn nativeAtan(value: number): number from "atan";
+declare fn nativeAtan2(y: number, x: number): number from "atan2";
+declare fn nativeHypot(left: number, right: number): number from "hypot";
+declare fn nativeFmod(left: number, right: number): number from "fmod";
+
+export fn abs(value: number): number { unsafe(() => { return nativeFabs(value); }); }
+export fn abs(value: i32): i32 {
+  if (value < 0) { return -value; }
+  return value;
+}
+export fn min(left: number, right: number): number { unsafe(() => { return nativeFmin(left, right); }); }
+export fn max(left: number, right: number): number { unsafe(() => { return nativeFmax(left, right); }); }
+export fn floor(value: number): number { unsafe(() => { return nativeFloor(value); }); }
+export fn ceil(value: number): number { unsafe(() => { return nativeCeil(value); }); }
+export fn round(value: number): number { unsafe(() => { return nativeRound(value); }); }
+export fn trunc(value: number): number { unsafe(() => { return nativeTrunc(value); }); }
+export fn sqrt(value: number): number { unsafe(() => { return nativeSqrt(value); }); }
+export fn cbrt(value: number): number { unsafe(() => { return nativeCbrt(value); }); }
+export fn pow(base: number, exponent: number): number { unsafe(() => { return nativePow(base, exponent); }); }
+export fn exp(value: number): number { unsafe(() => { return nativeExp(value); }); }
+export fn log(value: number): number { unsafe(() => { return nativeLog(value); }); }
+export fn log2(value: number): number { unsafe(() => { return nativeLog2(value); }); }
+export fn log10(value: number): number { unsafe(() => { return nativeLog10(value); }); }
+export fn sin(value: number): number { unsafe(() => { return nativeSin(value); }); }
+export fn cos(value: number): number { unsafe(() => { return nativeCos(value); }); }
+export fn tan(value: number): number { unsafe(() => { return nativeTan(value); }); }
+export fn asin(value: number): number { unsafe(() => { return nativeAsin(value); }); }
+export fn acos(value: number): number { unsafe(() => { return nativeAcos(value); }); }
+export fn atan(value: number): number { unsafe(() => { return nativeAtan(value); }); }
+export fn atan2(y: number, x: number): number { unsafe(() => { return nativeAtan2(y, x); }); }
+export fn hypot(left: number, right: number): number { unsafe(() => { return nativeHypot(left, right); }); }
+export fn fmod(left: number, right: number): number { unsafe(() => { return nativeFmod(left, right); }); }

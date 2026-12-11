@@ -1,0 +1,120 @@
+import * as std from "std";
+
+fn cType(id: usize): string {
+  if (id == 1) { return "void"; }
+  if (id == 2) { return "bool"; }
+  if (id == 3) { return "double"; }
+  if (id == 4) { return "xts_string"; }
+  if (id == 5) { return "uint8_t"; }
+  if (id == 6) { return "uint32_t"; }
+  if (id == 7) { return "int32_t"; }
+  return "size_t";
+}
+
+fn unsignedLimit(id: usize): string {
+  if (id == 5) { return "UINT8_MAX"; }
+  if (id == 6) { return "UINT32_MAX"; }
+  if (id == 7) { return "INT32_MAX"; }
+  return "SIZE_MAX";
+}
+
+fn floatLimit(id: usize): string {
+  if (id == 5) { return "256.0"; }
+  if (id == 6) { return "4294967296.0"; }
+  if (id == 7) { return "2147483648.0"; }
+  return "(((double)(SIZE_MAX >> 1) + 1.0) * 2.0)";
+}
+
+export fn printCType(id: usize): void { std.print(cType(id)); }
+export fn printUnsignedLimit(id: usize): void { std.print(unsignedLimit(id)); }
+export fn printFloatLimit(id: usize): void { std.print(floatLimit(id)); }
+export fn printBitWidth(id: usize): void {
+  if (id == 5) { std.print(8); }
+  else if (id == 6 || id == 7) { std.print(32); }
+  else { std.print(64); }
+}
+
+export fn emitScalarRuntime(split: boolean): void {
+  std.print("#include <stdbool.h>\n#include <stddef.h>\n#include <stdint.h>\n#include <stdio.h>\n#include <stdlib.h>\n#include <math.h>\n\n");
+  std.print("#if defined(__APPLE__) && defined(__MACH__)\n#define XTS_ASM_LABEL(name) \"_\" name\n#else\n#define XTS_ASM_LABEL(name) name\n#endif\n\n");
+  if (split) {
+    std.print("__attribute__((visibility(\"hidden\"))) extern size_t xts_argc;\n");
+    std.print("__attribute__((visibility(\"hidden\"))) extern char **xts_argv;\n\n");
+  } else { std.print("static size_t xts_argc;\nstatic char **xts_argv;\n\n"); }
+  std.print("typedef struct { const uint16_t *data; size_t len; } xts_string;\n\n");
+  std.print("static _Noreturn void xts_trap(const char *reason, const char *module, size_t line) {\n");
+  std.print("  fprintf(stderr, \"xts trap at %s line %zu: %s\\n\", module, line, reason);\n  abort();\n}\n\n");
+  std.print("static inline size_t xts_checked_index(size_t index, size_t length, const char *m, size_t l) {\n");
+  std.print("  if (index >= length) xts_trap(\"index out of bounds\", m, l);\n  return index;\n}\n\n");
+
+  std.print("static inline void xts_check_slice(const void *data, size_t length, size_t size, size_t align, const char *m, size_t l) {\n");
+  std.print("  if (length == 0) return;\n");
+  std.print("  if (data == NULL) xts_trap(\"null slice\", m, l);\n");
+  std.print("  if (length > SIZE_MAX / size) xts_trap(\"slice length overflow\", m, l);\n");
+  std.print("  if ((uintptr_t)data % align != 0) xts_trap(\"misaligned slice\", m, l);\n}\n\n");
+
+  std.print("static inline void *xts_ptr_offset(void *pointer, size_t offset, size_t size, const char *m, size_t l) {\n");
+  std.print("  uintptr_t base = (uintptr_t)pointer;\n");
+  std.print("  if (offset > SIZE_MAX / size) xts_trap(\"pointer offset overflow\", m, l);\n");
+  std.print("  size_t bytes = offset * size;\n");
+  std.print("  if (base > UINTPTR_MAX - bytes) xts_trap(\"pointer offset overflow\", m, l);\n");
+  std.print("  return (void *)(base + bytes);\n}\n\n");
+
+  // Emit one helper per operator to keep Clang from inlining a dispatcher at every call.
+  std.print("static inline uintmax_t xts_unsigned_add(uintmax_t a, uintmax_t b, uintmax_t limit, const char *m, size_t l) {\n");
+  std.print("  if (a > limit - b) xts_trap(\"integer overflow\", m, l);\n  return a + b;\n}\n");
+  std.print("static inline uintmax_t xts_unsigned_sub(uintmax_t a, uintmax_t b, const char *m, size_t l) {\n");
+  std.print("  if (a < b) xts_trap(\"integer overflow\", m, l);\n  return a - b;\n}\n");
+  std.print("static inline uintmax_t xts_unsigned_mul(uintmax_t a, uintmax_t b, uintmax_t limit, const char *m, size_t l) {\n");
+  std.print("  if (b != 0 && a > limit / b) xts_trap(\"integer overflow\", m, l);\n  return a * b;\n}\n");
+  std.print("static inline uintmax_t xts_unsigned_div(uintmax_t a, uintmax_t b, const char *m, size_t l) {\n");
+  std.print("  if (b == 0) xts_trap(\"division by zero\", m, l);\n  return a / b;\n}\n");
+  std.print("static inline uintmax_t xts_unsigned_rem(uintmax_t a, uintmax_t b, const char *m, size_t l) {\n");
+  std.print("  if (b == 0) xts_trap(\"division by zero\", m, l);\n  return a % b;\n}\n\n");
+
+  std.print("static inline int32_t xts_signed_checked(int64_t result, const char *m, size_t l) {\n");
+  std.print("  if (result < INT32_MIN || result > INT32_MAX) xts_trap(\"integer overflow\", m, l);\n  return (int32_t)result;\n}\n\n");
+  std.print("static inline int32_t xts_signed_add(int64_t a, int64_t b, const char *m, size_t l) {\n");
+  std.print("  return xts_signed_checked(a + b, m, l);\n}\n");
+  std.print("static inline int32_t xts_signed_sub(int64_t a, int64_t b, const char *m, size_t l) {\n");
+  std.print("  return xts_signed_checked(a - b, m, l);\n}\n");
+  std.print("static inline int32_t xts_signed_mul(int64_t a, int64_t b, const char *m, size_t l) {\n");
+  std.print("  return xts_signed_checked(a * b, m, l);\n}\n");
+  std.print("static inline int32_t xts_signed_div(int64_t a, int64_t b, const char *m, size_t l) {\n");
+  std.print("  if (b == 0) xts_trap(\"division by zero\", m, l);\n  return xts_signed_checked(a / b, m, l);\n}\n");
+  std.print("static inline int32_t xts_signed_rem(int64_t a, int64_t b, const char *m, size_t l) {\n");
+  std.print("  if (b == 0) xts_trap(\"division by zero\", m, l);\n  return (int32_t)(a % b);\n}\n\n");
+
+  std.print("static inline double xts_float_cast(double value, double min, double end, const char *m, size_t l) {\n");
+  std.print("  if (!isfinite(value) || trunc(value) != value || value < min || value >= end)\n");
+  std.print("    xts_trap(\"numeric conversion out of range\", m, l);\n  return value;\n}\n\n");
+  std.print("static inline uintmax_t xts_unsigned_cast(uintmax_t value, uintmax_t limit, const char *m, size_t l) {\n");
+  std.print("  if (value > limit) xts_trap(\"numeric conversion out of range\", m, l);\n  return value;\n}\n\n");
+  std.print("static inline uintmax_t xts_signed_cast(int32_t value, uintmax_t limit, const char *m, size_t l) {\n");
+  std.print("  if (value < 0) xts_trap(\"numeric conversion out of range\", m, l);\n");
+  std.print("  return xts_unsigned_cast((uintmax_t)value, limit, m, l);\n}\n\n");
+  std.print("static inline double xts_usize_to_number(size_t value, const char *m, size_t l) {\n");
+  std.print("#if SIZE_MAX > UINT64_C(9007199254740992)\n");
+  std.print("  if (value > (size_t)UINT64_C(9007199254740992)) xts_trap(\"numeric conversion out of range\", m, l);\n");
+  std.print("#endif\n");
+  std.print("  return (double)value;\n}\n\n");
+
+  std.print("static inline uintmax_t xts_bit_shift_left(uintmax_t value, uintmax_t amount, uintmax_t mask, unsigned width, const char *m, size_t l) {\n");
+  std.print("  if (amount >= width) xts_trap(\"shift amount out of range\", m, l);\n");
+  std.print("  return ((value & mask) << amount) & mask;\n}\n");
+  std.print("static inline uintmax_t xts_bit_shift_right(uintmax_t value, uintmax_t amount, uintmax_t mask, unsigned width, const char *m, size_t l) {\n");
+  std.print("  if (amount >= width) xts_trap(\"shift amount out of range\", m, l);\n");
+  std.print("  return (value & mask) >> amount;\n}\n");
+  std.print("static inline int32_t xts_signed_shift_right(int32_t value, uintmax_t amount, const char *m, size_t l) {\n");
+  std.print("  if (amount >= 32) xts_trap(\"shift amount out of range\", m, l);\n");
+  std.print("  return value >> (unsigned)amount;\n}\n\n");
+}
+
+export fn emitTextRuntime(stdout: boolean, format: boolean, allocation: boolean): void {
+  if (stdout || format || allocation) {
+    std.print("#include <inttypes.h>\n#include <string.h>\n#include \"runtime/format.c\"\n");
+    if (allocation) { std.print("#include \"runtime/strings.c\"\n"); }
+    if (stdout) { std.print("#include \"runtime/stdout.c\"\n"); }
+    std.print("\n");
+  }
+}

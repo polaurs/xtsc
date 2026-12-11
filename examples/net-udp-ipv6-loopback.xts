@@ -1,0 +1,38 @@
+import * as net from "net";
+import { IPv6SocketAddress } from "net";
+import * as std from "std";
+
+fn isLoopback(sender: IPv6SocketAddress, port: u32): boolean {
+  return sender.port == port && sender.scopeId == 0 && sender.address.word0 == 0 && sender.address.word1 == 0 && sender.address.word2 == 0 && sender.address.word3 == 1;
+}
+
+fn main(): i32 {
+  const client = net.bindUdp(net.ipv6("::1", 0));
+  if (!client.ok) { return 1; }
+  const server = net.bindUdp(net.ipv6("::1", 0));
+  if (!server.ok) { return 2; }
+
+  const ping: Array<u8, 4> = [112, 105, 110, 103];
+  const pong: Array<u8, 4> = [112, 111, 110, 103];
+  const sent = net.sendTo(client.socket, ping, net.ipv6("::1", server.socket.localPort));
+  if (!sent.ok || sent.bytesWritten != ping.length) { return 3; }
+
+  let buffer: Array<u8, 4>;
+  unsafe(() => {
+    const request = net.receiveFrom(server.socket, addressOf(buffer[0]), buffer.length);
+    if (!request.ok || request.bytesRead != ping.length || request.truncated) { return 4; }
+    if (!isLoopback(request.sender, client.socket.localPort)) { return 5; }
+    if (buffer[0] != 112 || buffer[1] != 105 || buffer[2] != 110 || buffer[3] != 103) { return 6; }
+
+    const reply = net.sendTo(server.socket, pong, request.sender);
+    if (!reply.ok || reply.bytesWritten != pong.length) { return 7; }
+    const response = net.receiveFrom(client.socket, addressOf(buffer[0]), buffer.length);
+    if (!response.ok || response.bytesRead != pong.length || response.truncated) { return 8; }
+    if (!isLoopback(response.sender, server.socket.localPort)) { return 9; }
+    if (buffer[0] != 112 || buffer[1] != 111 || buffer[2] != 110 || buffer[3] != 103) { return 10; }
+  });
+
+  if (!net.close(client.socket).ok || !net.close(server.socket).ok) { return 11; }
+  std.println("IPv6 UDP ping / pong");
+  return 0;
+}

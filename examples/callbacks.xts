@@ -1,0 +1,19 @@
+import * as std from "std";
+
+fn twice(step: (value: i32) => i32, value: i32): i32 {
+  return step(step(value));
+}
+
+fn addOne(value: i32): i32 {
+  return value + 1;
+}
+
+fn main(): void {
+  const cb = () => {
+    std.println("callback");
+  };
+  cb();
+  const step = addOne;
+  std.println(twice(step, 40));
+  std.println(twice((value) => value + 1, 40));
+}

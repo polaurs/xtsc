@@ -1,0 +1,9 @@
+import * as std from "std";
+import { sum } from "./core";
+
+fn main(): i32 {
+  const values: Array<u32, 5> = [1, 2, 3, 4, 5];
+  const total: u32 = sum(values);
+  std.println(`sum=${total}`);
+  return 0;
+}

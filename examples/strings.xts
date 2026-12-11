@@ -1,0 +1,56 @@
+import * as std from "std";
+import * as strings from "strings";
+
+fn main(): i32 {
+  const text = "Hello, 世界!";
+  std.println(`index=${strings.indexOf(text, "世界")}`);
+  std.println(`missing=${strings.indexOf(text, "xyz")}`);
+  std.println(`empty=${strings.indexOf("", "")}`);
+  std.println(`empty-part=${strings.indexOf("abc", "")}`);
+  std.println(`prefix=${strings.startsWith(text, "Hello")}`);
+  std.println(`prefix-empty=${strings.startsWith("", "")}`);
+  std.println(`prefix-long=${strings.startsWith("abc", "abcd")}`);
+  std.println(`suffix=${strings.endsWith(text, "世界!")}`);
+  std.println(`contains=${strings.includes(text, "llo")}`);
+  std.println(`contains-missing=${strings.includes(text, "xyz")}`);
+  std.println(`slice=${strings.substring(text, 7, 9)}`);
+  std.println(`clamp=${strings.substring(text, -5, 2)}`);
+  std.println(`swap=${strings.substring(text, 8, 3)}`);
+  std.println(`outside=[${strings.substring(text, 100, 200)}]`);
+  std.println(`cjk=${strings.substring("你好世界", 1, 3)}`);
+  std.println(`trim=[${strings.trim("  hi  ")}]`);
+  std.println(`trim-cjk=[${strings.trim("　你好　")}]`);
+  std.println(`trim-start=[${strings.trimStart("  hi  ")}]`);
+  std.println(`trim-end=[${strings.trimEnd("  hi  ")}]`);
+  std.println(`trim-empty=[${strings.trim(" \t\n")}]`);
+
+  const parsed = strings.parseInt("42");
+  if (parsed.kind != "ok") { return 1; }
+  std.println(`parse=${parsed.value}`);
+
+  const negative = strings.parseInt("-2147483648");
+  if (negative.kind != "ok") { return 1; }
+  if (negative.value != -2147483648) { return 1; }
+  std.println("parse-min=true");
+
+  const plus = strings.parseInt("+7");
+  if (plus.kind != "ok") { return 1; }
+  if (plus.value != 7) { return 1; }
+  std.println("parse-plus=true");
+
+  const empty = strings.parseInt("");
+  if (empty.kind != "err") { return 1; }
+  if (empty.error != 1) { return 1; }
+  std.println(`parse-empty=${empty.error}`);
+
+  const invalid = strings.parseInt("12x");
+  if (invalid.kind != "err") { return 1; }
+  if (invalid.error != 2) { return 1; }
+  std.println(`parse-invalid=${invalid.error}`);
+
+  const overflow = strings.parseInt("2147483648");
+  if (overflow.kind != "err") { return 1; }
+  if (overflow.error != 3) { return 1; }
+  std.println(`parse-overflow=${overflow.error}`);
+  return 0;
+}
