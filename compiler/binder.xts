@@ -1,8 +1,9 @@
 import * as std from "std";
-import { Bytes, hashBytes } from "./buffer.xts";
+import { Bytes, hashBytes, matches } from "./buffer.xts";
+import { namespaceIndex, visibleBinding } from "./standard.xts";
 import { Span, printDiagnosticSpan, quoteBytes } from "./lexer.xts";
-import { Node, ParsedSource, nodeAt, linkAt, tokenAt, firstModuleItem, builtinTypeForm, builtinTypeKind } from "./parser.xts";
-import { LoadedModule, Graph, moduleAt, loadFromArguments, disposeGraph, beginDiagnostic, endDiagnostic, printMessage, printGraphFields } from "./loader.xts";
+import { Node, ParsedSource, nodeAt, linkAt, tokenAt, qualifierRoot, firstModuleItem, builtinTypeForm, builtinTypeKind } from "./parser.xts";
+import { LoadedModule, Graph, childModule, moduleAt, loadFromArguments, disposeGraph, beginDiagnostic, endDiagnostic, printMessage, printGraphFields } from "./loader.xts";
 import { calloc, realloc, free, memcmp, exit } from "./platform.xts";
 
 // Kind zero marks an empty slot. The other kinds are type, function and namespace.
@@ -128,6 +129,19 @@ fn report(module: LoadedModule, name: Bytes, span: Span, code: string, message: 
   });
 }
 
+fn sameQualifier(file: ParsedSource, left: usize, right: usize): boolean {
+  unsafe(() => {
+    if (left == 0 || right == 0) { return left == right; }
+    if (!equalNames(nameBytes(file, qualifierRoot(file, left)), nameBytes(file, qualifierRoot(file, right)))) { return false; }
+    const a = nodeAt(file, left - 1).syntax;
+    const b = nodeAt(file, right - 1).syntax;
+    if (a.kind == "member" && b.kind == "member") {
+      return equalNames(nameBytes(file, a.name), nameBytes(file, b.name));
+    }
+    return a.kind == "identifier" && b.kind == "identifier";
+  });
+}
+
 fn sameType(file: ParsedSource, leftIndex: usize, rightIndex: usize): boolean {
   unsafe(() => {
     const left = nodeAt(file, leftIndex).syntax;
@@ -138,6 +152,7 @@ fn sameType(file: ParsedSource, leftIndex: usize, rightIndex: usize): boolean {
     }
     if (left.kind == "number" && right.kind == "number") { return left.value == right.value; }
     if (left.kind != "type" || right.kind != "type") { return false; }
+    if (!sameQualifier(file, left.qualifier, right.qualifier)) { return false; }
     const leftName = tokenAt(file.lexer.tokens, left.name).span;
     const rightName = tokenAt(file.lexer.tokens, right.name).span;
     const lhsToken = tokenAt(file.lexer.tokens, left.name);
@@ -301,7 +316,7 @@ fn declareSymbol(scope: Ptr<Scope>, module: LoadedModule, origin: usize, node: u
 fn concreteArgument(file: ParsedSource, node: usize): usize {
   unsafe(() => {
     const type = nodeAt(file, node).syntax;
-    if (type.kind != "type" || type.arguments != 0) { return 0; }
+    if (type.kind != "type" || type.qualifier != 0 || type.arguments != 0) { return 0; }
     const kind = builtinTypeKind(file, type.name);
     if (kind < 2 || kind > 8) { return 0; }
     return kind;
@@ -375,7 +390,23 @@ fn collectDeclarations(scope: Ptr<Scope>, module: LoadedModule, origin: usize): 
   });
 }
 
-fn bindName(scopes: Ptr<Scope>, module: LoadedModule, edgeImporter: usize, target: usize,
+// Match only the four former net spellings, and only when the canonical
+// library has no such export. Both names resolve to the same nominal type.
+fn legacyNetType(scope: Scope, name: Bytes): Symbol {
+  unsafe(() => {
+    if (!matches(name, "IPv4Endpoint") && !matches(name, "IPv6Endpoint")
+        && !matches(name, "IPv6Address") && !matches(name, "IPv6SocketAddress")) {
+      return ptrRead(symbolSlot(scope, name));
+    }
+    let canonical: Array<u8, 17>;
+    for (let i: usize = 0; i < name.length; i++) { canonical[i] = ptrRead(ptrOffset(name.data, i)); }
+    canonical[1] = 112;
+    const spelling: Bytes = { data: addressOf(canonical[0]), length: name.length, capacity: 0 };
+    return ptrRead(symbolSlot(scope, spelling));
+  });
+}
+
+fn bindName(scopes: Ptr<Scope>, module: LoadedModule, edgeImporter: usize, target: usize, netModule: usize,
     node: usize, namespace: boolean): boolean {
   unsafe(() => {
     const span = nodeAt(module.file, node).span;
@@ -398,7 +429,8 @@ fn bindName(scopes: Ptr<Scope>, module: LoadedModule, edgeImporter: usize, targe
       if (exported.slotCapacity == 0) {
         return report(module, name, span, "not_exported", "module does not export this name");
       }
-      const origin = ptrRead(symbolSlot(exported, name));
+      let origin = ptrRead(symbolSlot(exported, name));
+      if (origin.firstExport == 0 && target == netModule) { origin = legacyNetType(exported, name); }
       if (origin.firstExport == 0) {
         return report(module, name, span, "not_exported", "module does not export this name");
       }
@@ -421,12 +453,31 @@ fn bindImports(graph: Graph, scopes: Ptr<Scope>): boolean {
       const edge = ptrRead(ptrOffset(graph.edges, index));
       const module = moduleAt(graph, edge.importer);
       const syntax = nodeAt(module.file, edge.node).syntax;
-      if (syntax.kind == "import") {
-        if (syntax.namespace != 0 && !bindName(scopes, module, edge.importer, edge.target, syntax.namespace - 1, true)) { return false; }
+      if (syntax.kind == "member") {
+        const root = ungroup(module.file, syntax.base);
+        const name = nameBytes(module.file, root.span);
+        if (!matches(name, "std")) { continue; }
+        // Only references to the implicit root get here. It may have no
+        // std.xts dependency when the only use is a nested module.
+        const slot = ptrOffset(scopes, edge.importer - 1);
+        let next = reserveSymbol(ptrRead(slot));
+        ptrWrite(slot, next);
+        const entry = symbolSlot(next, name);
+        if (ptrRead(entry).kind != 0) { continue; }
+        const symbol: Symbol = { name: name, kind: 3, origin: graph.stdModule, imported: true, specialized: false,
+          first: 0, last: 0, firstExport: 0, lastExport: 0, shadows: 0, genericArity: 0 };
+        ptrWrite(entry, symbol);
+        next.slotCount++;
+        ptrWrite(slot, next);
+      } else if (syntax.kind == "identifier") {
+        const name = nameBytes(module.file, nodeAt(module.file, edge.node).span);
+        if (!bindName(scopes, module, edge.importer, edge.target, graph.netModule, edge.node, namespaceIndex(name) != 0)) { return false; }
+      } else if (syntax.kind == "import") {
+        if (syntax.namespace != 0 && !bindName(scopes, module, edge.importer, edge.target, graph.netModule, syntax.namespace - 1, true)) { return false; }
         let handle = syntax.bindings;
         while (handle != 0) {
           const link = linkAt(module.file, handle);
-          if (!bindName(scopes, module, edge.importer, edge.target, link.node, false)) { return false; }
+          if (!bindName(scopes, module, edge.importer, edge.target, graph.netModule, link.node, false)) { return false; }
           handle = link.next;
         }
       }
@@ -516,7 +567,7 @@ fn bindTypes(scope: Ptr<Scope>, module: LoadedModule, originModule: usize, scope
       if (syntax.kind != "type") { continue; }
       const span = tokenAt(module.file.lexer.tokens, syntax.name).span;
       const name = nameBytes(module.file, span);
-      if (template.parameters != 0 && index >= template.start) {
+      if (syntax.qualifier == 0 && template.parameters != 0 && index >= template.start) {
         const parameter = typeParameterIndex(module.file, template.parameters, name);
         if (parameter != 0) {
           if (syntax.arguments != 0) {
@@ -530,7 +581,7 @@ fn bindTypes(scope: Ptr<Scope>, module: LoadedModule, originModule: usize, scope
         }
       }
       const form = builtinTypeForm(module.file, syntax.name);
-      if (form != 0) {
+      if (syntax.qualifier == 0 && form != 0) {
         const message = typeArgumentError(module.file, form, syntax.arguments);
         if (message.length != 0) {
           return report(module, name, node.span, "invalid_type_arguments", message);
@@ -541,7 +592,35 @@ fn bindTypes(scope: Ptr<Scope>, module: LoadedModule, originModule: usize, scope
         if (syntax.arguments != 0) { return report(module, name, span, "unknown_generic_type", "unknown generic type"); }
         return report(module, name, span, "unknown_type", "unknown type");
       }
-      const symbol = ptrRead(symbolSlot(next, name));
+      let symbol = ptrRead(symbolSlot(next, name));
+      if (syntax.qualifier != 0) {
+        const root = qualifierRoot(module.file, syntax.qualifier);
+        const key = nameBytes(module.file, root);
+        const namespace = ptrRead(symbolSlot(next, key));
+        if (namespace.kind != 3 || visibleBinding(module.file, root) != 0) {
+          return report(module, key, root, "unknown_namespace", "expected a visible module namespace");
+        }
+        let origin = namespace.origin;
+        const prefix = nodeAt(module.file, syntax.qualifier - 1).syntax;
+        if (prefix.kind == "member") {
+          const child = nameBytes(module.file, prefix.name);
+          const target = childModule(graph, child);
+          if (origin != graph.stdModule || target == 0) {
+            return report(module, child, prefix.name, "namespace_member_not_exported", "unknown std namespace");
+          }
+          origin = target;
+        }
+        if (origin == 0 || form != 0) {
+          return report(module, name, span, "namespace_member_not_exported", "namespace does not export this type");
+        }
+        const target = ptrRead(ptrOffset(scopes, origin - 1));
+        if (target.slotCapacity != 0) { symbol = ptrRead(symbolSlot(target, name)); }
+        if (target.slotCapacity == 0 || symbol.kind != 1 || symbol.firstExport == 0) {
+          return report(module, name, span, "namespace_member_not_exported", "namespace does not export this type");
+        }
+        symbol.first = symbol.firstExport;
+        symbol.imported = true;
+      }
       if (symbol.kind != 1) {
         if (syntax.arguments != 0) { return report(module, name, span, "unknown_generic_type", "unknown generic type"); }
         return report(module, name, span, "unknown_type", "unknown type");
@@ -645,7 +724,7 @@ fn ungroup(file: ParsedSource, index: usize): Node {
   });
 }
 
-fn bindCallable(scope: Ptr<Scope>, scopes: Ptr<Scope>, module: LoadedModule, node: usize, callee: usize, called: boolean): boolean {
+fn bindCallable(scope: Ptr<Scope>, scopes: Ptr<Scope>, graph: Graph, module: LoadedModule, node: usize, callee: usize, called: boolean): boolean {
   unsafe(() => {
     const next = ptrRead(scope);
     const calleeNode = ungroup(module.file, callee);
@@ -664,12 +743,26 @@ fn bindCallable(scope: Ptr<Scope>, scopes: Ptr<Scope>, module: LoadedModule, nod
       }
     } else if (syntax.kind == "member") {
       const base = ungroup(module.file, syntax.base);
-      if (base.syntax.kind != "identifier") { return true; }
-      const name = nameBytes(module.file, base.span);
+      let root = base;
+      const child = base.syntax;
+      if (child.kind == "member") { root = ungroup(module.file, child.base); }
+      if (root.syntax.kind != "identifier") { return true; }
+      const name = nameBytes(module.file, root.span);
       const namespace = ptrRead(symbolSlot(next, name));
       if (namespace.kind != 3 || namespace.shadows != 0) { return true; }
+      let origin = namespace.origin;
+      if (child.kind == "member") {
+        if (origin != graph.stdModule) { return true; }
+        const key = nameBytes(module.file, child.name);
+        origin = childModule(graph, key);
+        if (origin == 0) {
+          if (!called) { return true; }
+          return report(module, key, child.name, "namespace_member_not_exported", "unknown std namespace; module names are lowercase");
+        }
+      }
+      if (origin == 0) { return true; }
       const member = nameBytes(module.file, syntax.name);
-      const target = ptrRead(ptrOffset(scopes, namespace.origin - 1));
+      const target = ptrRead(ptrOffset(scopes, origin - 1));
       if (target.slotCapacity != 0) {
         const symbol = ptrRead(symbolSlot(target, member));
         if (called && symbol.kind == 1 && symbol.firstExport != 0) {
@@ -678,7 +771,7 @@ fn bindCallable(scope: Ptr<Scope>, scopes: Ptr<Scope>, module: LoadedModule, nod
         }
         if (symbol.kind == 2 && symbol.firstExport != 0) {
           ptrWrite(scope, appendResolution(next, {
-            node: node, kind: 2, origin: namespace.origin, declarations: symbol.firstExport, exportsOnly: true,
+            node: node, kind: 2, origin: origin, declarations: symbol.firstExport, exportsOnly: true,
           }));
           return true;
         }
@@ -761,7 +854,7 @@ fn scheduleChildren(walk: Ptr<Walk>, file: ParsedSource, node: usize): void {
   });
 }
 
-fn bindCalls(scope: Ptr<Scope>, scopes: Ptr<Scope>, module: LoadedModule): boolean {
+fn bindCalls(scope: Ptr<Scope>, scopes: Ptr<Scope>, graph: Graph, module: LoadedModule): boolean {
   unsafe(() => {
     if (ptrRead(scope).slotCapacity == 0) { return true; }
     let walk: Walk = {
@@ -789,7 +882,7 @@ fn bindCalls(scope: Ptr<Scope>, scopes: Ptr<Scope>, module: LoadedModule): boole
         const syntax = nodeAt(module.file, index).syntax;
         if (syntax.kind == "new") {
           const typeNode = nodeAt(module.file, syntax.typeNode).syntax;
-          if (typeNode.kind == "type") {
+          if (typeNode.kind == "type" && typeNode.qualifier == 0) {
             const span = tokenAt(module.file.lexer.tokens, typeNode.name).span;
             const name = nameBytes(module.file, span);
             if (ptrRead(symbolSlot(ptrRead(scope), name)).shadows != 0) {
@@ -800,11 +893,11 @@ fn bindCalls(scope: Ptr<Scope>, scopes: Ptr<Scope>, module: LoadedModule): boole
           schedule(addressOf(walk), 1, syntax.arguments);
         } else if (syntax.kind == "call") {
           const before = ptrRead(scope).resolutionCount;
-          if (!bindCallable(scope, scopes, module, index, syntax.callee, true)) { success = false; break; }
+          if (!bindCallable(scope, scopes, graph, module, index, syntax.callee, true)) { success = false; break; }
           schedule(addressOf(walk), 1, syntax.arguments);
           if (ptrRead(scope).resolutionCount == before) { schedule(addressOf(walk), 0, syntax.callee + 1); }
         } else if (syntax.kind == "identifier" || syntax.kind == "member") {
-          bindCallable(scope, scopes, module, index, index, false);
+          bindCallable(scope, scopes, graph, module, index, index, false);
           scheduleChildren(addressOf(walk), module.file, index);
         } else { scheduleChildren(addressOf(walk), module.file, index); }
       }
@@ -825,7 +918,7 @@ fn bindModules(graph: Graph, scopes: Ptr<Scope>): boolean {
       if (!bindTypes(ptrOffset(scopes, index), moduleAt(graph, index + 1), index + 1, scopes, graph)) { return false; }
     }
     for (let index: usize = 0; index < graph.moduleCount; index++) {
-      if (!bindCalls(ptrOffset(scopes, index), scopes, moduleAt(graph, index + 1))) { return false; }
+      if (!bindCalls(ptrOffset(scopes, index), scopes, graph, moduleAt(graph, index + 1))) { return false; }
     }
     return true;
   });

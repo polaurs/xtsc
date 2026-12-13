@@ -12,6 +12,10 @@ const {
   CheckServerUnavailable,
 } = require("../check-client");
 
+function spawnScript(script, args, options) {
+  return spawn(process.execPath, [script, ...args], options);
+}
+
 function fakeCompiler(root, mode, log) {
   const script = path.join(root, `fake-check-server-${mode}.js`);
   fs.writeFileSync(
@@ -20,7 +24,7 @@ function fakeCompiler(root, mode, log) {
 const fs = require("node:fs");
 const log = ${JSON.stringify(log)};
 fs.appendFileSync(log, "start\\n");
-const mode = process.argv[2];
+const mode = ${JSON.stringify(mode)};
 if (mode === "unsupported") {
   process.stderr.write("check-server is not supported\\n");
   process.exit(2);
@@ -36,12 +40,16 @@ process.stdin.on("data", (chunk) => {
     if (newline < 0) break;
     const header = pending.slice(0, newline);
     pending = pending.slice(newline + 1);
-    const [mode, id, encoded] = header.split(" ");
-    if (!mode || !id || !encoded) continue;
+    const [request, id, encoded] = header.split(" ");
+    if (!request || !id || !encoded) continue;
     requests++;
     fs.appendFileSync(log, "request " + requests + "\\n");
-    if (process.argv[2] === "timeout") continue;
-    const payload = process.argv[2] === "schema"
+    if (mode === "timeout") continue;
+    if (mode === "partial") {
+      process.stdout.write(id + " 1024\\n{");
+      continue;
+    }
+    const payload = mode === "schema"
       ? JSON.stringify({ version: 1, success: true })
       : JSON.stringify({
         version: 1,
@@ -55,22 +63,25 @@ process.stdin.on("data", (chunk) => {
 });
 `,
   );
-  const executable = path.join(root, `fake-xtsc-${mode}`);
-  fs.writeFileSync(
-    executable,
-    `#!/bin/sh\nexec "${process.execPath}" "${script}" "${mode}" "$@"\n`,
-    { mode: 0o755 },
-  );
-  return executable;
+  return script;
 }
+
+// Dispose all child processes before removing their working directories.
+// Windows can retain the directory handle briefly after termination.
+const workspaces = [];
+test.after(async () => {
+  for (const root of workspaces) {
+    await fs.promises.rm(root, { recursive: true, force: true, maxRetries: 5 });
+  }
+});
 
 function temporaryDirectory(t) {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), "xtsc-check-client-"));
+  workspaces.push(root);
   const log = path.join(root, "server.log");
   fs.writeFileSync(log, "");
   process.env.CHECK_SERVER_LOG = log;
   t.after(() => {
-    fs.rmSync(root, { recursive: true, force: true });
     delete process.env.CHECK_SERVER_LOG;
   });
   return { root, log };
@@ -89,12 +100,12 @@ async function waitFor(predicate, timeoutMs = 10000) {
 
 test(
   "reuses one check server across requests and restarts after a compiler change",
-  { skip: process.platform === "win32" ? "shell wrapper probe requires Unix" : false },
   async (t) => {
     const { root, log } = temporaryDirectory(t);
     const compiler = fakeCompiler(root, "ok", log);
     let fingerprint = 1;
     const client = new CheckClient({
+      spawnProcess: spawnScript,
       stat: () => ({ size: 10, mtimeMs: fingerprint }),
     });
     t.after(() => client.dispose());
@@ -149,11 +160,11 @@ test("fingerprints the resolved PATH compiler rather than its command name", (t)
 
 test(
   "remembers an unsupported compiler without spawning it for every check",
-  { skip: process.platform === "win32" ? "shell wrapper probe requires Unix" : false },
   async (t) => {
     const { root, log } = temporaryDirectory(t);
     const compiler = fakeCompiler(root, "unsupported", log);
     const client = new CheckClient({
+      spawnProcess: spawnScript,
       stat: () => ({ size: 10, mtimeMs: 1 }),
     });
     t.after(() => client.dispose());
@@ -183,11 +194,11 @@ test(
 
 test(
   "times out a silent request, disposes the server, and caches the fallback",
-  { skip: process.platform === "win32" ? "shell wrapper probe requires Unix" : false },
   async (t) => {
     const { root, log } = temporaryDirectory(t);
     const compiler = fakeCompiler(root, "timeout", log);
     const client = new CheckClient({
+      spawnProcess: spawnScript,
       startupTimeoutMs: 5000,
       requestTimeoutMs: 100,
       stat: () => ({ size: 10, mtimeMs: 1 }),
@@ -220,13 +231,24 @@ test(
   },
 );
 
+test("a valid header with an incomplete payload still times out", { timeout: 5000 }, async (t) => {
+  const { root, log } = temporaryDirectory(t);
+  const client = new CheckClient({ spawnProcess: spawnScript, requestTimeoutMs: 150 });
+  t.after(() => client.dispose());
+  const command = fakeCompiler(root, "partial", log);
+  await assert.rejects(
+    client.check({ command, cwd: root, filePath: path.join(root, "partial.xts") }),
+    (error) => error instanceof CheckServerUnavailable && /check request timed out/.test(error.message),
+  );
+});
+
 test(
   "rejects an incomplete check envelope and caches the one-shot fallback",
-  { skip: process.platform === "win32" ? "shell wrapper probe requires Unix" : false },
   async (t) => {
     const { root, log } = temporaryDirectory(t);
     const compiler = fakeCompiler(root, "schema", log);
     const client = new CheckClient({
+      spawnProcess: spawnScript,
       stat: () => ({ size: 10, mtimeMs: 1 }),
     });
     t.after(() => client.dispose());
@@ -259,7 +281,6 @@ test(
 
 test(
   "replacing an in-flight compiler keeps the new server and disposes both children",
-  { skip: process.platform === "win32" ? "shell wrapper probe requires Unix" : false },
   async (t) => {
     const { root, log } = temporaryDirectory(t);
     const script = path.join(root, "fake-delayed-server.js");
@@ -291,12 +312,7 @@ process.stdin.on("data", (chunk) => {
 });
 `,
     );
-    const compiler = path.join(root, "fake-xtsc-delayed");
-    fs.writeFileSync(
-      compiler,
-      `#!/bin/sh\nexec "${process.execPath}" "${script}" "$@"\n`,
-      { mode: 0o755 },
-    );
+    const compiler = script;
 
     let fingerprint = 1;
     const children = [];
@@ -304,7 +320,7 @@ process.stdin.on("data", (chunk) => {
       requestTimeoutMs: 250,
       stat: () => ({ size: 10, mtimeMs: fingerprint }),
       spawnProcess: (command, argumentsList, options) => {
-        const child = spawn(command, argumentsList, options);
+        const child = spawnScript(command, argumentsList, options);
         children.push(child);
         return child;
       },
@@ -362,7 +378,6 @@ process.stdin.on("data", (chunk) => {
 
 test(
   "an older compiler cannot finish starting after a newer compiler request",
-  { skip: process.platform === "win32" ? "shell wrapper probe requires Unix" : false },
   async (t) => {
     const { root, log } = temporaryDirectory(t);
     const script = path.join(root, "fake-overlapping-start.js");
@@ -403,12 +418,7 @@ if (index === 1) {
 }
 `,
     );
-    const compiler = path.join(root, "fake-xtsc-overlapping");
-    fs.writeFileSync(
-      compiler,
-      `#!/bin/sh\nexec "${process.execPath}" "${script}" "$@"\n`,
-      { mode: 0o755 },
-    );
+    const compiler = script;
 
     let fingerprint = 1;
     const children = [];
@@ -416,7 +426,7 @@ if (index === 1) {
       startupTimeoutMs: 5000,
       stat: () => ({ size: 10, mtimeMs: fingerprint }),
       spawnProcess: (command, argumentsList, options) => {
-        const child = spawn(command, argumentsList, options);
+        const child = spawnScript(command, argumentsList, options);
         children.push(child);
         return child;
       },
@@ -477,7 +487,6 @@ if (index === 1) {
 
 test(
   "dispose terminates a server that is still waiting for its handshake",
-  { skip: process.platform === "win32" ? "shell wrapper probe requires Unix" : false },
   async (t) => {
     const { root } = temporaryDirectory(t);
     const script = path.join(root, "fake-silent-server.js");
@@ -488,18 +497,13 @@ process.stdin.resume();
 setInterval(() => {}, 1000);
 `,
     );
-    const compiler = path.join(root, "fake-xtsc-silent");
-    fs.writeFileSync(
-      compiler,
-      `#!/bin/sh\nexec "${process.execPath}" "${script}" "$@"\n`,
-      { mode: 0o755 },
-    );
+    const compiler = script;
 
     const children = [];
     const client = new CheckClient({
       startupTimeoutMs: 10000,
       spawnProcess: (command, argumentsList, options) => {
-        const child = spawn(command, argumentsList, options);
+        const child = spawnScript(command, argumentsList, options);
         children.push(child);
         return child;
       },
@@ -535,7 +539,6 @@ setInterval(() => {}, 1000);
 
 test(
   "rejects the next request safely after an idle server exits",
-  { skip: process.platform === "win32" ? "shell wrapper probe requires Unix" : false },
   async (t) => {
     const { root } = temporaryDirectory(t);
     const script = path.join(root, "fake-exiting-server.js");
@@ -547,14 +550,10 @@ setTimeout(() => process.exit(0), 50);
 process.stdin.resume();
 `,
     );
-    const compiler = path.join(root, "fake-xtsc-exiting");
-    fs.writeFileSync(
-      compiler,
-      `#!/bin/sh\nexec "${process.execPath}" "${script}" "$@"\n`,
-      { mode: 0o755 },
-    );
+    const compiler = script;
 
     const client = new CheckClient({
+      spawnProcess: spawnScript,
       startupTimeoutMs: 5000,
       requestTimeoutMs: 500,
       stat: () => ({ size: 10, mtimeMs: 1 }),
@@ -588,7 +587,6 @@ process.stdin.resume();
 
 test(
   "shares one cold startup between concurrent check and lint requests",
-  { skip: process.platform === "win32" ? "shell wrapper probe requires Unix" : false },
   async (t) => {
     const { root, log } = temporaryDirectory(t);
     const script = path.join(root, "fake-delayed-check-server.js");
@@ -624,19 +622,14 @@ process.stdin.on("data", (chunk) => {
 });
 `,
     );
-    const compiler = path.join(root, "fake-xtsc-delayed-check");
-    fs.writeFileSync(
-      compiler,
-      `#!/bin/sh\nexec "${process.execPath}" "${script}" "$@"\n`,
-      { mode: 0o755 },
-    );
+    const compiler = script;
 
     const children = [];
     const client = new CheckClient({
       startupTimeoutMs: 5000,
       stat: () => ({ size: 10, mtimeMs: 1 }),
       spawnProcess: (command, argumentsList, options) => {
-        const child = spawn(command, argumentsList, options);
+        const child = spawnScript(command, argumentsList, options);
         children.push(child);
         return child;
       },

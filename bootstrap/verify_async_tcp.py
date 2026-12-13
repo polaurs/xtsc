@@ -3,14 +3,14 @@
 
 import argparse
 import json
-import os
 from pathlib import Path
 import socket
 import subprocess
 import tempfile
 
 from bootstrap import ROOT
-from self_host import bundle_compilers
+from async_tcp_test import LINK_LIBS, check_format, sanitizer_flags, toolchain
+from self_host import WINDOWS, bundle_compilers
 
 
 EXPECTED = "waiting for ping\ntimer fired\nreceived ping\nreceived pong\n"
@@ -113,7 +113,7 @@ def verify_peer(xtsc, work):
         listener.settimeout(8)
         source = work / "peer.xts"
         source.write_text(PEER.replace("@PORT@", str(listener.getsockname()[1])), encoding="utf-8")
-        binary = work / "peer"
+        binary = work / ("peer.exe" if WINDOWS else "peer")
         xtsc(source, "--release", "-o", binary)
         with subprocess.Popen([binary], cwd=work, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True) as child:
             try:
@@ -139,7 +139,7 @@ def verify(compiler, sources, work, bundled, cc):
 
     example = sources / "examples/net-async-loopback.xts"
     text = example.read_text(encoding="utf-8")
-    assert run([compiler, "fmt", "--check", example], work).stdout == f"formatted {example}\n"
+    check_format(compiler, example, work)
     for flags in ((), ("--release",)):
         assert xtsc("run", example, *flags).stdout == EXPECTED
     runtime = sources / "src/runtime"
@@ -189,16 +189,14 @@ async fn serve(""").replace(
 
     c = work / "example.c"
     xtsc(example, "--emit=c", "-o", c)
-    binary = work / "sanitized"
-    run([cc, "-std=c11", "-pedantic-errors", "-O1", "-fsanitize=address,undefined", "-fno-sanitize-recover=all",
-         "-I", sources / "src", c, "-o", binary], work)
+    binary = work / ("sanitized.exe" if WINDOWS else "sanitized")
+    run([cc, *sanitizer_flags(), "-pedantic-errors", "-I", sources / "src", c, *LINK_LIBS, "-o", binary], work)
     assert run([binary], work).stdout == EXPECTED
-    pressure = work / "backpressure"
+    pressure = work / ("backpressure.exe" if WINDOWS else "backpressure")
     timed_flags = ["-DXTS_TEST_TCP_WRITE_DEADLINE"] if timed_write else []
-    run([cc, *timed_flags, "-std=c11", "-pedantic-errors", "-Wall", "-Wextra", "-Werror", "-O1",
-         "-fsanitize=address,undefined", "-fno-sanitize-recover=all", "-I", runtime,
+    run([cc, *timed_flags, *sanitizer_flags(), "-pedantic-errors", "-Wall", "-Wextra", "-Werror", "-I", runtime,
          ROOT / "bootstrap/async_tcp_backpressure_probe.c", runtime / "async_loop.c", runtime / "async_tcp.c",
-         "-o", pressure], work)
+         *LINK_LIBS, "-o", pressure], work)
     assert run([pressure], work).stdout == "TCP send backpressure waits for POLLOUT while a timer drains the peer\n"
     verify_peer(xtsc, work)
 
@@ -225,7 +223,7 @@ def main():
     mode.add_argument("--compiler", type=Path)
     args = parser.parse_args()
     bundle = args.bundle.resolve() if args.bundle else None
-    cc = os.environ.get("XTSC_CC", "clang")
+    cc = toolchain(bundle)
     for compiler in bundle_compilers(bundle) if bundle else (args.compiler.resolve(),):
         with tempfile.TemporaryDirectory(prefix="xts-async-tcp-") as folder:
             verify(compiler, bundle / "sources" if bundle else ROOT, Path(folder).resolve(), bundle is not None, cc)

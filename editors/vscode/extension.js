@@ -6,7 +6,7 @@ const { spawn } = require("node:child_process");
 const { readFile } = require("node:fs/promises");
 const vscode = require("vscode");
 const { CheckClient, CheckServerUnavailable } = require("./check-client");
-const { buildCompletionArguments, buildEditorQueryArguments, memberRange, parseCompletionItems } = require("./completions");
+const { buildCompletionArguments, buildEditorQueryArguments, memberRange, parseCompletionItems, standardImportEdit } = require("./completions");
 const { definitionRange, parseDefinitionTargets } = require("./definitions");
 
 const {
@@ -636,24 +636,38 @@ async function provideCompletionItems(document, position, token) {
     workspace.folderPath,
   );
 
-  try {
+  async function complete(input, byteOffset) {
     const result = await runCompiler(
       compiler.command,
-      buildCompletionArguments(document.uri.fsPath, cursor, configuration.extraArgs),
+      buildCompletionArguments(document.uri.fsPath, byteOffset, configuration.extraArgs),
       workspace.cwd,
-      { input: source, token },
+      { input, token },
     );
-    if (token.isCancellationRequested || document.version !== version) {
-      return undefined;
-    }
+    if (token.isCancellationRequested || document.version !== version) return [];
     if (result.code !== 0) {
       throw new Error(result.stderr.trim() || `xtsc exited with ${formatExit(result)}`);
+    }
+    return parseCompletionItems(result.stdout);
+  }
+
+  try {
+    let items = await complete(source, cursor);
+    if (token.isCancellationRequested || document.version !== version) return undefined;
+    const addition = !items.length && standardImportEdit(source, document.offsetAt(position));
+    if (addition) {
+      const { offset, text } = addition;
+      items = await complete(source.slice(0, offset) + text + source.slice(offset), cursor + Buffer.byteLength(text));
+      if (token.isCancellationRequested || document.version !== version) return undefined;
     }
 
     const start = new vscode.Position(position.line, edit.start);
     const end = new vscode.Position(position.line, edit.end);
-    return parseCompletionItems(result.stdout).map(({ name, signatures, kind, documentation }) => {
-      const itemKind = kind === "field" ? vscode.CompletionItemKind.Field :
+    return items.map(({ name, signatures, kind, documentation }) => {
+      const itemKind = kind === "module" ? vscode.CompletionItemKind.Module :
+        kind === "class" ? vscode.CompletionItemKind.Class :
+        kind === "interface" ? vscode.CompletionItemKind.Interface :
+        kind === "type" ? vscode.CompletionItemKind.Struct :
+        kind === "field" ? vscode.CompletionItemKind.Field :
         kind === "method" ? vscode.CompletionItemKind.Method : vscode.CompletionItemKind.Function;
       const item = new vscode.CompletionItem(name, itemKind);
       item.range = {
@@ -661,7 +675,11 @@ async function provideCompletionItems(document, position, token) {
         replacing: new vscode.Range(start, end),
       };
       const [first, ...overloads] = signatures;
-      item.detail = overloads.length ? `${first} (+${overloads.length} overloads)` : first;
+      item.detail = overloads.length ? `${first} (+${overloads.length} ${overloads.length === 1 ? "overload" : "overloads"})` : first;
+      if (addition) {
+        item.additionalTextEdits = [vscode.TextEdit.insert(document.positionAt(addition.offset), addition.text)];
+        item.detail += "  (import " + addition.name + " from std)";
+      }
       item.documentation = new vscode.MarkdownString().appendCodeblock(signatures.join("\n"), LANGUAGE_ID);
       if (documentation) {
         item.documentation.appendMarkdown("\n\n").appendText(documentation);

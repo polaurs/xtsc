@@ -21,7 +21,7 @@ test("the grammar and snippets expose native dynamic objects", () => {
 
 const bundle = process.env.XTSC_TEST_BUNDLE;
 test("native dynamic property reads report v_value and require a checked cast", { skip: !bundle }, t => {
-  const work = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "xts-editor-v-object-")));
+  const work = fs.realpathSync.native(fs.mkdtempSync(path.join(os.tmpdir(), "xts-editor-v-object-")));
   t.after(() => fs.rmSync(work, { recursive: true, force: true }));
   const entry = path.join(work, "entry.xts");
   const source = "fn main(): void { const object: v_object = { count: 1 }; const value = object.count; }\n";

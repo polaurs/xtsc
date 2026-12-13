@@ -1,0 +1,18 @@
+import { fs, os } from "std";
+
+fn main(): i32 {
+  const directory = os.arg(1);
+  if (directory == null) {
+    std.println("Usage: list-directory directory");
+    return 1;
+  }
+  const listing = fs.listDirectory(directory);
+  if (!listing.ok) {
+    std.println(`Cannot list directory (code ${listing.code})`);
+    return 2;
+  }
+  listing.names.forEach((name) => {
+    std.println(name);
+  });
+  return 0;
+}

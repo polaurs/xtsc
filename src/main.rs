@@ -818,6 +818,7 @@ fn parse_emit(value: &str) -> Result<Emit, String> {
         "exe" | "executable" => Ok(Emit::Executable),
         "obj" | "object" => Ok(Emit::Object),
         "dylib" | "dynamiclib" => Ok(Emit::Dylib),
+        "dll" if cfg!(windows) => Ok(Emit::Dylib),
         "c" => Ok(Emit::C),
         "decl" => Ok(Emit::Declaration),
         other => Err(format!(
@@ -835,7 +836,9 @@ fn parse_cache_dir(value: &str) -> Result<PathBuf, String> {
 
 fn default_output(input: &std::path::Path, emit: Emit) -> PathBuf {
     match emit {
-        Emit::Executable => input.with_extension(""),
+        Emit::Executable => input.with_extension(std::env::consts::EXE_EXTENSION),
+        Emit::Object if cfg!(windows) => input.with_extension("obj"),
+        Emit::Dylib if cfg!(windows) => input.with_extension("dll"),
         Emit::Object => input.with_extension("o"),
         Emit::Dylib => input.with_extension("dylib"),
         Emit::C => input.with_extension("c"),
@@ -855,7 +858,7 @@ fn print_help() {
            -o, --output <path>    Output path\n\
            -c, --emit=obj         Emit a relocatable object file\n\
                --emit=exe         Emit an executable (default)\n\
-               --emit=dylib       Emit a macOS dynamic library\n\
+               --emit=dylib       Emit a dynamic library (.dylib on macOS, .dll on Windows)\n\
                --emit=c           Emit generated C source\n\
                --emit=decl        Emit XTS ABI declarations (default: <input>.d.xts)\n\
                --check            Parse and type-check without code generation\n\

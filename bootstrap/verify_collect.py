@@ -359,6 +359,17 @@ static void verify_set32_wrap(void) {
   xts_set_u32_add(&words, keys[4], __FILE__, __LINE__);
   xts_set_u32_add(&words, 0, __FILE__, __LINE__);
   assert(words.size == CHAIN - 1 && xts_set_u32_has(&words, keys[4]) && xts_set_u32_has(&words, 0));
+#ifdef XTS_ORDERED_COLLECTIONS
+  const uint32_t *buckets = words.storage.data;
+  size_t cursor = words.first;
+  for (size_t i = 1; i < CHAIN - 1; ++i) {
+    if (i == 4) continue;
+    assert(cursor && buckets[cursor - 1] == keys[i]);
+    cursor = words.order[cursor - 1].next;
+  }
+  assert(cursor && buckets[cursor - 1] == keys[4]);
+  assert(words.order[cursor - 1].next == words.last && words.last == words.capacity + 1);
+#endif
   xts_leave_object_scope(&objects);
 }
 
@@ -397,6 +408,18 @@ int main(int argc, char **argv) {
   }
   assert(keys.size == COUNT && values.size == COUNT - (COUNT + 2) / 3);
   assert(!collision_set_has(&keys, COUNT));
+#ifdef XTS_ORDERED_COLLECTIONS
+  const collision_map_slot *slots = (const void *)xts_map_slots(values.storage.data, values.capacity);
+  size_t cursor = values.first, previous = 0;
+  for (uint32_t i = 0; i < COUNT; ++i) {
+    if (i % 3 == 0) continue;
+    assert(cursor && slots[cursor - 1].key == i && slots[cursor - 1].value == i * 2);
+    assert(values.order[cursor - 1].previous == previous);
+    previous = cursor;
+    cursor = values.order[cursor - 1].next;
+  }
+  assert(!cursor && previous == values.last);
+#endif
 
   // Exercise short, exact-width, and partially overlapping word loads with
   // exact-size UTF-16 allocations, including NUL and surrogate code units.

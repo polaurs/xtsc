@@ -16,7 +16,7 @@ from verify_udp import invoke
 
 
 ERRORS = r'''import * as net from "net";
-import { IPv6SocketAddress, Udp6Socket, UdpSocket } from "net";
+import { Ipv6SocketAddress, Udp6Socket, UdpSocket } from "net";
 
 fn rejectsAddress(active: Udp6Socket, address: string): boolean {
   const binding = net.bindUdp(net.ipv6(address, 0));
@@ -48,7 +48,7 @@ fn main(): i32 {
   if (zeroPort.ok || zeroPort.code != 1) { return 10; }
   const maxPort = net.sendTo(active, byte, net.ipv6("::1", 65536));
   if (maxPort.ok || maxPort.code != 1) { return 11; }
-  const mapped: IPv6SocketAddress = { address: { word0: 0, word1: 0, word2: 65535, word3: 2130706433 }, port: active.localPort, scopeId: 0 };
+  const mapped: Ipv6SocketAddress = { address: { word0: 0, word1: 0, word2: 65535, word3: 2130706433 }, port: active.localPort, scopeId: 0 };
   const binaryMapped = net.sendTo(active, byte, mapped);
   if (binaryMapped.ok || binaryMapped.code != 1) { return 12; }
 

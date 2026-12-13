@@ -2,7 +2,7 @@
 
 - 状态：已接受
 - 日期：2026-11-30
-- 工作记录：[work-15](../../work/work-15.md)
+- 工作记录：[Rust 与扩展](../../work/work-15.md) · [Windows 自举驱动](../../work/work-19.md#常驻检查服务)
 
 ## 背景
 
@@ -14,11 +14,11 @@ VS Code 每次打开或保存 `.xts` 文件都启动新的 `xtsc --check --json`
 
 ## 决策
 
-### 1. 默认固定选择 release
+### 1. 编译器选择
 
-未显式配置 `staticTs.compilerPath` 时，扩展按 `target/release/xtsc`、`target/debug/xtsc`、`PATH` 的顺序选择。修改时间不参与选择。显式配置的编译器路径保持不变。
+最初的选择顺序优先工作区 release。当前未显式配置 `staticTs.compilerPath` 时，[扩展](../../editors/vscode/diagnostics.js)依次查找 `PATH`、工作区 release 和 debug。修改时间不参与选择。显式配置的编译器路径保持不变。
 
-### 2. Rust seed 提供常驻 `check-server`
+### 2. Rust 工作区和 XTS 自举驱动提供常驻 `check-server`
 
 `xtsc check-server` 使用标准输入输出和带长度的帧：
 
@@ -58,7 +58,13 @@ server: <id> <payload-byte-length>\n
 
 检查失败的请求不替换上一轮成功摘要。下一轮仍按接口摘要、精确函数源码和声明范围判定，不能把失败源码当成已验证结果。
 
-### 6. 行列定位预计算
+### Windows 自举驱动的复用范围
+
+[服务](../../compiler/check_server.xts)按请求顺序读取输入，在同一会话中复用单次命令的 JSON 输出逻辑。一个自动删除的临时文件负责计算帧长，只取当前写入位置之前的字节。完整检查成功后才接管新图的所有权。失败时保留上一轮成功的模块、函数结果和 JSON，lint 只读入口文件。
+
+[模块加载器](../../compiler/loader.xts)每次读取源码并重新解析导入路径。完全相同的图可直接重发 JSON。编辑后按声明顺序、位置、节点索引、函数体以外的源码和导入边检查兼容性。[函数缓存](../../compiler/check_reuse.xts)只保存普通同步函数的提示和调用信息，跨请求只传递稳定的内建类型编号。遇到泛型特化、集合、任务或依赖不稳定的类型编号时重新检查相应函数。设置 `XTSC_CHECK_DEBUG=1` 可在 stderr 查看每次 check 复用的模块数、函数数和完整结果命中情况。
+
+### 6. Rust 行列定位预计算
 
 每个参与渲染的源文件预计算行起点，并缓存 JSON 转义后的路径。诊断和 hint 的结束位置通过二分查找定位行，再只扫描所在行计算 Unicode 字符列。输出必须与原有整文件前缀扫描逐字节一致，测试覆盖空文件、LF、CRLF、Unicode、多行和文件末尾。
 
@@ -75,7 +81,7 @@ server: <id> <payload-byte-length>\n
 - 服务启动、请求或 JSON 失败。
 - check 配置了非空 `extraArgs`。
 
-同一编译器身份的不支持结果会缓存，避免每次保存都重复探测。XTS 自举驱动尚未实现该协议，因此配置自举 `stage2/xtsc` 时目前走单次进程路径。`staticTs.checkServer=false` 可强制关闭常驻模式。
+同一编译器身份的不支持结果会缓存，避免每次保存都重复探测。Windows P1 r2 等旧包仍走单次进程。请求超时包含写入、读头、读正文及末尾换行。`staticTs.checkServer=false` 可强制关闭常驻模式。
 
 ## 验收
 
@@ -84,7 +90,7 @@ server: <id> <payload-byte-length>\n
 - Node 测试覆盖真实 `xtsc` 握手、`check`/`lint` 请求、编译器重建重启、不支持协议和负缓存、扩展生命周期中的 stale result 丢弃。
 - `cargo fmt --check`、`cargo test`、`cargo clippy --all-targets -- -D warnings` 和 VSIX 隔离安装必须通过。
 
-本机 21 次编辑样本的当前 p50 为：
+下表记录 work-15 时 Rust 服务的编辑样本。Windows 自举驱动的独立计时见[常驻检查服务](../../bootstrap/README.md#windows-常驻检查服务)。
 
 | 场景 | one-shot p50 / p95 | check-server p50 / p95 |
 | --- | ---: | ---: |
@@ -109,8 +115,7 @@ server: <id> <payload-byte-length>\n
 
 - 首个请求仍是冷检查，不能消除首次打开成本。
 - 进程内缓存不跨 VS Code 窗口或进程重启持久化。
-- 当前只缓存解析 AST 和成功函数检查，不缓存 codegen、Clang 或原生产物。
+- 编辑器会话复用 AST 和成功函数检查，XTS 还保留上一次成功检查的完整 JSON。构建缓存独立管理。
 - 常驻服务保留当前模块图的 AST 和上一轮成功提示，内存随打开项目增长。
 - 未保存缓冲区仍只走格式化和补全接口，check 继续要求文件已保存。
-- XTS 自举驱动的事件循环、AST 缓存和协议移植是后续工作。
-- 真实 VS Code 1.148.0 已完成打开检查和命令检查的 UI 验收，输出确认 `transport: server`；Extension Development Host 调试宿主仍需另行复验。
+- Windows VS Code 1.148.0 的独立扩展测试宿主已验证打开、保存、错误位置、提示恢复和两种传输方式。macOS 自举驱动的运行验收待补。

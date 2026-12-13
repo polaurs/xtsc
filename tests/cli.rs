@@ -314,11 +314,38 @@ fn writes_std_output_without_exposing_its_symbols_or_allocating_strings() {
 }
 
 #[test]
+fn shares_standard_namespaces_with_the_bootstrap_subset() {
+    let directory = temporary_directory("std-root");
+    let source = directory.join("main.xts");
+    for program in [
+        "fn main(): void { std.println(1); }",
+        "fn main(): void { std.println(std.time.unixMillis()); }",
+        r#"import { time, os, fs, println } from "std";
+           fn main(): void { os.sleepMillis(1); println(time.unixMillis()); }"#,
+        r#"import * as lib from "std"; fn main(): void { lib.println(lib.time.unixMillis()); }"#,
+        "fn main(): void { const std = 1; std.toString(); }",
+    ] {
+        fs::write(&source, program).unwrap();
+        assert_success(
+            &Command::new(compiler())
+                .arg("--check")
+                .arg(&source)
+                .output()
+                .unwrap(),
+        );
+    }
+    fs::remove_dir_all(directory).unwrap();
+}
+
+#[test]
 fn checks_std_import_boundaries_and_omits_unused_output_runtime() {
     let directory = temporary_directory("std-imports");
     let source = directory.join("main.xts");
     for (program, message) in [
-        ("fn main(): void { std.print(1); }", "unknown value `std`"),
+        (
+            "fn main(): void { std.Print(1); }",
+            "does not export a function",
+        ),
         (
             "fn main(): void { printString(\"old\"); }",
             "unknown function `printString`",
@@ -521,9 +548,17 @@ fn completes_namespace_exports_from_an_unsaved_buffer() {
     );
     assert!(!relative.contains("secret"), "{relative}");
 
-    for document in [
+    for doc in [
         "fn main() { std.§ }",
         "import { print } from 'std'; fn main() { std.§ }",
+    ] {
+        assert_eq!(complete(doc), std);
+    }
+    assert_eq!(
+        complete("fn main() { std.time.unix§ }"),
+        complete("import { time } from 'std'; fn main() { time.unix§ }")
+    );
+    for document in [
         "import * as std from 'std'; fn main() { object.std.§ }",
         "import * as std from 'std'; fn main() { // std.§\n}",
         "import * as std from 'std'; fn main() { /* std.§ */ }",
@@ -883,8 +918,15 @@ fn emits_compact_checked_arithmetic_across_modules() {
     let c = fs::read_to_string(c_source).unwrap();
     for path in [entry, dependency] {
         assert_eq!(
-            c.matches(path.canonicalize().unwrap().to_str().unwrap())
-                .count(),
+            c.matches(
+                &path
+                    .canonicalize()
+                    .unwrap()
+                    .to_str()
+                    .unwrap()
+                    .replace('\\', "\\\\")
+            )
+            .count(),
             1
         );
     }
@@ -1128,7 +1170,10 @@ fn emits_object_header_and_links_from_c() {
     );
     let run = Command::new(&harness_binary).output().unwrap();
     assert!(run.status.success());
-    assert_eq!(String::from_utf8_lossy(&run.stdout), "42\n");
+    assert_eq!(
+        String::from_utf8_lossy(&run.stdout),
+        if cfg!(windows) { "42\r\n" } else { "42\n" }
+    );
     fs::remove_dir_all(directory).unwrap();
 }
 
@@ -1239,7 +1284,10 @@ fn exported_slices_check_c_abi_preconditions() {
         "{}",
         String::from_utf8_lossy(&valid.stderr)
     );
-    assert_eq!(String::from_utf8_lossy(&valid.stdout), "7\n");
+    assert_eq!(
+        String::from_utf8_lossy(&valid.stdout),
+        if cfg!(windows) { "7\r\n" } else { "7\n" }
+    );
     let invalid = Command::new(&harness_binary)
         .arg("invalid")
         .output()
@@ -1361,19 +1409,20 @@ fn check_mode_reports_inferred_hints_without_invoking_the_c_compiler() {
     assert!(stdout.contains("\"label\": \": number\""), "{stdout}");
     assert!(stdout.contains("\"label\": \": string\""), "{stdout}");
     assert!(stdout.contains("\"label\": \": u32\""), "{stdout}");
-    let canonical = fs::canonicalize(&source).unwrap();
+    let canonical = fs::canonicalize(&source)
+        .unwrap()
+        .to_string_lossy()
+        .replace('\\', "\\\\");
     let root_hints = stdout
         .lines()
-        .filter(|line| {
-            line.contains("\"label\":") && line.contains(&canonical.display().to_string())
-        })
+        .filter(|line| line.contains("\"label\":") && line.contains(&canonical))
         .count();
     assert_eq!(
         root_hints, 3,
         "explicit root annotations must not produce inferred-type hints:\n{stdout}"
     );
     assert!(
-        stdout.contains(&format!("\"path\": \"{}\"", canonical.display())),
+        stdout.contains(&format!("\"path\": \"{canonical}\"")),
         "{stdout}"
     );
     assert!(
@@ -2866,6 +2915,7 @@ fn invalidates_cache_when_include_directory_gains_a_shadow_header() {
     fs::remove_dir_all(directory).unwrap();
 }
 
+#[cfg(unix)]
 #[test]
 fn cache_handles_dependency_paths_containing_tabs() {
     let directory = temporary_directory("cache-tab-path");
@@ -3498,17 +3548,15 @@ fn rejects_cache_entries_copied_to_another_key() {
     assert!(cache.join(&second_key).is_dir());
 
     fs::remove_dir_all(cache.join(&second_key)).unwrap();
-    let copy = Command::new("cp")
-        .arg("-R")
-        .arg(cache.join(&first_key))
-        .arg(cache.join(&second_key))
-        .output()
+    fs::create_dir(cache.join(&second_key)).unwrap();
+    for entry in fs::read_dir(cache.join(&first_key)).unwrap() {
+        let entry = entry.unwrap();
+        fs::copy(
+            entry.path(),
+            cache.join(&second_key).join(entry.file_name()),
+        )
         .unwrap();
-    assert!(
-        copy.status.success(),
-        "{}",
-        String::from_utf8_lossy(&copy.stderr)
-    );
+    }
     let repaired_output = directory.join("repaired").join("app");
     let repaired = compile_with_cache(&second_source, &repaired_output, &cache, &["--release"]);
     assert_success(&repaired);

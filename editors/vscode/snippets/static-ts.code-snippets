@@ -1,9 +1,33 @@
 {
+  "XTS grouped standard library import": {
+    "scope": "static-ts",
+    "prefix": "import-std-group",
+    "body": ["import { ${1:collect, json, res, strings} } from \"std\";", "$0"],
+    "description": "Import multiple standard modules from std"
+  },
   "XTS standard library import": {
     "scope": "static-ts",
     "prefix": "import-std",
     "body": ["import * as ${1:std} from \"std\";", "$0"],
     "description": "Import the XTS standard library namespace"
+  },
+  "XTS bytes import": {
+    "scope": "static-ts",
+    "prefix": "import-bytes",
+    "body": ["import { bytes } from \"std\";", "$0"],
+    "description": "Import byte buffers and UTF-8 conversion from std"
+  },
+  "XTS bytes from UTF-8": {
+    "scope": "static-ts",
+    "prefix": "bytes-utf8",
+    "body": [
+      "const ${1:encoded} = std.bytes.fromUtf8(\"${2:hello}\");",
+      "if ($1.ok) {",
+      "  const ${3:buffer}: std.bytes.Buffer = $1.value;",
+      "  $0",
+      "}"
+    ],
+    "description": "Encode text and access its byte buffer on success"
   },
   "XTS time import": {
     "scope": "static-ts",
@@ -15,7 +39,31 @@
     "scope": "static-ts",
     "prefix": "import-os",
     "body": ["import * as ${1:os} from \"os\";", "$0"],
-    "description": "Import sleep and process APIs"
+    "description": "Import argument, environment, working directory, sleep and process APIs"
+  },
+  "XTS path import": {
+    "scope": "static-ts",
+    "prefix": "import-path",
+    "body": ["import { path } from \"std\";", "$0"],
+    "description": "Import path operations from std"
+  },
+  "XTS OS and path import": {
+    "scope": "static-ts",
+    "prefix": "import-os-path",
+    "body": ["import { os, path } from \"std\";", "$0"],
+    "description": "Import process context and path operations together"
+  },
+  "XTS path join": {
+    "scope": "static-ts",
+    "prefix": "path-join",
+    "body": ["const ${1:file} = std.path.join(\"${2:config}\", \"${3:app.json}\");", "$0"],
+    "description": "Join two path segments with the platform separator"
+  },
+  "XTS environment variable": {
+    "scope": "static-ts",
+    "prefix": "os-env",
+    "body": ["const ${1:config} = std.os.env(\"${2:XTS_CONFIG}\");", "$0"],
+    "description": "Read an environment variable as a nullable string"
   },
   "XTS task import": {
     "scope": "static-ts",
@@ -28,6 +76,62 @@
     "prefix": "import-fs",
     "body": ["import * as ${1:fs} from \"fs\";", "$0"],
     "description": "Import file and directory APIs"
+  },
+  "XTS read text file": {
+    "scope": "static-ts",
+    "prefix": "fs-read-text",
+    "body": [
+      "const ${1:read} = std.fs.readText(\"${2:input.txt}\");",
+      "if ($1.ok) {",
+      "  const ${3:text} = $1.text;",
+      "  $0",
+      "} else {",
+      "  std.println($1.code);",
+      "}"
+    ],
+    "description": "Read a UTF-8 file and check the result (Windows)"
+  },
+  "XTS write text file": {
+    "scope": "static-ts",
+    "prefix": "fs-write-text",
+    "body": [
+      "const ${1:written} = std.fs.writeText(\"${2:output.txt}\", \"${3:hello}\");",
+      "if ($1.ok) {",
+      "  std.println($1.bytesWritten);",
+      "} else {",
+      "  std.println($1.code);",
+      "}",
+      "$0"
+    ],
+    "description": "Create or overwrite a UTF-8 file and check the result (Windows)"
+  },
+  "XTS read binary file": {
+    "scope": "static-ts",
+    "prefix": "fs-read-bytes",
+    "body": [
+      "const ${1:read} = std.fs.readBytes(\"${2:input.bin}\");",
+      "if ($1.ok) {",
+      "  const ${3:buffer} = $1.data;",
+      "  $0",
+      "} else {",
+      "  std.println($1.code);",
+      "}"
+    ],
+    "description": "Read a binary file and check the result (Windows)"
+  },
+  "XTS write binary file": {
+    "scope": "static-ts",
+    "prefix": "fs-write-bytes",
+    "body": [
+      "const ${1:written} = std.fs.writeBytes(\"${2:output.bin}\", ${3:buffer});",
+      "if ($1.ok) {",
+      "  std.println($1.bytesWritten);",
+      "} else {",
+      "  std.println($1.code);",
+      "}",
+      "$0"
+    ],
+    "description": "Create or overwrite a binary file and check the result (Windows)"
   },
   "XTS HTTP import": {
     "scope": "static-ts",
@@ -136,10 +240,16 @@
     "body": ["fn ${1:identity}<${2:T}>(${3:value}: ${2}): ${2} {", "\treturn ${3};", "}", "$0"],
     "description": "Declare a synchronous generic function"
   },
+  "XTS result namespace import": {
+    "scope": "static-ts",
+    "prefix": "import-res",
+    "body": ["import { res } from \"std\";", "$0"],
+    "description": "Use res.Result and res.Option"
+  },
   "XTS outcome types import": {
     "scope": "static-ts",
     "prefix": "import-result",
-    "body": ["import { Option, Result } from \"result\";", "$0"],
+    "body": ["import { Option, Result } from \"res\";", "$0"],
     "description": "Import the Option and Result types"
   },
   "XTS extern declaration": {
@@ -289,26 +399,51 @@
   "XTS typed set": {
     "scope": "static-ts",
     "prefix": "set",
-    "body": ["const ${1:seen} = new Set<${2:string}>();", "$0"],
-    "description": "Create a typed Set after importing Set from collect"
+    "body": ["const ${1:seen} = new std.collect.Set<${2:string}>();", "$0"],
+    "description": "Create a typed Set"
   },
   "XTS typed map": {
     "scope": "static-ts",
     "prefix": "map",
-    "body": ["const ${1:items} = new Map<${2:string}, ${3:i32}>();", "$0"],
-    "description": "Create a typed Map after importing Map from collect"
+    "body": ["const ${1:items} = new std.collect.Map<${2:string}, ${3:i32}>();", "$0"],
+    "description": "Create a typed Map"
+  },
+  "XTS map traversal": {
+    "scope": "static-ts",
+    "prefix": "map-foreach",
+    "body": ["${1:items}.forEach((value, key) => {", "  $0", "});"],
+    "description": "Visit Map values and keys in insertion order"
+  },
+  "XTS set traversal": {
+    "scope": "static-ts",
+    "prefix": "set-foreach",
+    "body": ["${1:seen}.forEach((value) => {", "  $0", "});"],
+    "description": "Visit Set values in insertion order"
   },
   "XTS integer map": {
     "scope": "static-ts",
     "prefix": "map-i32",
-    "body": ["const ${1:scores} = new Map<i32, i32>();", "$0"],
-    "description": "Create an integer Map after importing Map from collect"
+    "body": ["const ${1:scores} = new std.collect.Map<i32, i32>();", "$0"],
+    "description": "Create an integer Map"
   },
   "XTS TCP import": {
     "scope": "static-ts",
     "prefix": "net-import",
     "body": ["import * as ${1:net} from \"net\";", "$0"],
     "description": "Import the native TCP module"
+  },
+  "XTS async TCP connect": {
+    "scope": "static-ts",
+    "prefix": "net-connect-async",
+    "body": [
+      "const ${1:connected} = await net.connectAsync(${2:endpoint}, ${3:5000});",
+      "if (${1}.ok) {",
+      "\tconst ${4:stream} = ${1}.stream;",
+      "\t$0",
+      "\tnet.close(${4});",
+      "}"
+    ],
+    "description": "Connect to an IPv4 or IPv6 endpoint with a timeout in milliseconds"
   },
   "XTS fixed-length array": {
     "scope": "static-ts",

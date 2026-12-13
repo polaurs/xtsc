@@ -5,6 +5,11 @@
 #include <stdio.h>
 #include <time.h>
 
+// Older macOS bundles use int directly for socket descriptors.
+#ifndef XTS_DESCRIPTOR_H
+typedef int xts_descriptor;
+#endif
+
 static struct {
   xts_async_loop loop;
   xts_net_scope sockets;
@@ -33,7 +38,7 @@ static void drain_peer(xts_async_loop *loop, xts_async_job *job) {
   while (state.queued_bytes != 0) {
     const size_t capacity = state.queued_bytes < sizeof(buffer) ? state.queued_bytes : sizeof(buffer);
     size_t received;
-    int descriptor;
+    xts_descriptor descriptor;
     const uint8_t status = xts_tcp_try_io(state.peer, buffer, capacity, false, &received, &descriptor);
     if (status == XTS_NET_WOULD_BLOCK) break;
     assert(status == XTS_NET_OK && received > 0);
@@ -65,7 +70,9 @@ static void verify_timeout(size_t stream, uint32_t milliseconds) {
 #endif
 
 int main(void) {
+#ifndef _WIN32
   alarm(8);
+#endif
   xts_enter_net_scope(&state.sockets);
   xts_async_tcp_attach(&state.loop, &state.sockets);
   const uint32_t loopback = UINT32_C(0x7f000001);
@@ -74,18 +81,22 @@ int main(void) {
   assert(xts_tcp_listen(loopback, 0, 8, &listener, &port) == XTS_NET_OK);
   assert(xts_tcp_connect(loopback, port, &writer) == XTS_NET_OK);
   assert(xts_tcp_accept(listener, &state.peer) == XTS_NET_OK);
-  const int writer_fd = xts_net_find(writer, XTS_NET_TCP_STREAM)->descriptor;
-  const int peer_fd = xts_net_find(state.peer, XTS_NET_TCP_STREAM)->descriptor;
+  const xts_descriptor writer_fd = xts_net_find(writer, XTS_NET_TCP_STREAM)->descriptor;
+  const xts_descriptor peer_fd = xts_net_find(state.peer, XTS_NET_TCP_STREAM)->descriptor;
+#ifdef _WIN32
+  assert(!xts_net_find(writer, XTS_NET_TCP_STREAM)->nonblocking);
+#else
   assert((fcntl(writer_fd, F_GETFL) & O_NONBLOCK) == 0);
+#endif
   const int buffer_size = 4096;
-  assert(setsockopt(writer_fd, SOL_SOCKET, SO_SNDBUF, &buffer_size, sizeof(buffer_size)) == 0);
-  assert(setsockopt(peer_fd, SOL_SOCKET, SO_RCVBUF, &buffer_size, sizeof(buffer_size)) == 0);
+  assert(setsockopt(writer_fd, SOL_SOCKET, SO_SNDBUF, (const char *)&buffer_size, sizeof(buffer_size)) == 0);
+  assert(setsockopt(peer_fd, SOL_SOCKET, SO_RCVBUF, (const char *)&buffer_size, sizeof(buffer_size)) == 0);
 
   // A transient full send buffer can clear when an ACK arrives, even though
   // the receiving application has not read. Require sustained backpressure.
   enum { consecutive_waits = 30 };
   unsigned blocked = 0;
-  int descriptor = -1;
+  xts_descriptor descriptor = -1;
   for (size_t attempt = 0; attempt < 2000; ++attempt) {
     size_t sent;
     const uint8_t status = xts_tcp_try_io(writer, payload, sizeof(payload), true, &sent, &descriptor);
@@ -100,7 +111,11 @@ int main(void) {
     }
   }
   assert(blocked == consecutive_waits && state.queued_bytes > 0 && descriptor == writer_fd);
+#ifdef _WIN32
+  assert(xts_net_find(writer, XTS_NET_TCP_STREAM)->nonblocking);
+#else
   assert((fcntl(writer_fd, F_GETFL) & O_NONBLOCK) != 0);
+#endif
 
 #ifdef XTS_TEST_TCP_WRITE_DEADLINE
   verify_timeout(writer, 0);

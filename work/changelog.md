@@ -351,3 +351,47 @@ HTTP 标准库提供 `http.header` 和 `http.query`。`POST /guarded-count` 显�
 ### 2026-12-11 · work-2 · v77 路由回调跳转与 HTTP JWT
 
 定义查询可跳转到用作回调的具名函数。`jwt.verifyHs256` 验证签名与声明，HTTP 示例接入 Bearer。双路径自举、55 项完整门禁、74 项编辑器回归及真实宿主通过。已全局安装 v77 和 VS Code 0.1.54。 [工作记录](work-2.md#2026-12-11--v77-路由回调跳转与-http-jwt) · [装机](../target/self-host/work-2-v77-http-jwt-installed.json)
+
+### 2026-12-12 · work-19 · Windows x64 与路线图
+
+已认领 Windows 本机基准与路线图校对。核对便携包、自举复现与运行示例，按依赖整理后续工作和验收条件。[工作记录](work-19.md)
+
+本机基准和 KV 快照专项已完成。Windows stage2、stage3 均通过服务重启和写入失败回归。留存 8 项各 21 次的启动、检查和无缓存构建记录。后续建议先做集合有序遍历和 Windows 构建缓存。[工作结果](work-19.md#本机结果) · [下一批工作](../docs/roadmap.md#下一批工作建议)
+
+work-19 继续推进原生 Map、Set 的 `forEach` 和 Windows 整程序缓存，保留 KV 双表作为后续 Map JSON 编码的对照。[范围与验收](work-19.md#p0--windows-缓存与有序遍历)
+
+work-19 两项 P0 已在 Windows 本机验收。双路径自举结果一致，遍历全类型和缓存失效专项通过。候选便携包在 `dist/xtsc-windows-x64-p0`，后续转向 Map JSON 编码和分模块构建。[本机验收](work-19.md#本机验收) · [构建对照](../bootstrap/README.md#windows-整程序缓存)
+
+work-19 接续 P1，负责字符串键 Map 的 JSON 编码、KV 单表迁移及 Windows 分模块构建。[当前范围](work-19.md#p1--map-json-与-windows-分模块构建)
+
+work-19 已验证 Map JSON、KV 快照双向兼容和 Windows 分模块构建。便携包在 `dist/xtsc-windows-x64-p1-r2`。52 模块的两类编辑分别重编 1、2 个，构建时间仍高于目标。[P1 本机验收](work-19.md#p1-本机验收) · [性能对照](../bootstrap/README.md#windows-分模块构建)
+
+work-19 接续 XTS 常驻检查服务，负责自举驱动、会话缓存、编辑器协议回归及 Windows 包。[范围](work-19.md#常驻检查服务)
+
+work-19 已在 Windows 自举驱动交付 `check-server` v2 与扩展 0.1.56。两代输出匹配单次命令，独立 VS Code 宿主验证保存和错误恢复。小文件的扩展检查耗时下降，保存到诊断事件的中位耗时仍约 75 毫秒。[验收](work-19.md#常驻检查验收) · [复现](../bootstrap/README.md#windows-常驻检查服务)
+
+work-19 接续事件循环上的 IPv4 和 IPv6 异步 TCP 主动连接。[范围](work-19.md#异步-tcp-主动连接)
+
+work-19 已在 Windows x64 验证异步 TCP 主动连接、超时与关闭回收。两代通过 32 客户端回环及原有收发、服务端专项。便携包在 `dist/xtsc-windows-x64-async-connect`，扩展 0.1.57 通过隔离宿主验证。[验收和后续](work-19.md#异步连接验收)
+
+work-19 继续优化 Windows 分模块构建，复测预处理、工具链校验和链接耗时。[范围](work-19.md#windows-增量构建提速)
+
+work-19 已验证 Windows incremental-r3 便携包。52 模块 Release 无改动和私有编辑的 p95 降至 239.6、337.4 毫秒，尚未达标。54 个示例在三种分模块缓存状态下的 PE 一致。[验收和后续](work-19.md#增量提速验收)
+
+work-19 接续 Windows 固定 Rust seed、工具链与离线恢复演练。[范围](work-19.md#windows-固定-seed-与离线恢复)
+
+work-19 已验证 Windows 固定 seed、源码离线重建与三条自举路径。恢复资料在 `dist/xtsc-windows-x64-recovery-v1-r2`，独立宿主与隔离 CI 待验收。[验收和后续](work-19.md#windows-离线恢复验收)
+
+work-19 已验证 Windows std-r3 和 VS Code 扩展 0.1.58。加入隐式 `std`、按需组合导入、标准库命名检查和旧网络类型兼容。[范围和结果](work-19.md#2026-12-13--windows-标准库统一入口与命名)
+
+work-19 在 Windows 自举版统一了 `collect.Map`、`collect.Set`、`res.Result` 和 `res.Option`。旧的 `"result"` 导入路径保留。VS Code 0.1.59 支持类型补全、自动导入与定义跳转。[迁移与验证](work-19.md#标准库限定类型名与-res)
+
+work-19 完成 Windows 自举版 `path`、`os` 进程信息和 VS Code 0.1.60。注册表已解除 15 个子模块的限制，使用临时 40 项注册表验证了加载、补全、去重和缓存。[交付与验收](work-19.md#windows-路径与进程信息)
+
+work-19 完成 `bytes.Buffer`、Windows `fs.readText` 与 `fs.writeText`、配置文件校验和复制、VS Code 0.1.61。R2 修正了仅使用字符串查找或编码时的增量生成和 Windows DLL 客户端链接。[交付与验收](work-19.md#windows-字节缓冲区与文本文件)
+
+work-19 完成 Windows `fs.readBytes`、`fs.writeBytes` 和 VS Code 0.1.62。UTF-8 文本与二进制文件可共用字符串路径和读上限。[验收记录](work-19.md#windows-二进制文件读写)
+
+work-19 完成 Windows 文件和目录操作的六个字符串路径重载及 VS Code 0.1.63 验收。[交付记录](work-19.md#windows-文件与目录路径重载)
+
+work-19 完成 Windows 安全目录枚举、集合结果类型检查与 VS Code 0.1.64 验收。[交付记录](work-19.md#windows-安全目录枚举) · [下一批工作](../docs/roadmap.md#下一批工作建议)

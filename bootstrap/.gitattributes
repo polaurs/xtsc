@@ -1,0 +1,4 @@
+corpus/windows/*.xts text eol=lf
+goldens/seed-windows-*/* text eol=lf
+seeds/*/xtsc.exe binary
+seeds/*/source.tar.gz binary

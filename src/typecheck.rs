@@ -2762,9 +2762,24 @@ impl<'a> Checker<'a> {
                 name,
                 name_span,
             } => {
-                if let AstExprKind::Ident(namespace) = &base.kind
-                    && self.lookup(namespace).is_none()
-                    && let Some(target) = symbols.namespaces.get(namespace)
+                let namespace = match &base.kind {
+                    AstExprKind::Ident(root) if self.lookup(root).is_none() => {
+                        Some(Cow::Borrowed(root.as_str()))
+                    }
+                    AstExprKind::Member {
+                        base: owner,
+                        name: child,
+                        ..
+                    } => match &owner.kind {
+                        AstExprKind::Ident(root) if self.lookup(root).is_none() => {
+                            Some(Cow::Owned(format!("{root}.{child}")))
+                        }
+                        _ => None,
+                    },
+                    _ => None,
+                };
+                if let Some(namespace) = namespace
+                    && let Some(target) = symbols.namespaces.get(namespace.as_ref())
                 {
                     let candidates = match self.module_symbols[*target].exports.get(name) {
                         Some(candidates) => candidates,

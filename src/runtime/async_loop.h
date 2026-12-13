@@ -1,6 +1,7 @@
 #ifndef XTS_ASYNC_LOOP_H
 #define XTS_ASYNC_LOOP_H
 
+#include "descriptor.h"
 #include <stdbool.h>
 #include <stddef.h>
 #include <stdint.h>
@@ -73,9 +74,9 @@ bool xts_async_after(xts_async_loop *loop, xts_async_job *job, uint32_t delay_ms
 // A watch is one-shot. Readiness, hangup and errors queue the job for retry.
 // Wake watches before a managed descriptor can be reused to let each job
 // detect its closed handle. The descriptor remains owned by its caller.
-bool xts_async_watch(xts_async_loop *loop, xts_async_job *job, int descriptor, bool write);
-bool xts_async_watch_events(xts_async_loop *loop, xts_async_job *job, int descriptor, short events);
-void xts_async_wake_fd(xts_async_loop *loop, int descriptor);
+bool xts_async_watch(xts_async_loop *loop, xts_async_job *job, xts_descriptor descriptor, bool write);
+bool xts_async_watch_events(xts_async_loop *loop, xts_async_job *job, xts_descriptor descriptor, short events);
+void xts_async_wake_fd(xts_async_loop *loop, xts_descriptor descriptor);
 
 // Dispatch children through the loop so nested awaits do not grow the C stack.
 // Register all children before returning to the loop to await them together.

@@ -1,4 +1,4 @@
-import { Option, Result } from "result";
+import { Option, Result } from "res";
 import { println } from "std";
 
 type Reading<T> = { readonly value: T; };

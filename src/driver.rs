@@ -377,12 +377,17 @@ pub fn compile(options: &BuildOptions) -> Result<BuildResult, DriverError> {
     } else {
         None
     };
-    let temporary_output = staging_directory.join(
+    let mut temporary_output = staging_directory.join(
         output
             .file_name()
             .map(|name| name.to_string_lossy().into_owned())
             .unwrap_or_else(|| "output".to_owned()),
     );
+    // MinGW appends .exe to an extensionless linker output. Give the staged
+    // file an explicit suffix and publish it under the caller's exact name.
+    if cfg!(windows) && options.emit == Emit::Executable && temporary_output.extension().is_none() {
+        temporary_output.set_extension("exe");
+    }
     let mut command = Command::new(&options.compiler);
     configure_compiler(&mut command, options);
     command
@@ -395,13 +400,19 @@ pub fn compile(options: &BuildOptions) -> Result<BuildResult, DriverError> {
     if options.emit == Emit::Object {
         command.arg("-c");
     } else {
-        if options.emit == Emit::Dylib {
+        if cfg!(windows) && options.emit == Emit::Dylib {
+            command.arg("-shared");
+        } else if options.emit == Emit::Dylib {
             command.arg("-dynamiclib").arg("-fPIC");
             command
                 .arg("-install_name")
                 .arg(dylib_install_name(&output));
         }
-        command.arg("-lm");
+        if cfg!(windows) {
+            command.arg("-Wl,--no-insert-timestamp,--stack,16777216");
+        } else {
+            command.arg("-lm");
+        }
     }
     let result = command.output().map_err(|error| {
         DriverError::new(format!(
@@ -893,7 +904,10 @@ fn read_dependencies(dependency_path: &Path, generated_c: &Path) -> std::io::Res
     let mut current = String::new();
     let mut characters = normalized[separator + 1..].chars().peekable();
     while let Some(character) = characters.next() {
-        if character == '\\' {
+        if character == '\\' && cfg!(windows) && !matches!(characters.peek(), Some(' ' | '#')) {
+            // Clang writes Windows path separators literally, even for UNC paths.
+            current.push(character);
+        } else if character == '\\' {
             let Some(escaped) = characters.next() else {
                 return Err(std::io::Error::new(
                     std::io::ErrorKind::InvalidData,
@@ -1012,13 +1026,16 @@ fn compiler_identity(compiler: &str) -> std::io::Result<String> {
 }
 
 fn resolved_compiler_path(compiler: &str) -> Option<PathBuf> {
-    let configured = Path::new(compiler);
+    let mut configured = PathBuf::from(compiler);
+    if cfg!(windows) && configured.extension().is_none() {
+        configured.set_extension("exe");
+    }
     let path = if configured.components().count() > 1 {
         Some(configured.to_path_buf())
     } else {
         std::env::var_os("PATH").and_then(|path| {
             std::env::split_paths(&path)
-                .map(|directory| directory.join(configured))
+                .map(|directory| directory.join(&configured))
                 .find(|candidate| candidate.is_file())
         })
     };
@@ -1095,12 +1112,14 @@ fn temp_directory(operation: &str) -> Result<PathBuf, DriverError> {
         std::process::id(),
         timestamp_nonce()
     ));
-    let mut builder = fs::DirBuilder::new();
+    let builder = fs::DirBuilder::new();
     #[cfg(unix)]
-    {
+    let builder = {
         use std::os::unix::fs::DirBuilderExt;
+        let mut builder = builder;
         builder.mode(0o700);
-    }
+        builder
+    };
     builder.create(&path).map_err(|error| {
         DriverError::new(format!(
             "cannot create temporary directory `{}`: {error}",
@@ -1263,6 +1282,7 @@ fn replace_file(from: &Path, to: &Path) -> Result<(), DriverError> {
 #[cfg(test)]
 mod tests {
     use std::fs;
+    use std::path::Path;
     use std::time::{SystemTime, UNIX_EPOCH};
 
     use super::read_dependencies;
@@ -1278,21 +1298,27 @@ mod tests {
         fs::create_dir_all(&parent).unwrap();
         let root = fs::canonicalize(&parent).unwrap();
         let source = root.join("program.c");
-        let header = root.join("header with \t tab, $dollar and space.h");
+        let header = root.join(if cfg!(windows) {
+            "header with $dollar and space.h"
+        } else {
+            "header with \t tab, $dollar and space.h"
+        });
         fs::write(&source, "").unwrap();
         fs::write(&header, "").unwrap();
         let dependency_path = root.join("program.d");
-        let escaped_header = header
-            .to_string_lossy()
-            .replace('$', "$$")
-            .replace(' ', "\\ ");
+        let escape = |path: &Path| {
+            path.to_string_lossy()
+                .replace('$', "$$")
+                .replace('#', "\\#")
+                .replace(' ', "\\ ")
+        };
         fs::write(
             &dependency_path,
             format!(
                 "{}: {} {}\n",
                 source.display(),
-                source.display(),
-                escaped_header
+                escape(&source),
+                escape(&header)
             ),
         )
         .unwrap();

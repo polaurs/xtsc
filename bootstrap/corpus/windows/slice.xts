@@ -1,0 +1,7 @@
+export fn sum(values: Slice<u32>): u32 {
+  let total: u32 = 0;
+  for (let index: usize = 0; index < values.length; index++) {
+    total = total + values[index];
+  }
+  return total;
+}

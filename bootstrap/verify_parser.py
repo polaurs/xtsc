@@ -38,7 +38,10 @@ def shape(nodes, index):
     if kind == "binary":
         return (node["operator"], shape(nodes, node["left"]), shape(nodes, node["right"]))
     if kind == "type":
-        return (kind, node["name"], [shape(nodes, arg) for arg in node["arguments"]])
+        name = node["name"]
+        if "qualifier" in node:
+            name = ("member", shape(nodes, node["qualifier"]), name)
+        return (kind, name, [shape(nodes, arg) for arg in node["arguments"]])
     if kind == "cast":
         return (kind, shape(nodes, node["value"]), shape(nodes, node["type"]))
     if kind == "array":
@@ -53,7 +56,7 @@ def verify_module_ast(ast, source):
         "group": "child", "nullable_type": "child", "unary": "operand", "non_null": "operand",
         "binary": "left right", "call": "callee",
         "member": "base", "index": "base index", "cast": "value type", "field": "value", "new": "type",
-        "import": "path", "function_type": "returnType", "arrow": "body", "if": "condition then", "while": "condition body",
+        "type_alias": "target", "import": "path", "function_type": "returnType", "arrow": "body", "if": "condition then", "while": "condition body",
         "switch": "selector", "switch_case": "body",
         "for": "body", "unsafe": "body", "assignment": "target value", "inc_dec": "target",
         "expression_statement": "expression", "await": "expression",
@@ -101,10 +104,14 @@ def verify_module_ast(ast, source):
             assert source[name["start"]:name["end"]].decode("utf-8") == node["name"], node
 
         references = [node[key] for key in single_refs.get(kind, "").split()]
+        if kind == "type" and "qualifier" in node:
+            references.append(node["qualifier"])
         if kind == "field" and "initializer" in node:
             references.append(node["initializer"])
-        if kind == "class_declaration":
+        if kind in ("class_declaration", "call"):
             references.extend(node.get("typeArguments", []))
+        if kind in ("type_declaration", "function"):
+            references.extend(node.get("typeParameters", []))
         references.extend(node[key] for key in optional_refs.get(kind, "").split() if node[key] is not None)
         lists = []
         if kind in list_refs:
@@ -136,7 +143,7 @@ def verify(parser, source, compiler):
     def read_ast(path, status=0, module=False):
         nonlocal count
         flags = ["--module"] if module else []
-        result = subprocess.run([parser, *flags, path], capture_output=True, text=True, timeout=10)
+        result = subprocess.run([parser, *flags, path], capture_output=True, encoding="utf-8", timeout=10)
         assert result.returncode == status, (path, result.returncode, result.stderr, result.stdout[:500])
         assert not result.stderr, result.stderr
         ast = json.loads(result.stdout)
@@ -145,7 +152,7 @@ def verify(parser, source, compiler):
         return ast
 
     def parse(text, status=0, module=False):
-        source.write_text(text, encoding="utf-8")
+        source.write_bytes(text.encode("utf-8"))  # AST offsets refer to these exact bytes, including on Windows.
         return read_ast(source, status, module)
 
     cases = {
@@ -162,6 +169,12 @@ def verify(parser, source, compiler):
         "new Map<i32, i32>().size": ("member", ("new", ("type", "Map", [
             ("type", "i32", []), ("type", "i32", []),
         ]), []), "size"),
+        "new collect.Set<string>()": (
+            "new", ("type", ("member", "collect", "Set"), [("type", "string", [])]), []),
+        "new std.collect.Map<string, i32>()": (
+            "new", ("type", ("member", ("member", "std", "collect"), "Map"), [
+                ("type", "string", []), ("type", "i32", []),
+            ]), []),
         "f()(x)": ("call", ("call", "f", []), ["x"]),
         "ptrRead(ptrOffset(parser.tokens.data, parser.offset))": (
             "call", "ptrRead", [("call", "ptrOffset", [

@@ -1,0 +1,88 @@
+import { fs, json, os, path, strings } from "std";
+
+fn configName(index: usize): string {
+  const arg = os.arg(index);
+  if (arg != null) { return arg; }
+  const value = os.env("XTS_CONFIG");
+  if (value != null) { return value; }
+  return "config.json";
+}
+
+fn resolve(name: string): string | null {
+  if (path.isAbsolute(name)) { return path.normalize(name); }
+  // A drive-relative name such as C:config.json needs per-drive state.
+  if (name.length == 0 || strings.indexOf(name, ":") == 1) { return null; }
+  return path.join(os.cwd(), name);
+}
+
+fn sameText(left: string, right: string): boolean {
+  return left.length == right.length && strings.startsWith(left, right);
+}
+
+fn checkConfig(file: string, copy: string | null): i32 {
+  const input = fs.readText(file);
+  if (!input.ok) {
+    if (input.code == 2) { std.println("Config file not found"); }
+    else if (input.code == 13) { std.println("Invalid UTF-8"); }
+    else if (input.code == 14) { std.println("Config exceeds 16 MiB"); }
+    else { std.println(`Read failed (code ${input.code})`); }
+    return 3;
+  }
+  const parsed = json.parse(input.text);
+  if (!parsed.ok) {
+    std.println(`Invalid JSON at offset ${parsed.offset}`);
+    return 4;
+  }
+  if (copy == null) {
+    std.println("Valid JSON");
+    return 0;
+  }
+  // Preserve formatting and line endings. Only publish validated JSON.
+  const output = fs.writeText(copy, input.text);
+  if (!output.ok) {
+    std.println(`Write failed (code ${output.code})`);
+    return 5;
+  }
+  const saved = fs.readText(copy);
+  if (!saved.ok) {
+    std.println("Cannot read back the copy");
+    return 6;
+  }
+  if (!sameText(saved.text, input.text)) {
+    std.println("Copy verification failed");
+    return 6;
+  }
+  std.println(`Verified ${output.bytesWritten} bytes`);
+  return 0;
+}
+
+fn usage(): i32 {
+  std.println("Usage: config-path [--check | --copy destination] [file]");
+  return 2;
+}
+
+fn main(): i32 {
+  const mode = os.arg(1);
+  let index: usize = 1;
+  let copy: string | null = null;
+  if (mode != null) {
+    if (sameText(mode, "--check")) { index = 2; }
+    if (sameText(mode, "--copy")) {
+      const destination = os.arg(2);
+      if (destination == null) { return usage(); }
+      const target = resolve(destination);
+      if (target == null) { return usage(); }
+      copy = target;
+      index = 3;
+    }
+  }
+  if (os.argCount() > index + 1) { return usage(); }
+  const file = resolve(configName(index));
+  if (file == null) {
+    std.println("Expected a non-empty path without a relative drive prefix");
+    return 2;
+  }
+  if (index != 1) { return checkConfig(file, copy); }
+  std.println(file);
+  return 0;
+}

@@ -95,43 +95,37 @@ class CheckServer {
 
     const id = ++this.nextId;
     const encodedPath = Buffer.from(filePath, "utf8").toString("hex");
-    await writeAsync(this.child.stdin, `${mode} ${id} ${encodedPath}\n`);
-
-    let header;
     try {
-      header = await withTimeout(
-        this.reader.readLine(),
+      return await withTimeout(
+        this.exchange(mode, id, encodedPath),
         this.requestTimeoutMs,
         "check request timed out",
       );
     } catch (error) {
       throw this.decorateError(error);
     }
-    const separator = header.indexOf(" ");
-    if (separator <= 0) {
-      throw this.decorateError(new Error(`invalid check response header: ${header}`));
+  }
+
+  async exchange(mode, id, encodedPath) {
+    await writeAsync(this.child.stdin, `${mode} ${id} ${encodedPath}\n`);
+    const header = await this.reader.readLine();
+    if (!/^\d+ \d+$/.test(header)) {
+      throw new Error(`invalid check response header: ${header}`);
     }
+    const separator = header.indexOf(" ");
     const responseId = Number(header.slice(0, separator));
     const length = Number(header.slice(separator + 1));
     if (!Number.isSafeInteger(responseId) || responseId !== id) {
-      throw this.decorateError(
-        new Error(`check response id ${responseId} does not match request ${id}`),
-      );
+      throw new Error(`check response id ${responseId} does not match request ${id}`);
     }
-    if (!Number.isSafeInteger(length) || length < 0) {
-      throw this.decorateError(new Error(`invalid check response length: ${length}`));
+    if (!Number.isSafeInteger(length) || length <= 0) {
+      throw new Error(`invalid check response length: ${length}`);
     }
 
-    let payload;
-    let newline;
-    try {
-      payload = await this.reader.readExactly(length);
-      newline = await this.reader.readExactly(1);
-    } catch (error) {
-      throw this.decorateError(error);
-    }
+    const payload = await this.reader.readExactly(length);
+    const newline = await this.reader.readExactly(1);
     if (newline[0] !== 0x0a) {
-      throw this.decorateError(new Error("check response is missing its trailing newline"));
+      throw new Error("check response is missing its trailing newline");
     }
 
     const stdout = payload.toString("utf8");
@@ -139,7 +133,7 @@ class CheckServer {
     try {
       value = parseCheckOutput(stdout);
     } catch (error) {
-      throw this.decorateError(new Error(`invalid JSON from check server: ${error.message}`));
+      throw new Error(`invalid JSON from check server: ${error.message}`);
     }
     return {
       code: value.success ? 0 : 1,
@@ -421,7 +415,7 @@ class BufferedProcessReader {
     this.ended = false;
     this.failure = undefined;
     stream.on("data", (chunk) => {
-      this.buffer = Buffer.concat([this.buffer, Buffer.from(chunk)]);
+      this.buffer = this.buffer.length === 0 ? chunk : Buffer.concat([this.buffer, chunk]);
       this.wake();
     });
     stream.once("end", () => {
@@ -452,13 +446,24 @@ class BufferedProcessReader {
   }
 
   async readExactly(length) {
-    while (this.buffer.length < length) {
+    // The self-hosted checker also reports call sites. Consume large frames
+    // as they arrive instead of copying the entire prefix for every chunk.
+    const chunks = [];
+    let remaining = length;
+    while (this.buffer.length < remaining) {
       this.throwIfClosed();
+      if (this.buffer.length) {
+        chunks.push(this.buffer);
+        remaining -= this.buffer.length;
+        this.buffer = Buffer.alloc(0);
+      }
       await this.wait();
     }
-    const value = this.buffer.subarray(0, length);
-    this.buffer = this.buffer.subarray(length);
-    return value;
+    const tail = this.buffer.subarray(0, remaining);
+    this.buffer = this.buffer.subarray(remaining);
+    if (!chunks.length) return tail;
+    chunks.push(tail);
+    return Buffer.concat(chunks, length);
   }
 
   throwIfClosed() {

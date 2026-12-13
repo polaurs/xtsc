@@ -1,10 +1,12 @@
 import * as std from "std";
 import { matchConcreteArguments } from "./binder.xts";
-import { Bytes, appendByte, byteAt, emptyBytes } from "./buffer.xts";
+import { Bytes, appendByte, byteAt, emptyBytes, matches } from "./buffer.xts";
+import { namespaceBytes, namespaceIndex, standardRoot, visibleBinding, sourceName } from "./standard.xts";
 import { Lexer, Span, Tokens, dispose, lexForCompletion, quoteBytes, readSource } from "./lexer.xts";
-import { ParsedSource, builtinTypeKind, collectionArity, collectionPair, printScalarSpelling, specializeCollection, parseSource, disposeAst, disposeParsedSource, firstModuleItem, linkAt, namespaceSpecifier, nodeAt, parseClassOutline, parseExportSignatures, parseRecordOutline, tokenAt } from "./parser.xts";
-import { appendRange, asyncIntrinsicDeclaration, cBytes, isJsonStringifyDeclaration, isTaskSpawnDeclaration, printlnScalar, resolveImportPath, resolveInput, resolveCollectModule, resolveJsonModule, resolveNetModule, resolveOsModule, resolveHttpModule, resolveTaskModule } from "./loader.xts";
-import { calloc, exit, free, memcmp, putchar, realpath } from "./platform.xts";
+import { ParsedSource, builtinTypeKind, collectionArity, collectionPair, printScalarSpelling, specializeCollection, parseSource, parseTokens, disposeAst, disposeParsedSource, firstModuleItem, linkAt, namespaceSpecifier, qualifierRoot, nodeAt, parseClassOutline, parseExportSignatures, parseRecordOutline, tokenAt } from "./parser.xts";
+import { appendRange, asyncIntrinsicDeclaration, cBytes, isJsonStringifyDeclaration, isTaskSpawnDeclaration, printlnScalar, resolveImportPath, resolveInput, resolveLibrary } from "./loader.xts";
+import { calloc, exit, free, memcmp, putchar } from "./platform.xts";
+import { realpath } from "./host.xts";
 
 type MemberSite = { present: boolean; receiver: Span; rootToken: usize; lastToken: usize; dotToken: usize; prefix: Bytes; };
 type Member = { name: Bytes; node: usize; };
@@ -114,6 +116,12 @@ fn printType(file: ParsedSource, node: usize): void {
       std.print("("); printParameters(file, syntax.parameters, false); std.print(") => ");
       printType(file, syntax.returnType);
     } else if (syntax.kind == "type") {
+      if (syntax.qualifier != 0) {
+        printIdentifier(file, qualifierRoot(file, syntax.qualifier));
+        std.print(".");
+        const qualifier = nodeAt(file, syntax.qualifier - 1).syntax;
+        if (qualifier.kind == "member") { printIdentifier(file, qualifier.name); std.print("."); }
+      }
       const scalar = builtinTypeKind(file, syntax.name);
       if (scalar >= 2 && scalar <= 8) { printScalarSpelling(scalar); }
       else { printIdentifier(file, syntax.name); }
@@ -276,11 +284,11 @@ fn printLibrarySignature(file: ParsedSource, node: usize, library: i32): void {
       std.print("\"acceptAsync(listener: TcpListener): Promise<StreamResult>\"");
     } else if (operation == 28) {
       std.print("\"workers(count: u32, task: Promise<void>): Promise<void>\"");
-    } else { printSignature(file, node, false, operation == 23 || operation == 29); }
+    } else { printSignature(file, node, false, operation == 23 || operation == 29 || operation == 51); }
   });
 }
 
-fn printMembers(file: ParsedSource, functions: usize, fields: usize, instance: boolean, jsonModule: boolean, stdModule: boolean, library: i32, prefix: Bytes): void {
+fn printMembers(file: ParsedSource, functions: usize, fields: usize, instance: boolean, jsonModule: boolean, stdModule: boolean, library: i32, prefix: Bytes, comma: boolean): void {
   unsafe(() => {
     if (functions == 0 && fields == 0) { return; }
     const model: Member = { name: prefix, node: 0 };
@@ -296,7 +304,7 @@ fn printMembers(file: ParsedSource, functions: usize, fields: usize, instance: b
     }
     let index: usize = 0;
     while (index < count) {
-      if (index > 0) { std.print(","); }
+      if (comma || index > 0) { std.print(","); }
       const start = index;
       const first = ptrRead(ptrOffset(members, index));
       std.print("{\"name\":"); quoteBytes(first.name, 0, first.name.length);
@@ -329,23 +337,126 @@ fn printMembers(file: ParsedSource, functions: usize, fields: usize, instance: b
   });
 }
 
-fn printNamespace(state: Lexer, site: MemberSite, input: Bytes, stdPath: Bytes): void {
+fn printNamespaces(standard: Bytes, prefix: Bytes): boolean {
   unsafe(() => {
+    let printed = false;
+    let index: usize = 1;
+    while (true) {
+      const name = namespaceBytes(index);
+      if (name.length == 0) { break; }
+      index++;
+      if (name.length < prefix.length || (prefix.length != 0 && memcmp(name.data, prefix.data, prefix.length) != 0)) {
+        free(name.data); continue;
+      }
+      const path = resolveImportPath(standard, name, standard);
+      if (path.length == 0) { free(name.data); continue; }
+      free(path.data);
+      if (printed) { std.print(","); }
+      std.print("{\"name\":"); quoteBytes(name, 0, name.length);
+      std.print(",\"kind\":\"module\",\"signatures\":[\"std.");
+      for (let i: usize = 0; i < name.length; i++) { putchar(byteAt(name, i) as i32); }
+      std.print("\"]}");
+      free(name.data);
+      printed = true;
+    }
+    return printed;
+  });
+}
+
+fn namespacePath(state: Lexer, local: ParsedSource, receiver: Span, child: Span, nested: boolean): Bytes {
+  unsafe(() => {
+    let path = namespaceSpecifier(state, receiver);
+    const root = bytesBetween(state.source, receiver.start, receiver.end);
+    if (path.length == 0 && matches(root, "std") && standardRoot(local, root)) { path = root; }
+    if (!nested) { return path; }
+    if (!matches(path, "std")) { return emptyBytes(); }
+    const name = bytesBetween(state.source, child.start, child.end);
+    if (namespaceIndex(name) == 0) { return emptyBytes(); }
+    return name;
+  });
+}
+
+// Read exported type names and generic parameters from the actual module.
+// In a value position, modules with functions still show callable headers.
+fn printExportedTypes(file: ParsedSource, prefix: Bytes): void {
+  unsafe(() => {
+    let next = firstModuleItem(file);
+    let comma = false;
+    while (next != 0) {
+      const link = linkAt(file, next);
+      next = link.next;
+      const decl = nodeAt(file, link.node).syntax;
+      let token: usize = 0;
+      let args: usize = 0;
+      let kind = "type";
+      if (decl.kind == "class_declaration" && decl.exported) {
+        token = decl.name;
+        args = decl.typeArguments;
+        kind = "class";
+      } else if (decl.kind == "type_declaration" && decl.exported) {
+        token = decl.name;
+        args = decl.typeParameters;
+      } else if (decl.kind == "type_alias" && decl.exported) { token = decl.name; }
+      else if (decl.kind == "interface_declaration" && decl.exported) { token = decl.name; kind = "interface"; }
+      else { continue; }
+      const name = sourceName(file, tokenAt(file.lexer.tokens, token).span);
+      if (prefix.length > name.length || (prefix.length != 0 && memcmp(name.data, prefix.data, prefix.length) != 0)) { continue; }
+      if (comma) { std.print(","); }
+      comma = true;
+      std.print("{\"name\":"); quoteBytes(name, 0, name.length);
+      std.print(",\"kind\":\""); std.print(kind); std.print("\",\"signatures\":[\"");
+      printIdentifier(file, token);
+      if (args != 0) {
+        std.print("<");
+        while (args != 0) {
+          const argument = linkAt(file, args);
+          const parameter = nodeAt(file, argument.node);
+          if (parameter.syntax.kind == "identifier") { printIdentifier(file, parameter.span); }
+          else { printType(file, argument.node); }
+          args = argument.next;
+          if (args != 0) { std.print(", "); }
+        }
+        std.print(">");
+      }
+      std.print("\"]}");
+    }
+  });
+}
+
+fn typeSite(state: Lexer, site: MemberSite): boolean {
+  unsafe(() => {
+    if (site.prefix.length != 0 && byteAt(site.prefix, 0) >= 65 && byteAt(site.prefix, 0) <= 90) { return true; }
+    if (site.rootToken == 0) { return false; }
+    const before = tokenAt(state.tokens, site.rootToken - 1);
+    if (before.kind == 11 || before.kind == 21) { return true; }
+    if (before.kind != 0) { return false; }
+    const word = bytesBetween(state.source, before.span.start, before.span.end);
+    return matches(word, "new") || matches(word, "as");
+  });
+}
+
+fn printNamespace(state: Lexer, local: ParsedSource, site: MemberSite, input: Bytes, stdPath: Bytes): void {
+  unsafe(() => {
+    if (site.rootToken != site.lastToken && site.lastToken != site.rootToken + 2) { return; }
+    const specifier = namespacePath(state, local, site.receiver, tokenAt(state.tokens, site.lastToken).span,
+        site.rootToken != site.lastToken);
+    if (specifier.length == 0) { return; }
     const resolved = realpath(input.data, nullPtr());
     let importer = input;
     if (!ptrIsNull(resolved)) { importer = cBytes(resolved); }
-    const target = resolveImportPath(importer, namespaceSpecifier(state, site.receiver), stdPath);
+    const target = resolveImportPath(importer, specifier, stdPath);
     free(resolved);
     if (target.length == 0) { return; }
     const contents = readSource(target.data);
     const standard = resolveInput(stdPath).path;
     const stdModule = compareName(standard, target) == 0;
-    const json = resolveJsonModule(standard);
+    const children = stdModule && contents.error == 0 && printNamespaces(standard, site.prefix);
+    const json = resolveLibrary(standard, "json");
     const jsonModule = json.length == target.length && memcmp(json.data, target.data, target.length) == 0;
-    const os = resolveOsModule(standard);
-    const net = resolveNetModule(standard);
-    const http = resolveHttpModule(standard);
-    const task = resolveTaskModule(standard);
+    const os = resolveLibrary(standard, "os");
+    const net = resolveLibrary(standard, "net");
+    const http = resolveLibrary(standard, "http");
+    const task = resolveLibrary(standard, "task");
     let library: i32 = 0;
     if (compareName(os, target) == 0) { library = 1; }
     else if (compareName(net, target) == 0) { library = 2; }
@@ -360,7 +471,13 @@ fn printNamespace(state: Lexer, site: MemberSite, input: Bytes, stdPath: Bytes):
     free(target.data);
     if (contents.error != 0) { return; }
     const file = parseExportSignatures(contents.bytes);
-    printMembers(file, firstModuleItem(file), 0, false, jsonModule, stdModule, library, site.prefix);
+    if (!stdModule && (typeSite(state, site) || firstModuleItem(file) == 0)) {
+      const module = parseTokens(file.lexer, true);
+      if (module.status == 0) { printExportedTypes(module, site.prefix); }
+      disposeAst(module);
+    } else {
+      printMembers(file, firstModuleItem(file), 0, false, jsonModule, stdModule, library, site.prefix, children);
+    }
     disposeParsedSource(file);
   });
 }
@@ -373,10 +490,6 @@ fn containsReceiver(file: ParsedSource, functionNode: usize, receiver: Span): bo
     const span = nodeAt(file, syntax.body - 1).span;
     return span.start < receiver.start && receiver.end <= span.end;
   });
-}
-
-fn sourceName(file: ParsedSource, span: Span): Bytes {
-  unsafe(() => { return bytesBetween(file.lexer.source, span.start, span.end); });
 }
 
 fn fieldTypeName(file: ParsedSource, fields: usize, name: Bytes): Bytes {
@@ -464,7 +577,7 @@ fn printRecordPath(owner: ParsedSource, fields: usize, site: MemberSite, input: 
       const body = nodeAt(file, variant.node).syntax;
       if (variant.next != 0 || body.kind != "record_type") { break; }
       if (cursor == site.lastToken) {
-        printMembers(file, 0, body.fields, true, false, false, 0, site.prefix);
+        printMembers(file, 0, body.fields, true, false, false, 0, site.prefix, false);
         break;
       }
       cursor = cursor + 2;
@@ -488,7 +601,7 @@ fn printThisMembers(file: ParsedSource, site: MemberSite, input: Bytes, stdPath:
       inside = containsReceiver(file, link.node + 1, site.receiver);
       method = link.next;
     }
-    if (inside && site.rootToken == site.lastToken) { printMembers(file, syntax.methods, syntax.fields, true, false, false, 0, site.prefix); }
+    if (inside && site.rootToken == site.lastToken) { printMembers(file, syntax.methods, syntax.fields, true, false, false, 0, site.prefix, false); }
     else if (inside) { printRecordPath(file, syntax.fields, site, input, stdPath); }
   });
 }
@@ -522,45 +635,6 @@ fn localCompletionSource(state: Lexer, site: MemberSite): ParsedSource {
   });
 }
 
-fn visibleBinding(file: ParsedSource, receiver: Span): usize {
-  unsafe(() => {
-    const name = sourceName(file, receiver);
-    let best: usize = 0;
-    let latest: usize = 0;
-    for (let index: usize = 0; index < file.ast.parser.nodes.length; index++) {
-      const scope = nodeAt(file, index);
-      if (receiver.start < scope.span.start || receiver.end > scope.span.end) { continue; }
-      const syntax = scope.syntax;
-      let next: usize = 0;
-      let candidate: usize = 0;
-      if (syntax.kind == "block") { next = syntax.statements; }
-      else if (syntax.kind == "function") { next = syntax.parameters; }
-      else if (syntax.kind == "arrow") { next = syntax.parameters; }
-      else if (syntax.kind == "for") { candidate = syntax.initializer; }
-      while (next != 0 || candidate != 0) {
-        if (next != 0) {
-          const item = linkAt(file, next);
-          candidate = item.node + 1;
-          next = item.next;
-        }
-        const entry = nodeAt(file, candidate - 1);
-        if (entry.span.end <= receiver.start && entry.span.start >= latest) {
-          const binding = entry.syntax;
-          let token: usize = 0;
-          if (binding.kind == "binding") { token = binding.name; }
-          else if (binding.kind == "parameter") { token = binding.name; }
-          if (token != 0 && compareName(name, sourceName(file, tokenAt(file.lexer.tokens, token).span)) == 0) {
-            best = candidate;
-            latest = entry.span.start;
-          }
-        }
-        candidate = 0;
-      }
-    }
-    return best;
-  });
-}
-
 // Resolve annotations, constructors and chains of earlier local aliases.
 fn localType(file: ParsedSource, declaration: usize, receiverAsserted: boolean): usize {
   unsafe(() => {
@@ -591,7 +665,10 @@ fn localType(file: ParsedSource, declaration: usize, receiverAsserted: boolean):
       const expr = value.syntax;
       if (expr.kind == "new") {
         const ty = nodeAt(file, expr.typeNode).syntax;
-        if (ty.kind != "type" || visibleBinding(file, tokenAt(file.lexer.tokens, ty.name).span) != 0) { return 0; }
+        if (ty.kind != "type") { return 0; }
+        let root = tokenAt(file.lexer.tokens, ty.name).span;
+        if (ty.qualifier != 0) { root = qualifierRoot(file, ty.qualifier); }
+        if (visibleBinding(file, root) != 0) { return 0; }
         return expr.typeNode + 1;
       }
       if (expr.kind != "identifier") { break; }
@@ -608,19 +685,29 @@ fn printLocalMembers(file: ParsedSource, local: usize, site: MemberSite, input: 
     const ty = nodeAt(file, typeHandle - 1).syntax;
     if (ty.kind != "type") { return; }
     const name = sourceName(file, tokenAt(file.lexer.tokens, ty.name).span);
-    const handle = typeBinding(file, name, false, true, file, ty.arguments);
-    if (handle == 0) { return; }
-    const decl = nodeAt(file, handle - 1).syntax;
-    if (decl.kind != "import") {
-      if (decl.kind == "class_declaration") { printMembers(file, decl.methods, decl.fields, true, false, false, 0, site.prefix); }
-      return;
+    let specifier = emptyBytes();
+    if (ty.qualifier != 0) {
+      const root = qualifierRoot(file, ty.qualifier);
+      const qualifier = nodeAt(file, ty.qualifier - 1).syntax;
+      if (qualifier.kind == "member") { specifier = namespacePath(file.lexer, file, root, qualifier.name, true); }
+      else { specifier = namespacePath(file.lexer, file, root, root, false); }
+      if (specifier.length == 0) { return; }
+    } else {
+      const handle = typeBinding(file, name, false, true, file, ty.arguments);
+      if (handle == 0) { return; }
+      const decl = nodeAt(file, handle - 1).syntax;
+      if (decl.kind != "import") {
+        if (decl.kind == "class_declaration") { printMembers(file, decl.methods, decl.fields, true, false, false, 0, site.prefix, false); }
+        return;
+      }
+      const literal = nodeAt(file, decl.path).syntax;
+      if (literal.kind != "string") { return; }
+      specifier = tokenAt(file.lexer.tokens, literal.token).text;
     }
-    const literal = nodeAt(file, decl.path).syntax;
-    if (literal.kind != "string") { return; }
     const canonical = realpath(input.data, nullPtr());
     let importer = input;
     if (!ptrIsNull(canonical)) { importer = cBytes(canonical); }
-    const target = resolveImportPath(importer, tokenAt(file.lexer.tokens, literal.token).text, stdPath);
+    const target = resolveImportPath(importer, specifier, stdPath);
     free(canonical);
     if (target.length == 0) { return; }
     const contents = readSource(target.data);
@@ -630,7 +717,7 @@ fn printLocalMembers(file: ParsedSource, local: usize, site: MemberSite, input: 
     const pair = collectionPair(file, ty.arguments, arity);
     if (other.status == 0 && pair != 0) {
       const standard = resolveInput(stdPath).path;
-      const collect = resolveCollectModule(standard);
+      const collect = resolveLibrary(standard, "collect");
       if (compareName(target, collect) == 0) {
         let pairs: Array<boolean, 81>;
         for (let i: usize = 0; i < pairs.length; i++) { pairs[i] = i == pair; }
@@ -644,7 +731,7 @@ fn printLocalMembers(file: ParsedSource, local: usize, site: MemberSite, input: 
       const result = typeBinding(other, name, true, true, file, ty.arguments);
       if (result != 0) {
         const instance = nodeAt(other, result - 1).syntax;
-        if (instance.kind == "class_declaration") { printMembers(other, instance.methods, instance.fields, true, false, false, 0, site.prefix); }
+        if (instance.kind == "class_declaration") { printMembers(other, instance.methods, instance.fields, true, false, false, 0, site.prefix, false); }
       }
     }
     disposeParsedSource(other);
@@ -664,14 +751,14 @@ export fn complete(source: Bytes, cursor: usize, input: Bytes, stdPath: Bytes): 
       printThisMembers(file, site, input, stdPath);
       disposeParsedSource(file);
     } else {
-      if (site.present && site.rootToken == site.lastToken) {
+      if (site.present) {
         const file = localCompletionSource(state, site);
         let local: usize = 0;
         if (file.status == 0) { local = visibleBinding(file, site.receiver); }
         if (local == 0) {
-          if (site.dotToken == site.lastToken + 1) { printNamespace(state, site, input, stdPath); }
+          if (site.dotToken == site.lastToken + 1) { printNamespace(state, file, site, input, stdPath); }
         }
-        else { printLocalMembers(file, local, site, input, stdPath); }
+        else if (site.rootToken == site.lastToken) { printLocalMembers(file, local, site, input, stdPath); }
         disposeParsedSource(file);
       }
       dispose(state);

@@ -28,6 +28,29 @@ function memberRange(line, character) {
   };
 }
 
+// Try an import in the unsaved buffer only after ordinary completion found
+// no members. The compiler still decides whether this is a namespace access.
+function standardImportEdit(source, offset) {
+  const root = /(?:^|[^\w$.])(bytes|collect|fs|http|json|jwt|net|os|path|res|strings|task|time)[ \t]*\.[ \t]*(?:[A-Za-z_$][\w$]*)?$/
+    .exec(source.slice(0, offset));
+  if (!root) return undefined;
+  const name = root[1];
+  const receiver = root.index + root[0].indexOf(name);
+  if (/\.\s*$/.test(source.slice(0, receiver))) return undefined;
+  // Be conservative around explicit imports, including aliases and multiline lists.
+  for (const match of source.matchAll(/\bimport\s+(\*[\s\S]*?|\{[^}]*\})\s*from\s*["']/g)) {
+    if (match[1].split(/[^\w$]+/).includes(name)) return undefined;
+  }
+  if (new RegExp("\\b(?:fn|class|const|let|type|interface)\\s+" + name + "\\b").test(source)) return undefined;
+  // Merge into a simple leading group. Leave comments and multiline lists intact.
+  const group = /^\uFEFF?[ \t]*import[ \t]*\{[ \t]*([\w$]+(?:[ \t]*,[ \t]*[\w$]+)*)[ \t]*\}[ \t]*from[ \t]*["']std["']/.exec(source);
+  if (group) {
+    return { offset: group[0].search(/[ \t]*\}/), text: ", " + name, name };
+  }
+  const newline = source.includes("\r\n") ? "\r\n" : "\n";
+  return { offset: source.startsWith("\uFEFF") ? 1 : 0, text: 'import { ' + name + ' } from "std";' + newline, name };
+}
+
 function parseCompletionItems(output) {
   const response = JSON.parse(output);
   if (
@@ -48,4 +71,4 @@ function parseCompletionItems(output) {
   return response.items;
 }
 
-module.exports = { buildCompletionArguments, buildEditorQueryArguments, memberRange, parseCompletionItems };
+module.exports = { buildCompletionArguments, buildEditorQueryArguments, memberRange, parseCompletionItems, standardImportEdit };

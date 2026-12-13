@@ -37,32 +37,7 @@ static bool xts_text_includes(xts_string text, xts_string part) {
   return false;
 }
 
-// Measure and validate before writing so failed calls cannot modify output.
-static bool xts_text_encode_utf8(xts_string text, uint8_t *output, size_t capacity, size_t *length) {
-  static const uint8_t lead[] = {0, 0, 0xc0, 0xe0, 0xf0};
-  size_t written = 0;
-  for (size_t at = 0; at < text.len; ++at) {
-    uint32_t point = text.data[at];
-    if (point >= 0xd800 && point <= 0xdfff) {
-      if (point > 0xdbff || at + 1 == text.len) return false;
-      const uint32_t low = text.data[++at];
-      if (low < 0xdc00 || low > 0xdfff) return false;
-      point = 0x10000 + ((point - 0xd800) << 10) + (low - 0xdc00);
-    }
-    const size_t width = point < 0x80 ? 1 : point < 0x800 ? 2 : point < 0x10000 ? 3 : 4;
-    if (width > capacity - written) return false;
-    if (output != NULL) {
-      for (size_t byte = width - 1; byte > 0; --byte) {
-        output[written + byte] = (uint8_t)(0x80 | (point & 0x3f));
-        point >>= 6;
-      }
-      output[written] = (uint8_t)(lead[width] | point);
-    }
-    written += width;
-  }
-  *length = written;
-  return true;
-}
+#include "text_utf8.h"
 
 static bool xts_text_matches_ascii_range(xts_string text, const uint8_t *bytes, size_t length,
                                          size_t start, size_t end) {
@@ -86,25 +61,6 @@ static bool xts_text_encode_utf8_into(xts_string text, uint8_t *output, size_t c
 }
 
 #ifdef XTS_STRING_SCOPE
-#include "utf8.h"
-
-static void xts_text_decode_utf8_range(const uint8_t *bytes, size_t length,
-                                       size_t start, size_t end, xts_string *out, bool *valid) {
-  *valid = false;
-  if (start > end || end > length) return;
-  if (start == end) {
-    *out = (xts_string){0};
-    *valid = true;
-    return;
-  }
-  size_t units;
-  if (!xts_decode_utf8(bytes + start, end - start, NULL, &units)) return;
-  uint16_t *storage = xts_alloc_string(units, "strings.decodeUtf8", 0);
-  if (!xts_decode_utf8(bytes + start, end - start, storage, &units)) return;
-  *out = (xts_string){.data = storage, .len = units};
-  *valid = true;
-}
-
 // The emitter assigns the C type of the slice. Its arguments are temporaries.
 #define xts_text_decode_utf8(bytes, start, end, out, valid) \
   xts_text_decode_utf8_range((bytes).data, (bytes).length, start, end, out, valid)

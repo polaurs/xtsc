@@ -1,0 +1,248 @@
+// Protocol v2. The input stream is sequential, only successful checks may
+// replace the session graph, and every request resolves imports afresh.
+import { Bytes, emptyBytes, appendByte, byteAt, matches, appendAscii } from "./buffer.xts";
+import { validUTF8, readSource } from "./lexer.xts";
+import { Graph, emptyGraph, reloadProject, acceptProject, moduleAt, disposeGraph, resolveInput } from "./loader.xts";
+import { CheckPass, FunctionCache, emptyCache, disposeCache, compareProjects } from "./check_reuse.xts";
+import { runEditorCheck } from "./typecheck.xts";
+import { lintJson } from "./format.xts";
+import { report, decimal, traceCache } from "./driver_common.xts";
+import { ascii, terminate, disposeBytes, environment } from "./driver_bytes.xts";
+import { responseFile, seekResponse, stdoutStream } from "./host.xts";
+import { malloc, free, close, dup, dup2, fflush, ferror } from "./platform.xts";
+
+declare fn getchar(): i32;
+declare fn read(descriptor: i32, data: Ptr<u8>, length: usize): usize;
+declare fn write(descriptor: i32, data: Ptr<u8>, length: usize): usize;
+
+type Request = { valid: boolean; lint: boolean; id: usize; path: Bytes; error: string; };
+type Session = { graph: Graph; functions: FunctionCache; payload: Bytes; debug: boolean; };
+
+fn hexValue(byte: u8): i32 {
+  if (byte >= 48 && byte <= 57) { return (byte as i32) - 48; }
+  if (byte >= 65 && byte <= 70) { return (byte as i32) - 55; }
+  if (byte >= 97 && byte <= 102) { return (byte as i32) - 87; }
+  return -1;
+}
+
+fn parseRequest(line: Bytes): Request {
+  unsafe(() => {
+    let result: Request = { valid: false, lint: false, id: 0, path: emptyBytes(), error: "" };
+    let cursor: usize = 0;
+    while (cursor < line.length && byteAt(line, cursor) != 32) { cursor++; }
+    const command: Bytes = { data: line.data, length: cursor, capacity: 0 };
+    result.lint = matches(command, "lint");
+    if (!result.lint && !matches(command, "check")) { return result; }
+    if (cursor >= line.length) { return result; }
+    cursor++;
+    if (cursor < line.length && byteAt(line, cursor) == 43) { cursor++; }
+    const first = cursor;
+    // UINT64_MAX / 10, expressed without rounding a large numeric literal.
+    const limit: usize = (1844674407 as usize) * 1000000000 + 370955161;
+    while (cursor < line.length && byteAt(line, cursor) != 32) {
+      const digit = byteAt(line, cursor);
+      if (digit < 48 || digit > 57 || result.id > limit || (result.id == limit && digit > 53)) { return result; }
+      result.id = result.id * 10 + ((digit - 48) as usize);
+      cursor++;
+    }
+    if (cursor == first || cursor >= line.length) { return result; }
+    cursor++;
+    for (let i = cursor; i < line.length; i++) {
+      if (byteAt(line, i) == 32) { return result; }
+    }
+    result.valid = true;
+    if (cursor == line.length) { result.error = "check request path must not be empty"; return result; }
+    if ((line.length - cursor) % 2 != 0) {
+      result.error = "check request path has an odd number of hex digits";
+      return result;
+    }
+    let path = emptyBytes();
+    while (cursor < line.length) {
+      const high = hexValue(byteAt(line, cursor));
+      const low = hexValue(byteAt(line, cursor + 1));
+      if (high < 0 || low < 0) { result.error = "check request path contains a non-hex digit"; break; }
+      const value = high * 16 + low;
+      if (value == 0) { result.error = "check request path contains NUL"; break; }
+      path = appendByte(path, value as u8);
+      cursor = cursor + 2;
+    }
+    if (!validUTF8(path)) { result.error = "check request path is not valid UTF-8"; }
+    result.path = terminate(path);
+    return result;
+  });
+}
+
+fn sendBytes(fd: i32, bytes: Bytes): boolean {
+  unsafe(() => {
+    let offset: usize = 0;
+    while (offset < bytes.length) {
+      let count = bytes.length - offset;
+      if (count > 65536) { count = 65536; }
+      const sent = write(fd, ptrOffset(bytes.data, offset), count);
+      if (sent == 0 || sent > count) { return false; }
+      offset = offset + sent;
+    }
+    return true;
+  });
+}
+
+fn sendFrame(fd: i32, id: usize, payload: Bytes): boolean {
+  unsafe(() => {
+    if (payload.length == 0) { return false; }
+    let header = appendByte(decimal(emptyBytes(), id), 32);
+    header = appendByte(decimal(header, payload.length), 10);
+    let newline: u8 = 10;
+    const ok = sendBytes(fd, header) && sendBytes(fd, payload) && write(fd, addressOf(newline), 1) == 1;
+    disposeBytes(header);
+    return ok;
+  });
+}
+
+// The checker and linter already render JSON to stdout. Keep that exact
+// renderer and reuse one anonymous seekable file. The current cursor, never
+// the file size, delimits a shorter reply following a longer one.
+fn takeResponse(stream: Ptr<u8>): Bytes {
+  unsafe(() => {
+    if (fflush(stream) != 0 || ferror(stream) != 0) { return emptyBytes(); }
+    const length = seekResponse(1, 0, 1);
+    if (length == 0 || length > 2147483647 || seekResponse(1, 0, 0) != 0) { return emptyBytes(); }
+    const data = malloc(length);
+    if (ptrIsNull(data)) { return emptyBytes(); }
+    let offset: usize = 0;
+    while (offset < length) {
+      const count = read(1, ptrOffset(data, offset), length - offset);
+      if (count == 0 || count > length - offset) { free(data); return emptyBytes(); }
+      offset = offset + count;
+    }
+    if (seekResponse(1, 0, 0) != 0) { free(data); return emptyBytes(); }
+    return { data: data, length: length, capacity: length };
+  });
+}
+
+fn serverError(message: string): void {
+  unsafe(() => {
+    const path = ascii("<check-server>");
+    report(path, "check_request", message);
+    disposeBytes(path);
+  });
+}
+
+fn lintRequest(path: Bytes): void {
+  unsafe(() => {
+    const resolved = resolveInput(path);
+    if (resolved.path.length == 0) {
+      report(path, "input_path", "cannot resolve .xts entry file");
+      return;
+    }
+    const source = readSource(resolved.path.data);
+    free(resolved.path.data);
+    if (source.error != 0) { report(path, "source_read", "cannot read input source"); return; }
+    lintJson(path, source.bytes);
+    free(source.bytes.data);
+  });
+}
+
+fn traceRequest(id: usize, graph: Graph, reused: boolean, functions: usize): void {
+  unsafe(() => {
+    let hits: usize = 0;
+    for (let i: usize = 1; i <= graph.moduleCount; i++) {
+      if (moduleAt(graph, i).borrowed) { hits++; }
+    }
+    let message = decimal(appendAscii(emptyBytes(), "check "), id);
+    message = decimal(appendAscii(message, ": parsed modules reused "), hits);
+    message = decimal(appendByte(message, 47), graph.moduleCount);
+    message = decimal(appendAscii(message, ", functions reused "), functions);
+    if (reused) { message = appendAscii(message, ", result hit\n"); }
+    else { message = appendAscii(message, ", result miss\n"); }
+    sendBytes(2, message);
+    disposeBytes(message);
+  });
+}
+
+fn respond(request: Request, session: Ptr<Session>, standard: Bytes, stream: Ptr<u8>, output: i32): boolean {
+  unsafe(() => {
+    if (request.error.length != 0) { serverError(request.error); }
+    else if (request.lint) { lintRequest(request.path); }
+    else {
+      let state = ptrRead(session);
+      const project = reloadProject(request.path, standard, addressOf(state.graph));
+      let level: i32 = 0;
+      if (project.status == 0 && state.payload.length != 0) { level = compareProjects(state.graph, project.graph); }
+      if (level == 2) {
+        if (state.debug) { traceRequest(request.id, project.graph, true, 0); }
+        disposeGraph(project.graph);
+        return sendFrame(output, request.id, state.payload);
+      }
+      let pass: CheckPass = { previous: state.graph, saved: emptyCache(), next: emptyCache(), hits: 0 };
+      if (level == 1) { pass.saved = state.functions; }
+      const ok = project.status == 0 && runEditorCheck(project.graph, addressOf(pass)) == 0;
+      if (state.debug) { traceRequest(request.id, project.graph, false, pass.hits); }
+      if (ok) {
+        disposeCache(state.functions);
+        state.functions = pass.next;
+        acceptProject(addressOf(state.graph), project.graph);
+        disposeBytes(state.payload);
+        state.payload = takeResponse(stream);
+        ptrWrite(session, state);
+        return sendFrame(output, request.id, state.payload);
+      }
+      disposeCache(pass.next);
+      disposeGraph(project.graph);
+    }
+    const payload = takeResponse(stream);
+    const sent = sendFrame(output, request.id, payload);
+    disposeBytes(payload);
+    return sent;
+  });
+}
+
+fn serve(session: Ptr<Session>, standard: Bytes, stream: Ptr<u8>, output: i32): i32 {
+  unsafe(() => {
+    const greeting = ascii("XTS-CHECK-SERVER 2\n");
+    const started = sendBytes(output, greeting);
+    disposeBytes(greeting);
+    if (!started) { return 74; }
+    while (true) {
+      let line = emptyBytes();
+      let ch = getchar();
+      if (ch < 0) { return 0; }
+      while (ch >= 0 && ch != 10) {
+        if (line.length >= 1048576) { disposeBytes(line); traceCache("check request too long\n"); return 1; }
+        line = appendByte(line, ch as u8);
+        ch = getchar();
+      }
+      while (line.length > 0 && byteAt(line, line.length - 1) == 13) { line.length--; }
+      const request = parseRequest(line);
+      disposeBytes(line);
+      if (!request.valid) { traceCache("malformed check request: expected check|lint <id> <hex-path>\n"); return 1; }
+      const sent = respond(request, session, standard, stream, output);
+      disposeBytes(request.path);
+      if (!sent) { traceCache("cannot deliver check response\n"); return 74; }
+    }
+    return 0;
+  });
+}
+
+export fn runCheckServer(standard: Bytes): i32 {
+  unsafe(() => {
+    if (argumentCount() != 2) { traceCache("usage: xtsc check-server\n"); return 2; }
+    const stream = stdoutStream();
+    if (ptrIsNull(stream) || fflush(stream) != 0) { return 74; }
+    const output = dup(1);
+    if (output < 0) { return 74; }
+    const scratch = responseFile();
+    if (scratch < 0) { close(output); return 74; }
+    const redirected = dup2(scratch, 1);
+    close(scratch);
+    if (redirected < 0) { close(output); return 74; }
+    let session: Session = { graph: emptyGraph(), functions: emptyCache(), payload: emptyBytes(), debug: !ptrIsNull(environment("XTSC_CHECK_DEBUG").data) };
+    const status = serve(addressOf(session), standard, stream, output);
+    disposeCache(session.functions);
+    disposeGraph(session.graph);
+    disposeBytes(session.payload);
+    const restored = dup2(output, 1);
+    close(output);
+    if (restored < 0) { return 74; }
+    return status;
+  });
+}

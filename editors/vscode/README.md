@@ -1,7 +1,7 @@
 # XTS for VS Code
 
 This extension provides syntax highlighting, namespace member completion,
-function definition navigation, snippets, compiler diagnostics, lint warnings,
+function and type definition navigation, snippets, compiler diagnostics, lint warnings,
 inferred-type inlay hints, document formatting, and build and run commands for XTS.
 
 XTS uses `.xts` for implementations, native declarations, and generated
@@ -78,8 +78,9 @@ The existing type declaration and arrow scopes highlight this syntax. The
 compiler checks callback arguments, field initialization, and assignments in
 the editor.
 
-Use `type-generic` to declare a generic record and `import-result` to import
-`Option<T>` and `Result<T, E>`. The grammar highlights declaration parameters.
+Use `type-generic` to declare a generic record. Use `import-res` for
+`res.Option<T>` and `res.Result<T, E>` or `import-result` for a named import
+from `"res"`. The grammar highlights declaration parameters.
 Diagnostics and inferred-type hints use the compiler's concrete instances,
 such as `Result<Reading<i32>, InputError>`. HTTP route signatures display
 `Request<Slice<u8>>` for handlers receiving raw request bytes.
@@ -119,7 +120,9 @@ label uses `unknown_union_tag`. The extension publishes these code strings
 exactly as returned by `xtsc`. Switch support does not add dynamic dispatch to
 interface method calls.
 
-局部变量、具名参数和局部别名的点补全会读取对应类的字段和方法。从 `collect` 导入 `Map` 后，输入 `map` 可选择键和值类型，`map-i32` 可插入整数集合。输入 `scores.` 可查看当前实例的具体签名，例如 `get(key: string): boolean | null`。导入 `Set` 后可用 `set` 片段创建集合，点补全显示 `add`、`has`、`delete` 和 `size`。旧模块名 `collections` 不再解析。
+输入 `map`、`map-i32` 或 `set` 片段可以直接创建 `std.collect.Map` 和 `std.collect.Set`。通过 `collect` 或 `std.collect` 构造的实例、具名参数和局部别名都能补全对应的方法和字段。例如 `scores.` 可以显示 `get(key: string): boolean | null`。
+
+`map-foreach` 和 `set-foreach` 片段按插入顺序遍历集合。Map 回调先接收值，再接收键。Set 回调只接收元素。点补全会读取编译器随附的标准库，显示当前实例的回调类型。遍历时新增或删除键会触发运行时错误。
 
 ## Install
 
@@ -171,7 +174,8 @@ line and column numbers, as shown below.
 }
 ```
 
-The current Rust workspace build supports low-latency checks with this command.
+The current Rust workspace build and the Windows x64 self-hosted check-server
+bundle support low-latency checks with this command.
 
 ```sh
 xtsc check-server
@@ -182,19 +186,18 @@ requests. A request is `<check|lint> <id> <hex-path>`, where `hex-path` is the
 UTF-8 filesystem path encoded as hexadecimal. A response is
 `<id> <byte-length>`, a newline, exactly that many bytes of the existing check
 or lint JSON, and a trailing newline. The client verifies the handshake,
-request id, byte length and JSON before applying a result. The protocol is
-implemented by the current Rust workspace build. The frozen recovery seed lacks this protocol. A configured
-self-hosted `stage2/xtsc` that does not implement it is probed once per compiler
-identity and then uses the compatible one-shot commands.
+request id, byte length, trailing newline and JSON before applying a result.
+The timeout covers the full exchange, including the response body. A compiler
+without this protocol, such as the frozen recovery seed or Windows P1 r2, is
+probed once per compiler identity and then uses the compatible one-shot commands.
 
-The server keeps parsed modules for the lifetime of the VS Code window. The
-AST cache compares the canonical path, exact source text and module index.
-Function-body checks are reused only when the module interface summary and the
-exact function source are unchanged. Interface changes include imports,
-exports, type declarations and layouts, overload signatures, receivers,
-native symbols. Source edits, dependency edits and module
-graph changes therefore invalidate the affected results. A compiler rebuild
-changes the executable fingerprint and starts a fresh server.
+The server rereads dependencies on each check. Parsed modules require the same
+canonical path, source bytes and module index. The self-hosted driver retains
+the last successful graph and reuses its JSON when the entire graph matches.
+After an edit it can reuse checks for unchanged ordinary functions with stable
+declarations, positions and built-in type information. It conservatively
+rechecks bodies in projects using generic specialization, collections or tasks.
+A compiler rebuild changes the executable fingerprint and starts a fresh server.
 
 Optional parameters appear as `value?: T` in signatures. A nullable return type appears as `T | null`. The `if-present` snippet inserts a null guard. The `non-null` snippet inserts a checked postfix assertion, such as `value!`. For a local optional class parameter, `value!.` completes members of the class.
 
@@ -220,6 +223,13 @@ with `os.workers`. Completion shows `net.acceptAsync` and both forms of
 `net.readAsync`, including the one with a read timeout. Existing `await`
 highlighting and formatting also apply inside `while` and `for` bodies.
 
+With the async-connect compiler, use `net-connect-async` after importing
+`net`. Completion offers `net.connectAsync(endpoint)` and
+`net.connectAsync(endpoint, timeoutMs)` for both IPv4 and IPv6 endpoints.
+Bind the awaited `StreamResult`, check `.ok`, and close the stream after use.
+The snippet uses a 5,000 ms timeout. Omitting the timeout leaves the deadline
+to the operating system.
+
 Use `import-task` to import the task module and type `task.` to see
 `spawn(worker, ...args): Task<T>`. The `task-spawn` snippet submits a named
 function with scalar arguments and awaits the inferred handle. An async
@@ -244,9 +254,88 @@ for both `decodeUtf8` overloads. Completion and Go to Definition use the
 standard library modules shipped with the selected `xtsc`.
 Use `http-fetch` inside an async function to insert a call to `await http.fetch(...)`.
 
-In an `.xts` file, type `std.` after `import * as std from "std";` to see
-`print` and `println`. The same trigger works with namespace aliases for `std`
-and relative modules. Each exported function has one entry with its signatures.
+With the current self-hosted compiler, type `std.` without an import to list
+functions and child modules. Try `std.json.pa` or use the `import-std-group`
+snippet to insert `import { collect, json, res, strings } from "std";` and type
+`json.pa`. Both forms navigate to the same function. Type `res.R` for
+`Result<T, E>` and `new collect.M` for `Map<K, V>`. Go to Definition opens the
+original type or class. If `res` is a local name, use `std.res.Result`.
+Accepting a suggestion for a missing module, such as `strings.trim` or
+`res.Result`, also adds the import. A simple leading group is extended in place. Explicit namespace
+aliases and direct module imports still work. Module names use lowercase,
+functions and fields use lower camel case, and types use Pascal case.
+For example, `net.ipv6` returns `Ipv6Endpoint`. The Rust bootstrap subset
+exposes only `fs`, `os` and `time` as child modules.
+
+With a self-hosted compiler that ships `bytes.xts`, use `import-bytes` or
+accept a suggestion for `bytes.fr` or a type annotation such as `bytes.Bu`.
+The extension adds `bytes` to the import in either case. The `bytes-utf8`
+snippet uses `std.bytes` directly.
+
+```ts
+import { bytes } from "std";
+
+fn main(): void {
+  const encoded = bytes.fromUtf8("配置");
+  if (!encoded.ok) { return; }
+  const buffer: bytes.Buffer = encoded.value;
+  std.println(buffer.length);
+  const decoded = bytes.toUtf8(buffer);
+  if (decoded.ok) { std.println(decoded.text); }
+}
+```
+
+Type `bytes.` to complete `from`, `fromUtf8`, `toUtf8`, `at`, `slice` and
+`concat`. In a type annotation the choices are `Buffer`, `EncodeResult` and
+`DecodeResult`. A buffer's `length` counts bytes. `at` returns `null` outside
+the buffer. Go to Definition opens the declaration in `bytes.xts`.
+
+On Windows, `fs-read-text` and `fs-write-text` insert UTF-8 file operations
+with a check of the result's `ok` field. The write operation creates or
+overwrites the selected file. Type `fs.readT` to see both `readText(path)`
+and `readText(path, maxBytes)`. The default limit is 16 MiB. Go to Definition
+opens the overload used at the call site. A successful read exposes `text`
+and a successful write exposes `bytesWritten`. On failure inspect `code`,
+including 13 for invalid encoding and 14 for exceeding the read limit.
+
+For binary files, `fs-read-bytes` reads a `bytes.Buffer` from `read.data`
+after `read.ok` is checked. `fs-write-bytes` writes an existing buffer.
+On Windows, `fs.readBytes` offers the same optional byte limit as `fs.readText`.
+Go to Definition selects the matching overload. `fs.writeBytes` replaces
+the destination and reports `bytesWritten` on success.
+
+On Windows, `fs.fileSize`, `makeDirectory`, `removeFile`, `removeDirectory`,
+`renamePath` and `listDirectory` accept either string paths or UTF-8 byte
+slices. Use the same path type for both arguments of `renamePath`.
+With a string path, `fs.listDirectory(path)` returns a `DirectoryResult`.
+After checking `listing.ok`, use `listing.names.forEach` or `listing.names.has`.
+Pass a second argument to override the 65,536-entry limit. The three-argument
+overloads still write to a caller-supplied buffer. Go to Definition follows
+the overload chosen for the argument types and count.
+
+With a Windows self-hosted compiler that ships `path.xts`, use
+`import-os-path` for a grouped import, or `import-path` for just `path`.
+
+```ts
+import { os, path } from "std";
+
+fn main(): void {
+  const file = path.join(os.cwd(), "配置", "app.json");
+  std.println(file);
+  std.println(os.env("XTS_CONFIG"));
+}
+```
+
+Type `path.jo` to see the two- and three-argument forms of `join`. Accepting
+the suggestion adds `path` to a simple leading `std` import if needed.
+Go to Definition opens the selected overload. If a parameter or local
+variable is named `path`, use `std.path.join`. The `path-join` and `os-env`
+snippets use `std` directly and require no imports.
+
+Type `os.` to see `cwd()`, `platform()`, `argCount()`, `arg(index)` and
+`env(name)`. Argument zero is the executable. Missing arguments and unset
+environment variables return `null`. Empty strings remain empty.
+
 Inside a class constructor or instance method, type `this.` to complete
 fields and methods declared on the enclosing class. A prefix such as `this.va`
 filters the list. Completion for arbitrary instance expressions is pending.

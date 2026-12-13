@@ -2,22 +2,24 @@
 """Verify committed JSON snapshots with real process restarts and failed writes."""
 
 import argparse
-from contextlib import contextmanager
+from concurrent.futures import ThreadPoolExecutor
+from contextlib import contextmanager, nullcontext
 import json
 import os
 from pathlib import Path
-import pty
 import re
-import resource
 import select
 import signal
 import subprocess
 import tempfile
 
 from bootstrap import ROOT
-from self_host import bundle_compilers
+from self_host import WINDOWS, bundle_compilers, bundled_clang, source_manifest
 from verify_http_health import run
 from verify_http_kv import VALUE_LIMIT, request
+
+if not __debug__:
+    raise SystemExit("verify_http_kv_snapshot.py requires assertions")
 
 
 SNAPSHOT = "kv.json"
@@ -30,13 +32,40 @@ FAILED_TEXT = b"a" * VALUE_LIMIT
 
 
 def limit_file_writes():
+    import resource
+
     # EFBIG reaches the application's staging write instead of killing the server.
     signal.signal(signal.SIGXFSZ, signal.SIG_IGN)
     resource.setrlimit(resource.RLIMIT_FSIZE, (FILE_LIMIT, FILE_LIMIT))
 
 
 @contextmanager
+def windows_server(executable, work, arguments, limit_writes):
+    with subprocess.Popen([executable, *arguments], cwd=work, stdout=subprocess.PIPE,
+                          stderr=subprocess.PIPE) as child, ThreadPoolExecutor(max_workers=1) as reader:
+        try:
+            # Windows select() accepts sockets only. Bound the wait on the port announcement.
+            line = reader.submit(child.stdout.readline).result(timeout=10).strip()
+            assert line.isdigit() and 0 < int(line) <= 65535, (line, child.poll())
+            # A Windows reader without FILE_SHARE_DELETE prevents replacement of
+            # the current file. The new content can still be written to staging.
+            with ((work / SNAPSHOT).open("rb") if limit_writes else nullcontext()):
+                yield int(line)
+            assert child.poll() is None, child.returncode
+        finally:
+            if child.poll() is None:
+                child.terminate()
+            child.wait(timeout=5)
+
+
+@contextmanager
 def run_server(executable, work, *arguments, limit_writes=False):
+    if WINDOWS:
+        with windows_server(executable, work, arguments, limit_writes) as port:
+            yield port
+        return
+    import pty
+
     # A terminal flushes the port announcement before the first HTTP request.
     reader, writer = pty.openpty()
     child = None
@@ -94,7 +123,7 @@ def verify_restart(executable, work):
         for route in (KEY, UNCOMMITTED):
             request(port, "PUT", route, 500, FAILED_TEXT)
             assert snapshot.read_bytes() == committed
-            assert not list(work.glob(".xts-io.*"))
+            assert not list(work.glob(".xts-*" if WINDOWS else ".xts-io.*"))
             request(port, "GET", KEY, 200, expect=TEXT)
             request(port, "GET", UNCOMMITTED, 404)
         request(port, "GET", FIRST, 200)
@@ -105,7 +134,7 @@ def verify_restart(executable, work):
         request(port, "GET", UNCOMMITTED, 404)
         request(port, "PUT", KEY, 204, TEXT)
         assert snapshot.read_bytes() == committed
-        # The failed payload is valid and commits when the file limit is removed.
+        # The failed payload is valid and commits when the write restriction is removed.
         request(port, "PUT", KEY, 204, FAILED_TEXT)
         request(port, "GET", KEY, 200, expect=FAILED_TEXT)
         assert json.loads(snapshot.read_bytes())["second-key"] == FAILED_TEXT.decode()
@@ -158,14 +187,85 @@ def verify_store_limits(executable, work):
         request(port, "GET", "/kv/first", 200, expect=full_text.encode())
         assert snapshot.read_bytes() == previous
 
+    # Exactly 256 KiB including the LF fits. One extra byte must not be published.
+    entries = {f"item-{i}": "x" * VALUE_LIMIT for i in range(15)}
+    entries["last"] = ""
 
-def verify(compiler, sources, work, resources, cc):
-    example = sources / "examples/http-kv-server.xts"
-    for mode in ("whole", "incremental"):
+    def encoded():
+        return (json.dumps(entries, separators=(",", ":")) + "\n").encode()
+
+    remaining = 256 * 1024 - len(encoded())
+    assert 0 < remaining < VALUE_LIMIT
+    entries["last"] = "x" * remaining
+    exact = encoded()
+    snapshot.write_bytes(exact)
+    with run_server(executable, work, "--snapshot") as port:
+        request(port, "PUT", "/kv/last", 204, b"x" * remaining)
+        assert snapshot.read_bytes() == exact
+        request(port, "PUT", "/kv/last", 500, b"x" * (remaining + 1))
+        request(port, "GET", "/kv/last", 200, expect=b"x" * remaining)
+        assert snapshot.read_bytes() == exact
+        # Keep old keys and values alive across repeated replacements of a
+        # full snapshot. A captured map or short-lived string must not dangle.
+        for iteration in range(24):
+            entries["last"] = f"{iteration:02}" + "x" * (remaining - 2)
+            request(port, "PUT", "/kv/last", 204, entries["last"].encode())
+            assert snapshot.read_bytes() == encoded()
+        request(port, "GET", "/kv/item-0", 200, expect=entries["item-0"].encode())
+    with run_server(executable, work, "--snapshot") as port:
+        request(port, "GET", "/kv/last", 200, expect=entries["last"].encode())
+
+
+def server_command(compiler, sources, resources, cc, executable):
+    compile_command = [compiler, sources / "examples/http-kv-server.xts", "--release", *resources, "-o", executable]
+    if cc:
+        compile_command.extend(("--cc", cc))
+    if WINDOWS:
+        # Use an unbuffered stdout pipe in place of the POSIX pseudo-terminal.
+        # The shipped HTTP and snapshot sources are compiled unchanged.
+        output = executable.with_suffix(".c")
+        output.write_text("#include <stdio.h>\n"
+                          "__attribute__((constructor)) static void flush_port(void) { setbuf(stdout, NULL); }\n",
+                          encoding="ascii")
+        compile_command.extend(("--link", output))
+    return compile_command
+
+
+def verify_compatibility(previous, candidate, work):
+    work.mkdir()
+    snapshot = work / SNAPSHOT
+    with run_server(previous, work, "--snapshot") as port:
+        request(port, "PUT", KEY, 204, TEXT)
+        request(port, "PUT", FIRST, 204, b"")
+    legacy = snapshot.read_bytes()
+    with run_server(candidate, work, "--snapshot") as port:
+        request(port, "GET", KEY, 200, expect=TEXT)
+        request(port, "GET", FIRST, 200)
+        request(port, "PUT", KEY, 204, TEXT)
+        assert snapshot.read_bytes() == legacy
+        request(port, "PUT", FIRST, 204, TEXT)
+        request(port, "PUT", "/kv/third", 204, b"new")
+    current = snapshot.read_bytes()
+    with run_server(previous, work, "--snapshot") as port:
+        request(port, "GET", FIRST, 200, expect=TEXT)
+        request(port, "GET", "/kv/third", 200, expect=b"new")
+        request(port, "PUT", FIRST, 204, TEXT)
+        assert snapshot.read_bytes() == current
+
+
+def verify(compiler, sources, work, resources, cc, previous=None):
+    split = not WINDOWS or (sources / "src/runtime/windows_split.h").is_file()
+    modes = ("whole", "incremental") if split else ("whole",)
+    old = None
+    if previous:
+        old = work / ("previous.exe" if WINDOWS else "previous")
+        stage2, _ = bundle_compilers(previous)
+        run(server_command(stage2, previous / "sources", (), bundled_clang(previous) or cc, old), work)
+    for mode in modes:
         case = work / mode
         case.mkdir()
-        executable = case / "server"
-        compile_command = [compiler, example, "--cc", cc, "--release", *resources, "-o", executable]
+        executable = case / ("server.exe" if WINDOWS else "server")
+        compile_command = server_command(compiler, sources, resources, cc, executable)
         if mode == "incremental":
             compile_command.extend(("--incremental", "--cache-dir", case / "cache", "--verbose"))
         cold = run(compile_command, case)
@@ -174,6 +274,9 @@ def verify(compiler, sources, work, resources, cc):
             assert compiled, cold.stderr
             warm = run(compile_command, case)
             assert f"xtsc: module objects: {compiled[1]} hit, 0 compiled" in warm.stderr, warm.stderr
+        if old:
+            verify_compatibility(old, executable, case / "compatibility")
+            print(f"{compiler.parent.name} {mode}: previous and current snapshots read both ways and match byte-for-byte")
         verify_restart(executable, case)
         verify_invalid_snapshots(executable, case)
         verify_store_limits(executable, case)
@@ -185,15 +288,21 @@ def main():
     source = parser.add_mutually_exclusive_group(required=True)
     source.add_argument("--bundle", type=Path)
     source.add_argument("--compiler", type=Path)
+    parser.add_argument("--previous-bundle", type=Path, help="compare read/write compatibility with a prior service")
     args = parser.parse_args()
+    previous = args.previous_bundle.resolve(strict=True) if args.previous_bundle else None
     bundle = args.bundle.resolve(strict=True) if args.bundle else None
     compilers = bundle_compilers(bundle) if bundle else (args.compiler.resolve(strict=True),)
-    sources = bundle / "sources" if bundle else ROOT
-    resources = () if bundle else ("--std", sources / "stdlib/std.xts", "--runtime-dir", sources / "src")
-    cc = os.environ.get("XTSC_CC", "clang")
+    cc = os.environ.get("XTSC_CC") or bundled_clang(bundle)
     for compiler in compilers:
         with tempfile.TemporaryDirectory(prefix="xts-http-kv-snapshot-") as directory:
-            verify(compiler, sources, Path(directory).resolve(), resources, cc)
+            work = Path(directory).resolve()
+            sources = bundle / "sources" if bundle else ROOT
+            if WINDOWS and not bundle:
+                sources = work / "sources"
+                source_manifest(ROOT, sources)
+            resources = () if bundle else ("--std", sources / "stdlib/std.xts", "--runtime-dir", sources / "src")
+            verify(compiler, sources, work, resources, cc, previous)
 
 
 if __name__ == "__main__":

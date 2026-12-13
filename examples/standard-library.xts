@@ -1,0 +1,17 @@
+import { collect, json, res, strings } from "std";
+
+fn port(text: string): res.Result<i32, u8> {
+  return strings.parseInt(text);
+}
+
+fn main(): i32 {
+  const result = port("8080");
+  if (!result.ok) { return 1; }
+  const config = new collect.Map<string, i32>();
+  config.set("port", result.value);
+  const text = json.stringify(config);
+  if (!std.json.parse(text).ok) { return 2; }
+  std.println("config");
+  std.println(text);
+  return 0;
+}

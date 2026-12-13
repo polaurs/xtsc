@@ -13,15 +13,20 @@ type Store = { readonly load: Load; readonly save: Save; };
 type Routes = (data: Slice<u8>, head: RequestHead, body: Slice<u8>, search: RouteSearch) => RouteMatch;
 
 fn makeStore(persistent: boolean): Store {
-  const values = new Map<string, string>();
+  let values = new Map<string, string>();
   const load: Load = (key) => values.get(key);
   if (persistent) {
-    const keys = new Map<usize, string>();
-    if (!restoreSnapshot(values, keys)) {
+    if (!restoreSnapshot(values)) {
       std.println("cannot restore kv.json");
       unsafe(() => { exit(4); });
     }
-    return { load, save: (key, value) => saveSnapshot(values, keys, key, value) };
+    const save: Save = (key, value) => {
+      const pending = saveSnapshot(values, key, value);
+      if (pending == null) { return false; }
+      values = pending;
+      return true;
+    };
+    return { load, save };
   }
   const save: Save = (key, value) => {
     values.set(key, value);

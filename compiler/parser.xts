@@ -1,5 +1,5 @@
 import * as std from "std";
-import { Bytes, emptyBytes } from "./buffer.xts";
+import { Bytes, emptyBytes, matches } from "./buffer.xts";
 import { Span, Token, Tokens, Lexer, lex, appendToken, readSource, printInputError, printError, printLexErrorMessage, dispose, printDiagnosticSpan, printSpan, quoteBytes } from "./lexer.xts";
 import { calloc, realloc, free, memcmp, exit } from "./platform.xts";
 
@@ -31,7 +31,7 @@ export type Syntax =
   | { kind: "parameter"; name: usize; typeNode: usize; optional: boolean; }
   | { kind: "nullable_type"; child: usize; }
   | { kind: "function_type"; parameters: usize; returnType: usize; }
-  | { kind: "type"; name: usize; arguments: usize; }
+  | { kind: "type"; name: usize; qualifier: usize; arguments: usize; }
   | { kind: "type_declaration"; name: usize; exported: boolean; variants: usize; typeParameters: usize; templateStart: usize; }
   | { kind: "type_alias"; name: usize; exported: boolean; target: usize; }
   | { kind: "class_template"; name: usize; exported: boolean; }
@@ -173,7 +173,7 @@ fn specializeSyntax(syntax: Syntax, nodes: usize, links: usize): Syntax {
   if (syntax.kind == "function_type") {
     return { kind: "function_type", parameters: shiftedHandle(syntax.parameters, links), returnType: syntax.returnType + nodes };
   }
-  if (syntax.kind == "type") { return { kind: "type", name: syntax.name, arguments: shiftedHandle(syntax.arguments, links) }; }
+  if (syntax.kind == "type") { return { kind: "type", name: syntax.name, qualifier: shiftedHandle(syntax.qualifier, nodes), arguments: shiftedHandle(syntax.arguments, links) }; }
   if (syntax.kind == "block") { return { kind: "block", statements: shiftedHandle(syntax.statements, links) }; }
   if (syntax.kind == "binding") {
     return { kind: "binding", name: syntax.name, mutable: syntax.mutable, typeNode: shiftedHandle(syntax.typeNode, nodes),
@@ -640,7 +640,7 @@ fn looksLikeGenericCall(base: Parsed): boolean {
       else if (kind == 6) {
         if (groups == 0) { return false; }
         groups--;
-      } else if (kind != 0 && kind != 1 && kind != 10 && kind != 11 && kind != 14 && kind != 39) {
+      } else if (kind != 0 && kind != 1 && kind != 10 && kind != 11 && kind != 12 && kind != 14 && kind != 39) {
         return false;
       }
       if (angles + groups > 128) { return false; }
@@ -965,13 +965,39 @@ fn parseTypeArguments(parser: Parser, depth: usize, arguments: Ptr<NodeList>): P
   });
 }
 
+// Preserve the qualifier as an ordinary identifier or member. The loader
+// can discover std.child in a type exactly as it does in a call.
 fn parseNamedType(parser: Parser, depth: usize): Parsed {
   unsafe(() => {
-    const name = current(parser);
-    if (depth > 128) { return fail(parser, name.span, 23); }
-    if (name.kind != 0) { return fail(parser, name.span, 11); }
+    const start = current(parser);
+    if (depth > 128) { return fail(parser, start.span, 23); }
+    if (start.kind != 0) { return fail(parser, start.span, 11); }
     let next = parser;
+    let name = start;
+    let qualifier: usize = 0;
     next.offset++;
+    if (current(next).kind == 12) {
+      const root = appendNode(next, { span: start.span, syntax: { kind: "identifier" } });
+      if (root.parser.error != 0) { return root; }
+      qualifier = root.index + 1;
+      next = root.parser;
+      next.offset++;
+      name = current(next);
+      if (name.kind != 0) { return fail(next, name.span, 11); }
+      next.offset++;
+      if (current(next).kind == 12) {
+        const child = appendNode(next, { span: spanThrough(start.span, name.span),
+          syntax: { kind: "member", base: root.index, name: name.span } });
+        if (child.parser.error != 0) { return child; }
+        qualifier = child.index + 1;
+        next = child.parser;
+        next.offset++;
+        name = current(next);
+        if (name.kind != 0) { return fail(next, name.span, 11); }
+        next.offset++;
+      }
+    }
+    const token = next.offset - 1;
     let end = name.span;
     let arguments: NodeList = { head: 0, tail: 0 };
     if (current(next).kind == 21 && !isPrimitiveType(parser.source, name)) {
@@ -981,9 +1007,18 @@ fn parseNamedType(parser: Parser, depth: usize): Parsed {
       end = closed.span;
     }
     return appendNode(next, {
-      span: spanThrough(name.span, end),
-      syntax: { kind: "type", name: parser.offset, arguments: arguments.head },
+      span: spanThrough(start.span, end),
+      syntax: { kind: "type", name: token, qualifier: qualifier, arguments: arguments.head },
     });
+  });
+}
+
+export fn qualifierRoot(file: ParsedSource, qualifier: usize): Span {
+  unsafe(() => {
+    const node = nodeAt(file, qualifier - 1);
+    const syntax = node.syntax;
+    if (syntax.kind == "member") { return nodeAt(file, syntax.base).span; }
+    return node.span;
   });
 }
 
@@ -2091,6 +2126,7 @@ fn printNode(source: Bytes, node: Node, parser: Parser): void {
       else { std.print("null"); }
     } else if (syntax.kind == "type") {
       const token = tokenAt(parser.tokens, syntax.name);
+      if (syntax.qualifier != 0) { std.print(",\"qualifier\":"); std.print(syntax.qualifier - 1); }
       printName(source, token.span);
       if (token.kind < 0) { std.print(",\"concrete\":\""); std.print(scalarSpelling((0 - token.kind) as usize)); std.print("\""); }
       std.print(",\"arguments\":"); printLinks(parser.links, syntax.arguments);
@@ -2362,7 +2398,7 @@ export fn parseRecordOutline(state: Lexer): ParsedSource {
   });
 }
 
-// The returned module specifier borrows decoded string storage from the lexer.
+// The specifier borrows a decoded path or a grouped std binding from the lexer.
 export fn namespaceSpecifier(state: Lexer, receiver: Span): Bytes {
   unsafe(() => {
     const importWord: Array<u8, 6> = [105, 109, 112, 111, 114, 116];
@@ -2377,7 +2413,22 @@ export fn namespaceSpecifier(state: Lexer, receiver: Span): Bytes {
         parser = parsed.parser;
         if (parser.error == 0) {
           const declaration = ptrRead(ptrOffset(parser.nodes.data, parsed.index)).syntax;
-          if (declaration.kind == "import" && declaration.namespace != 0) {
+          if (declaration.kind == "import" && declaration.namespace == 0) {
+            const path = ptrRead(ptrOffset(parser.nodes.data, declaration.path)).syntax;
+            if (path.kind == "string" && matches(tokenAt(parser.tokens, path.token).text, "std")) {
+              let handle = declaration.bindings;
+              while (handle != 0) {
+                const binding = ptrRead(ptrOffset(parser.links.data, handle - 1));
+                const alias = ptrRead(ptrOffset(parser.nodes.data, binding.node)).span;
+                if (alias.end - alias.start == receiver.end - receiver.start
+                    && memcmp(ptrOffset(parser.source, alias.start), ptrOffset(parser.source, receiver.start), alias.end - alias.start) == 0) {
+                  specifier = { data: ptrOffset(parser.source, alias.start), length: alias.end - alias.start, capacity: 0 };
+                  break;
+                }
+                handle = binding.next;
+              }
+            }
+          } else if (declaration.kind == "import" && declaration.namespace != 0) {
             const alias = ptrRead(ptrOffset(parser.nodes.data, declaration.namespace - 1)).span;
             if (alias.end - alias.start == receiver.end - receiver.start
                 && memcmp(ptrOffset(parser.source, alias.start), ptrOffset(parser.source, receiver.start), alias.end - alias.start) == 0) {
@@ -2470,7 +2521,7 @@ export fn collectionArity(source: Ptr<u8>, span: Span): usize {
 fn argumentKind(file: ParsedSource, index: usize, enclosing: usize): usize {
   unsafe(() => {
     const argument = nodeAt(file, index).syntax;
-    if (argument.kind != "type" || argument.arguments != 0) { return 0; }
+    if (argument.kind != "type" || argument.qualifier != 0 || argument.arguments != 0) { return 0; }
     if (enclosing != 0) {
       if (templateVariable(file, index, 75)) { return enclosing / 9; }
       if (templateVariable(file, index, 86)) { return enclosing % 9; }
@@ -2506,7 +2557,7 @@ export fn collectionPair(file: ParsedSource, args: usize, arity: usize): usize {
 fn templateVariable(file: ParsedSource, index: usize, letter: u8): boolean {
   unsafe(() => {
     const syntax = nodeAt(file, index).syntax;
-    if (syntax.kind != "type" || syntax.arguments != 0) { return false; }
+    if (syntax.kind != "type" || syntax.qualifier != 0 || syntax.arguments != 0) { return false; }
     const name = tokenAt(file.lexer.tokens, syntax.name).span;
     return name.end == name.start + 1 && ptrRead(ptrOffset(file.lexer.source.data, name.start)) == letter;
   });
@@ -2613,7 +2664,7 @@ fn substituteCollection(parser: Parser, first: usize, pair: usize): Parser {
       const slot = ptrOffset(next.nodes.data, i);
       let node = ptrRead(slot);
       const syntax = node.syntax;
-      if (syntax.kind != "type") { continue; }
+      if (syntax.kind != "type" || syntax.qualifier != 0) { continue; }
       let token = tokenAt(next.tokens, syntax.name);
       if (token.span.end != token.span.start + 1) { continue; }
       const letter = ptrRead(ptrOffset(next.source, token.span.start));
@@ -2622,7 +2673,7 @@ fn substituteCollection(parser: Parser, first: usize, pair: usize): Parser {
       else { continue; }
       const name = next.tokens.length;
       next.tokens = appendToken(next.tokens, token);
-      node.syntax = {kind: "type", name: name, arguments: syntax.arguments};
+      node.syntax = {kind: "type", name: name, qualifier: 0, arguments: syntax.arguments};
       ptrWrite(slot, node);
     }
     return next;
@@ -2708,8 +2759,13 @@ export fn specializeCollection(file: ParsedSource, pairs: Slice<boolean>): Parse
 
 // The result owns source, tokens and AST storage even when parsing fails.
 export fn parseSource(source: Bytes, module: boolean): ParsedSource {
+  unsafe(() => { return parseTokens(lex(source), module); });
+}
+
+// Reuse a lexer when completion needs both headers and type declarations.
+// The caller releases the shared lexer once, after disposing both ASTs.
+export fn parseTokens(state: Lexer, module: boolean): ParsedSource {
   unsafe(() => {
-    const state = lex(source);
     const parser = emptyParser(state);
     if (state.error != 0) {
       const empty: Parsed = { parser: parser, index: 0, span: state.errorSpan };

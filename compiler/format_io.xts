@@ -1,0 +1,80 @@
+import { Bytes, emptyBytes, byteAt, appendAscii } from "./buffer.xts";
+import { cBytes, appendRange } from "./loader.xts";
+import { calloc, free, fclose, fflush, fdopen, close } from "./platform.xts";
+import { ascii, disposeBytes, terminate } from "./driver_bytes.xts";
+import { unlink, rename } from "./driver_posix.xts";
+
+declare fn fwrite(data: Ptr<u8>, size: usize, count: usize, stream: Ptr<u8>): usize;
+declare fn mkstemp(template: Ptr<u8>): i32;
+declare fn probeWrite(path: Ptr<u8>, flags: i32): i32 from "open";
+declare fn stat(path: Ptr<u8>, metadata: Ptr<u8>): i32;
+declare fn fchmod(descriptor: i32, mode: u32): i32;
+declare fn fsync(descriptor: i32): i32;
+
+fn temporarySibling(path: Ptr<u8>): Bytes {
+  unsafe(() => {
+    const source = cBytes(path);
+    let directoryEnd = source.length;
+    while (directoryEnd > 0 && byteAt(source, directoryEnd - 1) != 47) { directoryEnd--; }
+    return terminate(appendAscii(
+      appendRange(emptyBytes(), source, 0, directoryEnd),
+      ".xtsc-fmt.XXXXXX"
+    ));
+  });
+}
+
+export fn writeFile(path: Ptr<u8>, bytes: Bytes): boolean {
+  unsafe(() => {
+    // Opening the existing file for write mirrors the seed's permission preflight.
+    // A same-directory temporary prevents a hard-linked source from being truncated.
+    const writable = probeWrite(path, 1); // O_WRONLY
+    if (writable < 0) { return false; }
+    close(writable);
+
+    const temporary = temporarySibling(path);
+    const descriptor = mkstemp(temporary.data);
+    if (descriptor < 0) {
+      disposeBytes(temporary);
+      return false;
+    }
+
+    let metadata = calloc(256, 1);
+    if (ptrIsNull(metadata) || stat(path, metadata) != 0) {
+      free(metadata);
+      close(descriptor);
+      unlink(temporary.data);
+      disposeBytes(temporary);
+      return false;
+    }
+    // Darwin arm64 struct stat places mode_t immediately after dev_t.
+    // Read the low mode bits while treating nlink_t as the upper half of u32.
+    const mode = ptrRead(ptrOffset(metadata, 4) as Ptr<u32>) % 4096;
+    free(metadata);
+
+    const binary = ascii("wb");
+    const stream = fdopen(descriptor, binary.data);
+    disposeBytes(binary);
+    if (ptrIsNull(stream)) {
+      close(descriptor);
+      unlink(temporary.data);
+      disposeBytes(temporary);
+      return false;
+    }
+
+    const written = bytes.length == 0 || fwrite(bytes.data, 1, bytes.length, stream) == bytes.length;
+    const flushed = fflush(stream) == 0;
+    const permissioned = fchmod(descriptor, mode) == 0;
+    const synced = fsync(descriptor) == 0;
+    const closed = fclose(stream) == 0;
+    if (!written || !flushed || !permissioned || !synced || !closed) {
+      unlink(temporary.data);
+      disposeBytes(temporary);
+      return false;
+    }
+
+    const replaced = rename(temporary.data, path) == 0;
+    if (!replaced) { unlink(temporary.data); }
+    disposeBytes(temporary);
+    return replaced;
+  });
+}

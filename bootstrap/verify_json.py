@@ -10,7 +10,7 @@ import sys
 import tempfile
 
 from bootstrap import ROOT
-from self_host import bundle_compilers
+from self_host import WINDOWS, bundle_compilers, bundled_clang
 
 
 MODEL = """export class Meter {
@@ -71,9 +71,62 @@ EXPECTED = [{"value": 2}, 2, {"point": {"z": -2, "a": '中😀\n\t"\\\0'}, "acti
 
 
 def invoke(args, cwd, status=0):
-    result = subprocess.run(args, cwd=cwd, capture_output=True, text=True, timeout=60)
+    result = subprocess.run(args, cwd=cwd, capture_output=True, encoding="utf-8", timeout=60)
     assert result.returncode == status, (args, result.returncode, result.stdout, result.stderr)
     return result.stdout
+
+
+def verify_maps(xtsc, fixture, cc):
+    imports = 'import { Map, Set } from "collect";\nimport * as json from "json";\n'
+    fixture("encoder.xts", imports + """
+export fn encode(m: Map<string, i32> | null): string { return json.stringify(m); }
+""")
+    lines = [imports, 'import * as std from "std";', 'import { encode } from "./encoder";',
+             'fn main(): void {']
+    expected = []
+    for ty, literal, value in (
+            ("boolean", "false", False), ("number", "-0.125", -0.125), ("u8", "255", 255),
+            ("u32", "4294967295", 4294967295), ("i32", "-2147483648", -2147483648),
+            ("usize", "4294967297", 4294967297), ("string", r'"汉字\n\"\0\\🌲"', '汉字\n"\0\\🌲')):
+        lines.append(f"""  {{
+    const m = new Map<string, {ty}>();
+    std.println(json.stringify(m));
+    m.set("", {literal});
+    m.set("a\\0b", {literal});
+    m.set("long\\n\\"\\\\🌲", {literal});
+    std.println(json.stringify(m));
+  }}""")
+        expected.extend([{}, {"": value, "a\0b": value, 'long\n"\\🌲': value}])
+    lines.append("""  const scores = new Map<string, i32>();
+  const alias = scores;
+  for (let i: i32 = 0; i < 2048; i++) { scores.set(i.toString(), i); }
+  for (let i: i32 = 0; i < 2048; i = i + 3) { alias.delete(i.toString()); }
+  alias.set("2", 42);
+  alias.set("0", 55);
+  std.println(encode(scores));
+  std.println(encode(null));
+  const numbers = new Map<string, number>();
+  numbers.set("not-finite", std.sqrt(-1));
+  numbers.set("negative-zero", -0.0);
+  std.println(json.stringify(numbers));
+}""")
+    scores = {str(i): i for i in range(2048) if i % 3}
+    scores.update({"2": 42, "0": 55})
+    expected.extend([scores, None, {"not-finite": None, "negative-zero": 0}])
+    encoded = "".join(json.dumps(v, ensure_ascii=False, separators=(",", ":")) + "\n" for v in expected)
+    main = fixture("map-values.xts", "\n".join(lines))
+    for flags in ([], ["--release"], ["--release", "--incremental"]):
+        actual = xtsc("run", main, "--cc", cc, "--no-cache", *flags)
+        assert actual == encoded, (flags, actual[:500], encoded[:500])
+    # A serializer may be compiled without a constructor or any collection method call.
+    only_type = fixture("map-type.xts", imports +
+                        'fn render(m: Map<string, string>): string { return json.stringify(m); }\nfn main(): void {}')
+    xtsc("run", only_type, "--cc", cc, "--incremental", "--no-cache")
+    for ty in ("Map<i32, string>", "Map<usize, boolean>", "Set<string>", "Set<u32>"):
+        bad = fixture("map-invalid.xts", imports + f'fn f(m: {ty}): string {{ return json.stringify(m); }}')
+        error, = json.loads(xtsc("--check", "--json", bad, status=1))["diagnostics"]
+        assert error["code"] == "unsupported_json_type" and error["line"] == 3, error
+    print("Verified Map JSON bytes for seven value types, order, escaping, nullable and unsupported types")
 
 
 def verify(compiler, sources, directory, cc):
@@ -82,12 +135,14 @@ def verify(compiler, sources, directory, cc):
         return invoke([compiler, *args, "--std", std, "--runtime-dir", sources / "src"], directory, status)
     def fixture(name, text):
         path = directory / name
-        path.write_text(text)
+        path.write_bytes(text.encode("utf-8"))
         return path
 
     example = sources / "examples/json.xts"
     assert xtsc("run", example, "--cc", cc) == '{"value":1}\n1\n'
-    invoke([compiler, "fmt", "--check", example], directory)
+    invoke([compiler, "fmt", "--check", fixture("formatted.xts", example.read_text(encoding="utf-8"))], directory)
+    if (sources / "examples/map-json.xts").is_file():
+        verify_maps(xtsc, fixture, cc)
     fixture("model.xts", MODEL)
     main = fixture("main.xts", PROGRAM)
     for flags in ([], ["--release"], ["--release", "--incremental"]):
@@ -127,7 +182,7 @@ def verify(compiler, sources, directory, cc):
                      'import * as std from "std";\n'
                      'fn main(): i32 { const v: Value = { kind: "array", raw: "[oops]", length: 1 };'
                      ' std.println(stringify(v)); return 0; }\n')
-    binary = directory / "forged"
+    binary = directory / ("forged.exe" if WINDOWS else "forged")
     xtsc(forged, "--cc", cc, "-o", binary)
     bad = subprocess.run([binary], cwd=directory, capture_output=True, text=True, timeout=10)
     assert bad.returncode != 0 and not bad.stdout and "invalid JSON container" in bad.stderr, bad
@@ -141,7 +196,7 @@ def main():
     args = parser.parse_args()
     sources = args.bundle.resolve() / "sources" if args.bundle else ROOT
     stages = bundle_compilers(args.bundle.resolve()) if args.bundle else [args.compiler.resolve()]
-    cc = os.environ.get("XTSC_CC", "clang")
+    cc = os.environ.get("XTSC_CC") or bundled_clang(args.bundle.resolve() if args.bundle else None) or "clang"
     for compiler in stages:
         with tempfile.TemporaryDirectory(prefix="xts-json-") as directory:
             verify(compiler, sources, Path(directory).resolve(), cc)

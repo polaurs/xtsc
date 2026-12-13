@@ -18,7 +18,6 @@ from verify_http_health import (
     CHUNKED, ECHO_TYPE, chunk_frame, client, framed_response, post_head, response, response_headers,
     run, running_server,
 )
-from verify_http_soak import MIB, start_server, stop_server
 
 
 VALUE_LIMIT = 16_384
@@ -181,6 +180,8 @@ def verify_body_echo(compiler, work, resources, cc):
 
 
 def verify(compiler, sources, work, resources, cc):
+    from verify_http_soak import MIB, start_server, stop_server
+
     example = sources / "examples/http-kv-server.xts"
     routed = (example.parent / "http-router-server.xts").is_file()
     run([compiler, "fmt", "--check", example], work)

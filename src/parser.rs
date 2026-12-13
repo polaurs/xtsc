@@ -6,6 +6,9 @@ use crate::ast::{
 use crate::diagnostic::{Diagnostic, Span};
 use crate::lexer::{Token, TokenKind};
 
+// The Rust bootstrap implementation only carries these system modules.
+pub(crate) const STD_NAMESPACES: [&str; 3] = ["fs", "os", "time"];
+
 pub fn parse(tokens: Vec<Token>) -> Result<Module, Diagnostic> {
     Parser::new(&tokens, ignore_binary_operator).parse_module()
 }
@@ -25,11 +28,19 @@ pub(crate) fn namespace_module(tokens: &[Token], namespace: &str) -> Option<Stri
     let mut depth = 0usize;
     while !parser.at_eof() {
         if depth == 0 && parser.at_word("import") {
-            if let Ok(import) = parser.parse_import()
-                && let ImportBindings::Namespace(binding) = import.bindings
-                && binding.name == namespace
-            {
-                return Some(import.module);
+            if let Ok(import) = parser.parse_import() {
+                match import.bindings {
+                    ImportBindings::Namespace(binding) if binding.name == namespace => {
+                        return Some(import.module);
+                    }
+                    ImportBindings::Named(bindings)
+                        if bindings.iter().any(|b| b.name == namespace) =>
+                    {
+                        return (import.module == "std" && STD_NAMESPACES.contains(&namespace))
+                            .then(|| namespace.into());
+                    }
+                    _ => {}
+                }
             }
             continue;
         }
@@ -40,13 +51,75 @@ pub(crate) fn namespace_module(tokens: &[Token], namespace: &str) -> Option<Stri
         }
         parser.advance();
     }
-    None
+    (namespace == "std").then(|| "std".into())
+}
+
+// Record only the qualified call sites that could need a synthetic import.
+// Delay resolution until all imports (including aliases after a use) are known.
+#[derive(Default)]
+struct StandardUses {
+    direct: Option<Span>,
+    children: std::collections::BTreeMap<(String, String), Span>,
+}
+
+impl StandardUses {
+    fn record(&mut self, callee: &Expr) {
+        let ExprKind::Member { base, .. } = &callee.kind else {
+            return;
+        };
+        match &base.kind {
+            ExprKind::Ident(name) if name == "std" => self.direct = Some(base.span),
+            ExprKind::Member {
+                base: root, name, ..
+            } if STD_NAMESPACES.contains(&name.as_str()) => {
+                if let ExprKind::Ident(alias) = &root.kind {
+                    self.children
+                        .insert((alias.clone(), name.clone()), base.span);
+                }
+            }
+            _ => {}
+        }
+    }
+
+    fn resolve(self, items: &mut Vec<Item>) {
+        if self.direct.is_none() && self.children.is_empty() {
+            return;
+        }
+        let implicit = !items.iter().any(|item| match item {
+            Item::Import(import) => import.bindings.names().iter().any(|n| n.name == "std"),
+            Item::Function(f) => f.name == "std",
+            Item::Type(t) => t.name == "std",
+        });
+        let namespace = |name, module, span| {
+            Item::Import(ImportDecl {
+                bindings: ImportBindings::Namespace(ImportName { name, span }),
+                module,
+                span,
+                module_span: span,
+                target: None,
+            })
+        };
+        if implicit && let Some(span) = self.direct {
+            items.push(namespace("std".into(), "std".into(), span));
+        }
+        for ((root, child), span) in self.children {
+            if (root == "std" && implicit)
+                || items.iter().any(|item| {
+                    matches!(item, Item::Import(i) if i.module == "std"
+                    && matches!(&i.bindings, ImportBindings::Namespace(n) if n.name == root))
+                })
+            {
+                items.push(namespace(format!("{root}.{child}"), child, span));
+            }
+        }
+    }
 }
 
 struct Parser<'a, Visit> {
     tokens: &'a [Token],
     position: usize,
     visit_binary_operator: Visit,
+    standard: StandardUses,
 }
 
 impl<'a, Visit: FnMut(usize, usize)> Parser<'a, Visit> {
@@ -55,6 +128,7 @@ impl<'a, Visit: FnMut(usize, usize)> Parser<'a, Visit> {
             tokens,
             position: 0,
             visit_binary_operator,
+            standard: StandardUses::default(),
         }
     }
 
@@ -66,7 +140,27 @@ impl<'a, Visit: FnMut(usize, usize)> Parser<'a, Visit> {
                 continue;
             }
             if self.at_word("import") {
-                items.push(Item::Import(self.parse_import()?));
+                let mut import = self.parse_import()?;
+                if import.module == "std"
+                    && let ImportBindings::Named(names) = &mut import.bindings
+                {
+                    let grouped = names
+                        .extract_if(.., |n| STD_NAMESPACES.contains(&n.name.as_str()))
+                        .collect::<Vec<_>>();
+                    for name in &grouped {
+                        items.push(Item::Import(ImportDecl {
+                            bindings: ImportBindings::Namespace(name.clone()),
+                            module: name.name.clone(),
+                            module_span: name.span,
+                            span: import.span,
+                            target: None,
+                        }));
+                    }
+                    if !grouped.is_empty() && names.is_empty() {
+                        continue;
+                    }
+                }
+                items.push(Item::Import(import));
                 continue;
             }
             let exported = self.consume_word("export");
@@ -94,6 +188,7 @@ impl<'a, Visit: FnMut(usize, usize)> Parser<'a, Visit> {
             }
             return Err(self.error_here("expected an import, type or `fn` declaration"));
         }
+        self.standard.resolve(&mut items);
         Ok(Module { source_id, items })
     }
 
@@ -766,6 +861,7 @@ impl<'a, Visit: FnMut(usize, usize)> Parser<'a, Visit> {
     fn parse_postfix_tail(&mut self, mut expression: Expr) -> Result<Expr, Diagnostic> {
         loop {
             if self.consume_punctuation(TokenKind::OpenParen) {
+                self.standard.record(&expression);
                 let (args, end) = self.parse_arguments()?;
                 expression = Expr {
                     span: expression.span.join(end),

@@ -20,6 +20,10 @@ HARNESS = r'''
 #include <string.h>
 #include <stdbool.h>
 #include <locale.h>
+#ifdef _WIN32
+#include <fcntl.h>
+#include <io.h>
+#endif
 typedef struct { const uint16_t *data; size_t len; } xts_string;
 static void xts_trap(const char *why, const char *src, int line) {
   fprintf(stderr, "%s:%d: %s\n", src, line, why);
@@ -48,6 +52,9 @@ static void print_units(xts_string text) {
 }
 
 int main(int argc, char **argv) {
+#ifdef _WIN32
+  _setmode(_fileno(stdin), _O_BINARY);
+#endif
   if (argc == 2 && !setlocale(LC_NUMERIC, argv[1])) return 3;
   for (;;) {
     uint32_t header[4];
@@ -170,11 +177,14 @@ def verify(cc, runtime_dir):
         directory = Path(temporary)
         src = directory / "reader.c"
         src.write_text(HARNESS)
-        exe = directory / "reader"
+        exe = directory / ("reader.exe" if os.name == "nt" else "reader")
         subprocess.run([cc, "-std=gnu11", "-O1", "-fsanitize=address,undefined",
                         "-fno-sanitize-recover=all", "-I", runtime_dir, src, "-o", exe], check=True)
+        env = os.environ.copy()
+        if os.name == "nt" and Path(cc).is_absolute():
+            env["PATH"] = str(Path(cc).parent) + os.pathsep + env["PATH"]
         for locale in ("C", "fr_FR.UTF-8"):
-            run = subprocess.run([exe, locale], input=frames, capture_output=True, timeout=45)
+            run = subprocess.run([exe, locale], input=frames, capture_output=True, timeout=45, env=env)
             if locale != "C" and run.returncode == 3:
                 print(f"Optional numeric locale unavailable: {locale}")
                 continue

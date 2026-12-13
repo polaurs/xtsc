@@ -9,7 +9,8 @@ const { test } = require("node:test");
 const { parseCheckOutput } = require("../diagnostics");
 
 const bundle = process.env.XTSC_TEST_BUNDLE;
-const resultModule = bundle && path.resolve(bundle, "sources/stdlib/result.xts");
+const resultModule = bundle && ["res", "result"].map(name => path.resolve(bundle, "sources/stdlib/" + name + ".xts"))
+  .find(file => fs.existsSync(file));
 const hasIfBinding = resultModule && fs.existsSync(resultModule) && fs.readFileSync(resultModule, "utf8").includes("readonly ok: true");
 
 test("the if-const snippet uses existing conditional and binding keyword scopes", () => {
@@ -27,7 +28,7 @@ test("the if-const snippet uses existing conditional and binding keyword scopes"
 });
 
 test("self-hosted stages format and check scoped if bindings", { skip: !hasIfBinding }, (t) => {
-  const directory = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "xts-editor-if-binding-")));
+  const directory = fs.realpathSync.native(fs.mkdtempSync(path.join(os.tmpdir(), "xts-editor-if-binding-")));
   t.after(() => fs.rmSync(directory, { recursive: true, force: true }));
   const input = path.join(directory, "entry.xts");
   const source = [

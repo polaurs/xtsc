@@ -1,0 +1,7 @@
+import { Bytes } from "./buffer.xts";
+
+declare fn replaceFile(path: Ptr<u8>, data: Ptr<u8>, length: usize): boolean from "xtsc_replace_file";
+
+export fn writeFile(path: Ptr<u8>, bytes: Bytes): boolean {
+  unsafe(() => { return replaceFile(path, bytes.data, bytes.length); });
+}

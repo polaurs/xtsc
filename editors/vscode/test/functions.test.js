@@ -24,7 +24,7 @@ test("the grammar and snippets expose XTS arrow callbacks", () => {
 
 const bundle = process.env.XTSC_TEST_BUNDLE;
 test("native callback types appear in completions and inferred hints", { skip: !bundle }, t => {
-  const work = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "xts-editor-callback-")));
+  const work = fs.realpathSync.native(fs.mkdtempSync(path.join(os.tmpdir(), "xts-editor-callback-")));
   t.after(() => fs.rmSync(work, { recursive: true, force: true }));
   const entry = path.join(work, "entry.xts");
   const prefix = 'import * as local from "./callback";\nfn main(): void { /* 😀 */ local.';

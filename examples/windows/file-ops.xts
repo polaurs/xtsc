@@ -1,0 +1,28 @@
+import { fs, os, path } from "std";
+
+fn main(): i32 {
+  const directory = os.arg(1);
+  if (directory == null) {
+    std.println("Usage: file-ops new-directory");
+    return 1;
+  }
+  // Only operate inside a directory created by this run.
+  const root = path.normalize(directory);
+  const made = fs.makeDirectory(root);
+  if (!made.ok) {
+    std.println(`Cannot create directory (code ${made.code})`);
+    return 2;
+  }
+  const first = path.join(root, "草稿.txt");
+  const finalName = path.join(root, "完成.txt");
+  const written = fs.writeText(first, "你好，XTS");
+  if (!written.ok) { return 3; }
+  const size = fs.fileSize(first);
+  if (!size.ok) { return 4; }
+  if (size.size != written.bytesWritten) { return 5; }
+  std.println(`bytes=${size.size}`);
+  if (!fs.renamePath(first, finalName).ok) { return 6; }
+  if (!fs.removeFile(finalName).ok) { return 7; }
+  if (!fs.removeDirectory(root).ok) { return 8; }
+  return 0;
+}

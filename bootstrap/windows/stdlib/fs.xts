@@ -1,0 +1,224 @@
+import { Buffer } from "bytes";
+import { Set } from "collect";
+
+// String paths and UTF-8 slices share the same path limits and file errors.
+// Codes 13 and 14 mean invalid text and size limits.
+declare fn nativeRead(path: Slice<u8>, destination: Ptr<u8>, capacity: usize,
+count: Ptr<usize>, truncated: Ptr<boolean>): u8 from "xts_windows_read";
+declare fn nativeWrite(path: Slice<u8>, data: Slice<u8>, length: usize): u8 from "xts_windows_write";
+declare fn nativeReadBytes(path: string, limit: usize, storage: Ptr<string>, count: Ptr<usize>): u8 from "xts_windows_read_bytes";
+declare fn nativeWriteBytes(path: string, storage: string, length: usize): u8 from "xts_windows_write_bytes";
+declare fn nativeReadText(path: string, maxBytes: usize, text: Ptr<string>): u8 from "xts_windows_read_text";
+declare fn nativeWriteText(path: string, text: string, count: Ptr<usize>): u8 from "xts_windows_write_text";
+declare fn nativeSize(path: Slice<u8>, size: Ptr<usize>): u8 from "xts_windows_size";
+declare fn nativeList(path: Slice<u8>, destination: Ptr<u8>, capacity: usize, count: Ptr<usize>,
+entries: Ptr<usize>, truncated: Ptr<boolean>): u8 from "xts_windows_list";
+declare fn nativeChange(path: Slice<u8>, target: Slice<u8>, action: u8): u8 from "xts_windows_change";
+
+declare fn nativeSizePath(path: string, size: Ptr<usize>): u8 from "xts_windows_size_path";
+declare fn nativeListPath(path: string, destination: Ptr<u8>, capacity: usize, count: Ptr<usize>,
+entries: Ptr<usize>, truncated: Ptr<boolean>): u8 from "xts_windows_list_path";
+declare fn nativeNextName(path: string, cursor: Ptr<Ptr<u8>>, remaining: usize, name: Ptr<string>): u8 from "xts_windows_next_name";
+declare fn nativeChangePath(path: string, target: string, action: u8): u8 from "xts_windows_change_path";
+
+export type FileReadResult =
+| { readonly ok: true; bytesRead: usize; truncated: boolean; }
+| { readonly ok: false; code: u8; };
+
+export type BytesReadResult =
+| { readonly ok: true; data: Buffer; }
+| { readonly ok: false; code: u8; };
+
+export type TextReadResult =
+| { readonly ok: true; text: string; }
+| { readonly ok: false; code: u8; };
+
+export type FileWriteResult =
+| { readonly ok: true; bytesWritten: usize; }
+| { readonly ok: false; code: u8; };
+
+export type FileSizeResult =
+| { readonly ok: true; size: usize; }
+| { readonly ok: false; code: u8; };
+
+export type DirectoryResult =
+| { readonly ok: true; readonly names: Set<string>; }
+| { readonly ok: false; code: u8; };
+
+export type DirEntryListResult =
+| { readonly ok: true; bytesWritten: usize; entryCount: usize; truncated: boolean; }
+| { readonly ok: false; code: u8; };
+
+export type FsResult =
+| { readonly ok: true; }
+| { readonly ok: false; code: u8; };
+
+export fn readFileInto(path: Slice<u8>, destination: MutSlice<u8>): FileReadResult {
+  unsafe(() => {
+    if (destination.length == 0) { return readFileInto(path, nullPtr(), 0); }
+    return readFileInto(path, addressOf(destination[0]), destination.length);
+  });
+}
+
+export fn readFileInto(path: Slice<u8>, destination: Ptr<u8>, capacity: usize): FileReadResult {
+  unsafe(() => {
+    if (ptrIsNull(destination) && capacity != 0) { return { ok: false, code: 1 }; }
+    let size: usize = 0;
+    let truncated = false;
+    const code = nativeRead(path, destination, capacity, addressOf(size), addressOf(truncated));
+    if (code != 0) { return { ok: false, code: code }; }
+    return { ok: true, bytesRead: size, truncated: truncated };
+  });
+}
+
+export fn writeFile(path: Slice<u8>, data: Slice<u8>): FileWriteResult {
+  return writeFile(path, data, data.length);
+}
+
+export fn writeFile(path: Slice<u8>, data: Slice<u8>, length: usize): FileWriteResult {
+  unsafe(() => {
+    if (length > data.length) { return { ok: false, code: 1 }; }
+    const code = nativeWrite(path, data, length);
+    if (code != 0) { return { ok: false, code: code }; }
+    return { ok: true, bytesWritten: length };
+  });
+}
+
+// Read the whole file into an owned buffer. Never return a partial prefix.
+export fn readBytes(path: string): BytesReadResult {
+  return readBytes(path, 16777216);
+}
+
+export fn readBytes(path: string, maxBytes: usize): BytesReadResult {
+  unsafe(() => {
+    let storage = "";
+    let length: usize = 0;
+    const code = nativeReadBytes(path, maxBytes, addressOf(storage), addressOf(length));
+    if (code != 0) { return { ok: false, code: code }; }
+    return { ok: true, data: { storage: storage, length: length } };
+  });
+}
+
+export fn writeBytes(path: string, data: Buffer): FileWriteResult {
+  unsafe(() => {
+    const code = nativeWriteBytes(path, data.storage, data.length);
+    if (code != 0) { return { ok: false, code: code }; }
+    return { ok: true, bytesWritten: data.length };
+  });
+}
+
+// Read a complete UTF-8 file. The default limit is 16 MiB, measured before decoding.
+// Text operations use code 13 for invalid content and 14 for exceeding maxBytes.
+export fn readText(path: string): TextReadResult {
+  return readText(path, 16777216);
+}
+
+export fn readText(path: string, maxBytes: usize): TextReadResult {
+  unsafe(() => {
+    let text = "";
+    const code = nativeReadText(path, maxBytes, addressOf(text));
+    if (code != 0) { return { ok: false, code: code }; }
+    return { ok: true, text: text };
+  });
+}
+
+// Preserve BOM, embedded NULs and line endings. bytesWritten counts UTF-8 bytes.
+export fn writeText(path: string, text: string): FileWriteResult {
+  unsafe(() => {
+    let count: usize = 0;
+    const code = nativeWriteText(path, text, addressOf(count));
+    if (code != 0) { return { ok: false, code: code }; }
+    return { ok: true, bytesWritten: count };
+  });
+}
+
+export fn fileSize(path: Slice<u8>): FileSizeResult {
+  unsafe(() => {
+    let size: usize = 0;
+    const code = nativeSize(path, addressOf(size));
+    if (code != 0) { return { ok: false, code: code }; }
+    return { ok: true, size: size };
+  });
+}
+
+// Collect complete names in discovery order. A limit failure never exposes a prefix.
+export fn listDirectory(path: string): DirectoryResult {
+  return listDirectory(path, 65536);
+}
+
+export fn listDirectory(path: string, maxEntries: usize): DirectoryResult {
+  unsafe(() => {
+    const names = new Set<string>();
+    let cursor: Ptr<u8> = nullPtr();
+    let remaining = maxEntries;
+    while (true) {
+      let name = "";
+      // Both end of input and errors release the native search.
+      const code = nativeNextName(path, addressOf(cursor), remaining, addressOf(name));
+      if (code != 0) { return { ok: false, code: code }; }
+      if (name.length == 0) { break; }
+      names.add(name);
+      remaining = remaining - 1;
+    }
+    return { ok: true, names: names };
+  });
+}
+
+export fn listDirectory(path: Slice<u8>, destination: Ptr<u8>, capacity: usize): DirEntryListResult {
+  unsafe(() => {
+    if (ptrIsNull(destination) && capacity != 0) { return { ok: false, code: 1 }; }
+    let size: usize = 0;
+    let entries: usize = 0;
+    let truncated = false;
+    const code = nativeList(path, destination, capacity, addressOf(size), addressOf(entries), addressOf(truncated));
+    if (code != 0) { return { ok: false, code: code }; }
+    return { ok: true, bytesWritten: size, entryCount: entries, truncated: truncated };
+  });
+}
+
+fn change(path: Slice<u8>, target: Slice<u8>, action: u8): FsResult {
+  unsafe(() => {
+    const code = nativeChange(path, target, action);
+    if (code != 0) { return { ok: false, code: code }; }
+    return { ok: true };
+  });
+}
+
+export fn removeFile(path: Slice<u8>): FsResult { return change(path, path, 0); }
+export fn makeDirectory(path: Slice<u8>): FsResult { return change(path, path, 1); }
+export fn removeDirectory(path: Slice<u8>): FsResult { return change(path, path, 2); }
+export fn renamePath(source: Slice<u8>, target: Slice<u8>): FsResult { return change(source, target, 3); }
+
+export fn fileSize(path: string): FileSizeResult {
+  unsafe(() => {
+    let size: usize = 0;
+    const code = nativeSizePath(path, addressOf(size));
+    if (code != 0) { return { ok: false, code: code }; }
+    return { ok: true, size: size };
+  });
+}
+
+export fn listDirectory(path: string, destination: Ptr<u8>, capacity: usize): DirEntryListResult {
+  unsafe(() => {
+    if (ptrIsNull(destination) && capacity != 0) { return { ok: false, code: 1 }; }
+    let size: usize = 0;
+    let entries: usize = 0;
+    let truncated = false;
+    const code = nativeListPath(path, destination, capacity, addressOf(size), addressOf(entries), addressOf(truncated));
+    if (code != 0) { return { ok: false, code: code }; }
+    return { ok: true, bytesWritten: size, entryCount: entries, truncated: truncated };
+  });
+}
+
+fn change(path: string, target: string, action: u8): FsResult {
+  unsafe(() => {
+    const code = nativeChangePath(path, target, action);
+    if (code != 0) { return { ok: false, code: code }; }
+    return { ok: true };
+  });
+}
+
+export fn removeFile(path: string): FsResult { return change(path, path, 0); }
+export fn makeDirectory(path: string): FsResult { return change(path, path, 1); }
+export fn removeDirectory(path: string): FsResult { return change(path, path, 2); }
+export fn renamePath(source: string, target: string): FsResult { return change(source, target, 3); }

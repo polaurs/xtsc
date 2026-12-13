@@ -21,12 +21,26 @@ const hasBorrowedRecords = bundle && fs.existsSync(path.resolve(bundle, "sources
 const hasGenericRequests = bundle && fs.existsSync(path.resolve(bundle, "sources/examples/generic-results.xts"));
 const hasKvSnapshot = bundle && fs.existsSync(path.resolve(bundle, "sources/examples/http-kv-snapshot.xts"));
 const netModule = bundle && path.resolve(bundle, "sources/stdlib/net.xts");
+const hasAsyncConnect = hasAsyncTcp && fs.readFileSync(netModule, "utf8").includes("fn connectAsync(");
 const hasWriteTimeout = hasAsyncTcp && /writeAsync\([^\n]*timeoutMs: u32/.test(fs.readFileSync(netModule, "utf8"));
+const hasStdRoot = bundle && fs.existsSync(path.resolve(bundle, "sources/compiler/standard.xts"));
+const hasQualifiedTypes = bundle && fs.existsSync(path.resolve(bundle, "sources/stdlib/res.xts"));
 const hasTime = bundle && fs.existsSync(path.resolve(bundle, "sources/stdlib/time.xts"));
+const hasPath = bundle && fs.existsSync(path.resolve(bundle, "sources/stdlib/path.xts"));
+const hasBytes = bundle && fs.existsSync(path.resolve(bundle, "sources/stdlib/bytes.xts"));
+const hasTextFiles = hasBytes && process.platform === "win32";
+const hasBinaryFiles = hasTextFiles &&
+  fs.readFileSync(path.resolve(bundle, "sources/stdlib/fs.xts"), "utf8").includes("export fn readBytes(");
+const hasFilePaths = hasBinaryFiles &&
+  fs.readFileSync(path.resolve(bundle, "sources/stdlib/fs.xts"), "utf8").includes("fileSize(path: string)");
+const hasDirectoryNames = hasFilePaths &&
+  fs.readFileSync(path.resolve(bundle, "sources/stdlib/fs.xts"), "utf8").includes("export type DirectoryResult");
+const hasOsContext = hasPath && (process.platform === "win32" ||
+  fs.readFileSync(path.resolve(bundle, "sources/stdlib/os.xts"), "utf8").includes("export fn argCount("));
 
 if (bundle && fs.existsSync(path.resolve(bundle, "sources/src/runtime/http_fetch.c"))) {
   test("native HTTP completes the server and fetch APIs for namespace aliases", (t) => {
-    const directory = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "xts-editor-http-")));
+    const directory = fs.realpathSync.native(fs.mkdtempSync(path.join(os.tmpdir(), "xts-editor-http-")));
     t.after(() => fs.rmSync(directory, { recursive: true, force: true }));
     const input = path.join(directory, "main.xts");
     const source = 'import * as web from "http";\nfn main(): void { web.';
@@ -78,7 +92,7 @@ if (bundle && fs.existsSync(path.resolve(bundle, "sources/src/runtime/http_fetch
 
 if (hasJwt) {
   test("native JWT completes its HS256 verifier for namespace aliases", (t) => {
-    const directory = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "xts-editor-jwt-")));
+    const directory = fs.realpathSync.native(fs.mkdtempSync(path.join(os.tmpdir(), "xts-editor-jwt-")));
     t.after(() => fs.rmSync(directory, { recursive: true, force: true }));
     const input = path.join(directory, "main.xts");
     const source = 'import * as tokens from "jwt";\nfn main(): void { tokens.';
@@ -119,7 +133,7 @@ if (hasHttpBody) {
   });
 }
 
-test("native time, OS and filesystem namespaces complete their public APIs", { skip: !bundle }, (t) => {
+test("native time, OS, path, bytes and filesystem namespaces complete their public APIs", { skip: !bundle }, (t) => {
   const directory = fs.mkdtempSync(path.join(os.tmpdir(), "xts-editor-time-"));
   t.after(() => fs.rmSync(directory, { recursive: true, force: true }));
   const input = path.join(directory, "main.xts");
@@ -143,10 +157,70 @@ test("native time, OS and filesystem namespaces complete their public APIs", { s
     assert.deepEqual(system.get("sleepMillis"), ["sleepMillis(milliseconds: usize): void"]);
     assert.ok(system.has("sleep") && system.has("runCommand") && system.has("runCommandCapture"));
     assert.equal(system.has("unixMillis"), false);
+    if (hasOsContext) {
+      assert.deepEqual(system.get("argCount"), ["argCount(): usize"]);
+      assert.deepEqual(system.get("arg"), ["arg(index: usize): string | null"]);
+      assert.deepEqual(system.get("env"), ["env(name: string): string | null"]);
+      assert.deepEqual(system.get("cwd"), ["cwd(): string"]);
+      assert.deepEqual(system.get("platform"), ["platform(): string"]);
+    }
+    if (hasPath) {
+      const paths = complete("path");
+      assert.deepEqual(paths.get("join"), [
+        "join(left: string, right: string): string",
+        "join(left: string, middle: string, right: string): string",
+      ]);
+      for (const name of ["normalize", "dirname", "basename", "extname"]) {
+        assert.deepEqual(paths.get(name), [name + "(input: string): string"]);
+      }
+      assert.deepEqual(paths.get("isAbsolute"), ["isAbsolute(input: string): boolean"]);
+      assert.equal(paths.has("cwd"), false);
+    }
+    if (hasBytes) {
+      const bytes = complete("bytes");
+      assert.deepEqual([...bytes.keys()], ["at", "concat", "from", "fromUtf8", "slice", "toUtf8"]);
+      assert.deepEqual(bytes.get("at"), ["at(buffer: Buffer, index: usize): u8 | null"]);
+      assert.deepEqual(bytes.get("concat"), ["concat(left: Buffer, right: Buffer): Buffer"]);
+      assert.deepEqual(bytes.get("from"), ["from(data: Slice<u8>): Buffer"]);
+      assert.deepEqual(bytes.get("fromUtf8"), ["fromUtf8(text: string): EncodeResult"]);
+      assert.deepEqual(bytes.get("slice"), ["slice(buffer: Buffer, start: usize, end: usize): Buffer"]);
+      assert.deepEqual(bytes.get("toUtf8"), ["toUtf8(buffer: Buffer): DecodeResult"]);
+    }
     const disk = complete("fs");
-    assert.deepEqual([...disk.keys()], ["fileSize", "listDirectory", "makeDirectory", "readFileInto",
-      "removeDirectory", "removeFile", "renamePath", "writeFile"]);
-    assert.deepEqual(disk.get("fileSize"), ["fileSize(path: Slice<u8>): FileSizeResult"]);
+    const names = ["fileSize", "listDirectory", "makeDirectory", "readFileInto",
+      "removeDirectory", "removeFile", "renamePath", "writeFile"];
+    if (hasTextFiles) {
+      names.push("readText", "writeText");
+      assert.deepEqual(disk.get("readText"), [
+        "readText(path: string): TextReadResult",
+        "readText(path: string, maxBytes: usize): TextReadResult",
+      ]);
+      assert.deepEqual(disk.get("writeText"), ["writeText(path: string, text: string): FileWriteResult"]);
+    }
+    if (hasBinaryFiles) {
+      names.push("readBytes", "writeBytes");
+      assert.deepEqual(disk.get("readBytes"), [
+        "readBytes(path: string): BytesReadResult",
+        "readBytes(path: string, maxBytes: usize): BytesReadResult",
+      ]);
+      assert.deepEqual(disk.get("writeBytes"), ["writeBytes(path: string, data: Buffer): FileWriteResult"]);
+    }
+    assert.deepEqual([...disk.keys()], names.sort());
+    const paths = hasFilePaths ? ["Slice<u8>", "string"] : ["Slice<u8>"];
+    assert.deepEqual(disk.get("fileSize"), paths.map(t => `fileSize(path: ${t}): FileSizeResult`));
+    if (hasFilePaths) {
+      for (const name of ["makeDirectory", "removeDirectory", "removeFile"]) {
+        assert.deepEqual(disk.get(name), paths.map(t => `${name}(path: ${t}): FsResult`));
+      }
+      assert.deepEqual(disk.get("renamePath"), paths.map(t => `renamePath(source: ${t}, target: ${t}): FsResult`));
+      const listings = paths.map(t =>
+        `listDirectory(path: ${t}, destination: Ptr<u8>, capacity: usize): DirEntryListResult`);
+      if (hasDirectoryNames) {
+        listings.unshift("listDirectory(path: string): DirectoryResult",
+          "listDirectory(path: string, maxEntries: usize): DirectoryResult");
+      }
+      assert.deepEqual(disk.get("listDirectory"), listings);
+    }
     const readFile = ["readFileInto(path: Slice<u8>, destination: MutSlice<u8>): FileReadResult"];
     const writeFile = ["writeFile(path: Slice<u8>, data: Slice<u8>): FileWriteResult"];
     if (hasKvSnapshot) {
@@ -158,7 +232,8 @@ test("native time, OS and filesystem namespaces complete their public APIs", { s
     assert.ok([...disk.keys()].every((name) => !system.has(name) && !time.has(name)));
     const std = complete("std");
     assert.ok(std.has("println"));
-    for (const name of ["unixMillis", "utcIso", "sleepMillis", "readFileInto", "runCommand"]) {
+    for (const name of ["unixMillis", "utcIso", "sleepMillis", "readFileInto", "readText", "writeText",
+      "fromUtf8", "toUtf8", "runCommand", "argCount", "env", "cwd", "join"]) {
       assert.equal(std.has(name), false, name);
     }
   }
@@ -177,27 +252,39 @@ test("native net namespace completes IPv4 and IPv6 TCP and UDP APIs", { skip: !b
       assert.ifError(run.error);
       assert.equal(run.status, 0, run.stderr || run.stdout);
       const items = parseCompletionItems(run.stdout);
+      if (!hasStdRoot) {
+        for (const item of items) item.signatures = item.signatures.map(signature => signature.replace(/IPv([46])/g, "Ipv$1"));
+      }
       const names = ["accept", "bindUdp", "close", "connect", "ipv4", "ipv6", "listen", "read", "readInto",
         "receiveFrom", "receiveFromInto", "sendTo", "write"];
       if (hasAsyncTcp) names.push("readAsync", "writeAsync");
       if (hasAsyncServer) names.push("acceptAsync");
+      if (hasAsyncConnect) names.push("connectAsync");
       assert.deepEqual(items.map(({ name }) => name), names.sort());
       assert.deepEqual(items.find(({ name }) => name === "listen").signatures,
-        ["listen(endpoint: IPv4Endpoint, backlog?: i32): ListenResult",
-          "listen(endpoint: IPv6Endpoint, backlog?: i32): ListenResult"]);
+        ["listen(endpoint: Ipv4Endpoint, backlog?: i32): ListenResult",
+          "listen(endpoint: Ipv6Endpoint, backlog?: i32): ListenResult"]);
       assert.deepEqual(items.find(({ name }) => name === "connect").signatures,
-        ["connect(endpoint: IPv4Endpoint): StreamResult", "connect(endpoint: IPv6Endpoint): StreamResult"]);
+        ["connect(endpoint: Ipv4Endpoint): StreamResult", "connect(endpoint: Ipv6Endpoint): StreamResult"]);
+      if (hasAsyncConnect) {
+        assert.deepEqual(items.find(({ name }) => name === "connectAsync").signatures, [
+          "connectAsync(endpoint: Ipv4Endpoint): Promise<StreamResult>",
+          "connectAsync(endpoint: Ipv4Endpoint, timeoutMs: u32): Promise<StreamResult>",
+          "connectAsync(endpoint: Ipv6Endpoint): Promise<StreamResult>",
+          "connectAsync(endpoint: Ipv6Endpoint, timeoutMs: u32): Promise<StreamResult>",
+        ]);
+      }
       assert.deepEqual(items.find(({ name }) => name === "ipv6").signatures,
-        ["ipv6(address: string, port: u32, scopeId?: u32): IPv6Endpoint"]);
+        ["ipv6(address: string, port: u32, scopeId?: u32): Ipv6Endpoint"]);
       assert.deepEqual(items.find(({ name }) => name === "write").signatures,
         ["write(stream: TcpStream, data: Slice<u8>, offset?: usize): WriteResult"]);
       assert.deepEqual(items.find(({ name }) => name === "bindUdp").signatures,
-        ["bindUdp(endpoint: IPv4Endpoint): UdpBindResult",
-          "bindUdp(endpoint: IPv6Endpoint): Udp6BindResult"]);
+        ["bindUdp(endpoint: Ipv4Endpoint): UdpBindResult",
+          "bindUdp(endpoint: Ipv6Endpoint): Udp6BindResult"]);
       assert.deepEqual(items.find(({ name }) => name === "sendTo").signatures,
-        ["sendTo(socket: UdpSocket, data: Slice<u8>, endpoint: IPv4Endpoint): WriteResult",
-          "sendTo(socket: Udp6Socket, data: Slice<u8>, endpoint: IPv6Endpoint): WriteResult",
-          "sendTo(socket: Udp6Socket, data: Slice<u8>, endpoint: IPv6SocketAddress): WriteResult"]);
+        ["sendTo(socket: UdpSocket, data: Slice<u8>, endpoint: Ipv4Endpoint): WriteResult",
+          "sendTo(socket: Udp6Socket, data: Slice<u8>, endpoint: Ipv6Endpoint): WriteResult",
+          "sendTo(socket: Udp6Socket, data: Slice<u8>, endpoint: Ipv6SocketAddress): WriteResult"]);
       assert.deepEqual(items.find(({ name }) => name === "receiveFrom").signatures,
         ["receiveFrom(socket: UdpSocket, destination: Ptr<u8>, capacity: usize): DatagramReadResult",
           "receiveFrom(socket: Udp6Socket, destination: Ptr<u8>, capacity: usize): Datagram6ReadResult"]);
@@ -228,12 +315,16 @@ test("native net namespace completes IPv4 and IPv6 TCP and UDP APIs", { skip: !b
 
 test("self-hosted namespace completion preserves the Rust seed protocol", { skip: !bundle }, () => {
   const stages = ["stage2", "stage3"].map((stage) => path.resolve(bundle, stage, "xtsc"));
-  const seed = path.resolve(__dirname, "../../../bootstrap/seeds/seed-v3-switch/xtsc");
+  const seed = process.platform === "win32"
+    ? path.resolve(__dirname, "../../../target/debug/xtsc.exe")
+    : path.resolve(__dirname, "../../../bootstrap/seeds/seed-v3-switch/xtsc");
   const sources = path.resolve(bundle, "sources");
-  const directory = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "xts-editor-completion-")));
+  const directory = fs.realpathSync.native(fs.mkdtempSync(path.join(os.tmpdir(), "xts-editor-completion-")));
   const input = path.join(directory, "未保存.xts");
   const seedDirectory = path.join(directory, "seed");
-  const forSeed = (source) => source.replace(/\bfn(?=\s+[A-Za-z_$][\w$]*\s*\()/g, "function");
+  const forSeed = (source) => process.platform === "win32"
+    ? source
+    : source.replace(/\bfn(?=\s+[A-Za-z_$][\w$]*\s*\()/g, "function");
 
   function run(compiler, args, source, cwd = sources) {
     const result = spawnSync(compiler, args, { cwd, input: source, encoding: "utf8", timeout: 10000 });
@@ -248,7 +339,7 @@ test("self-hosted namespace completion preserves the Rust seed protocol", { skip
     return result.stdout;
   }
 
-  function complete(document, file = input) {
+  function complete(document, file = input, compareSeed = true) {
     const cursor = document.indexOf("§");
     assert.notEqual(cursor, -1);
     const args = buildCompletionArguments(file, Buffer.byteLength(document.slice(0, cursor)));
@@ -256,6 +347,7 @@ test("self-hosted namespace completion preserves the Rust seed protocol", { skip
     const results = stages.map((stage) => output(stage, args, source));
     assert.equal(results[0], results[1]);
     const items = parseCompletionItems(results[0]);
+    if (!compareSeed) return items;
     const seedDocument = forSeed(document);
     const seedOffset = Buffer.byteLength(seedDocument.slice(0, seedDocument.indexOf("§")));
     const seedInput = path.join(seedDirectory, path.relative(directory, file));
@@ -267,9 +359,18 @@ test("self-hosted namespace completion preserves the Rust seed protocol", { skip
       seedItems = seedItems.filter(({ name }) => !moved.has(name));
     }
     const seedNames = new Set(seedItems.map(({ name }) => name));
-    const shared = items.filter(({ name }) => seedNames.has(name)).map(item => item.name === "println"
-      ? { ...item, signatures: item.signatures.filter(sig => !sig.includes(" | null")) }
-      : item);
+    const shared = items.filter(({ name }) => seedNames.has(name)).map(item => {
+      if (item.name === "println") {
+        return { ...item, signatures: item.signatures.filter(sig => !sig.includes(" | null")) };
+      }
+      // The Rust seed only offers slice paths. The complete signature set
+      // (including all overloads) is asserted in the native fs test above.
+      if (hasFilePaths && ["fileSize", "listDirectory", "makeDirectory", "removeDirectory",
+        "removeFile", "renamePath"].includes(item.name)) {
+        return { ...item, signatures: item.signatures.filter(sig => !/\((path|source): string[,)]/.test(sig)) };
+      }
+      return item;
+    });
     assert.deepEqual(shared, seedItems, document);
     return items;
   }
@@ -297,7 +398,68 @@ test("self-hosted namespace completion preserves the Rust seed protocol", { skip
       [...standardSource.matchAll(/^\s*export\s+fn\s+([A-Za-z_$][A-Za-z0-9_$]*)/gm)]
         .map((match) => match[1]),
     )].sort();
-    assert.deepEqual(standard.map(({ name }) => name), exportedNames);
+    const namespaces = ["fs", "http", "json", "jwt", "net", "os", "strings", "task", "time"];
+    if (hasBytes) {
+      namespaces.push("bytes");
+      const types = ["Buffer", "EncodeResult", "DecodeResult"].map(name => ({ name, kind: "type", signatures: [name] }));
+      assert.deepEqual(complete("fn read(input: std.bytes.§", input, false), types);
+      assert.deepEqual(complete('import { bytes } from "std"; fn read(input: bytes.Bu§', input, false), [types[0]]);
+      assert.deepEqual(complete('import * as lib from "std"; fn read(): lib.bytes.En§', input, false), [types[1]]);
+      assert.deepEqual(complete("std.bytes.fr§", input, false).map(item => item.name), ["from", "fromUtf8"]);
+      assert.deepEqual(complete('import { bytes } from "std"; fn f(bytes: string) { bytes.fr§ }', input, false), []);
+      assert.deepEqual(complete("std.Bytes.§", input, false), []);
+    }
+    if (hasTextFiles) {
+      assert.deepEqual(complete('import { fs } from "std"; fn read(): fs.Te§', input, false), [
+        { name: "TextReadResult", kind: "type", signatures: ["TextReadResult"] },
+      ]);
+    }
+    if (hasPath) {
+      namespaces.push("path");
+      const join = complete("fn main() { std.path.jo§ }", input, false);
+      assert.deepEqual(join.map(item => item.name), ["join"]);
+      assert.deepEqual(complete('import { path } from "std"; fn main() { path.jo§ }', input, false), join);
+      assert.deepEqual(complete('import * as root from "std"; root.path.jo§', input, false), join);
+      assert.deepEqual(complete('import { path } from "std"; fn f(path: string) { path.jo§ }', input, false), []);
+      assert.deepEqual(complete('import { path } from "std"; fn f() { const path = 1; path.jo§ }', input, false), []);
+      assert.deepEqual(complete("std.Path.§", input, false), []);
+    }
+    if (hasQualifiedTypes) {
+      namespaces.push("collect", "res");
+      const result = { name: "Result", kind: "type", signatures: ["Result<T, E>"] };
+      assert.deepEqual(complete("std.res.§", input, false), [
+        { name: "Option", kind: "type", signatures: ["Option<T>"] }, result,
+      ]);
+      assert.deepEqual(complete('import { res } from "std"; fn f(): res.R§', input, false), [result]);
+      assert.deepEqual(complete('import * as lib from "std"; fn f(): lib.res.R§', input, false), [result]);
+      assert.deepEqual(complete("std.result.§", input, false), []);
+      assert.deepEqual(complete("new std.collect.§", input, false), [
+        { name: "Map", kind: "class", signatures: ["Map<K, V>"] },
+        { name: "Set", kind: "class", signatures: ["Set<K>"] },
+      ]);
+      assert.deepEqual(complete("fn f(ip: std.net.Ipv4E§", input, false), [
+        { name: "Ipv4Endpoint", kind: "type", signatures: ["Ipv4Endpoint"] },
+      ]);
+    }
+    assert.deepEqual(standard.filter(item => item.kind === "module").map(item => item.name), hasStdRoot ? namespaces.sort() : []);
+    assert.deepEqual(standard.filter(item => item.kind !== "module").map(item => item.name), exportedNames);
+    if (hasStdRoot) {
+      assert.deepEqual(complete("fn main() { std.§ }"), standard);
+      assert.deepEqual(complete("import { print } from 'std'; fn main() { std.§ }"), standard);
+      assert.deepEqual(complete("fn main() { std.json.pa§ }"), [{ name: "parse", signatures: ["parse(text: string): ParseResult"] }]);
+      assert.deepEqual(complete("import { json } from 'std'; fn main() { json.pa§ }"), complete("fn main() { std.json.pa§ }"));
+      assert.deepEqual(complete("import * as root from 'std'; root.json.§"), complete("std.json.§"));
+      for (const name of namespaces) {
+        // The bootstrap seed predates the special await signatures in os and task.
+        const direct = complete('import * as lib from "' + name + '"; lib.§', input, false);
+        assert.ok(direct.length > 0, name);
+        assert.deepEqual(complete("std." + name + ".§"), direct);
+        assert.deepEqual(complete('import { ' + name + ' } from "std"; ' + name + '.§'), direct);
+      }
+      assert.deepEqual(complete("fn main() { const std = 1; std.json.§ }"), []);
+      assert.deepEqual(complete("fn main() { const std = 1; std.§ }", input, false), []);
+      assert.deepEqual(complete("fn main() { std.JSON.§ }"), []);
+    }
     const chunkBoundary = "//" + " ".repeat(4093) + "😀\n";
     assert.deepEqual(complete(chunkBoundary + "import * as std from 'std'; std.§"), standard);
     const signatures = standard.find(({ name }) => name === "println").signatures;
@@ -329,8 +491,7 @@ test("self-hosted namespace completion preserves the Rust seed protocol", { skip
     assert.deepEqual(complete("import * as api from './index'; fn main() { api.ma§ }", link), [local[1]]);
 
     for (const document of [
-      "fn main() { std.§ }",
-      "import { print } from 'std'; fn main() { std.§ }",
+      ...(hasStdRoot ? [] : ["fn main() { std.§ }", "import { print } from 'std'; fn main() { std.§ }"]),
       "import * as std from './missing'; fn main() { std.§ }",
       "import * as std from 'std'; fn main() { object.std.§ }",
       "import * as std from 'std'; fn main() { // std.§\n}",
@@ -338,7 +499,7 @@ test("self-hosted namespace completion preserves the Rust seed protocol", { skip
       "import * as std from 'std'; fn main() { std./* comment */§ }",
       "import * as std from 'std'; fn main() { const x = 'std.§'; }",
       "import * as std from 'std'; fn main() { const x = `std.§`; }",
-      "fn main() { import * as std from 'std'; std.§ }",
+      "fn main() { import * as local from 'std'; local.§ }",
     ]) {
       assert.deepEqual(complete(document), [], document);
     }

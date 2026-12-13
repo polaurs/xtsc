@@ -1,0 +1,199 @@
+// Editor-only reuse. The normal checker and native compilation never read a
+// previous session. Cached rows contain no pointers into a disposed TypeContext.
+import { Graph, moduleAt } from "./loader.xts";
+import { ParsedSource, firstModuleItem, linkAt, nodeAt } from "./parser.xts";
+import { TypeContext, factsAt } from "./check_types.xts";
+import { nextTypeTemplate } from "./binder.xts";
+import { free, realloc, exit, memcmp } from "./platform.xts";
+
+type EditorFact = { node: usize; inferred: usize; target: usize; declaration: usize; annotation: usize; };
+type Summary = { usable: boolean; start: usize; end: usize; };
+export type FunctionCache = {
+  summaries: Ptr<Summary>; count: usize; capacity: usize;
+  facts: Ptr<EditorFact>; length: usize; allocated: usize;
+};
+export type CheckPass = { previous: Graph; saved: FunctionCache; next: FunctionCache; hits: usize; };
+
+export fn emptyCache(): FunctionCache {
+  unsafe(() => {
+    return { summaries: nullPtr() as Ptr<Summary>, count: 0, capacity: 0,
+      facts: nullPtr() as Ptr<EditorFact>, length: 0, allocated: 0 };
+  });
+}
+
+export fn disposeCache(cache: FunctionCache): void {
+  unsafe(() => {
+    free(cache.summaries as Ptr<u8>);
+    free(cache.facts as Ptr<u8>);
+  });
+}
+
+// Require the same declaration order, node indices, positions and exact
+// bytes outside ordinary function bodies. Conservative misses are intentional:
+// a saved call carries a target module and a declaration node index.
+fn sameDeclarations(a: ParsedSource, b: ParsedSource): boolean {
+  unsafe(() => {
+    let left = firstModuleItem(a);
+    let right = firstModuleItem(b);
+    let start: usize = 0;
+    while (left != 0 && right != 0) {
+      const x = linkAt(a, left);
+      const y = linkAt(b, right);
+      if (x.node != y.node) { return false; }
+      const old = nodeAt(a, x.node);
+      const next = nodeAt(b, y.node);
+      if (old.span.start != next.span.start || old.span.line != next.span.line
+      || old.span.column != next.span.column || old.span.end != next.span.end) { return false; }
+      let end = old.span.end;
+      const before = old.syntax;
+      const after = next.syntax;
+      if (before.kind == "function" && before.body != 0) {
+        if (after.kind != "function" || before.body != after.body) { return false; }
+        end = nodeAt(a, before.body - 1).span.start;
+        if (end != nodeAt(b, after.body - 1).span.start) { return false; }
+      }
+      if (end < start || memcmp(ptrOffset(a.lexer.source.data, start), ptrOffset(b.lexer.source.data, start), end - start) != 0) {
+        return false;
+      }
+      start = old.span.end;
+      left = x.next;
+      right = y.next;
+    }
+    return left == 0 && right == 0;
+  });
+}
+
+// 0 requires a fresh check, 1 permits individual body comparisons, 2 is
+// exact identity (including import edges and all standard module identities).
+export fn compareProjects(old: Graph, next: Graph): i32 {
+  unsafe(() => {
+    if (old.moduleCount != next.moduleCount || old.edgeCount != next.edgeCount
+    || old.stdModule != next.stdModule || old.libraryCount != next.libraryCount) { return 0; }
+    if (old.moduleCount == 0) { return 0; }
+    for (let i: usize = 1; i <= next.libraryCount; i++) {
+      if (ptrRead(ptrOffset(old.libraryModules, i)) != ptrRead(ptrOffset(next.libraryModules, i))) { return 0; }
+    }
+    for (let i: usize = 0; i < next.edgeCount; i++) {
+      const a = ptrRead(ptrOffset(old.edges, i));
+      const b = ptrRead(ptrOffset(next.edges, i));
+      if (a.importer != b.importer || a.node != b.node || a.target != b.target) { return 0; }
+    }
+    let level: i32 = 2;
+    for (let i: usize = 1; i <= next.moduleCount; i++) {
+      const current = moduleAt(next, i);
+      if (current.borrowed) { continue; }
+      const prior = moduleAt(old, i);
+      if (prior.path.length != current.path.length || memcmp(prior.path.data, current.path.data, current.path.length) != 0) {
+        return 0;
+      }
+      const a = prior.file.lexer.source;
+      const b = current.file.lexer.source;
+      if (a.length == b.length && memcmp(a.data, b.data, a.length) == 0) { continue; }
+      if (old.collectModule != 0 || !sameDeclarations(prior.file, current.file)) { return 0; }
+      level = 1;
+    }
+    return level;
+  });
+}
+
+// Worker validation and specialization can depend on facts outside the
+// requested function. Still reuse parsed modules, but recheck these bodies.
+export fn canCacheFunctions(graph: Graph): boolean {
+  unsafe(() => {
+    if (graph.taskModule != 0 || graph.collectModule != 0) { return false; }
+    for (let i: usize = 1; i <= graph.moduleCount; i++) {
+      const file = moduleAt(graph, i).file;
+      if (!ptrIsNull(file.extensions) || nextTypeTemplate(file, firstModuleItem(file)).parameters != 0) { return false; }
+    }
+    return true;
+  });
+}
+
+fn pushFact(cache: Ptr<FunctionCache>, row: EditorFact): void {
+  unsafe(() => {
+    let state = ptrRead(cache);
+    if (state.length == state.allocated) {
+      state.allocated = state.allocated * 2 + 64;
+      state.facts = realloc(state.facts as Ptr<u8>, state.allocated * sizeOf(row)) as Ptr<EditorFact>;
+      if (ptrIsNull(state.facts)) { exit(70); }
+    }
+    ptrWrite(ptrOffset(state.facts, state.length), row);
+    state.length++;
+    ptrWrite(cache, state);
+  });
+}
+
+fn finishFunction(cache: Ptr<FunctionCache>, first: usize, usable: boolean): void {
+  unsafe(() => {
+    let state = ptrRead(cache);
+    if (!usable) { state.length = first; }
+    const summary: Summary = { usable: usable, start: first, end: state.length };
+    if (state.count == state.capacity) {
+      state.capacity = state.capacity * 2 + 64;
+      state.summaries = realloc(state.summaries as Ptr<u8>, state.capacity * sizeOf(summary)) as Ptr<Summary>;
+      if (ptrIsNull(state.summaries)) { exit(70); }
+    }
+    ptrWrite(ptrOffset(state.summaries, state.count), summary);
+    state.count++;
+    ptrWrite(cache, state);
+  });
+}
+
+export fn restoreFunction(pass: Ptr<CheckPass>, types: TypeContext, module: usize, node: usize): boolean {
+  unsafe(() => {
+    let state = ptrRead(pass);
+    if (state.next.count >= state.saved.count) { return false; }
+    const saved = ptrRead(ptrOffset(state.saved.summaries, state.next.count));
+    if (!saved.usable) { return false; }
+    const current = moduleAt(types.graph, module);
+    if (!current.borrowed) {
+      const prior = moduleAt(state.previous, module).file;
+      const span = nodeAt(current.file, node).span;
+      const a = ptrOffset(prior.lexer.source.data, span.start);
+      const b = ptrOffset(current.file.lexer.source.data, span.start);
+      if (memcmp(a, b, span.end - span.start) != 0) { return false; }
+    }
+    const first = state.next.length;
+    for (let i = saved.start; i < saved.end; i++) {
+      const row = ptrRead(ptrOffset(state.saved.facts, i));
+      const slot = factsAt(types, module, row.node);
+      let known = ptrRead(slot);
+      known.inferred = row.inferred;
+      known.target = row.target;
+      known.declaration = row.declaration;
+      known.annotation = row.annotation;
+      ptrWrite(slot, known);
+      pushFact(addressOf(state.next), row);
+    }
+    finishFunction(addressOf(state.next), first, true);
+    state.hits++;
+    ptrWrite(pass, state);
+    return true;
+  });
+}
+
+export fn saveFunction(pass: Ptr<CheckPass>, types: TypeContext, module: usize, node: usize): void {
+  unsafe(() => {
+    let state = ptrRead(pass);
+    const file = moduleAt(types.graph, module).file;
+    const start = nodeAt(file, node).span.start;
+    const first = state.next.length;
+    let usable = true;
+    // The parser emits each top-level declaration after its descendants.
+    let index = node;
+    while (true) {
+      if (nodeAt(file, index).span.start < start) { break; }
+      const known = ptrRead(factsAt(types, module, index));
+      if (known.inferred != 0 || (known.target != 0 && known.annotation != 0)) {
+        // Only built-in IDs are stable across TypeContext instances.
+        if (known.inferred > 8 || known.annotation > 8) { usable = false; break; }
+        pushFact(addressOf(state.next), { node: index, inferred: known.inferred, target: known.target,
+          declaration: known.declaration, annotation: known.annotation });
+      }
+      if (index == 0) { break; }
+      index--;
+    }
+    finishFunction(addressOf(state.next), first, usable);
+    ptrWrite(pass, state);
+  });
+}

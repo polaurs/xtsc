@@ -20,7 +20,7 @@ class BundleTests(unittest.TestCase):
                 directory.mkdir()
                 for name in self_host.REQUIRED_ARTIFACTS:
                     (directory / name).write_bytes(name.encode())
-                (directory / "xtsc").chmod(0o755)
+                (directory / self_host.EXE).chmod(0o755)
             files = self_host.source_manifest(source)
             identity = {"clang": "fixture"}
             seed = {"name": "seed-fixture"}
@@ -35,7 +35,7 @@ class BundleTests(unittest.TestCase):
             }
             (bundle / "report.json").write_bytes(self_host.json_bytes(report))
             binary, origin, inherited_seed, keyword = self_host.previous_stage(bundle, identity)
-            self.assertEqual(binary, b"xtsc")
+            self.assertEqual(binary, self_host.EXE.encode())
             self.assertEqual(origin["sha256"], self_host.digest(binary))
             self.assertEqual(inherited_seed, seed)
             self.assertEqual(keyword, "function")
@@ -50,7 +50,7 @@ class BundleTests(unittest.TestCase):
                 self_host.previous_stage(bundle, identity)
             marker.rmdir()
             marker.touch()
-            self.assertEqual(self_host.previous_stage(bundle, identity)[0], b"xtsc")
+            self.assertEqual(self_host.previous_stage(bundle, identity)[0], self_host.EXE.encode())
 
             with self.assertRaisesRegex(ValueError, "native toolchain"):
                 self_host.previous_stage(bundle, {"clang": "changed"})
@@ -59,10 +59,10 @@ class BundleTests(unittest.TestCase):
                 self_host.previous_stage(bundle, identity)
             runtime.write_bytes(original_runtime)
 
-            (bundle / "stage2/xtsc").write_bytes(b"changed")
+            (bundle / "stage2" / self_host.EXE).write_bytes(b"changed")
             with self.assertRaisesRegex(ValueError, "stage2/stage3 mismatch in xtsc"):
                 self_host.previous_stage(bundle, identity)
-            (bundle / "stage3/xtsc").write_bytes(b"changed")
+            (bundle / "stage3" / self_host.EXE).write_bytes(b"changed")
             with self.assertRaisesRegex(ValueError, "artifact digest mismatch"):
                 self_host.previous_stage(bundle, identity)
 
@@ -86,7 +86,7 @@ class BundleTests(unittest.TestCase):
                 output = Path(command[command.index("-o") + 1])
                 emitter = Path(command[0]).read_bytes()
                 output.write_bytes(b"candidate" if emitter == b"old" else b"new")
-                if output.name == "xtsc":
+                if output.name == self_host.EXE:
                     output.chmod(0o755)
                 return b""
             if command[1] == "run":
@@ -115,7 +115,7 @@ class BundleTests(unittest.TestCase):
             self.assertEqual(report["sourceFiles"], self_host.source_manifest(source))
             self.assertEqual((output / "sources/examples/snapshot-fixture.xts").read_bytes(), fixture.read_bytes())
             self.assertEqual(report["stage1Sha256"], self_host.digest(b"candidate"))
-            self.assertEqual(report["artifacts"]["stage2"]["xtsc"], self_host.digest(b"new"))
+            self.assertEqual(report["artifacts"]["stage2"][self_host.EXE], self_host.digest(b"new"))
 
 
 if __name__ == "__main__":

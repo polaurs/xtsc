@@ -5,7 +5,6 @@ import argparse
 from contextlib import contextmanager
 import os
 from pathlib import Path
-import pty
 import re
 import select
 import shutil
@@ -85,6 +84,8 @@ def run(command, work, *, text=True):
 
 @contextmanager
 def running_server(binary, work):
+    import pty
+
     reader, writer = pty.openpty()
     try:
         child = subprocess.Popen([binary], cwd=work, stdout=writer, stderr=subprocess.PIPE)

@@ -1,6 +1,8 @@
 import copy
+import hashlib
 import json
 import shutil
+import sys
 import tempfile
 import unittest
 from pathlib import Path
@@ -62,6 +64,21 @@ class SeedTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "escapes"):
             bootstrap.checked_path("../../outside")
 
+    def test_macho_identity_masks_only_uuid_and_signature(self):
+        entry = bootstrap.read_lock()["seeds"]["seed-v0"]
+        data = bootstrap.checked_path(entry["binary"]).read_bytes()
+        uuid, signature, size = bootstrap.macho_identity_ranges(data)
+        canonical = bootstrap.macho_without_link_identity(data)
+        self.assertEqual(data[uuid:uuid + 16], hashlib.sha256(canonical).digest()[:16])
+        self.assertEqual(canonical, bootstrap.macho_without_link_identity(canonical))
+        identity_change = bytearray(data)
+        identity_change[uuid] ^= 1
+        identity_change[signature + size - 1] ^= 1
+        self.assertEqual(canonical, bootstrap.macho_without_link_identity(identity_change))
+        payload_change = data.replace(b"content-addressed build cache", b"Content-addressed build cache", 1)
+        self.assertNotEqual(canonical, bootstrap.macho_without_link_identity(payload_change))
+
+    @unittest.skipUnless(sys.platform == "darwin", "requires macOS codesign and executing the Mach-O seed")
     def test_uuid_normalization_is_idempotent_and_preserves_content_changes(self):
         entry = bootstrap.read_lock()["seeds"]["seed-v0"]
         with tempfile.TemporaryDirectory() as temporary:

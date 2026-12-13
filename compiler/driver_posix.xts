@@ -54,6 +54,10 @@ export fn lockDirectory(path: Ptr<u8>): i32 {
   });
 }
 
+export fn unlockDirectory(descriptor: i32): i32 {
+  unsafe(() => { return close(descriptor); });
+}
+
 // Graceful termination signals are deferred while a header and its main artifact
 // are published as one logical transaction. SIGKILL cannot be deferred.
 export fn blockPublishSignals(previous: Ptr<u32>): boolean {

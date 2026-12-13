@@ -29,9 +29,53 @@ test("definition protocol validates paths and UTF-8 ranges", () => {
 
 const bundle = process.env.XTSC_TEST_BUNDLE;
 
+if (bundle && fs.existsSync(path.resolve(bundle, "sources/stdlib/path.xts"))) {
+  test("system calls navigate to the selected overload across std and grouped imports", (t) => {
+    const directory = fs.realpathSync.native(fs.mkdtempSync(path.join(os.tmpdir(), "xts-editor-path-")));
+    t.after(() => fs.rmSync(directory, { recursive: true, force: true }));
+    const entry = path.join(directory, "路径.xts");
+    fs.writeFileSync(entry, "fn main(): void {}\n");
+    const textFiles = process.platform === "win32" && fs.existsSync(path.resolve(bundle, "sources/stdlib/bytes.xts"));
+    const source = [
+      'import { path, fs } from "std";',
+      "fn main(): void {",
+      '  const file = path.join("配置", "app.json");',
+      '  const fallback = std.path.join("配置", "默认", "app.json");',
+      ...(textFiles ? [
+        "  const first = fs.readText(file);",
+        "  const next = std.fs.readText(fallback, 4096);",
+      ] : []),
+      "}",
+    ].join("\n");
+    const calls = [
+      ["path.", "join(left: string, right: string)"],
+      ["std.path.", "join(left: string, middle: string, right: string)"],
+    ];
+    if (textFiles) {
+      calls.push(["fs.", "readText(path: string)"], ["std.fs.", "readText(path: string, maxBytes: usize)"]);
+    }
+    for (const [prefix, signature] of calls) {
+      const filename = prefix.replace(/^std\./, "") + "xts";
+      const target = fs.realpathSync(path.resolve(bundle, "sources/stdlib", filename));
+      const start = fs.readFileSync(target).indexOf(signature);
+      assert.notEqual(start, -1);
+      const end = start + signature.indexOf("(");
+      const offset = Buffer.byteLength(source.slice(0, source.indexOf(prefix) + prefix.length + 1));
+      for (const stage of ["stage2", "stage3"]) {
+        const args = buildEditorQueryArguments("--definition", entry, offset);
+        const result = spawnSync(path.resolve(bundle, stage, "xtsc"), args,
+          { cwd: directory, input: source, encoding: "utf8", timeout: 10000 });
+        assert.ifError(result.error);
+        assert.equal(result.status, 0, result.stderr || result.stdout);
+        assert.deepEqual(parseDefinitionTargets(result.stdout), [{ path: target, start, end }]);
+      }
+    }
+  });
+}
+
 if (bundle && fs.existsSync(path.resolve(bundle, "sources/examples/http-kv-server.xts"))) {
   test("native definitions find the HTTP body handler API and the selected UTF-8 decoder", (t) => {
-    const directory = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "xts-editor-http-body-")));
+    const directory = fs.realpathSync.native(fs.mkdtempSync(path.join(os.tmpdir(), "xts-editor-http-body-")));
     t.after(() => fs.rmSync(directory, { recursive: true, force: true }));
     const entry = path.join(directory, "server.xts");
     fs.writeFileSync(entry, "fn main(): void {}\n");
@@ -79,7 +123,7 @@ if (bundle && fs.existsSync(path.resolve(bundle, "sources/examples/http-kv-serve
 
 if (bundle && fs.existsSync(path.resolve(bundle, "sources/src/runtime/http_fetch.h"))) {
   test("awaited HTTP fetch navigates to the matching overload", (t) => {
-    const directory = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "xts-editor-fetch-")));
+    const directory = fs.realpathSync.native(fs.mkdtempSync(path.join(os.tmpdir(), "xts-editor-fetch-")));
     t.after(() => fs.rmSync(directory, { recursive: true, force: true }));
     const entry = path.join(directory, "client.xts");
     const source = [
@@ -117,7 +161,7 @@ if (bundle && fs.existsSync(path.resolve(bundle, "sources/src/runtime/http_fetch
 }
 
 test("native definitions select resolved function calls and values from an unsaved entry", { skip: !bundle }, (t) => {
-  const directory = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "xts-editor-definition-")));
+  const directory = fs.realpathSync.native(fs.mkdtempSync(path.join(os.tmpdir(), "xts-editor-definition-")));
   t.after(() => fs.rmSync(directory, { recursive: true, force: true }));
 
   const entry = path.join(directory, "入口.xts");
@@ -203,7 +247,7 @@ if (bundle && fs.existsSync(path.resolve(bundle, "sources/examples/http-router-s
 
 if (bundle && fs.existsSync(path.resolve(bundle, "sources/stdlib/os.xts"))) {
   test("native definitions find the standard timer declaration in awaited calls", (t) => {
-    const directory = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "xts-editor-timer-definition-")));
+    const directory = fs.realpathSync.native(fs.mkdtempSync(path.join(os.tmpdir(), "xts-editor-timer-definition-")));
     t.after(() => fs.rmSync(directory, { recursive: true, force: true }));
 
     const entry = path.join(directory, "main.xts");

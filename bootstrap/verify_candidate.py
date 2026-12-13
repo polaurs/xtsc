@@ -77,6 +77,8 @@ def bundle_suites(bundle):
         suites = (*suites, "async")
         if (bundle / "sources/examples/net-async-loopback.xts").is_file():
             suites = (*suites, "async_tcp")
+        if (bundle / "sources/examples/net-async-connect.xts").is_file():
+            suites = (*suites, "async_connect")
         if (bundle / "sources/examples/net-async-server.xts").is_file():
             suites = (*suites, "async_server")
         if (bundle / "sources/examples/http-health-server.xts").is_file():
@@ -122,6 +124,8 @@ def snapshot_bundle(source, destination):
 
 def verify_build_history(report, role, first_step):
     expected = [(first_step, 0, "--no-cache")]
+    if first_step == "seed emits stage1 C":
+        expected.append(("link stage1", 0, "-static"))
     for stage in ("stage2", "stage3"):
         expected.extend([
             (f"build {stage}", 0, "--no-cache"),
@@ -182,8 +186,12 @@ def snapshot_suite(workspace, candidate, reference, seed_binary):
              "verify_bundle_resources", "verify_json_parse")
     for name in names:
         shutil.copy2(ROOT / "bootstrap" / f"{name}.py", scripts)
+    if any(name in suites for name in ("async_tcp", "async_server", "async_connect")):
+        shutil.copy2(ROOT / "bootstrap/async_tcp_test.py", scripts)
     if "async_tcp" in suites:
         shutil.copy2(ROOT / "bootstrap/async_tcp_backpressure_probe.c", scripts)
+    if "async_connect" in suites:
+        shutil.copy2(ROOT / "bootstrap/async_connect_probe.c", scripts)
     if "task_scheduler" in suites:
         shutil.copy2(ROOT / "bootstrap/task_scheduler_probe.c", scripts)
     editor = workspace / "editors/vscode"

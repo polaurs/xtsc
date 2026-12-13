@@ -1,11 +1,12 @@
 import * as std from "std";
-import { Bytes, byteAt, emptyBytes } from "./buffer.xts";
+import { Bytes, byteAt, emptyBytes, matches } from "./buffer.xts";
 import { Span, printSpan, printDiagnosticSpan, quoteBytes } from "./lexer.xts";
 import { ParsedSource, nodeAt, nodeCount, linkAt, tokenAt, firstModuleItem, hasParameterType, builtinTypeKind } from "./parser.xts";
-import { Graph, moduleAt, loadFromArguments, loadProjectOverlay, disposeGraph, beginDiagnostic, endDiagnostic, printMessage, printlnScalar, isJsonStringifyDeclaration, asyncIntrinsicDeclaration, isHttpBodyView, isTaskSpawnDeclaration, asyncSuspension, statementSuspends } from "./loader.xts";
+import { Graph, moduleAt, loadFromArguments, loadProjectOverlay, disposeGraph, beginDiagnostic, endDiagnostic, printMessage, printlnScalar, isJsonStringifyDeclaration, asyncIntrinsicDeclaration, isHttpBodyView, isTaskSpawnDeclaration, asyncSuspension, statementSuspends, writePath } from "./loader.xts";
 import { Resolution, bindProject, disposeBindings, nameBytes, equalNames, sameParameters, nextTypeTemplate } from "./binder.xts";
-import { TypeContext, TypeEntry, TypeMember, AliasIssue, FunctionInstance, startTypes, disposeTypes, factsAt, addCapture, bindingAt, declarationAt, typeAt, aggregateVariants, aggregateType, recordFields, annotationType, fieldAnnotation, compositeType, functionType, functionParameter, orderLayouts, checkTypeAliases, containsPointer, borrowedRecord, printType, CollectionTypes, nativeCollectionTypes, isBuiltinCollection, isJsonValue, interfaceMemberAt, appendInterfaceMember, linkInterfaceMember, setInterfaceShape, interfaceFieldNamed, instantiateFunction, functionInstanceAt, functionInstanceFor, activateFunctionInstance } from "./check_types.xts";
+import { TypeContext, TypeEntry, TypeMember, AliasIssue, FunctionInstance, startTypes, disposeTypes, factsAt, addCapture, bindingAt, declarationAt, typeAt, aggregateVariants, aggregateType, recordFields, annotationType, fieldAnnotation, compositeType, functionType, functionParameter, orderLayouts, checkTypeAliases, containsPointer, borrowedRecord, printType, CollectionTypes, nativeCollectionTypes, isJsonValue, interfaceMemberAt, appendInterfaceMember, linkInterfaceMember, setInterfaceShape, interfaceFieldNamed, instantiateFunction, functionInstanceAt, functionInstanceFor, activateFunctionInstance } from "./check_types.xts";
 import { malloc, calloc, realloc, free, exit } from "./platform.xts";
+import { CheckPass, restoreFunction, saveFunction, canCacheFunctions } from "./check_reuse.xts";
 
 // Forms: ordinary value, numeric literal, writable local and read-only local.
 type Checked = {
@@ -744,7 +745,12 @@ fn checkAggregateFields(types: Ptr<TypeContext>, module: usize, file: ParsedSour
             ptrWrite(slot, record);
           } else if (kind == 19) {
             if (layout.kind != 13 || !field.readonly || storage.kind != 19) { return rejected(135, link.node); }
-          } else if (kind <= 1 || (kind >= 10 && kind <= 12) || kind == 16 || kind == 20 || kind == 21) {
+          } else if (kind == 16) {
+            // A tagged result may carry a non-null collection by reference.
+            if (layout.kind != 14 || !field.readonly || nativeCollectionTypes(ptrRead(types), id).key == 0) {
+              return rejected(invalidType, link.node);
+            }
+          } else if (kind <= 1 || (kind >= 10 && kind <= 12) || kind == 20 || kind == 21) {
             return rejected(invalidType, link.node);
           }
         }
@@ -1646,19 +1652,15 @@ fn tcpAggregateKind(types: TypeContext, id: usize): i32 {
     if (declaration.kind != "type_declaration" || !declaration.exported) { return 0; }
     const name = nameBytes(file, tokenAt(file.lexer.tokens, declaration.name).span);
     if (layout.kind == 13) {
-      const stream: Array<u8, 9> = [84, 99, 112, 83, 116, 114, 101, 97, 109];
-      const listener: Array<u8, 11> = [84, 99, 112, 76, 105, 115, 116, 101, 110, 101, 114];
-      if (word(name, stream)) { return 1; }
-      if (word(name, listener)) { return 2; }
+      if (matches(name, "TcpStream")) { return 1; }
+      if (matches(name, "TcpListener")) { return 2; }
+      if (matches(name, "Ipv4Endpoint") || matches(name, "IPv4Endpoint")) { return 7; }
+      if (matches(name, "Ipv6Endpoint") || matches(name, "IPv6Endpoint")) { return 8; }
     } else {
-      const listen: Array<u8, 12> = [76, 105, 115, 116, 101, 110, 82, 101, 115, 117, 108, 116];
-      const stream: Array<u8, 12> = [83, 116, 114, 101, 97, 109, 82, 101, 115, 117, 108, 116];
-      const read: Array<u8, 10> = [82, 101, 97, 100, 82, 101, 115, 117, 108, 116];
-      const write: Array<u8, 11> = [87, 114, 105, 116, 101, 82, 101, 115, 117, 108, 116];
-      if (word(name, listen)) { return 3; }
-      if (word(name, stream)) { return 4; }
-      if (word(name, read)) { return 5; }
-      if (word(name, write)) { return 6; }
+      if (matches(name, "ListenResult")) { return 3; }
+      if (matches(name, "StreamResult")) { return 4; }
+      if (matches(name, "ReadResult")) { return 5; }
+      if (matches(name, "WriteResult")) { return 6; }
     }
     return 0;
   });
@@ -1755,7 +1757,7 @@ fn validTcpAccept(types: Ptr<TypeContext>, file: ParsedSource, listener: usize, 
   unsafe(() => {
     const state = ptrRead(types);
     const module = state.graph.netModule;
-    if (tcpAggregateKind(state, listener) != 2 || tcpAggregateKind(state, result) != 4) { return false; }
+    if (tcpAggregateKind(state, listener) != 2) { return false; }
     const listenerFields = recordFields(file, aggregateVariants(state, typeAt(state, listener)));
     if (listLength(file, listenerFields) != 2) { return false; }
     const handle: Array<u8, 6> = [104, 97, 110, 100, 108, 101];
@@ -1763,6 +1765,15 @@ fn validTcpAccept(types: Ptr<TypeContext>, file: ParsedSource, listener: usize, 
     const field2 = linkAt(file, listenerFields).next;
     if (!(fieldMatches(types, module, file, listenerFields, handle, 8) && fieldMatches(types, module, file, field2, port, 6))
         && !(fieldMatches(types, module, file, listenerFields, port, 6) && fieldMatches(types, module, file, field2, handle, 8))) { return false; }
+    return validStreamResult(types, file, result);
+  });
+}
+
+fn validStreamResult(types: Ptr<TypeContext>, file: ParsedSource, result: usize): boolean {
+  unsafe(() => {
+    const state = ptrRead(types);
+    const module = state.graph.netModule;
+    if (tcpAggregateKind(state, result) != 4) { return false; }
     const first = aggregateVariants(state, typeAt(state, result));
     if (listLength(file, first) != 2) { return false; }
     const fields = recordFields(file, first);
@@ -1779,6 +1790,54 @@ fn validTcpAccept(types: Ptr<TypeContext>, file: ParsedSource, listener: usize, 
     const code: Array<u8, 4> = [99, 111, 100, 101];
     return resultVariantMatches(types, module, file, first, true, streamName, stream)
         && resultVariantMatches(types, module, file, linkAt(file, first).next, false, code, 5);
+  });
+}
+
+// Validate the canonical endpoint before allowing it in a frame or reading
+// its fields in native code. IPv6 carries a managed string plus two scalars.
+fn validTcpEndpoint(types: Ptr<TypeContext>, id: usize, kind: i32): boolean {
+  unsafe(() => {
+    const state = ptrRead(types);
+    const module = state.graph.netModule;
+    const file = moduleAt(state.graph, module).file;
+    let field = recordFields(file, aggregateVariants(state, typeAt(state, id)));
+    const port: Array<u8, 4> = [112, 111, 114, 116];
+    if (kind == 7) {
+      if (listLength(file, field) != 5) { return false; }
+      for (let i: u8 = 0; i < 4; i++) {
+        const octet: Array<u8, 1> = [97 + i];
+        if (!fieldMatches(types, module, file, field, octet, 5)) { return false; }
+        field = linkAt(file, field).next;
+      }
+      return fieldMatches(types, module, file, field, port, 6);
+    }
+    const address: Array<u8, 7> = [97, 100, 100, 114, 101, 115, 115];
+    const scope: Array<u8, 7> = [115, 99, 111, 112, 101, 73, 100];
+    if (kind != 8 || listLength(file, field) != 3 || !fieldMatches(types, module, file, field, address, 4)) { return false; }
+    field = linkAt(file, field).next;
+    return fieldMatches(types, module, file, field, port, 6)
+        && fieldMatches(types, module, file, linkAt(file, field).next, scope, 6);
+  });
+}
+
+fn tcpConnectOperation(types: Ptr<TypeContext>, file: ParsedSource, params: usize, result: usize): i32 {
+  unsafe(() => {
+    if (params == 0 || !validStreamResult(types, file, result)) { return 0; }
+    const module = ptrRead(types).graph.netModule;
+    const first = linkAt(file, params);
+    const input = nodeAt(file, first.node).syntax;
+    if (input.kind != "parameter" || input.optional) { return 0; }
+    if (first.next != 0) {
+      const second = linkAt(file, first.next);
+      const timeout = nodeAt(file, second.node).syntax;
+      if (second.next != 0 || timeout.kind != "parameter" || timeout.optional
+          || parameterType(types, module, file, first.next) != 6) { return 0; }
+    }
+    const endpoint = parameterType(types, module, file, params);
+    const kind = tcpAggregateKind(ptrRead(types), endpoint);
+    if ((kind != 7 && kind != 8) || !validTcpEndpoint(types, endpoint, kind)) { return 0; }
+    if (kind == 7) { return 51; }
+    return 52;
   });
 }
 
@@ -1958,14 +2017,21 @@ fn checkInvocation(context: Ptr<Checker>, node: usize, origin: usize, declaratio
       return checkAsyncTcp(context, node, origin, declaration, arguments, depth, publish, builtin);
     }
     const timer = builtin == 23;
-    if (awaited && !timer && !signature.asynchronous) { return rejected(108, node); }
+    const connect = builtin == 51;
+    if (awaited && !timer && !connect && !signature.asynchronous) { return rejected(108, node); }
     if (signature.asynchronous) {
       if (asyncEntryName(origin, file, signature.name)) { return rejected(112, node); }
       if (!awaited) { return rejected(114, node); }
     }
     if (timer && !awaited) { return rejected(109, node); }
     const result = returnType(state.types, origin, signature.returnType);
-    if (state.unsafeDepth == 0 && !timer) {
+    // Endpoint overloads use normal argument inference and coercion.
+    let operation = builtin;
+    if (connect) {
+      if (!awaited) { return rejected(114, node); }
+      operation = tcpConnectOperation(state.types, file, signature.parameters, result);
+      if (operation == 0) { return rejected(116, node); }
+    } else if (state.unsafeDepth == 0 && !timer) {
       if (signature.body == 0 || containsPointer(state.types, result, 0)) { return rejected(15, node); }
       let cursor = signature.parameters;
       while (cursor != 0) {
@@ -2010,7 +2076,7 @@ fn checkInvocation(context: Ptr<Checker>, node: usize, origin: usize, declaratio
     if (publish) {
       const slot = factsAt(ptrRead(state.types), state.module, node);
       let facts = ptrRead(slot);
-      if (timer) { facts.intrinsic = 23; }
+      if (timer || connect) { facts.intrinsic = operation; }
       facts.target = origin;
       facts.declaration = declaration;
       facts.annotation = result;
@@ -2395,7 +2461,7 @@ fn checkIntrinsic(context: Ptr<Checker>, node: usize, callee: usize, args: usize
       if (target.error != 0) { return target; }
       const layout = typeAt(ptrRead(state.types), target.typeId).kind;
       if (borrowedRecord(ptrRead(state.types), target.typeId)) { return rejected(123, first.node); }
-      if (layout >= 16 || target.place == 3) { return rejected(41, first.node); }
+      if (layout >= 16 || typeAt(ptrRead(state.types), target.typeId).containsClass || target.place == 3) { return rejected(41, first.node); }
       if (!primitive(target.typeId) && layout != 9 && layout < 13) { return rejected(41, first.node); }
       return accepted(compositeType(state.types, 9, target.typeId, 0));
     }
@@ -2460,7 +2526,11 @@ fn jsonEncodable(types: TypeContext, id: usize): boolean {
     if (ty.kind == 18) { return true; }
     if (ty.kind == 17) { return jsonEncodable(types, ty.element); }
     if (ty.kind >= 10 && ty.kind <= 12) { return primitive(ty.element); }
-    return primitive(id) || (ty.kind == 16 && !isBuiltinCollection(types, id))
+    if (ty.kind == 16) {
+      const collection = nativeCollectionTypes(types, id);
+      return collection.key == 0 || (collection.key == 4 && collection.value != 0);
+    }
+    return primitive(id)
       || (ty.kind == 13 && !ty.borrowed && ty.jsonField == 0) || isJsonValue(types, id);
   });
 }
@@ -2577,6 +2647,8 @@ fn readJsonSignature(types: Ptr<TypeContext>, module: usize, file: ParsedSource,
 fn collectionIntrinsic(name: Bytes, isSet: boolean): i32 {
   unsafe(() => {
     if (isSet) {
+      const each: Array<u8, 10> = [115, 101, 116, 70, 111, 114, 69, 97, 99, 104];
+      if (word(name, each)) { return 50; }
       const add: Array<u8, 6> = [115, 101, 116, 65, 100, 100];
       const has: Array<u8, 6> = [115, 101, 116, 72, 97, 115];
       const remove: Array<u8, 9> = [115, 101, 116, 68, 101, 108, 101, 116, 101];
@@ -2585,6 +2657,8 @@ fn collectionIntrinsic(name: Bytes, isSet: boolean): i32 {
       if (word(name, remove)) { return 20; }
       return 0;
     }
+    const each: Array<u8, 10> = [109, 97, 112, 70, 111, 114, 69, 97, 99, 104];
+    if (word(name, each)) { return 50; }
     const set: Array<u8, 6> = [109, 97, 112, 83, 101, 116];
     const get: Array<u8, 6> = [109, 97, 112, 71, 101, 116];
     const has: Array<u8, 6> = [109, 97, 112, 72, 97, 115];
@@ -2597,9 +2671,21 @@ fn collectionIntrinsic(name: Bytes, isSet: boolean): i32 {
   });
 }
 
+fn collectionArgument(types: Ptr<TypeContext>, kind: i32, collection: CollectionTypes): usize {
+  unsafe(() => {
+    if (kind != 50) { return collection.key; }
+    let count: usize = 1;
+    if (collection.value != 0) { count = 2; }
+    const parameters = allocateParameters(count);
+    if (count == 2) { ptrWrite(parameters, collection.value); }
+    ptrWrite(ptrOffset(parameters, count - 1), collection.key);
+    return functionType(types, 1, parameters, count);
+  });
+}
+
 fn collectionResult(types: Ptr<TypeContext>, kind: i32, valueType: usize): usize {
   unsafe(() => {
-    if (kind == 17 || kind == 22) { return 1; }
+    if (kind == 17 || kind == 22 || kind == 50) { return 1; }
     if (kind == 18) { return compositeType(types, 17, valueType, 0); }
     return 2;
   });
@@ -2616,7 +2702,7 @@ fn checkCollectionIntrinsic(context: Ptr<Checker>, collection: CollectionTypes, 
     const receiver = checkExpr(context, first.node, state.receiver, depth + 1, publish);
     if (receiver.error != 0) { return receiver; }
     const second = linkAt(state.file, first.next);
-    const key = checkExpr(context, second.node, collection.key, depth + 1, publish);
+    const key = checkExpr(context, second.node, collectionArgument(state.types, kind, collection), depth + 1, publish);
     if (key.error != 0) { return key; }
     if (kind == 17) {
       const value = checkExpr(context, linkAt(state.file, second.next).node, collection.value, depth + 1, publish);
@@ -2984,11 +3070,13 @@ fn directAwaitBinding(state: Checker, operand: usize, calleeNode: usize): Resolu
   unsafe(() => {
     let binding = bindingAt(ptrRead(state.types), state.module, operand);
     if (binding.kind != 2) { return binding; }
-    const callee = nodeAt(state.file, ungroupIndex(state.file, calleeNode));
-    const calleeSyntax = callee.syntax;
-    let receiver = callee;
-    if (calleeSyntax.kind == "member") {
-      receiver = nodeAt(state.file, ungroupIndex(state.file, calleeSyntax.base));
+    // The binder already resolved the complete namespace chain. Check
+    // shadowing at the root for both os.sleep and std.os.sleep.
+    let receiver = nodeAt(state.file, ungroupIndex(state.file, calleeNode));
+    while (true) {
+      const member = receiver.syntax;
+      if (member.kind != "member") { break; }
+      receiver = nodeAt(state.file, ungroupIndex(state.file, member.base));
     }
     if (receiver.syntax.kind != "identifier" || resolveLocal(state, nameBytes(state.file, receiver.span)).value.typeId != 0) {
       binding.kind = 0;
@@ -3340,7 +3428,9 @@ fn checkStatement(context: Ptr<Checker>, index: usize, asyncBody: boolean): Chec
       const value = checkAwaitValue(context, index, 0, asyncBody);
       if (value.error != 0) { return value; }
       const call = ungroupIndex(state.file, syntax.expression);
-      if (ptrRead(factsAt(ptrRead(state.types), state.module, call)).intrinsic == 27) { return rejected(118, index); }
+      const operation = ptrRead(factsAt(ptrRead(state.types), state.module, call)).intrinsic;
+      if (operation == 27) { return rejected(118, index); }
+      if (operation == 51 || operation == 52) { return rejected(145, index); }
       return accepted(1);
     }
     if (syntax.kind == "binding") {
@@ -3532,15 +3622,19 @@ fn asyncLocalType(types: Ptr<TypeContext>, id: usize): boolean {
     if (layout.kind == 19) { return true; }
     if (layout.kind == 22) { return true; }
     if (validHttpFetchResult(types, id)) { return true; }
-    return tcpAggregateKind(state, id) != 0 && scalarTcpLayout(state, id, 0);
+    const tcp = tcpAggregateKind(state, id);
+    if (tcp == 7 || tcp == 8) { return validTcpEndpoint(types, id, tcp); }
+    return tcp != 0 && scalarTcpLayout(state, id, 0);
   });
 }
 
-fn asyncParameterType(types: TypeContext, id: usize): boolean {
+fn asyncParameterType(context: Ptr<TypeContext>, id: usize): boolean {
   unsafe(() => {
     if (asyncScalar(id)) { return true; }
+    const types = ptrRead(context);
     if (typeAt(types, id).kind == 19) { return true; }
     const tcp = tcpAggregateKind(types, id);
+    if (tcp == 7 || tcp == 8) { return validTcpEndpoint(context, id, tcp); }
     return (tcp == 1 || tcp == 2) && scalarTcpLayout(types, id, 0);
   });
 }
@@ -3586,7 +3680,7 @@ fn checkFunction(context: Ptr<Checker>, index: usize, constructorBody: boolean):
     if (syntax.body == 0 && functionBoundary(ptrRead(state.types), signatureReturn)) { return rejected(105, index); }
     if (syntax.body == 0 && (returnKind == 20 || returnKind == 21)) { return rejected(126, index); }
     if (syntax.body == 0 && nullableBoundary(ptrRead(state.types), signatureReturn)) { return rejected(96, index); }
-    if (syntax.body == 0 && returnKind == 16) { return rejected(90, index); }
+    if (syntax.body == 0 && (returnKind == 16 || returnLayout.containsClass)) { return rejected(90, index); }
     if (returnLayout.borrowed) { return rejected(123, index); }
     if (returnKind >= 10 && returnKind <= 12) { return rejected(27, index); }
     let parameter = syntax.parameters;
@@ -3602,12 +3696,12 @@ fn checkFunction(context: Ptr<Checker>, index: usize, constructorBody: boolean):
       if (param.kind == "parameter") {
         const id = annotationType(state.types, state.module, param.typeNode);
         const kind = typeAt(ptrRead(state.types), id).kind;
-        if (syntax.asynchronous && (param.optional || !asyncParameterType(ptrRead(state.types), id))) { return rejected(113, link.node); }
+        if (syntax.asynchronous && (param.optional || !asyncParameterType(state.types, id))) { return rejected(113, link.node); }
         if (borrowedRecord(ptrRead(state.types), id) && (syntax.body == 0 || param.optional)) { return rejected(123, link.node); }
         if (syntax.body == 0 && functionBoundary(ptrRead(state.types), id)) { return rejected(105, link.node); }
         if (syntax.body == 0 && (kind == 20 || kind == 21)) { return rejected(126, link.node); }
         if (syntax.body == 0 && nullableBoundary(ptrRead(state.types), id)) { return rejected(96, link.node); }
-        if (syntax.body == 0 && typeAt(ptrRead(state.types), id).kind == 16) { return rejected(90, link.node); }
+        if (syntax.body == 0 && (kind == 16 || typeAt(ptrRead(state.types), id).containsClass)) { return rejected(90, link.node); }
         if (id == 1 || typeAt(ptrRead(state.types), id).kind == 12) { return rejected(27, link.node); }
         const name = nameBytes(state.file, tokenAt(state.file.lexer.tokens, param.name).span);
         if (!addLocal(context, { typeId: id, name: name, mutable: false, declaration: link.node + 1, borrowedFrom: 0 })) {
@@ -3742,6 +3836,7 @@ fn errorCode(code: i32): string {
   if (code == 142) { return "invalid_task_spawn_target"; }
   if (code == 143) { return "invalid_task_handle_usage"; }
   if (code == 144) { return "invalid_task_worker_body"; }
+  if (code == 145) { return "async_connect_requires_binding"; }
   return "unsupported_expression";
 }
 
@@ -3778,7 +3873,7 @@ fn errorMessage(code: i32): string {
   if (code == 31) { return "duplicate union tag"; }
   if (code == 32) { return "duplicate field"; }
   if (code == 33) { return "a union variant can have only one discriminant field"; }
-  if (code == 34) { return "union fields require scalar, pointer, record or discriminated union types"; }
+  if (code == 34) { return "union fields require scalar, pointer, record, discriminated union or readonly collection types"; }
   if (code == 35) { return "union literal is missing its discriminant field"; }
   if (code == 36) { return "union discriminant requires a string literal"; }
   if (code == 37) { return "the narrowed union variant has no such field"; }
@@ -3829,10 +3924,10 @@ fn errorMessage(code: i32): string {
   if (code == 93) { return "json.stringify cannot encode this type"; }
   if (code == 94) { return "the collect Map requires readonly size: usize = 0"; }
   if (code == 96) { return "nullable values cannot cross a native declaration"; }
-  if (code == 97) { return "collect Map must declare set(K, V): void, get(K): V | null, has(K): boolean and delete(K): boolean"; }
+  if (code == 97) { return "collect Map must declare set(K, V): void, get(K): V | null, has(K): boolean, delete(K): boolean and forEach((V, K) => void): void"; }
   if (code == 98) { return "non-null assertion requires a scalar, record, union, interface or class value"; }
   if (code == 99) { return "the collect Set requires readonly size: usize = 0 and a default constructor"; }
-  if (code == 100) { return "collect Set must declare add(K): void, has(K): boolean and delete(K): boolean"; }
+  if (code == 100) { return "collect Set must declare add(K): void, has(K): boolean, delete(K): boolean and forEach((K) => void): void"; }
   if (code == 101) { return "arrow captures require an owned XTS value"; }
   if (code == 102) { return "an arrow parameter needs a type annotation or an expected function signature"; }
   if (code == 103) { return "function values require fixed XTS signatures without raw pointers and allow borrowing through readonly slice parameters"; }
@@ -3845,7 +3940,7 @@ fn errorMessage(code: i32): string {
   if (code == 110) { return "async frame locals require a boolean, number, fixed byte array, supported TCP or HTTP type, or synchronous function value"; }
   if (code == 111) { return "async functions do not support unsafe blocks or arrow functions"; }
   if (code == 112) { return "async main can only be invoked as the program entry point"; }
-  if (code == 113) { return "async functions require boolean, numeric, TCP handle or synchronous function parameters and a void, boolean or numeric result"; }
+  if (code == 113) { return "async functions require boolean, numeric, TCP handle, endpoint or synchronous function parameters and a void, boolean or numeric result"; }
   if (code == 114) { return "call async functions directly with await"; }
   if (code == 115) { return "async TCP requires a local fixed Array<u8, N> and reads require a mutable array"; }
   if (code == 116) { return "invalid native async TCP signature or result layout"; }
@@ -3873,6 +3968,7 @@ fn errorMessage(code: i32): string {
   if (code == 142) { return "task.spawn requires one named worker function with scalar parameters and a scalar or void result"; }
   if (code == 143) { return "a task handle can only be used as an await operand"; }
   if (code == 144) { return "an async task worker can await only os.sleep and must use scalar locals without nested spawn or closures"; }
+  if (code == 145) { return "bind the connectAsync result so the connected stream can be closed"; }
   return "expression or statement is outside this checker slice";
 }
 
@@ -3987,10 +4083,11 @@ fn checkCollectionMethods(types: Ptr<TypeContext>, module: usize, file: ParsedSo
     const get: Array<u8, 3> = [103, 101, 116];
     const has: Array<u8, 3> = [104, 97, 115];
     const remove: Array<u8, 6> = [100, 101, 108, 101, 116, 101];
+    const each: Array<u8, 7> = [102, 111, 114, 69, 97, 99, 104];
     const isSet = collection.value == 0;
-    let expected: usize = 4;
+    let expected: usize = 5;
     let diagnostic: i32 = 97;
-    if (isSet) { expected = 3; diagnostic = 100; }
+    if (isSet) { expected = 4; diagnostic = 100; }
     let count: usize = 0;
     let cursor = methods;
     while (cursor != 0) {
@@ -4002,6 +4099,7 @@ fn checkCollectionMethods(types: Ptr<TypeContext>, module: usize, file: ParsedSo
       let kind: i32 = 0;
       if (word(name, has)) { kind = 19; }
       else if (word(name, remove)) { kind = 20; }
+      else if (word(name, each)) { kind = 50; }
       else if (isSet && word(name, add)) { kind = 22; }
       else if (!isSet && word(name, set)) { kind = 17; }
       else if (!isSet && word(name, get)) { kind = 18; }
@@ -4009,7 +4107,7 @@ fn checkCollectionMethods(types: Ptr<TypeContext>, module: usize, file: ParsedSo
         let arity: usize = 1;
         if (kind == 17) { arity = 2; }
         if (listLength(file, method.parameters) != arity ||
-            parameterType(types, module, file, method.parameters) != collection.key ||
+            parameterType(types, module, file, method.parameters) != collectionArgument(types, kind, collection) ||
             returnType(types, module, method.returnType) != collectionResult(types, kind, collection.value)) {
           return rejected(diagnostic, link.node);
         }
@@ -4213,7 +4311,7 @@ fn disposeChecker(context: Checker): void {
   });
 }
 
-fn checkModule(types: Ptr<TypeContext>, module: usize): Checked {
+fn checkModule(types: Ptr<TypeContext>, module: usize, pass: Ptr<CheckPass>): Checked {
   unsafe(() => {
     let context = startChecker(types, module);
     const file = context.file;
@@ -4221,8 +4319,14 @@ fn checkModule(types: Ptr<TypeContext>, module: usize): Checked {
     let result = accepted(1);
     while (cursor != 0) {
       const entry = linkAt(file, cursor);
-      if (nodeAt(file, entry.node).syntax.kind == "class_declaration") {
+      const syntax = nodeAt(file, entry.node).syntax;
+      if (syntax.kind == "class_declaration") {
         result = checkClassBody(addressOf(context), entry.node);
+      } else if (!ptrIsNull(pass) && syntax.kind == "function" && syntax.body != 0 && !syntax.asynchronous) {
+        if (!restoreFunction(pass, ptrRead(types), module, entry.node)) {
+          result = checkFunction(addressOf(context), entry.node, false);
+          if (result.error == 0) { saveFunction(pass, ptrRead(types), module, entry.node); }
+        }
       } else { result = checkFunction(addressOf(context), entry.node, false); }
       if (result.error != 0) { break; }
       cursor = entry.next;
@@ -4230,10 +4334,6 @@ fn checkModule(types: Ptr<TypeContext>, module: usize): Checked {
     disposeChecker(context);
     return result;
   });
-}
-
-fn writePath(name: Bytes): void {
-  unsafe(() => { quoteBytes(name, 0, name.length); });
 }
 
 fn writeHints(types: TypeContext): void {
@@ -4394,6 +4494,7 @@ fn checkAnnotation(types: Ptr<TypeContext>, module: usize, file: ParsedSource, i
       if ((layout.kind >= 9 && layout.kind <= 12) || layout.kind == 17) {
         const element = typeAt(typesNow, layout.element).kind;
         if (element == 20 || element == 21) { return rejected(125, index); }
+        if (layout.kind == 9 && typeAt(typesNow, layout.element).containsClass) { return rejected(92, index); }
         if (layout.kind == 9 || layout.kind == 17) {
           if (element == 19) { return rejected(103, index); }
           if (checkBorrows && borrowedRecord(typesNow, layout.element)) { return rejected(123, index); }
@@ -4623,6 +4724,10 @@ fn checkTaskWorkers(types: TypeContext): i32 {
 }
 
 export fn checkProjectTypes(types: Ptr<TypeContext>): i32 {
+  unsafe(() => { return checkTypesWithPass(types, nullPtr() as Ptr<CheckPass>); });
+}
+
+fn checkTypesWithPass(types: Ptr<TypeContext>, pass: Ptr<CheckPass>): i32 {
   unsafe(() => {
     const graph = ptrRead(types).graph;
     const aliasIssue = checkTypeAliases(types);
@@ -4660,7 +4765,7 @@ export fn checkProjectTypes(types: Ptr<TypeContext>): i32 {
       if (result.error != 0) { writeTypeError(ptrRead(types), module, result); return 1; }
     }
     for (let module: usize = 1; module <= graph.moduleCount; module++) {
-      const result = checkModule(types, module);
+      const result = checkModule(types, module, pass);
       if (result.error != 0) { writeTypeError(ptrRead(types), module, result); return 1; }
     }
     if (checkFunctionInstances(types) != 0) { return 1; }
@@ -4669,12 +4774,17 @@ export fn checkProjectTypes(types: Ptr<TypeContext>): i32 {
 }
 
 export fn runChecker(graph: Graph): i32 {
+  unsafe(() => { return runEditorCheck(graph, nullPtr() as Ptr<CheckPass>); });
+}
+
+export fn runEditorCheck(graph: Graph, pass: Ptr<CheckPass>): i32 {
   unsafe(() => {
     const bindings = bindProject(graph);
     let status = bindings.status;
     if (status == 0) {
       let types = startTypes(graph, bindings);
-      status = checkProjectTypes(addressOf(types));
+      if (!ptrIsNull(pass) && canCacheFunctions(graph)) { status = checkTypesWithPass(addressOf(types), pass); }
+      else { status = checkProjectTypes(addressOf(types)); }
       if (status == 0) {
         std.print("{\"version\":1,\"success\":true,\"diagnostics\":[],\"hints\":[");
         writeHints(types);
@@ -4687,15 +4797,40 @@ export fn runChecker(graph: Graph): i32 {
   });
 }
 
+fn printDefinition(path: Bytes, definition: Span): void {
+  unsafe(() => {
+    std.print("{\"path\":"); writePath(path);
+    std.print(",\"start\":"); std.print(definition.start);
+    std.print(",\"end\":"); std.print(definition.end); std.print("}");
+  });
+}
+
 fn writeDefinition(types: TypeContext, cursor: usize): void {
   unsafe(() => {
     const file = moduleAt(types.graph, 1).file;
     for (let index: usize = 0; index < file.ast.parser.nodes.length; index++) {
       let reference = nodeAt(file, index);
       if (cursor < reference.span.start || cursor >= reference.span.end) { continue; }
+      const syntax = reference.syntax;
+      if (syntax.kind == "type") {
+        const name = tokenAt(file.lexer.tokens, syntax.name).span;
+        if (cursor < name.start || cursor >= name.end) { continue; }
+        const resolved = bindingAt(types, 1, index);
+        if (resolved.kind != 1 || resolved.declarations == 0) { continue; }
+        const target = moduleAt(types.graph, resolved.origin);
+        const node = declarationAt(types, resolved.origin, resolved.declarations).node;
+        const decl = nodeAt(target.file, node).syntax;
+        let token: usize = 0;
+        if (decl.kind == "class_declaration") { token = decl.name; }
+        else if (decl.kind == "type_declaration") { token = decl.name; }
+        else if (decl.kind == "type_alias") { token = decl.name; }
+        else if (decl.kind == "interface_declaration") { token = decl.name; }
+        else { continue; }
+        printDefinition(target.path, tokenAt(target.file.lexer.tokens, token).span);
+        return;
+      }
       const binding = ptrRead(factsAt(types, 1, index));
       if (binding.target == 0 || binding.annotation == 0) { continue; }
-      const syntax = reference.syntax;
       if (syntax.kind == "call") {
         reference = nodeAt(file, ungroupIndex(file, syntax.callee));
       } else if (typeAt(types, binding.annotation).kind != 19) { continue; }
@@ -4707,10 +4842,7 @@ fn writeDefinition(types: TypeContext, cursor: usize): void {
       const target = moduleAt(types.graph, binding.target);
       const declaration = nodeAt(target.file, binding.declaration).syntax;
       if (declaration.kind != "function") { return; }
-      const definition = tokenAt(target.file.lexer.tokens, declaration.name).span;
-      std.print("{\"path\":"); writePath(target.path);
-      std.print(",\"start\":"); std.print(definition.start);
-      std.print(",\"end\":"); std.print(definition.end); std.print("}");
+      printDefinition(target.path, tokenAt(target.file.lexer.tokens, declaration.name).span);
       return;
     }
   });

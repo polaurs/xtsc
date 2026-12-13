@@ -1,0 +1,14 @@
+import { Map } from "collect";
+import * as json from "json";
+import * as std from "std";
+
+fn main(): void {
+  const scores = new Map<string, i32>();
+  scores.set("blue", 1);
+  scores.set("red", 2);
+  scores.set("blue", 3);
+  std.println(json.stringify(scores));
+  scores.delete("blue");
+  scores.set("blue", 4);
+  std.println(json.stringify(scores));
+}

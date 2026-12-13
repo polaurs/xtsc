@@ -1,4 +1,4 @@
-import { realloc, exit } from "./platform.xts";
+import { realloc, exit, copyBytes } from "./platform.xts";
 
 export type Bytes = { data: Ptr<u8>; length: usize; capacity: usize; };
 
@@ -42,3 +42,45 @@ export fn hashBytes(bytes: Bytes): usize {
   });
 }
 
+// The bootstrap C backends share the string ABI: UTF-16 data followed by the code-unit count.
+// Use memcpy to read the representation without aliasing. This helper only handles ASCII tool literals.
+type StringView = { data: Ptr<u8>; length: usize; };
+
+export fn stringView(text: string): StringView {
+  unsafe(() => {
+    let value = text;
+    let view: StringView = { data: nullPtr(), length: 0 };
+    if (sizeOf(view) != sizeOf(value)) { exit(70); return view; }
+    copyBytes(addressOf(view) as Ptr<u8>, addressOf(value) as Ptr<u8>, sizeOf(view));
+    return view;
+  });
+}
+
+export fn asciiByte(view: StringView, index: usize): u8 {
+  unsafe(() => {
+    const unit = ptrOffset(view.data, index * 2);
+    const value = ptrRead(unit);
+    if (ptrRead(ptrOffset(unit, 1)) != 0 || value == 0 || value >= 128) { exit(70); }
+    return value;
+  });
+}
+
+export fn appendAscii(bytes: Bytes, text: string): Bytes {
+  unsafe(() => {
+    let result = bytes;
+    const view = stringView(text);
+    for (let i: usize = 0; i < view.length; i++) { result = appendByte(result, asciiByte(view, i)); }
+    return result;
+  });
+}
+
+export fn matches(bytes: Bytes, text: string): boolean {
+  unsafe(() => {
+    if (bytes.length != text.length) { return false; }
+    const view = stringView(text);
+    for (let i: usize = 0; i < view.length; i++) {
+      if (byteAt(bytes, i) != asciiByte(view, i)) { return false; }
+    }
+    return true;
+  });
+}

@@ -19,6 +19,7 @@ test("the grammar and snippet expose the XTS async entry point", () => {
   assert.doesNotMatch("const async = 1", asyncKeyword);
   assert.match("  await os.sleep(10);", awaitKeyword);
   assert.match("  const accepted = await net.acceptAsync(listener);", awaitKeyword);
+  assert.match("  const client = await net.connectAsync(endpoint, 5000);", awaitKeyword);
   assert.match("const value = await task(10);", awaitKeyword);
   assert.match("return await(task(10));", awaitKeyword);
   assert.doesNotMatch("os.await (10);", awaitKeyword);
@@ -27,6 +28,10 @@ test("the grammar and snippet expose the XTS async entry point", () => {
   assert.equal(snippets["XTS async main"].prefix, "async-main");
   assert.equal(snippets["XTS async function"].prefix, "async-fn");
   assert.equal(snippets["XTS async workers"].prefix, "async-workers");
+  const connect = snippets["XTS async TCP connect"];
+  assert.equal(connect.prefix, "net-connect-async");
+  assert.match(connect.body[0], /await net\.connectAsync\(/);
+  assert.ok(connect.body.includes("\tnet.close(${4});"));
   assert.equal(snippets["XTS task import"].prefix, "import-task");
   assert.equal(snippets["XTS spawn task"].prefix, "task-spawn");
   assert.deepEqual(snippets["XTS async main"].body, [
@@ -42,7 +47,7 @@ const hasTaskTimers = bundle && fs.existsSync(path.resolve(bundle, "sources/exam
 
 if (hasTaskModule) {
   test("task spawn describes the API and infers the handle and result types", t => {
-    const work = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "xts-editor-task-")));
+    const work = fs.realpathSync.native(fs.mkdtempSync(path.join(os.tmpdir(), "xts-editor-task-")));
     t.after(() => fs.rmSync(work, { recursive: true, force: true }));
     const input = path.join(work, "main.xts");
     const importLine = 'import * as jobs from "task";\n';
@@ -75,7 +80,7 @@ if (hasTaskModule) {
 }
 if (hasTaskTimers) {
   test("spawned async timer workers infer Task and diagnose other awaits", t => {
-    const work = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "xts-editor-task-timer-")));
+    const work = fs.realpathSync.native(fs.mkdtempSync(path.join(os.tmpdir(), "xts-editor-task-timer-")));
     t.after(() => fs.rmSync(work, { recursive: true, force: true }));
     const file = path.join(work, "main.xts");
     const program = [
@@ -116,7 +121,7 @@ if (hasTaskTimers) {
 if (hasAsyncModule || process.env.XTSC_TEST_ASYNC === "1") {
   test("the async entry point checks, formats and completes against the candidate", t => {
     assert.ok(bundle, "XTSC_TEST_ASYNC requires XTSC_TEST_BUNDLE");
-    const work = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "xts-editor-async-")));
+    const work = fs.realpathSync.native(fs.mkdtempSync(path.join(os.tmpdir(), "xts-editor-async-")));
     t.after(() => fs.rmSync(work, { recursive: true, force: true }));
     const entry = path.join(work, "entry.xts");
     const importLine = 'import * as timer from "os";\n';

@@ -1,8 +1,8 @@
 import * as net from "net";
-import { IPv6SocketAddress } from "net";
+import { Ipv6SocketAddress } from "net";
 import * as std from "std";
 
-fn isLoopback(sender: IPv6SocketAddress, port: u32): boolean {
+fn isLoopback(sender: Ipv6SocketAddress, port: u32): boolean {
   return sender.port == port && sender.scopeId == 0 && sender.address.word0 == 0 && sender.address.word1 == 0 && sender.address.word2 == 0 && sender.address.word3 == 1;
 }
 

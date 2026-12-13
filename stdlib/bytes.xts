@@ -1,0 +1,66 @@
+// An immutable byte sequence. Only length counts bytes. The backing string
+// holds two bytes per code unit and is opaque binary data, not Unicode text.
+export type Buffer = { readonly storage: string; readonly length: usize; };
+
+export type EncodeResult =
+| { readonly ok: true; readonly value: Buffer; }
+| { readonly ok: false; };
+
+export type DecodeResult =
+| { readonly ok: true; readonly text: string; }
+| { readonly ok: false; };
+
+declare fn nativeFrom(data: Slice<u8>, output: Ptr<string>): void from "xts_bytes_from";
+declare fn nativeFromUtf8(text: string, output: Ptr<string>, length: Ptr<usize>): boolean from "xts_bytes_from_utf8";
+declare fn nativeToUtf8(storage: string, length: usize, output: Ptr<string>, valid: Ptr<boolean>): void from "xts_bytes_to_utf8";
+declare fn nativeAt(storage: string, length: usize, index: usize, output: Ptr<u8>): boolean from "xts_bytes_at";
+declare fn nativeSlice(storage: string, length: usize, start: usize, end: usize, output: Ptr<string>, size: Ptr<usize>): void from "xts_bytes_slice";
+declare fn nativeConcat(left: string, leftLength: usize, right: string, rightLength: usize, output: Ptr<string>): void from "xts_bytes_concat";
+
+// Copy the input. Subsequent changes to the source cannot affect the buffer.
+export fn from(data: Slice<u8>): Buffer {
+  let storage = "";
+  unsafe(() => { nativeFrom(data, addressOf(storage)); });
+  return { storage: storage, length: data.length };
+}
+
+// Reject unpaired UTF-16 surrogates.
+export fn fromUtf8(text: string): EncodeResult {
+  let storage = "";
+  let length: usize = 0;
+  let valid = false;
+  unsafe(() => { valid = nativeFromUtf8(text, addressOf(storage), addressOf(length)); });
+  if (valid) { return { ok: true, value: { storage: storage, length: length } }; }
+  return { ok: false };
+}
+
+// Reject malformed UTF-8, including truncated sequences.
+export fn toUtf8(buffer: Buffer): DecodeResult {
+  let text = "";
+  let valid = false;
+  unsafe(() => { nativeToUtf8(buffer.storage, buffer.length, addressOf(text), addressOf(valid)); });
+  if (valid) { return { ok: true, text: text }; }
+  return { ok: false };
+}
+
+export fn at(buffer: Buffer, index: usize): u8 | null {
+  let value: u8 = 0;
+  let found = false;
+  unsafe(() => { found = nativeAt(buffer.storage, buffer.length, index, addressOf(value)); });
+  if (found) { return value; }
+  return null;
+}
+
+// Copy [start, end), clamping to the buffer. Reversed ranges are empty.
+export fn slice(buffer: Buffer, start: usize, end: usize): Buffer {
+  let storage = "";
+  let length: usize = 0;
+  unsafe(() => { nativeSlice(buffer.storage, buffer.length, start, end, addressOf(storage), addressOf(length)); });
+  return { storage: storage, length: length };
+}
+
+export fn concat(left: Buffer, right: Buffer): Buffer {
+  let storage = "";
+  unsafe(() => { nativeConcat(left.storage, left.length, right.storage, right.length, addressOf(storage)); });
+  return { storage: storage, length: left.length + right.length };
+}

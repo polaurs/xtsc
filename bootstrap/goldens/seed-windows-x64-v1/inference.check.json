@@ -1,0 +1,22 @@
+{
+  "exit": 0,
+  "result": {
+    "version": 1,
+    "success": true,
+    "diagnostics": [],
+    "hints": [
+      {
+        "path": "<corpus>\\inference.xts",
+        "line": 5,
+        "column": 14,
+        "label": ": u32"
+      },
+      {
+        "path": "<corpus>\\inference.xts",
+        "line": 6,
+        "column": 16,
+        "label": ": string"
+      }
+    ]
+  }
+}

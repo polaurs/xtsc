@@ -37,6 +37,7 @@ export fn printBitWidth(id: usize): void {
 export fn emitScalarRuntime(split: boolean): void {
   std.print("#include <stdbool.h>\n#include <stddef.h>\n#include <stdint.h>\n#include <stdio.h>\n#include <stdlib.h>\n#include <math.h>\n\n");
   std.print("#if defined(__APPLE__) && defined(__MACH__)\n#define XTS_ASM_LABEL(name) \"_\" name\n#else\n#define XTS_ASM_LABEL(name) name\n#endif\n\n");
+  std.print("#ifdef _WIN32\n#define XTS_EXPORT __declspec(dllexport)\n#else\n#define XTS_EXPORT __attribute__((visibility(\"default\")))\n#endif\n\n");
   if (split) {
     std.print("__attribute__((visibility(\"hidden\"))) extern size_t xts_argc;\n");
     std.print("__attribute__((visibility(\"hidden\"))) extern char **xts_argv;\n\n");

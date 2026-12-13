@@ -13,7 +13,9 @@ const { parseDefinitionTargets } = require("../definitions");
 const bundle = process.env.XTSC_TEST_BUNDLE;
 const hasGenerics = bundle && fs.existsSync(path.resolve(bundle, "sources/examples/generic-results.xts"));
 const hasGenericFunctions = bundle && fs.existsSync(path.resolve(bundle, "sources/examples/http-typed-pipeline.xts"));
-const hasBooleanResult = hasGenerics && fs.readFileSync(path.resolve(bundle, "sources/stdlib/result.xts"), "utf8").includes("readonly ok: true");
+const resultModule = hasGenerics && ["res", "result"].map(name => path.resolve(bundle, "sources/stdlib/" + name + ".xts"))
+  .find(file => fs.existsSync(file));
+const hasBooleanResult = resultModule && fs.readFileSync(resultModule, "utf8").includes("readonly ok: true");
 
 test("generic record declarations highlight type parameters and have an insertion snippet", () => {
   const grammar = require("../syntaxes/static-ts.tmLanguage.json");
@@ -30,7 +32,8 @@ test("generic record declarations highlight type parameters and have an insertio
 
   const snippets = JSON.parse(fs.readFileSync(path.join(__dirname, "../snippets/static-ts.code-snippets")));
   assert.equal(snippets["XTS generic record"].body[0], "type ${1:Box}<${2:T}> = {");
-  assert.equal(snippets["XTS outcome types import"].body[0], 'import { Option, Result } from "result";');
+  assert.equal(snippets["XTS outcome types import"].body[0], 'import { Option, Result } from "res";');
+  assert.equal(snippets["XTS result namespace import"].body[0], 'import { res } from "std";');
 });
 
 test("generic function declarations and calls highlight names and angle brackets", () => {
@@ -52,7 +55,7 @@ test("generic function declarations and calls highlight names and angle brackets
 });
 
 test("both self-hosted stages format and check concrete generic instances", { skip: !hasGenerics }, (t) => {
-  const directory = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "xts-editor-generics-")));
+  const directory = fs.realpathSync.native(fs.mkdtempSync(path.join(os.tmpdir(), "xts-editor-generics-")));
   t.after(() => fs.rmSync(directory, { recursive: true, force: true }));
   const input = path.join(directory, "generics.xts");
   const successTag = hasBooleanResult ? "ok: true" : 'kind: "ok"';
@@ -85,7 +88,7 @@ test("both self-hosted stages format and check concrete generic instances", { sk
 });
 
 test("self-hosted stages check and navigate inferred and explicit generic calls", { skip: !hasGenericFunctions }, (t) => {
-  const directory = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "xts-editor-generic-functions-")));
+  const directory = fs.realpathSync.native(fs.mkdtempSync(path.join(os.tmpdir(), "xts-editor-generic-functions-")));
   t.after(() => fs.rmSync(directory, { recursive: true, force: true }));
   const input = path.join(directory, "entry.xts");
   const dependency = path.join(directory, "helpers.xts");

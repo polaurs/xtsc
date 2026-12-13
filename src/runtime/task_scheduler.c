@@ -169,7 +169,7 @@ static bool task_suspend(xts_task_scheduler *scheduler, xts_task_frame *frame, x
 }
 
 static int task_wait_until(xts_task_scheduler *scheduler, uint64_t now, uint64_t deadline) {
-#ifdef __APPLE__
+#if defined(__APPLE__) || defined(_WIN32)
   const uint64_t nanos = deadline - now;
 #else
   (void)now;
@@ -179,7 +179,7 @@ static int task_wait_until(xts_task_scheduler *scheduler, uint64_t now, uint64_t
     .tv_sec = (time_t)(nanos / XTS_TASK_NANOS_PER_SECOND),
     .tv_nsec = (long)(nanos % XTS_TASK_NANOS_PER_SECOND),
   };
-#ifdef __APPLE__
+#if defined(__APPLE__) || defined(_WIN32)
   return pthread_cond_timedwait_relative_np(&scheduler->changed, &scheduler->lock, &wait);
 #else
   return pthread_cond_timedwait(&scheduler->changed, &scheduler->lock, &wait);
@@ -235,7 +235,7 @@ static void *task_dispatch(void *context) {
 }
 
 static bool task_init_condition(pthread_cond_t *condition) {
-#ifdef __APPLE__
+#if defined(__APPLE__) || defined(_WIN32)
   return pthread_cond_init(condition, NULL) == 0;
 #else
   pthread_condattr_t attributes;

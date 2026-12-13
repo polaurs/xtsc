@@ -1,0 +1,133 @@
+import { Bytes, matches, appendAscii, emptyBytes } from "./buffer.xts";
+import { Span } from "./lexer.xts";
+import { ParsedSource, firstModuleItem, linkAt, nodeAt, tokenAt } from "./parser.xts";
+import { memcmp } from "./platform.xts";
+
+// This is the ordered registry for completion, imports, qualified access and
+// cache keys. Index zero is the root. An empty name ends the child list.
+fn namespaceName(index: usize): string {
+  if (index == 1) { return "bytes"; }
+  if (index == 2) { return "collect"; }
+  if (index == 3) { return "fs"; }
+  if (index == 4) { return "http"; }
+  if (index == 5) { return "json"; }
+  if (index == 6) { return "jwt"; }
+  if (index == 7) { return "net"; }
+  if (index == 8) { return "os"; }
+  if (index == 9) { return "path"; }
+  if (index == 10) { return "res"; }
+  if (index == 11) { return "strings"; }
+  if (index == 12) { return "task"; }
+  if (index == 13) { return "time"; }
+  return "";
+}
+
+export fn namespaceCount(): usize {
+  let count: usize = 0;
+  while (namespaceName(count + 1).length != 0) { count++; }
+  return count;
+}
+
+export fn namespaceBytes(index: usize): Bytes {
+  unsafe(() => { return appendAscii(emptyBytes(), namespaceName(index)); });
+}
+
+export fn namespaceIndex(name: Bytes): usize {
+  unsafe(() => {
+    let index: usize = 1;
+    while (true) {
+      const key = namespaceName(index);
+      if (key.length == 0) { return 0; }
+      if (matches(name, key)) { return index; }
+      index++;
+    }
+    return 0;
+  });
+}
+
+export fn sourceName(file: ParsedSource, span: Span): Bytes {
+  unsafe(() => {
+    return { data: ptrOffset(file.lexer.source.data, span.start), length: span.end - span.start, capacity: 0 };
+  });
+}
+
+fn sameName(left: Bytes, right: Bytes): boolean {
+  unsafe(() => {
+    return left.length == right.length && memcmp(left.data, right.data, left.length) == 0;
+  });
+}
+
+// A user declaration or import named std always wins. An alias of "std"
+// can select a child namespace in the same way as the implicit root.
+export fn standardRoot(file: ParsedSource, name: Bytes): boolean {
+  unsafe(() => {
+    let cursor = firstModuleItem(file);
+    while (cursor != 0) {
+      const link = linkAt(file, cursor);
+      cursor = link.next;
+      const decl = nodeAt(file, link.node).syntax;
+      if (decl.kind == "import") {
+        if (decl.namespace != 0 && sameName(name, sourceName(file, nodeAt(file, decl.namespace - 1).span))) {
+          const path = nodeAt(file, decl.path).syntax;
+          if (path.kind == "string") { return matches(tokenAt(file.lexer.tokens, path.token).text, "std"); }
+          return false;
+        }
+        let next = decl.bindings;
+        while (next != 0) {
+          const binding = linkAt(file, next);
+          if (sameName(name, sourceName(file, nodeAt(file, binding.node).span))) { return false; }
+          next = binding.next;
+        }
+      } else {
+        let token: usize = 0;
+        if (decl.kind == "function") { token = decl.name; }
+        else if (decl.kind == "type_declaration") { token = decl.name; }
+        else if (decl.kind == "class_declaration") { token = decl.name; }
+        else if (decl.kind == "class_template") { token = decl.name; }
+        else if (decl.kind == "interface_declaration") { token = decl.name; }
+        else if (decl.kind == "type_alias") { token = decl.name; }
+        if (token != 0 && sameName(name, sourceName(file, tokenAt(file.lexer.tokens, token).span))) { return false; }
+      }
+    }
+    return matches(name, "std");
+  });
+}
+
+export fn visibleBinding(file: ParsedSource, receiver: Span): usize {
+  unsafe(() => {
+    const name = sourceName(file, receiver);
+    let best: usize = 0;
+    let latest: usize = 0;
+    for (let index: usize = 0; index < file.ast.parser.nodes.length; index++) {
+      const scope = nodeAt(file, index);
+      if (receiver.start < scope.span.start || receiver.end > scope.span.end) { continue; }
+      const syntax = scope.syntax;
+      let next: usize = 0;
+      let candidate: usize = 0;
+      if (syntax.kind == "block") { next = syntax.statements; }
+      else if (syntax.kind == "function") { next = syntax.parameters; }
+      else if (syntax.kind == "arrow") { next = syntax.parameters; }
+      else if (syntax.kind == "for") { candidate = syntax.initializer; }
+      while (next != 0 || candidate != 0) {
+        if (next != 0) {
+          const item = linkAt(file, next);
+          candidate = item.node + 1;
+          next = item.next;
+        }
+        const entry = nodeAt(file, candidate - 1);
+        if (entry.span.end <= receiver.start && entry.span.start >= latest) {
+          const binding = entry.syntax;
+          let token: usize = 0;
+          if (binding.kind == "binding") { token = binding.name; }
+          else if (binding.kind == "parameter") { token = binding.name; }
+          if (token != 0 && sameName(name, sourceName(file, tokenAt(file.lexer.tokens, token).span))) {
+            best = candidate;
+            latest = entry.span.start;
+          }
+        }
+        candidate = 0;
+      }
+    }
+    return best;
+  });
+}

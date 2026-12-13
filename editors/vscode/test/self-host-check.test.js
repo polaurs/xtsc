@@ -18,7 +18,7 @@ test("the unparenthesized if snippet uses a braced body", () => {
 
 test("the editor parser consumes both self-hosted stages' check output", { skip: !bundle }, () => {
   const compilers = ["stage2", "stage3"].map((stage) => path.resolve(bundle, stage, "xtsc"));
-  const directory = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "xts-editor-check-")));
+  const directory = fs.realpathSync.native(fs.mkdtempSync(path.join(os.tmpdir(), "xts-editor-check-")));
 
   function check(filename, source, expectedExit, code) {
     const input = path.join(directory, filename);
@@ -64,6 +64,26 @@ fn main(): i32 {
     assert.deepEqual(failed.diagnostics[0].start, { line: 2, character: 9 });
     assert.deepEqual(failed.diagnostics[0].end, { line: 5, character: 3 });
     assert.equal(failed.diagnostics[0].path, path.join(directory, "多行.xts"));
+
+    if (fs.existsSync(path.resolve(bundle, "sources/examples/collection-order.xts"))) {
+      const collections = 'import { Map, Set } from "collect";\nfn f(m: Map<string, i32>, s: Set<i32>): void {\n';
+      check("visits.xts", collections + "  m.forEach((v, k) => {}); s.forEach((v) => {});\n}", 0);
+      const reversed = check("reversed.xts", collections +
+        "  m.forEach((key: string, value: i32) => {});\n}", 1, "argument_type");
+      assert.deepEqual(reversed.diagnostics[0].start, { line: 2, character: 13 });
+      assert.deepEqual(reversed.diagnostics[0].end, { line: 2, character: 24 });
+      check("set-arity.xts", collections + "  s.forEach((a, b) => {});\n}", 1, "argument_type");
+    }
+
+    if (fs.existsSync(path.resolve(bundle, "sources/examples/map-json.xts"))) {
+      const encode = (type) => 'import { Map, Set } from "collect";\nimport * as json from "json";\n' +
+        "fn encode(value: " + type + "): string { return json.stringify(value); }";
+      check("map-json.xts", encode("Map<string, i32> | null"), 0);
+      for (const type of ["Map<i32, string>", "Set<string>"]) {
+        const invalid = check("bad-map-json.xts", encode(type), 1, "unsupported_json_type");
+        assert.equal(invalid.diagnostics[0].start.line, 2);
+      }
+    }
 
     check("unknown-type.xts", "fn main(): Missing {}", 1, "unknown_type");
     check("bad-import.xts", 'import { value } from "./unavailable";', 1, "unresolved_import");

@@ -147,7 +147,10 @@ function expandWorkspaceFolder(value, workspaceFolder) {
   if (typeof value !== "string") {
     return "";
   }
-  return value.split("${workspaceFolder}").join(workspaceFolder || "");
+  const expanded = value.split("${workspaceFolder}").join(workspaceFolder || "");
+  return process.platform === "win32" && expanded !== value
+    ? expanded.replaceAll("/", "\\")
+    : expanded;
 }
 
 function resolveCompilerPath(compilerPath, workspaceFolder, options = {}) {
@@ -320,7 +323,8 @@ function formatCommand(command, args) {
 }
 
 function formatArgument(argument) {
-  if (/^[A-Za-z0-9_./:=+@%,-]+$/.test(argument)) {
+  if (/^[A-Za-z0-9_./:=+@%,-]+$/.test(argument) ||
+      (process.platform === "win32" && /^[A-Za-z0-9_.\\/:=+@%,-]+$/.test(argument))) {
     return argument;
   }
   return JSON.stringify(argument);

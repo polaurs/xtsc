@@ -192,7 +192,7 @@ test("selects the installed command ahead of a Rust workspace build", () => {
   const bin = path.join(workspaceFolder, "installed", "bin");
   assert.deepEqual(resolveCompilerPath("xtsc", workspaceFolder, {
     searchPath: bin, isExecutable: () => true,
-  }), { command: path.join(bin, "xtsc"), source: "path" });
+  }), { command: path.join(bin, process.platform === "win32" ? "xtsc.exe" : "xtsc"), source: "path" });
 });
 
 test("expands workspaceFolder in a configured compiler path", () => {

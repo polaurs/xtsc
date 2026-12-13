@@ -1,0 +1,47 @@
+// Lexical operations on UTF-16 strings. No filesystem lookup or current directory.
+declare fn nativeJoin(left: string, middle: string, right: string, output: Ptr<string>): void from "xts_path_join";
+declare fn nativeNormalize(input: string, output: Ptr<string>): void from "xts_path_normalize";
+declare fn nativeDirname(input: string, output: Ptr<string>): void from "xts_path_dirname";
+declare fn nativeBasename(input: string, output: Ptr<string>): void from "xts_path_basename";
+declare fn nativeExtname(input: string, output: Ptr<string>): void from "xts_path_extname";
+declare fn nativeIsAbsolute(input: string): boolean from "xts_path_is_absolute";
+
+// Join non-empty parts with the platform separator, then normalize once.
+export fn join(left: string, right: string): string {
+  return join(left, "", right);
+}
+
+export fn join(left: string, middle: string, right: string): string {
+  let result = "";
+  unsafe(() => { nativeJoin(left, middle, right, addressOf(result)); });
+  return result;
+}
+
+export fn normalize(input: string): string {
+  let result = "";
+  unsafe(() => { nativeNormalize(input, addressOf(result)); });
+  return result;
+}
+
+// These three operations preserve the original spelling of the selected part.
+export fn dirname(input: string): string {
+  let result = "";
+  unsafe(() => { nativeDirname(input, addressOf(result)); });
+  return result;
+}
+
+export fn basename(input: string): string {
+  let result = "";
+  unsafe(() => { nativeBasename(input, addressOf(result)); });
+  return result;
+}
+
+export fn extname(input: string): string {
+  let result = "";
+  unsafe(() => { nativeExtname(input, addressOf(result)); });
+  return result;
+}
+
+export fn isAbsolute(input: string): boolean {
+  unsafe(() => { return nativeIsAbsolute(input); });
+}

@@ -1,4 +1,4 @@
-// libc bindings for the first macOS arm64 bootstrap. FILE is an opaque handle.
+// C runtime bindings shared by the bootstrap compiler.
 export declare fn malloc(size: usize): Ptr<u8>;
 export declare fn calloc(count: usize, size: usize): Ptr<u8>;
 export declare fn realloc(pointer: Ptr<u8>, size: usize): Ptr<u8>;
@@ -11,7 +11,6 @@ export declare fn ferror(file: Ptr<u8>): i32;
 export declare fn fclose(file: Ptr<u8>): i32;
 export declare fn putchar(value: i32): i32;
 export declare fn fflush(file: Ptr<u8>): i32;
-export declare fn fpurge(file: Ptr<u8>): i32;
 export declare fn clearerr(file: Ptr<u8>): void;
 export declare fn dup(descriptor: i32): i32;
 export declare fn dup2(descriptor: i32, target: i32): i32;
@@ -20,48 +19,4 @@ export declare fn strtod(text: Ptr<u8>, end: Ptr<Ptr<u8>>): number;
 export declare fn strlen(text: Ptr<u8>): usize;
 export declare fn memcmp(left: Ptr<u8>, right: Ptr<u8>, length: usize): i32;
 export declare fn copyBytes(destination: Ptr<u8>, source: Ptr<u8>, length: usize): Ptr<u8> from "memcpy";
-export declare fn realpath(path: Ptr<u8>, resolved: Ptr<u8>): Ptr<u8>;
 export declare fn exit(status: i32): void;
-
-declare fn getattrlist(path: Ptr<u8>, attributes: Ptr<u8>, result: Ptr<u8>, bytes: usize, options: u32): i32;
-declare fn dlopen(path: Ptr<u8>, mode: i32): Ptr<u8>;
-declare fn dlsym(handle: Ptr<u8>, name: Ptr<u8>): Ptr<u8>;
-declare fn dlclose(handle: Ptr<u8>): i32;
-
-export fn stdoutStream(): Ptr<u8> {
-  unsafe(() => {
-    // Darwin's stdio header resolves stdout through the libc data symbol __stdoutp.
-    let name: Array<u8, 10> = [95, 95, 115, 116, 100, 111, 117, 116, 112, 0];
-    const handle = dlopen(nullPtr(), 1); // RTLD_LAZY
-    let stream = nullPtr();
-    if (!ptrIsNull(handle)) {
-      const symbol = dlsym(handle, addressOf(name[0]));
-      if (!ptrIsNull(symbol)) { copyBytes(addressOf(stream) as Ptr<u8>, symbol, sizeOf(stream)); }
-      dlclose(handle);
-    }
-    return stream;
-  });
-}
-
-export fn isRegularFile(path: Ptr<u8>): boolean {
-  unsafe(() => {
-    // Darwin arm64 attrlist packs the bitmap count and reserved u16 into the first word.
-    let attributes: Array<u32, 6> = [5, 8, 0, 0, 0, 0]; // ATTR_CMN_OBJTYPE
-    let result: Array<u32, 2> = [0, 0]; // Byte count and vnode type.
-    const status = getattrlist(path, addressOf(attributes[0]) as Ptr<u8>, addressOf(result[0]) as Ptr<u8>, 8, 0);
-    return status == 0 && result[0] == 8 && result[1] == 1; // VREG
-  });
-}
-
-export fn fileLength(path: Ptr<u8>): usize {
-  unsafe(() => {
-    // The returned buffer is a four-byte attribute length followed by the packed
-    // 64-bit data-fork length. Zero represents a failed query or an empty file.
-    let attributes: Array<u32, 6> = [5, 0, 0, 0, 512, 0]; // ATTR_FILE_DATALENGTH
-    let result: Array<u32, 3> = [0, 0, 0];
-    const status = getattrlist(path, addressOf(attributes[0]) as Ptr<u8>, addressOf(result[0]) as Ptr<u8>, 12, 0);
-    if (status != 0 || result[0] != 12) { return 0; }
-    // Keep the bootstrap seed path free of newer shift-expression syntax.
-    return result[1] as usize + (result[2] as usize) * 4294967296;
-  });
-}

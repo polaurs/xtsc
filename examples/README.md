@@ -35,6 +35,12 @@ xtsc=target/self-host/work-18-v66-candidate/stage2/xtsc
 | [inference.xts](inference.xts) | 局部类型推导。可加 `--check --json` 查看类型提示 |
 | [value-copy.xts](value-copy.xts) | 构造一个坐标点，复制后移动副本，打印两个点验证值语义 |
 | [Counter.xts](Counter.xts) | 原生引用类用构造器初始化字段，跨函数传递同一实例并修改，经别名读出 42，独立实例仍为 41 |
+| [standard-library.xts](standard-library.xts) | 从 `"std"` 组合导入模块。用 `res.Result` 检查端口解析结果，用 `collect.Map` 生成 `{"port":8080}`。 |
+| [bytes.xts](bytes.xts) | 将 `XTS 你好` 编码成 10 字节，拆开一个中文字符再拼回，验证单块解码失败、完整数据成功。 |
+| [windows/list-directory.xts](windows/list-directory.xts) | Windows 自举版。`xtsc run examples/windows/list-directory.xts -- examples/windows` 按系统枚举顺序逐行打印名称。使用 `listing.names.forEach`，无需手动分配缓冲区。 |
+| [windows/file-ops.xts](windows/file-ops.xts) | Windows 自举版。`xtsc run examples/windows/file-ops.xts -- "临时 目录"` 创建新目录，写入中文文件、打印字节数、重命名，再删除文件和目录。若目录已存在会直接退出。 |
+| [windows/copy-bytes.xts](windows/copy-bytes.xts) | Windows 自举版。`xtsc run examples/windows/copy-bytes.xts -- "输入.bin" "副本.bin"` 逐字节复制文件。目标存在时替换，默认最多读 16 MiB。 |
+| [windows/config-path.xts](windows/config-path.xts) | Windows 自举版。`xtsc run examples/windows/config-path.xts -- --check "项目 文件/配置.json"` 校验 JSON。用 `--copy "副本.json"` 替代 `--check` 会在校验后写入并读回目标文件。省略选项只打印路径。未指定输入时依次使用 `XTS_CONFIG`、工作目录下的 `config.json`。 |
 | [v-object.xts](v-object.xts) | 动态对象共享身份，支持嵌套、自有属性、字符串键和受检类型转换，输出 `42 XTS 完成` |
 | [local-storage.xts](local-storage.xts) | 局部类实例、数字字符串和拼接结果可使用作用域内的存储，函数返回的字符串在调用方仍可读取。输出 `local=42` 和 `saved=42`。 |
 | [non-null.xts](non-null.xts) | 在已知存在的 Map 查询上使用 `!`，直接打印缺键查询和字面量 `null` |

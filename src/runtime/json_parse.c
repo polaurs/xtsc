@@ -185,10 +185,17 @@ static double xts_json_double(xts_string input, xts_json_token token) {
   if (!text) xts_trap("JSON number allocation failed", "json.parse", 0);
   for (size_t i = 0; i < length; ++i) text[i] = (char)input.data[token.start + i];
   text[length] = '\0';
+#ifdef _WIN32
+  _locale_t locale = _create_locale(LC_NUMERIC, "C");
+  if (!locale) xts_trap("JSON numeric locale unavailable", "json.parse", 0);
+  double value = _strtod_l(text, NULL, locale);
+  _free_locale(locale);
+#else
   locale_t locale = newlocale(LC_NUMERIC_MASK, "C", (locale_t)0);
   if (!locale) xts_trap("JSON numeric locale unavailable", "json.parse", 0);
   double value = strtod_l(text, NULL, locale);
   freelocale(locale);
+#endif
   if (text != local) free(text);
   return value;
 }

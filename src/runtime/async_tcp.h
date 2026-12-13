@@ -15,10 +15,9 @@ typedef struct {
   size_t length;
   size_t offset;
   size_t count;
-  size_t accepted;
+  size_t stream;
   uint8_t code;
-  bool write;
-  bool accept;
+  enum { XTS_TCP_READ, XTS_TCP_WRITE, XTS_TCP_ACCEPT, XTS_TCP_CONNECT } operation;
 } xts_async_tcp_request;
 
 // Pass NULL to detach the hook before the loop leaves scope.
@@ -39,6 +38,14 @@ XTS_NET_INTERNAL void xts_async_tcp_write_timeout_start(xts_async_loop *loop, xt
                                                        uint32_t timeout_ms);
 XTS_NET_INTERNAL void xts_async_tcp_accept_start(xts_async_loop *loop, xts_async_tcp_request *request,
                                                 xts_async_job *continuation, size_t listener);
+// Address and timeout are consumed synchronously. NULL means no deadline.
+XTS_NET_INTERNAL void xts_async_tcp_connect_start(xts_async_loop *loop, xts_async_tcp_request *request,
+                                                 xts_async_job *continuation, uint8_t a, uint8_t b, uint8_t c,
+                                                 uint8_t d, uint32_t port, const uint32_t *timeout_ms);
+XTS_NET_INTERNAL void xts_async_tcp_connect_v6_start(xts_async_loop *loop, xts_async_tcp_request *request,
+                                                    xts_async_job *continuation, const uint16_t *address,
+                                                    size_t length, uint32_t port, uint32_t scope_id,
+                                                    const uint32_t *timeout_ms);
 // A timeout of zero still makes one nonblocking attempt. A pending read
 // shares one deadline across all readiness retries.
 XTS_NET_INTERNAL void xts_async_tcp_read_start(xts_async_loop *loop, xts_async_tcp_request *request,

@@ -1,8 +1,12 @@
 #include "parallel_task.h"
 #include "task_scheduler.c"
 
+#ifdef _WIN32
+#include <windows.h>
+#else
 #include <fcntl.h>
 #include <unistd.h>
+#endif
 
 enum {
   XTS_PARALLEL_UNSUBMITTED,
@@ -17,13 +21,19 @@ struct xts_parallel_scope {
   xts_task_pool *pool;
   xts_parallel_task *handles, *waiting;
   size_t workers;
+#ifndef _WIN32
   int signals[2];
+#endif
 };
 
 static size_t parallel_worker_count(void) {
   const char *setting = getenv("XTS_TASK_WORKERS");
   if (setting == NULL) {
+#ifdef _WIN32
+    const long available = GetActiveProcessorCount(ALL_PROCESSOR_GROUPS);
+#else
     const long available = sysconf(_SC_NPROCESSORS_ONLN);
+#endif
     if (available < 1) return 1;
     return available > 8 ? 8 : (size_t)available;
   }
@@ -36,10 +46,12 @@ static size_t parallel_worker_count(void) {
   return count;
 }
 
+#ifndef _WIN32
 static bool parallel_signal_flags(int fd) {
   return fcntl(fd, F_SETFD, FD_CLOEXEC) != -1 && fcntl(fd, F_SETFL, O_NONBLOCK) != -1;
 }
 
+#endif
 static void parallel_drop(xts_parallel_task *task) {
   if (atomic_fetch_sub_explicit(&task->owners, 1, memory_order_acq_rel) == 1) free(task);
 }
@@ -48,6 +60,9 @@ static void parallel_notify(xts_task_frame *frame, bool success) {
   xts_parallel_task *task = (xts_parallel_task *)frame;
   const unsigned state = atomic_exchange_explicit(&task->state,
     success ? XTS_PARALLEL_DONE : XTS_PARALLEL_FAILED, memory_order_release);
+#ifdef _WIN32
+  (void)state;
+#else
   if (state == XTS_PARALLEL_WAITING) {
     const char byte = 0;
     ssize_t written;
@@ -58,16 +73,23 @@ static void parallel_notify(xts_task_frame *frame, bool success) {
     // until the owning loop has joined every worker.
     if (written != 1 && !(written == -1 && (errno == EAGAIN || errno == EWOULDBLOCK))) abort();
   }
+#endif
   parallel_drop(task);
 }
 
 static bool parallel_arm(xts_async_loop *loop, xts_parallel_scope *scope) {
   return scope->completion.owner == loop ||
+#ifdef _WIN32
+    // WSAPoll only accepts sockets. Recheck the atomic task states while there are waiters.
+    xts_async_after(loop, &scope->completion, 1);
+#else
     xts_async_watch(loop, &scope->completion, scope->signals[0], false);
+#endif
 }
 
 static void parallel_resume_waiters(xts_async_loop *loop, xts_async_job *job) {
   xts_parallel_scope *scope = (xts_parallel_scope *)job;
+#ifndef _WIN32
   char bytes[256];
   ssize_t drained;
   do {
@@ -78,6 +100,7 @@ static void parallel_resume_waiters(xts_async_loop *loop, xts_async_job *job) {
     return;
   }
 
+#endif
   xts_parallel_task **link = &scope->waiting;
   while (*link != NULL) {
     xts_parallel_task *task = *link;
@@ -106,6 +129,7 @@ XTS_PARALLEL_INTERNAL bool xts_parallel_open(xts_async_loop *loop) {
   if (workers == 0) return false;
   xts_parallel_scope *scope = calloc(1, sizeof(*scope));
   if (scope == NULL) return false;
+#ifndef _WIN32
   if (pipe(scope->signals) != 0) {
     free(scope);
     return false;
@@ -116,6 +140,7 @@ XTS_PARALLEL_INTERNAL bool xts_parallel_open(xts_async_loop *loop) {
     free(scope);
     return false;
   }
+#endif
   scope->workers = workers;
   scope->completion.resume = parallel_resume_waiters;
   loop->parallel = scope;
@@ -185,8 +210,10 @@ XTS_PARALLEL_INTERNAL void xts_parallel_close(xts_async_loop *loop) {
   if (!xts_task_pool_close(scope->pool) && loop->failure == NULL) {
     loop->failure = "task scheduler failed";
   }
+#ifndef _WIN32
   close(scope->signals[0]);
   close(scope->signals[1]);
+#endif
   while (scope->handles != NULL) {
     xts_parallel_task *task = scope->handles;
     scope->handles = task->handle_next;

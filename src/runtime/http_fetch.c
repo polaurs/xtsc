@@ -1,10 +1,3 @@
-#include <curl/curl.h>
-#include <dlfcn.h>
-#include <limits.h>
-#include <poll.h>
-#include <pthread.h>
-#include <sys/socket.h>
-
 #include "http_fetch.h"
 #include "utf8.h"
 
@@ -24,6 +17,75 @@ enum {
   XTS_HTTP_MAX_BODY = 1024 * 1024,
   XTS_HTTP_MAX_TRANSFERS = 64
 };
+
+static char xts_http_ascii_lower(char byte) {
+  return byte >= 'A' && byte <= 'Z' ? (char)(byte + ('a' - 'A')) : byte;
+}
+
+static bool xts_http_url_text(xts_string url, char text[XTS_HTTP_MAX_URL + 1]) {
+  if (url.len < sizeof("http://") || url.len > XTS_HTTP_MAX_URL || url.data == NULL) return false;
+  for (size_t index = 0; index < url.len; ++index) {
+    uint16_t unit = url.data[index];
+    if (unit <= 32 || unit >= 127 || unit == '\\') return false;
+    text[index] = (char)unit;
+  }
+  text[url.len] = '\0';
+  return xts_http_ascii_lower(text[0]) == 'h' &&
+         xts_http_ascii_lower(text[1]) == 't' &&
+         xts_http_ascii_lower(text[2]) == 't' &&
+         xts_http_ascii_lower(text[3]) == 'p' &&
+         (strncmp(text + 4, "://", 3) == 0 ||
+          (xts_http_ascii_lower(text[4]) == 's' && strncmp(text + 5, "://", 3) == 0));
+}
+
+static size_t xts_http_collect_body(char *data, size_t size, size_t count, void *opaque) {
+  xts_http_fetch_request *body = opaque;
+  if (size != 0 && count > (XTS_HTTP_MAX_BODY - body->used) / size) {
+    body->over_limit = true;
+    return 0;
+  }
+  const size_t length = size * count;
+  if (length == 0) return 0;
+  const size_t needed = body->used + length;
+  if (needed > body->capacity) {
+    size_t capacity = body->capacity != 0 ? body->capacity : 4096;
+    while (capacity < needed) capacity *= 2;
+    uint8_t *storage = realloc(body->bytes, capacity);
+    if (storage == NULL) return 0;
+    body->bytes = storage;
+    body->capacity = capacity;
+  }
+  memcpy(body->bytes + body->used, data, length);
+  body->used = needed;
+  return length;
+}
+
+static void xts_http_continue(xts_async_loop *loop, xts_http_fetch_request *request, uint8_t code) {
+  request->code = code;
+  if (!xts_async_post(loop, request->continuation)) loop->failure = "could not resume HTTP fetch";
+}
+
+static uint8_t xts_http_decode_body(xts_http_fetch_request *request, uint32_t status) {
+  size_t units;
+  if (!xts_decode_utf8(request->bytes, request->used, NULL, &units)) return XTS_HTTP_FETCH_INVALID_UTF8;
+  if (units != 0) {
+    uint16_t *storage = xts_alloc_string(units, "http.fetch", 1);
+    (void)xts_decode_utf8(request->bytes, request->used, storage, &units);
+    request->body = (xts_string){storage, units};
+  }
+  request->status = (uint32_t)status;
+  return XTS_HTTP_FETCH_OK;
+}
+
+#ifdef _WIN32
+#include "windows_http.c"
+#else
+#include <curl/curl.h>
+#include <dlfcn.h>
+#include <limits.h>
+#include <poll.h>
+#include <pthread.h>
+#include <sys/socket.h>
 
 static struct {
   CURL *(*easy_init)(void);
@@ -92,48 +154,6 @@ unavailable:
   dlclose(library);
 }
 
-static char xts_http_ascii_lower(char byte) {
-  return byte >= 'A' && byte <= 'Z' ? (char)(byte + ('a' - 'A')) : byte;
-}
-
-static bool xts_http_url_text(xts_string url, char text[XTS_HTTP_MAX_URL + 1]) {
-  if (url.len < sizeof("http://") || url.len > XTS_HTTP_MAX_URL || url.data == NULL) return false;
-  for (size_t index = 0; index < url.len; ++index) {
-    uint16_t unit = url.data[index];
-    if (unit <= 32 || unit >= 127 || unit == '\\') return false;
-    text[index] = (char)unit;
-  }
-  text[url.len] = '\0';
-  return xts_http_ascii_lower(text[0]) == 'h' &&
-         xts_http_ascii_lower(text[1]) == 't' &&
-         xts_http_ascii_lower(text[2]) == 't' &&
-         xts_http_ascii_lower(text[3]) == 'p' &&
-         (strncmp(text + 4, "://", 3) == 0 ||
-          (xts_http_ascii_lower(text[4]) == 's' && strncmp(text + 5, "://", 3) == 0));
-}
-
-static size_t xts_http_collect_body(char *data, size_t size, size_t count, void *opaque) {
-  xts_http_fetch_request *body = opaque;
-  if (size != 0 && count > (XTS_HTTP_MAX_BODY - body->used) / size) {
-    body->over_limit = true;
-    return 0;
-  }
-  const size_t length = size * count;
-  if (length == 0) return 0;
-  const size_t needed = body->used + length;
-  if (needed > body->capacity) {
-    size_t capacity = body->capacity != 0 ? body->capacity : 4096;
-    while (capacity < needed) capacity *= 2;
-    uint8_t *storage = realloc(body->bytes, capacity);
-    if (storage == NULL) return 0;
-    body->bytes = storage;
-    body->capacity = capacity;
-  }
-  memcpy(body->bytes + body->used, data, length);
-  body->used = needed;
-  return length;
-}
-
 static int xts_http_socket_options(void *unused, curl_socket_t socket_fd, curlsocktype purpose) {
   (void)unused;
   (void)purpose;
@@ -163,11 +183,6 @@ struct xts_http_socket {
 };
 
 static void xts_http_drive(xts_http_multi *client, curl_socket_t descriptor, int events);
-
-static void xts_http_continue(xts_async_loop *loop, xts_http_fetch_request *request, uint8_t code) {
-  request->code = code;
-  if (!xts_async_post(loop, request->continuation)) loop->failure = "could not resume HTTP fetch";
-}
 
 static void xts_http_unwatch(xts_http_socket *socket) {
   xts_http_multi *client = socket->client;
@@ -315,15 +330,7 @@ static uint8_t xts_http_result(xts_http_fetch_request *request, CURLcode code) {
   if (code != CURLE_OK ||
       xts_http_curl.easy_getinfo(request->transfer, CURLINFO_RESPONSE_CODE, &status) != CURLE_OK ||
       status < 100 || status > 599) return XTS_HTTP_FETCH_TRANSPORT;
-  size_t units;
-  if (!xts_decode_utf8(request->bytes, request->used, NULL, &units)) return XTS_HTTP_FETCH_INVALID_UTF8;
-  if (units != 0) {
-    uint16_t *storage = xts_alloc_string(units, "http.fetch", 1);
-    (void)xts_decode_utf8(request->bytes, request->used, storage, &units);
-    request->body = (xts_string){storage, units};
-  }
-  request->status = (uint32_t)status;
-  return XTS_HTTP_FETCH_OK;
+  return xts_http_decode_body(request, (uint32_t)status);
 }
 
 static void xts_http_drive(xts_http_multi *client, curl_socket_t descriptor, int events) {
@@ -412,3 +419,4 @@ void xts_http_fetch_start(xts_async_loop *loop, xts_http_fetch_request *request,
     xts_http_continue(loop, request, XTS_HTTP_FETCH_TRANSPORT);
   }
 }
+#endif

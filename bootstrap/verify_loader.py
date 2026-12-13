@@ -24,15 +24,23 @@ def verify_graph(graph):
         nodes = module["nodes"]
         for item in nodes[module["root"]]["items"]:
             if nodes[item]["kind"] == "import":
-                imports[index, item] = nodes[nodes[item]["path"]]["value"]
+                name = nodes[nodes[item]["path"]]["value"]
+                if name == "std" and nodes[item]["bindings"]:
+                    for binding in nodes[item]["bindings"]:
+                        imports[index, binding] = name
+                else:
+                    imports[index, item] = name
 
     resolved = {}
     for edge in graph["edges"]:
         importer, item, target = (edge[field] for field in ("importer", "node", "target"))
-        assert (importer, item) in imports and (importer, item) not in resolved, edge
+        if (importer, item) not in imports:
+            assert modules[importer]["nodes"][item]["kind"] == "member", edge
+            imports[importer, item] = "std"
+        assert (importer, item) not in resolved, edge
         assert type(target) is int and 0 <= target < len(paths), edge
         resolved[importer, item] = (paths[importer], imports[importer, item], paths[target])
-    assert resolved.keys() == imports.keys(), "every parsed import must have exactly one graph edge"
+    assert resolved.keys() == imports.keys(), "missing dependency for an import or grouped binding"
     return paths, list(resolved.values())
 
 
@@ -80,7 +88,7 @@ def verify(loader, directory):
     own = invoke(Path("compiler/loader.xts"))
     paths, edges = verify_graph(own)
     own_modules = {(ROOT / "compiler" / f"{name}.xts").resolve()
-                   for name in ("loader", "parser", "lexer", "buffer", "platform")}
+                   for name in ("loader", "standard", "parser", "lexer", "buffer", "host", "platform")}
     assert paths[0] == own_entry.resolve() and set(paths) == own_modules | {std_source.resolve()}, paths
     assert own == invoke(own_entry, cwd=directory, std=std_source)
     for importer, specifier, target in edges:

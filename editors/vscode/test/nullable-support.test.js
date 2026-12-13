@@ -11,7 +11,7 @@ const { buildCompletionArguments, parseCompletionItems } = require("../completio
 const bundle = process.env.XTSC_TEST_BUNDLE;
 
 test("optional signature, nullable hint, guarded use, formatting and diagnostics agree", { skip: !bundle }, t => {
-  const dir = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "xts-nullable-editor-")));
+  const dir = fs.realpathSync.native(fs.mkdtempSync(path.join(os.tmpdir(), "xts-nullable-editor-")));
   t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
   fs.writeFileSync(path.join(dir, "api.xts"), "export fn pick(value?: i32): i32 | null { return value; }");
   const main = path.join(dir, "main.xts");

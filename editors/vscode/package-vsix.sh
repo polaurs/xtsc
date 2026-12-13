@@ -3,7 +3,7 @@ set -euo pipefail
 
 root="$(cd "$(dirname "$0")" && pwd)"
 repo="$(cd "$root/../.." && pwd)"
-version="$(node -p "require('$root/package.json').version")"
+version="$(node -p 'require(process.argv[1]).version' "$root/package.json")"
 name="static-ts-vscode-$version"
 build="$(mktemp -d "${TMPDIR:-/tmp}/xtsc-vsix.XXXXXX")"
 trap 'rm -rf "$build"' EXIT
@@ -61,6 +61,15 @@ output="$repo/dist/$name.vsix"
 rm -f "$output"
 (
   cd "$build"
-  zip -q -r "$output" '[Content_Types].xml' extension.vsixmanifest extension
+  files=('[Content_Types].xml' extension.vsixmanifest extension)
+  if command -v zip >/dev/null; then
+    zip -q -r "$output" "${files[@]}"
+  elif command -v cygpath >/dev/null && command -v tar.exe >/dev/null; then
+    # Git Bash on Windows commonly ships without Info-ZIP. Use Windows bsdtar.
+    "$SYSTEMROOT/System32/tar.exe" --format zip -cf "$output" "${files[@]}"
+  else
+    echo 'VSIX packaging requires zip' >&2
+    exit 1
+  fi
 )
 printf '%s\n' "$output"

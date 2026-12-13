@@ -1,0 +1,27 @@
+import { fs, os } from "std";
+
+fn main(): i32 {
+  const source = os.arg(1);
+  const destination = os.arg(2);
+  if (source == null) { return usage(); }
+  if (destination == null) { return usage(); }
+  if (os.argCount() != 3) { return usage(); }
+
+  const input = fs.readBytes(source);
+  if (!input.ok) {
+    std.println(`Read failed (code ${input.code})`);
+    return 1;
+  }
+  const output = fs.writeBytes(destination, input.data);
+  if (!output.ok) {
+    std.println(`Write failed (code ${output.code})`);
+    return 1;
+  }
+  std.println(`Copied ${output.bytesWritten} bytes`);
+  return 0;
+}
+
+fn usage(): i32 {
+  std.println("Usage: copy-bytes source destination");
+  return 2;
+}

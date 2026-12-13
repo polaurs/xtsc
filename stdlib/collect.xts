@@ -16,6 +16,10 @@ export class Map<K, V> {
   delete(key: K): boolean {
     return mapDelete(this, key);
   }
+
+  forEach(visit: (value: V, key: K) => void): void {
+    mapForEach(this, visit);
+  }
 }
 
 export class Set<K> {
@@ -31,5 +35,9 @@ export class Set<K> {
 
   delete(key: K): boolean {
     return setDelete(this, key);
+  }
+
+  forEach(visit: (value: K) => void): void {
+    setForEach(this, visit);
   }
 }

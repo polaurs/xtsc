@@ -11,7 +11,7 @@ import { calloc, realloc, free, putchar, exit } from "./platform.xts";
 // function (19), v_object (20), v_value (21) and a scoped task handle (22).
 export type TypeEntry = {
   kind: usize; element: usize; length: usize; module: usize; node: usize;
-  pointerState: i32; layoutState: i32; containsNullable: boolean; containsFunction: boolean; borrowed: boolean; jsonField: usize;
+  pointerState: i32; layoutState: i32; containsNullable: boolean; containsFunction: boolean; containsClass: boolean; borrowed: boolean; jsonField: usize;
   interfaceState: i32; interfaceDepth: usize; fields: usize; methods: usize; parameters: Ptr<usize>;
   instanceStart: usize; instanceTypes: Ptr<usize>;
 };
@@ -343,7 +343,7 @@ export fn declarationAt(ctx: TypeContext, module: usize, handle: usize): Declara
 export fn typeAt(ctx: TypeContext, id: usize): TypeEntry {
   unsafe(() => {
     if (id < 9) {
-      return { kind: id, element: 0, length: 0, module: 0, node: 0, pointerState: 0, layoutState: 0, containsNullable: false, containsFunction: false, borrowed: false, jsonField: 0,
+      return { kind: id, element: 0, length: 0, module: 0, node: 0, pointerState: 0, layoutState: 0, containsNullable: false, containsFunction: false, containsClass: false, borrowed: false, jsonField: 0,
         interfaceState: 0, interfaceDepth: 0, fields: 0, methods: 0, parameters: nullPtr() as Ptr<usize>,
         instanceStart: 0, instanceTypes: nullPtr() as Ptr<usize> };
     }
@@ -435,7 +435,7 @@ fn intern(ctx: Ptr<TypeContext>, entry: TypeEntry): usize {
 export fn compositeType(ctx: Ptr<TypeContext>, kind: usize, element: usize, length: usize): usize {
   unsafe(() => {
     return intern(ctx, { kind: kind, element: element, length: length, module: 0, node: 0,
-      pointerState: 0, layoutState: 0, containsNullable: false, containsFunction: false, borrowed: false, jsonField: 0, interfaceState: 0, interfaceDepth: 0, fields: 0, methods: 0,
+      pointerState: 0, layoutState: 0, containsNullable: false, containsFunction: false, containsClass: false, borrowed: false, jsonField: 0, interfaceState: 0, interfaceDepth: 0, fields: 0, methods: 0,
       parameters: nullPtr() as Ptr<usize>, instanceStart: 0, instanceTypes: nullPtr() as Ptr<usize> });
   });
 }
@@ -444,7 +444,7 @@ export fn compositeType(ctx: Ptr<TypeContext>, kind: usize, element: usize, leng
 export fn functionType(ctx: Ptr<TypeContext>, result: usize, parameters: Ptr<usize>, count: usize): usize {
   unsafe(() => {
     return intern(ctx, { kind: 19, element: result, length: count, module: 0, node: 0,
-      pointerState: 0, layoutState: 0, containsNullable: false, containsFunction: false, borrowed: false, jsonField: 0, interfaceState: 0, interfaceDepth: 0,
+      pointerState: 0, layoutState: 0, containsNullable: false, containsFunction: false, containsClass: false, borrowed: false, jsonField: 0, interfaceState: 0, interfaceDepth: 0,
       fields: 0, methods: 0, parameters: parameters, instanceStart: 0, instanceTypes: nullPtr() as Ptr<usize> });
   });
 }
@@ -563,7 +563,7 @@ export fn aggregateType(ctx: Ptr<TypeContext>, module: usize, node: usize): usiz
     const file = moduleAt(state.graph, module).file;
     const declaration = nodeAt(file, node).syntax;
     let entry: TypeEntry = { kind: 13, element: 0, length: 0, module: module, node: node,
-      pointerState: 0, layoutState: 0, containsNullable: false, containsFunction: false, borrowed: false, jsonField: 0, interfaceState: 0, interfaceDepth: 0, fields: 0, methods: 0,
+      pointerState: 0, layoutState: 0, containsNullable: false, containsFunction: false, containsClass: false, borrowed: false, jsonField: 0, interfaceState: 0, interfaceDepth: 0, fields: 0, methods: 0,
       parameters: nullPtr() as Ptr<usize>, instanceStart: 0, instanceTypes: nullPtr() as Ptr<usize> };
     if (declaration.kind == "interface_declaration") { entry.kind = 15; }
     else if (declaration.kind == "class_declaration") { entry.kind = 16; }
@@ -634,7 +634,7 @@ fn instantiate(ctx: Ptr<TypeContext>, module: usize, node: usize, caller: usize,
     let kind: usize = 13;
     if (linkAt(file, declaration.variants).next != 0) { kind = 14; }
     let entry: TypeEntry = { kind: kind, element: 0, length: length, module: module, node: node,
-      pointerState: 0, layoutState: 0, containsNullable: false, containsFunction: false, borrowed: false, jsonField: 0,
+      pointerState: 0, layoutState: 0, containsNullable: false, containsFunction: false, containsClass: false, borrowed: false, jsonField: 0,
       interfaceState: 0, interfaceDepth: 0, fields: 0, methods: 0, parameters: parameters,
       instanceStart: declaration.templateStart, instanceTypes: nullPtr() as Ptr<usize> };
     const current = ptrRead(ctx);
@@ -902,11 +902,12 @@ export fn orderLayouts(ctx: Ptr<TypeContext>, previousCount: usize): LayoutIssue
           ptrWrite(ptrOffset(state.layoutOrder, state.layoutCount), item.id);
           state.layoutCount++;
           depth--;
-          if (depth != 0 && (ty.containsNullable || ty.containsFunction)) {
+          if (depth != 0 && (ty.containsNullable || ty.containsFunction || ty.containsClass)) {
             const parent = ptrOffset(state.types, ptrRead(ptrOffset(stack, depth - 1)).id - 9);
             let shape = ptrRead(parent);
             if (ty.containsNullable) { shape.containsNullable = true; }
             if (ty.containsFunction) { shape.containsFunction = true; }
+            if (ty.containsClass) { shape.containsClass = true; }
             ptrWrite(parent, shape);
           }
           continue;
@@ -936,7 +937,8 @@ export fn orderLayouts(ctx: Ptr<TypeContext>, previousCount: usize): LayoutIssue
         }
         if (dependency.containsNullable) { ty.containsNullable = true; }
         if (dependency.kind == 19 || dependency.containsFunction) { ty.containsFunction = true; }
-        if (ty.containsNullable || ty.containsFunction) { ptrWrite(ptrOffset(state.types, item.id - 9), ty); }
+        if (dependency.kind == 16 || dependency.containsClass) { ty.containsClass = true; }
+        if (ty.containsNullable || ty.containsFunction || ty.containsClass) { ptrWrite(ptrOffset(state.types, item.id - 9), ty); }
         if (dependency.kind < 13 || dependency.kind > 15) { continue; }
         if (dependency.layoutState == 1) {
           free(stack as Ptr<u8>);

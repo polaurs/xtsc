@@ -1,16 +1,20 @@
 import * as std from "std";
-import { Bytes, emptyBytes, appendByte, byteAt, hashBytes } from "./buffer.xts";
+import { Bytes, emptyBytes, appendByte, byteAt, hashBytes, appendAscii, matches } from "./buffer.xts";
+import { namespaceIndex, namespaceBytes, namespaceCount, standardRoot, visibleBinding, sourceName } from "./standard.xts";
 import { Span, readSource, validUTF8, printDiagnosticSpan, quoteBytes } from "./lexer.xts";
 import { ParsedSource, ImportRef, parseSource, firstModuleItem, nextImport, printAstFields, printSyntaxDiagnostic, disposeParsedSource, nodeAt, tokenAt, linkAt, builtinTypeKind, collectionArity, collectionPair, specializeCollection } from "./parser.xts";
-import { malloc, calloc, realloc, free, exit, strlen, memcmp, realpath, isRegularFile, fileLength } from "./platform.xts";
+import { malloc, calloc, realloc, free, exit, strlen, memcmp } from "./platform.xts";
+import { realpath, isRegularFile, fileLength, isWindows } from "./host.xts";
 
-export type LoadedModule = { path: Bytes; file: ParsedSource; cursor: usize; parent: usize; loading: boolean; reportErrors: boolean; };
+export type LoadedModule = { path: Bytes; file: ParsedSource; cursor: usize; pending: usize; memberCursor: usize; seen: Ptr<u8>; library: boolean; parent: usize; loading: boolean; reportErrors: boolean; borrowed: boolean; };
 export type Edge = { importer: usize; node: usize; target: usize; };
 export type Graph = {
   modules: Ptr<LoadedModule>; moduleCount: usize; moduleCapacity: usize;
   edges: Ptr<Edge>; edgeCount: usize; edgeCapacity: usize;
   pathSlots: Ptr<usize>; pathCapacity: usize;
-  active: usize; stdModule: usize; jsonModule: usize; collectModule: usize; netModule: usize; osModule: usize; timeModule: usize;
+  libraryCount: usize; libraryModules: Ptr<usize>;
+  // Fast paths for libraries with compiler intrinsics or a native runtime.
+  active: usize; stdModule: usize; jsonModule: usize; collectModule: usize; bytesModule: usize; pathModule: usize; netModule: usize; osModule: usize; timeModule: usize;
   fsModule: usize; httpModule: usize; stringsModule: usize; taskModule: usize; jwtModule: usize;
 };
 export type LoadedProject = { graph: Graph; status: i32; };
@@ -49,12 +53,16 @@ fn canonicalFile(path: Ptr<u8>): Bytes {
   });
 }
 
+export fn pathSeparator(byte: u8): boolean {
+  return byte == 47 || (byte == 92 && isWindows());
+}
+
 fn filenameEnd(path: Bytes): usize {
   unsafe(() => {
     let end = path.length;
     while (end > 0) {
-      if (byteAt(path, end - 1) == 47) { end--; }
-      else if (end >= 2 && byteAt(path, end - 1) == 46 && byteAt(path, end - 2) == 47) { end--; }
+      if (pathSeparator(byteAt(path, end - 1))) { end--; }
+      else if (end >= 2 && byteAt(path, end - 1) == 46 && pathSeparator(byteAt(path, end - 2))) { end--; }
       else { break; }
     }
     return end;
@@ -64,7 +72,7 @@ fn filenameEnd(path: Bytes): usize {
 fn filenameStart(path: Bytes, end: usize): usize {
   unsafe(() => {
     let start = end;
-    while (start > 0 && byteAt(path, start - 1) != 47) { start--; }
+    while (start > 0 && !pathSeparator(byteAt(path, start - 1))) { start--; }
     return start;
   });
 }
@@ -98,74 +106,6 @@ export fn resolveInput(path: Bytes): ResolvedInput {
   });
 }
 
-fn isStd(path: Bytes): boolean {
-  unsafe(() => { return path.length == 3 && byteAt(path, 0) == 115 && byteAt(path, 1) == 116 && byteAt(path, 2) == 100; });
-}
-
-fn isJson(path: Bytes): boolean {
-  unsafe(() => {
-    let name: Array<u8, 4> = [106, 115, 111, 110];
-    return path.length == name.length && memcmp(path.data, addressOf(name[0]), name.length) == 0;
-  });
-}
-
-fn isCollect(path: Bytes): boolean {
-  unsafe(() => {
-    let name: Array<u8, 7> = [99, 111, 108, 108, 101, 99, 116];
-    return path.length == name.length && memcmp(path.data, addressOf(name[0]), name.length) == 0;
-  });
-}
-
-fn isNet(path: Bytes): boolean {
-  unsafe(() => { return path.length == 3 && byteAt(path, 0) == 110 && byteAt(path, 1) == 101 && byteAt(path, 2) == 116; });
-}
-
-fn isOs(path: Bytes): boolean {
-  unsafe(() => { return path.length == 2 && byteAt(path, 0) == 111 && byteAt(path, 1) == 115; });
-}
-
-fn isFs(path: Bytes): boolean {
-  unsafe(() => { return path.length == 2 && byteAt(path, 0) == 102 && byteAt(path, 1) == 115; });
-}
-
-fn isTime(path: Bytes): boolean {
-  unsafe(() => {
-    return path.length == 4 && byteAt(path, 0) == 116 && byteAt(path, 1) == 105 && byteAt(path, 2) == 109 && byteAt(path, 3) == 101;
-  });
-}
-
-fn isHttp(path: Bytes): boolean {
-  unsafe(() => {
-    return path.length == 4 && byteAt(path, 0) == 104 && byteAt(path, 1) == 116 && byteAt(path, 2) == 116 && byteAt(path, 3) == 112;
-  });
-}
-
-fn isStrings(path: Bytes): boolean {
-  unsafe(() => {
-    let name: Array<u8, 7> = [115, 116, 114, 105, 110, 103, 115];
-    return path.length == name.length && memcmp(path.data, addressOf(name[0]), name.length) == 0;
-  });
-}
-
-fn isResult(path: Bytes): boolean {
-  unsafe(() => {
-    let name: Array<u8, 6> = [114, 101, 115, 117, 108, 116];
-    return path.length == name.length && memcmp(path.data, addressOf(name[0]), name.length) == 0;
-  });
-}
-
-fn isJwt(path: Bytes): boolean {
-  unsafe(() => {
-    return path.length == 3 && byteAt(path, 0) == 106 && byteAt(path, 1) == 119 && byteAt(path, 2) == 116;
-  });
-}
-
-fn isTask(path: Bytes): boolean {
-  unsafe(() => {
-    return path.length == 4 && byteAt(path, 0) == 116 && byteAt(path, 1) == 97 && byteAt(path, 2) == 115 && byteAt(path, 3) == 107;
-  });
-}
-
 fn isRelative(path: Bytes): boolean {
   unsafe(() => {
     if (path.length < 2 || byteAt(path, 0) != 46) { return false; }
@@ -190,102 +130,23 @@ fn resolveRelative(importer: Bytes, specifier: Bytes): Bytes {
 }
 
 // The returned path, when present, is an owned canonical filename.
-export fn resolveJsonModule(standard: Bytes): Bytes {
+export fn resolveLibrary(standard: Bytes, name: string): Bytes {
   unsafe(() => {
     if (standard.length == 0) { return emptyBytes(); }
-    let filename: Array<u8, 8> = [106, 115, 111, 110, 46, 120, 116, 115];
-    const name: Bytes = { data: addressOf(filename[0]), length: filename.length, capacity: 0 };
-    return resolveRelative(standard, name);
+    const filename = appendAscii(appendAscii(emptyBytes(), name), ".xts");
+    const path = resolveRelative(standard, filename);
+    free(filename.data);
+    return path;
   });
 }
 
-export fn resolveCollectModule(standard: Bytes): Bytes {
+// Keep old --std directories usable. Both bare package spellings always
+// resolve to one file, with res.xts taking precedence when both exist.
+fn resolveRes(standard: Bytes): Bytes {
   unsafe(() => {
-    if (standard.length == 0) { return emptyBytes(); }
-    let filename: Array<u8, 11> = [99, 111, 108, 108, 101, 99, 116, 46, 120, 116, 115];
-    const name: Bytes = { data: addressOf(filename[0]), length: filename.length, capacity: 0 };
-    return resolveRelative(standard, name);
-  });
-}
-
-export fn resolveNetModule(standard: Bytes): Bytes {
-  unsafe(() => {
-    if (standard.length == 0) { return emptyBytes(); }
-    let filename: Array<u8, 7> = [110, 101, 116, 46, 120, 116, 115];
-    const name: Bytes = { data: addressOf(filename[0]), length: filename.length, capacity: 0 };
-    return resolveRelative(standard, name);
-  });
-}
-
-export fn resolveOsModule(standard: Bytes): Bytes {
-  unsafe(() => {
-    if (standard.length == 0) { return emptyBytes(); }
-    let filename: Array<u8, 6> = [111, 115, 46, 120, 116, 115];
-    const name: Bytes = { data: addressOf(filename[0]), length: filename.length, capacity: 0 };
-    return resolveRelative(standard, name);
-  });
-}
-
-fn resolveTimeModule(standard: Bytes): Bytes {
-  unsafe(() => {
-    if (standard.length == 0) { return emptyBytes(); }
-    let filename: Array<u8, 8> = [116, 105, 109, 101, 46, 120, 116, 115];
-    const name: Bytes = { data: addressOf(filename[0]), length: filename.length, capacity: 0 };
-    return resolveRelative(standard, name);
-  });
-}
-
-fn resolveFsModule(standard: Bytes): Bytes {
-  unsafe(() => {
-    if (standard.length == 0) { return emptyBytes(); }
-    let filename: Array<u8, 6> = [102, 115, 46, 120, 116, 115];
-    const name: Bytes = { data: addressOf(filename[0]), length: filename.length, capacity: 0 };
-    return resolveRelative(standard, name);
-  });
-}
-
-export fn resolveHttpModule(standard: Bytes): Bytes {
-  unsafe(() => {
-    if (standard.length == 0) { return emptyBytes(); }
-    let filename: Array<u8, 8> = [104, 116, 116, 112, 46, 120, 116, 115];
-    const name: Bytes = { data: addressOf(filename[0]), length: filename.length, capacity: 0 };
-    return resolveRelative(standard, name);
-  });
-}
-
-export fn resolveStringsModule(standard: Bytes): Bytes {
-  unsafe(() => {
-    if (standard.length == 0) { return emptyBytes(); }
-    let filename: Array<u8, 11> = [115, 116, 114, 105, 110, 103, 115, 46, 120, 116, 115];
-    const name: Bytes = { data: addressOf(filename[0]), length: filename.length, capacity: 0 };
-    return resolveRelative(standard, name);
-  });
-}
-
-fn resolveResultModule(standard: Bytes): Bytes {
-  unsafe(() => {
-    if (standard.length == 0) { return emptyBytes(); }
-    let filename: Array<u8, 10> = [114, 101, 115, 117, 108, 116, 46, 120, 116, 115];
-    const name: Bytes = { data: addressOf(filename[0]), length: filename.length, capacity: 0 };
-    return resolveRelative(standard, name);
-  });
-}
-
-fn resolveJwtModule(standard: Bytes): Bytes {
-  unsafe(() => {
-    if (standard.length == 0) { return emptyBytes(); }
-    let filename: Array<u8, 7> = [106, 119, 116, 46, 120, 116, 115];
-    const name: Bytes = { data: addressOf(filename[0]), length: filename.length, capacity: 0 };
-    return resolveRelative(standard, name);
-  });
-}
-
-export fn resolveTaskModule(standard: Bytes): Bytes {
-  unsafe(() => {
-    if (standard.length == 0) { return emptyBytes(); }
-    let filename: Array<u8, 8> = [116, 97, 115, 107, 46, 120, 116, 115];
-    const name: Bytes = { data: addressOf(filename[0]), length: filename.length, capacity: 0 };
-    return resolveRelative(standard, name);
+    const path = resolveLibrary(standard, "res");
+    if (path.length != 0) { return path; }
+    return resolveLibrary(standard, "result");
   });
 }
 
@@ -371,9 +232,11 @@ export fn asyncIntrinsicDeclaration(file: ParsedSource, node: usize,
       const readAsync: Array<u8, 9> = [114, 101, 97, 100, 65, 115, 121, 110, 99];
       const writeAsync: Array<u8, 10> = [119, 114, 105, 116, 101, 65, 115, 121, 110, 99];
       const acceptAsync: Array<u8, 11> = [97, 99, 99, 101, 112, 116, 65, 115, 121, 110, 99];
+      const connectAsync: Array<u8, 12> = [99, 111, 110, 110, 101, 99, 116, 65, 115, 121, 110, 99];
       if (markerName(file, signature.name, readAsync)) { return 24; }
       if (markerName(file, signature.name, writeAsync)) { return 25; }
       if (markerName(file, signature.name, acceptAsync)) { return 27; }
+      if (markerName(file, signature.name, connectAsync)) { return 51; }
     }
     if (httpModule) {
       const fetch: Array<u8, 5> = [102, 101, 116, 99, 104];
@@ -466,49 +329,69 @@ export fn printlnScalar(file: ParsedSource, node: usize): usize {
   });
 }
 
-export fn resolveImportPath(importer: Bytes, specifier: Bytes, stdPath: Bytes): Bytes {
+// The old package spelling is accepted only for a direct import.
+fn packageIndex(specifier: Bytes): usize {
   unsafe(() => {
-    if (isStd(specifier)) {
-      if (stdPath.length != 0 && validUTF8(stdPath)) { return resolveInput(stdPath).path; }
-    } else if (isJson(specifier) || isCollect(specifier) || isNet(specifier) || isOs(specifier) || isTime(specifier) || isFs(specifier)
-        || isHttp(specifier) || isStrings(specifier) || isResult(specifier) || isTask(specifier) || isJwt(specifier)) {
-      if (stdPath.length == 0 || !validUTF8(stdPath)) { return emptyBytes(); }
-      const standard = resolveInput(stdPath).path;
-      let sibling = emptyBytes();
-      if (isJson(specifier)) { sibling = resolveJsonModule(standard); }
-      else if (isCollect(specifier)) { sibling = resolveCollectModule(standard); }
-      else if (isNet(specifier)) { sibling = resolveNetModule(standard); }
-      else if (isOs(specifier)) { sibling = resolveOsModule(standard); }
-      else if (isTime(specifier)) { sibling = resolveTimeModule(standard); }
-      else if (isFs(specifier)) { sibling = resolveFsModule(standard); }
-      else if (isHttp(specifier)) { sibling = resolveHttpModule(standard); }
-      else if (isStrings(specifier)) { sibling = resolveStringsModule(standard); }
-      else if (isTask(specifier)) { sibling = resolveTaskModule(standard); }
-      else if (isJwt(specifier)) { sibling = resolveJwtModule(standard); }
-      else { sibling = resolveResultModule(standard); }
-      free(standard.data);
-      return sibling;
-    } else if (isRelative(specifier)) { return resolveRelative(importer, specifier); }
-    return emptyBytes();
+    if (matches(specifier, "result")) {
+      const name = appendAscii(emptyBytes(), "res");
+      const index = namespaceIndex(name);
+      free(name.data);
+      return index;
+    }
+    return namespaceIndex(specifier);
   });
 }
 
-fn emptyGraph(): Graph {
+fn libraryPath(standard: Bytes, index: usize): Bytes {
+  unsafe(() => {
+    if (index == 0 || standard.length == 0) { return emptyBytes(); }
+    const name = namespaceBytes(index);
+    if (matches(name, "res")) {
+      free(name.data);
+      return resolveRes(standard);
+    }
+    const filename = appendAscii(name, ".xts");
+    const path = resolveRelative(standard, filename);
+    free(filename.data);
+    return path;
+  });
+}
+
+export fn resolveImportPath(importer: Bytes, specifier: Bytes, stdPath: Bytes): Bytes {
+  unsafe(() => {
+    if (isRelative(specifier)) { return resolveRelative(importer, specifier); }
+    if (stdPath.length == 0 || !validUTF8(stdPath)) { return emptyBytes(); }
+    const standard = resolveInput(stdPath).path;
+    if (standard.length == 0 || matches(specifier, "std")) { return standard; }
+    const sibling = libraryPath(standard, packageIndex(specifier));
+    free(standard.data);
+    return sibling;
+  });
+}
+
+export fn emptyGraph(): Graph {
   unsafe(() => {
     return {
       modules: nullPtr() as Ptr<LoadedModule>, moduleCount: 0, moduleCapacity: 0,
       edges: nullPtr() as Ptr<Edge>, edgeCount: 0, edgeCapacity: 0,
       pathSlots: nullPtr() as Ptr<usize>, pathCapacity: 0, active: 0, stdModule: 0, jsonModule: 0,
-      collectModule: 0, netModule: 0, osModule: 0, timeModule: 0, fsModule: 0, httpModule: 0,
+      libraryCount: namespaceCount(), libraryModules: nullPtr() as Ptr<usize>,
+      collectModule: 0, bytesModule: 0, pathModule: 0, netModule: 0, osModule: 0, timeModule: 0, fsModule: 0, httpModule: 0,
       stringsModule: 0, taskModule: 0, jwtModule: 0,
     };
   });
 }
 
 export fn isInternalLibrary(graph: Graph, module: usize): boolean {
-  return module == graph.stdModule || module == graph.jsonModule || module == graph.netModule
-      || module == graph.osModule || module == graph.timeModule || module == graph.fsModule || module == graph.httpModule
-      || module == graph.stringsModule || module == graph.taskModule || module == graph.jwtModule;
+  unsafe(() => { return module != 0 && (module == graph.stdModule || moduleAt(graph, module).library); });
+}
+
+export fn childModule(graph: Graph, name: Bytes): usize {
+  unsafe(() => {
+    const index = namespaceIndex(name);
+    if (index == 0 || ptrIsNull(graph.libraryModules)) { return 0; }
+    return ptrRead(ptrOffset(graph.libraryModules, index));
+  });
 }
 
 // Internal handles start at one so zero can represent an empty slot or no active module.
@@ -548,11 +431,14 @@ fn reservePathSlot(graph: Graph): Graph {
   });
 }
 
-fn pushModule(graph: Graph, path: Bytes, file: ParsedSource, reportErrors: boolean): Graph {
+fn pushModule(graph: Graph, path: Bytes, file: ParsedSource, reportErrors: boolean, borrowed: boolean): Graph {
   unsafe(() => {
     let next = reservePathSlot(graph);
-    const entry: LoadedModule = { path: path, file: file, cursor: firstModuleItem(file), parent: next.active, loading: true,
-      reportErrors: reportErrors };
+    // This table belongs to the module, never to the reusable syntax tree.
+    const seen = calloc(graph.libraryCount + 1, 1);
+    if (ptrIsNull(seen)) { exit(70); return graph; }
+    const entry: LoadedModule = { path: path, file: file, cursor: firstModuleItem(file), pending: 0, memberCursor: 0,
+      seen: seen, library: false, parent: next.active, loading: true, reportErrors: reportErrors, borrowed: borrowed };
     if (next.moduleCount == next.moduleCapacity) {
       let capacity: usize = 16;
       if (next.moduleCapacity != 0) { capacity = next.moduleCapacity * 2; }
@@ -591,9 +477,11 @@ export fn disposeGraph(graph: Graph): void {
   unsafe(() => {
     for (let index: usize = 1; index <= graph.moduleCount; index++) {
       const module = moduleAt(graph, index);
-      disposeParsedSource(module.file);
+      if (!module.borrowed) { disposeParsedSource(module.file); }
       free(module.path.data);
+      free(module.seen);
     }
+    free(graph.libraryModules as Ptr<u8>);
     free(graph.modules as Ptr<u8>);
     free(graph.edges as Ptr<u8>);
     free(graph.pathSlots as Ptr<u8>);
@@ -604,10 +492,23 @@ fn quote(path: Bytes): void {
   unsafe(() => { quoteBytes(path, 0, path.length); });
 }
 
+// Keep '/' for relocatable ABI names. Editor protocols use native paths.
+export fn writePath(path: Bytes): void {
+  unsafe(() => {
+    if (!isWindows()) { quote(path); return; }
+    let native = appendRange(emptyBytes(), path, 0, path.length);
+    for (let i: usize = 0; i < native.length; i++) {
+      if (byteAt(native, i) == 47) { ptrWrite(ptrOffset(native.data, i), 92); }
+    }
+    quote(native);
+    free(native.data);
+  });
+}
+
 export fn beginDiagnostic(path: Bytes, code: string): void {
   std.print("{\"version\":1,\"success\":false,\"diagnostics\":[{\"path\":");
   if (path.length == 0) { std.print("\"<input>\""); }
-  else { unsafe(() => { quote(path); }); }
+  else { unsafe(() => { writePath(path); }); }
   std.print(",\"code\":\""); std.print(code); std.print("\"");
 }
 
@@ -687,13 +588,13 @@ fn parseLoadedSource(graph: Ptr<Graph>, path: Bytes, source: Bytes, reportErrors
       free(path.data);
       return file.status;
     }
-    ptrWrite(graph, pushModule(ptrRead(graph), path, file, reportErrors));
+    ptrWrite(graph, pushModule(ptrRead(graph), path, file, reportErrors, false));
     return 0;
   });
 }
 
 // Takes ownership of path on both success and error.
-fn loadSource(graph: Ptr<Graph>, path: Bytes, root: boolean, reference: ImportRef, reportErrors: boolean): i32 {
+fn loadSource(graph: Ptr<Graph>, path: Bytes, root: boolean, reference: ImportRef, reportErrors: boolean, previous: Ptr<Graph>): i32 {
   unsafe(() => {
     const input = readSource(path.data);
     if (input.error != 0) {
@@ -715,63 +616,157 @@ fn loadSource(graph: Ptr<Graph>, path: Bytes, root: boolean, reference: ImportRe
       if (root) { return 2; }
       return 1;
     }
+    // Re-resolve every import and read the current bytes before borrowing an
+    // AST. A specialized collect tree belongs to a particular set of uses.
+    const index = ptrRead(graph).moduleCount + 1;
+    if (!ptrIsNull(previous) && index <= ptrRead(previous).moduleCount && index != ptrRead(previous).collectModule) {
+      const old = moduleAt(ptrRead(previous), index);
+      const source = old.file.lexer.source;
+      if (old.path.length == path.length && memcmp(old.path.data, path.data, path.length) == 0
+      && source.length == input.bytes.length && memcmp(source.data, input.bytes.data, source.length) == 0) {
+        free(input.bytes.data);
+        ptrWrite(graph, pushModule(ptrRead(graph), path, old.file, reportErrors, true));
+        return 0;
+      }
+    }
     return parseLoadedSource(graph, path, input.bytes, reportErrors);
   });
 }
 
-fn loadDependencies(graph: Ptr<Graph>, standardPath: Bytes, jsonPath: Bytes, collectPath: Bytes, netPath: Bytes, osPath: Bytes, timePath: Bytes, fsPath: Bytes): i32 {
+// A grouped import has one dependency per binding. Each edge keeps the
+// original identifier or member node, including its diagnostic span. Nothing
+// is inserted into the source or the AST shared with the check server.
+fn nextDependency(slot: Ptr<LoadedModule>): ImportRef {
+  unsafe(() => {
+    let module = ptrRead(slot);
+    const file = module.file;
+    const reference = nextImport(file, module.cursor);
+    if (module.pending == 0 && reference.present) {
+      module.cursor = reference.next;
+      const decl = nodeAt(file, reference.node).syntax;
+      if (decl.kind == "import" && matches(reference.path, "std")) {
+        module.pending = decl.bindings;
+        if (decl.namespace != 0 && matches(sourceName(file, nodeAt(file, decl.namespace - 1).span), "std")) {
+          ptrWrite(module.seen, 1 as u8);
+        }
+      }
+      if (module.pending == 0) { ptrWrite(slot, module); return reference; }
+    }
+    if (module.pending != 0) {
+      const binding = linkAt(file, module.pending);
+      module.pending = binding.next;
+      ptrWrite(slot, module);
+      const span = nodeAt(file, binding.node).span;
+      return { present: true, node: binding.node, path: sourceName(file, span), span: span, next: 0 };
+    }
+    // Only the first use of each child needs a graph edge. The root itself
+    // is needed for std.println, but not for std.json.parse.
+    while (module.memberCursor < file.ast.parser.nodes.length) {
+      const index = module.memberCursor;
+      module.memberCursor++;
+      const member = nodeAt(file, index).syntax;
+      if (member.kind != "member") { continue; }
+      let base = nodeAt(file, member.base);
+      while (true) {
+        const group = base.syntax;
+        if (group.kind != "group") { break; }
+        base = nodeAt(file, group.child);
+      }
+      if (base.syntax.kind != "identifier") { continue; }
+      const name = sourceName(file, member.name);
+      const child = namespaceIndex(name);
+      const root = sourceName(file, base.span);
+      // Keep alias edges separate. The first implicit access also creates
+      // the std binding, even if a root alias used this same child first.
+      let flag: u8 = 1;
+      if (!matches(root, "std")) {
+        if (child == 0) { continue; }
+        flag = 2;
+      }
+      const seen = ptrOffset(module.seen, child);
+      if ((ptrRead(seen) & flag) != 0) { continue; }
+      if (!standardRoot(file, root) || visibleBinding(file, base.span) != 0) { continue; }
+      ptrWrite(seen, ptrRead(seen) | flag);
+      ptrWrite(slot, module);
+      return { present: true, node: index, path: name, span: member.name, next: 0 };
+    }
+    ptrWrite(slot, module);
+    return reference;
+  });
+}
+
+// Match canonical paths after loading so relative imports and package
+// imports share one identity. Ordinary children need no per-name dispatch.
+fn identifyLibraries(graph: Graph, paths: Ptr<Bytes>): Graph {
+  unsafe(() => {
+    let next = graph;
+    next.libraryModules = calloc(graph.libraryCount + 1, sizeOf(graph.moduleCount)) as Ptr<usize>;
+    if (ptrIsNull(next.libraryModules)) { exit(70); return graph; }
+    for (let index: usize = 1; index <= graph.libraryCount; index++) {
+      const path = ptrRead(ptrOffset(paths, index));
+      if (path.length == 0) { continue; }
+      const target = ptrRead(pathSlot(graph, path));
+      if (target == 0) { continue; }
+      ptrWrite(ptrOffset(next.libraryModules, index), target);
+      const slot = ptrOffset(graph.modules, target - 1);
+      let module = ptrRead(slot);
+      module.library = true;
+      ptrWrite(slot, module);
+      const name = namespaceBytes(index);
+      if (matches(name, "bytes")) { next.bytesModule = target; }
+      else if (matches(name, "collect")) { next.collectModule = target; }
+      else if (matches(name, "fs")) { next.fsModule = target; }
+      else if (matches(name, "http")) { next.httpModule = target; }
+      else if (matches(name, "json")) { next.jsonModule = target; }
+      else if (matches(name, "jwt")) { next.jwtModule = target; }
+      else if (matches(name, "net")) { next.netModule = target; }
+      else if (matches(name, "os")) { next.osModule = target; }
+      else if (matches(name, "path")) { next.pathModule = target; }
+      else if (matches(name, "strings")) { next.stringsModule = target; }
+      else if (matches(name, "task")) { next.taskModule = target; }
+      else if (matches(name, "time")) { next.timeModule = target; }
+      free(name.data);
+    }
+    return next;
+  });
+}
+
+fn loadDependencies(graph: Ptr<Graph>, libraries: Ptr<Bytes>, previous: Ptr<Graph>): i32 {
   unsafe(() => {
     let state = ptrRead(graph);
     while (state.active != 0) {
       const importer = state.active;
+      const reference = nextDependency(ptrOffset(state.modules, importer - 1));
       let module = moduleAt(state, importer);
-      const reference = nextImport(module.file, module.cursor);
       if (!reference.present) {
         module.loading = false;
         ptrWrite(ptrOffset(state.modules, importer - 1), module);
         state.active = module.parent;
         continue;
       }
-      module.cursor = reference.next;
-      ptrWrite(ptrOffset(state.modules, importer - 1), module);
-      const standard = isStd(reference.path);
-      const json = isJson(reference.path);
-      const collect = isCollect(reference.path);
-      const net = isNet(reference.path);
-      const os = isOs(reference.path);
-      const time = isTime(reference.path);
-      const fs = isFs(reference.path);
-      const http = isHttp(reference.path);
-      const strings = isStrings(reference.path);
-      const result = isResult(reference.path);
-      const task = isTask(reference.path);
-      const jwt = isJwt(reference.path);
-      if (!standard && !json && !collect && !net && !os && !time && !fs && !http && !strings && !result && !task && !jwt
-      && !isRelative(reference.path)) {
-        if (module.reportErrors) {
-          printImportError(module, reference, "unknown_package", "unknown package; use std, json, collect, net, os, time, fs, http, strings, result, task, jwt, or a relative module path");
-        }
-        return 1;
-      }
+      const specifier = reference.path;
+      const syntax = nodeAt(module.file, reference.node).syntax;
       let path = emptyBytes();
-      if (standard || json || collect || net || os || time || fs) {
-        let target = standardPath;
-        if (json) { target = jsonPath; }
-        else if (collect) { target = collectPath; }
-        else if (net) { target = netPath; }
-        else if (os) { target = osPath; }
-        else if (time) { target = timePath; }
-        else if (fs) { target = fsPath; }
+      let standard = false;
+      if (syntax.kind == "import" && isRelative(specifier)) {
+        path = resolveRelative(module.path, specifier);
+      } else {
+        let index: usize = 0;
+        if (syntax.kind == "import") { index = packageIndex(specifier); }
+        else { index = namespaceIndex(specifier); }
+        if (index == 0 && syntax.kind == "import" && !matches(specifier, "std")) {
+          if (module.reportErrors) {
+            printImportError(module, reference, "unknown_package", "unknown package; use std, a registered standard module or a relative module path");
+          }
+          return 1;
+        }
+        standard = index == 0;
+        const target = ptrRead(ptrOffset(libraries, index));
         if (target.length != 0) {
           path = appendByte(appendRange(path, target, 0, target.length), 0);
           path.length--;
         }
-      } else if (http) { path = resolveHttpModule(standardPath); }
-      else if (strings) { path = resolveStringsModule(standardPath); }
-      else if (result) { path = resolveResultModule(standardPath); }
-      else if (task) { path = resolveTaskModule(standardPath); }
-      else if (jwt) { path = resolveJwtModule(standardPath); }
-      else { path = resolveRelative(module.path, reference.path); }
+      }
       if (path.length == 0) {
         if (module.reportErrors) { printImportError(module, reference, "unresolved_import", "cannot resolve import"); }
         return 1;
@@ -779,7 +774,7 @@ fn loadDependencies(graph: Ptr<Graph>, standardPath: Bytes, jsonPath: Bytes, col
       let target = ptrRead(pathSlot(state, path));
       if (target == 0) {
         ptrWrite(graph, state);
-        const status = loadSource(graph, path, false, reference, module.reportErrors);
+        const status = loadSource(graph, path, false, reference, module.reportErrors, previous);
         if (status != 0) { return status; }
         state = ptrRead(graph);
         target = state.active;
@@ -831,10 +826,16 @@ fn materializeCollect(graph: Graph): i32 {
       if (edge.target != target) { continue; }
       const file = moduleAt(graph, edge.importer).file;
       const decl = nodeAt(file, edge.node).syntax;
-      if (decl.kind != "import") { continue; }
       let hasMap = false;
       let hasSet = false;
-      let binding = decl.bindings;
+      let binding: usize = 0;
+      let alias = emptyBytes();
+      if (decl.kind == "import") {
+        binding = decl.bindings;
+        if (decl.namespace != 0) { alias = sourceName(file, nodeAt(file, decl.namespace - 1).span); }
+      } else if (decl.kind == "identifier") {
+        alias = sourceName(file, nodeAt(file, edge.node).span);
+      }
       while (binding != 0) {
         const entry = linkAt(file, binding);
         const arity = collectionArity(file.lexer.source.data, nodeAt(file, entry.node).span);
@@ -842,18 +843,36 @@ fn materializeCollect(graph: Graph): i32 {
         if (arity == 1) { hasSet = true; }
         binding = entry.next;
       }
-      if (!hasMap && !hasSet) { continue; }
       for (let j: usize = 0; j < file.ast.parser.nodes.length; j++) {
         const syntax = nodeAt(file, j).syntax;
         if (syntax.kind != "type" || syntax.arguments == 0) { continue; }
         const arity = collectionArity(file.lexer.source.data, tokenAt(file.lexer.tokens, syntax.name).span);
-        if ((arity == 2 && hasMap) || (arity == 1 && hasSet)) {
-          const pair = collectionPair(file, syntax.arguments, arity);
-          if (pair != 0) { pairs[pair] = true; }
+        if (arity == 0) { continue; }
+        if (syntax.qualifier == 0) {
+          if ((arity == 2 && !hasMap) || (arity == 1 && !hasSet)) { continue; }
+        } else {
+          const prefix = nodeAt(file, syntax.qualifier - 1);
+          const qualifier = prefix.syntax;
+          if (qualifier.kind == "member") {
+            // One edge covers all references via std or an alias of std.
+            if (decl.kind != "member" || !matches(sourceName(file, qualifier.name), "collect")) { continue; }
+          } else {
+            const name = sourceName(file, prefix.span);
+            if (alias.length != name.length || memcmp(alias.data, name.data, name.length) != 0) { continue; }
+          }
         }
+        const pair = collectionPair(file, syntax.arguments, arity);
+        if (pair != 0) { pairs[pair] = true; }
       }
     }
     let module = moduleAt(graph, target);
+    // A previously ordinary file may have become the standard collect
+    // module. Specialization frees the original AST, so detach it first.
+    if (module.borrowed) {
+      const source = module.file.lexer.source;
+      module.file = parseSource(appendRange(emptyBytes(), source, 0, source.length), true);
+      module.borrowed = false;
+    }
     module.file = specializeCollection(module.file, pairs);
     ptrWrite(ptrOffset(graph.modules, target - 1), module);
     if (module.file.status != 0) {
@@ -864,22 +883,24 @@ fn materializeCollect(graph: Graph): i32 {
     }
     // The template can precede imports. Their source order and destinations are
     // fixed, while their new AST node indices depend on the requested instances.
-    let cursor = firstModuleItem(module.file);
+    module.cursor = firstModuleItem(module.file);
+    module.pending = 0;
+    module.memberCursor = 0;
+    for (let i: usize = 0; i <= graph.libraryCount; i++) { ptrWrite(ptrOffset(module.seen, i), 0 as u8); }
     for (let i: usize = 0; i < graph.edgeCount; i++) {
       const slot = ptrOffset(graph.edges, i);
       let edge = ptrRead(slot);
       if (edge.importer == target) {
-        const reference = nextImport(module.file, cursor);
+        const reference = nextDependency(addressOf(module));
         edge.node = reference.node;
         ptrWrite(slot, edge);
-        cursor = reference.next;
       }
     }
     return 0;
   });
 }
 
-fn loadEntryProject(entry: Bytes, stdPath: Bytes, overlay: Bytes, useOverlay: boolean): LoadedProject {
+fn loadEntryProject(entry: Bytes, stdPath: Bytes, overlay: Bytes, useOverlay: boolean, previous: Ptr<Graph>): LoadedProject {
   unsafe(() => {
     if (!validUTF8(entry)) {
       if (useOverlay) { free(overlay.data); }
@@ -904,7 +925,7 @@ fn loadEntryProject(entry: Bytes, stdPath: Bytes, overlay: Bytes, useOverlay: bo
     const root: ImportRef = { present: false, node: 0, path: emptyBytes(), span: span, next: 0 };
     let status: i32 = 0;
     if (useOverlay) { status = parseLoadedSource(addressOf(graph), path, overlay, false); }
-    else { status = loadSource(addressOf(graph), path, true, root, true); }
+    else { status = loadSource(addressOf(graph), path, true, root, true, previous); }
     let standard: ResolvedInput = { path: emptyBytes(), invalidExtension: false };
     if (status == 0) {
       let next = graph;
@@ -918,44 +939,24 @@ fn loadEntryProject(entry: Bytes, stdPath: Bytes, overlay: Bytes, useOverlay: bo
         }
       }
     }
-    const json = resolveJsonModule(standard.path);
-    const collect = resolveCollectModule(standard.path);
-    const net = resolveNetModule(standard.path);
-    const os = resolveOsModule(standard.path);
-    const time = resolveTimeModule(standard.path);
-    const fs = resolveFsModule(standard.path);
-    const http = resolveHttpModule(standard.path);
-    const strings = resolveStringsModule(standard.path);
-    const task = resolveTaskModule(standard.path);
-    const jwt = resolveJwtModule(standard.path);
     if (status == 0) {
-      status = loadDependencies(addressOf(graph), standard.path, json, collect, net, os, time, fs);
+      const libraries = calloc(graph.libraryCount + 1, sizeOf(standard.path)) as Ptr<Bytes>;
+      if (ptrIsNull(libraries)) { exit(70); return { graph: graph, status: 70 }; }
+      ptrWrite(libraries, standard.path);
+      for (let index: usize = 1; index <= graph.libraryCount; index++) {
+        ptrWrite(ptrOffset(libraries, index), libraryPath(standard.path, index));
+      }
+      status = loadDependencies(addressOf(graph), libraries, previous);
       if (status == 0) {
-        let loaded = ptrRead(addressOf(graph));
-        if (json.length != 0) { loaded.jsonModule = ptrRead(pathSlot(loaded, json)); }
-        if (collect.length != 0) { loaded.collectModule = ptrRead(pathSlot(loaded, collect)); }
-        if (net.length != 0) { loaded.netModule = ptrRead(pathSlot(loaded, net)); }
-        if (os.length != 0) { loaded.osModule = ptrRead(pathSlot(loaded, os)); }
-        if (time.length != 0) { loaded.timeModule = ptrRead(pathSlot(loaded, time)); }
-        if (fs.length != 0) { loaded.fsModule = ptrRead(pathSlot(loaded, fs)); }
-        if (http.length != 0) { loaded.httpModule = ptrRead(pathSlot(loaded, http)); }
-        if (strings.length != 0) { loaded.stringsModule = ptrRead(pathSlot(loaded, strings)); }
-        if (task.length != 0) { loaded.taskModule = ptrRead(pathSlot(loaded, task)); }
-        if (jwt.length != 0) { loaded.jwtModule = ptrRead(pathSlot(loaded, jwt)); }
+        const loaded = identifyLibraries(ptrRead(addressOf(graph)), libraries);
         ptrWrite(addressOf(graph), loaded);
         status = materializeCollect(loaded);
       }
+      for (let index: usize = 1; index <= graph.libraryCount; index++) {
+        free(ptrRead(ptrOffset(libraries, index)).data);
+      }
+      free(libraries as Ptr<u8>);
     }
-    free(collect.data);
-    free(json.data);
-    free(net.data);
-    free(os.data);
-    free(time.data);
-    free(fs.data);
-    free(http.data);
-    free(strings.data);
-    free(task.data);
-    free(jwt.data);
     if (status == 0 && standard.path.length != 0) {
       const loaded = ptrRead(addressOf(graph));
       if (loaded.stdModule == 0) {
@@ -981,12 +982,36 @@ fn loadEntryProject(entry: Bytes, stdPath: Bytes, overlay: Bytes, useOverlay: bo
 }
 
 export fn loadProject(entry: Bytes, stdPath: Bytes): LoadedProject {
-  unsafe(() => { return loadEntryProject(entry, stdPath, emptyBytes(), false); });
+  unsafe(() => { return loadEntryProject(entry, stdPath, emptyBytes(), false, nullPtr() as Ptr<Graph>); });
+}
+
+// Keep the last successful graph alive while checking a candidate. On
+// failure disposeGraph(candidate) frees only its owned parses and paths.
+export fn reloadProject(entry: Bytes, stdPath: Bytes, previous: Ptr<Graph>): LoadedProject {
+  unsafe(() => { return loadEntryProject(entry, stdPath, emptyBytes(), false, previous); });
+}
+
+export fn acceptProject(previous: Ptr<Graph>, next: Graph): void {
+  unsafe(() => {
+    for (let i: usize = 0; i < next.moduleCount; i++) {
+      const slot = ptrOffset(next.modules, i);
+      let module = ptrRead(slot);
+      if (!module.borrowed) { continue; }
+      const prior = ptrOffset(ptrRead(previous).modules, i);
+      let old = ptrRead(prior);
+      old.borrowed = true;
+      ptrWrite(prior, old);
+      module.borrowed = false;
+      ptrWrite(slot, module);
+    }
+    disposeGraph(ptrRead(previous));
+    ptrWrite(previous, next);
+  });
 }
 
 // The graph owns the overlay buffer. Imports continue to use their on-disk sources.
 export fn loadProjectOverlay(entry: Bytes, stdPath: Bytes, overlay: Bytes): LoadedProject {
-  unsafe(() => { return loadEntryProject(entry, stdPath, overlay, true); });
+  unsafe(() => { return loadEntryProject(entry, stdPath, overlay, true, nullPtr() as Ptr<Graph>); });
 }
 
 export fn loadFromArguments(tool: string): LoadedProject {

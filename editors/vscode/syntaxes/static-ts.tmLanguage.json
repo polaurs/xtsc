@@ -222,9 +222,10 @@
       ]
     },
     "constructed-type": {
-      "match": "\\b(new)(\\s+)([A-Za-z_$][A-Za-z0-9_$]*)(?=\\s*[<(])",
+      "match": "\\b(new)\\s+((?:[A-Za-z_$][A-Za-z0-9_$]*\\s*\\.\\s*){0,2})([A-Za-z_$][A-Za-z0-9_$]*)(?=\\s*[<(])",
       "captures": {
         "1": { "name": "keyword.other.static-ts" },
+        "2": { "name": "entity.name.namespace.static-ts" },
         "3": { "name": "entity.name.type.static-ts" }
       }
     },
@@ -275,8 +276,12 @@
           "match": "\\b(?:asm|fn|interface|extends|class|constructor|new|this)\\b"
         },
         {
+          "name": "support.namespace.standard.static-ts",
+          "match": "(?<![\\w$.])std(?=\\s*\\.)|\\bbytes(?=\\s*\\.\\s*(?:Buffer|EncodeResult|DecodeResult)\\b)|\\bcollect(?=\\s*\\.\\s*(?:Map|Set)\\b)|\\bfs(?=\\s*\\.\\s*(?:TextReadResult|FileWriteResult)\\b)|\\bres(?=\\s*\\.\\s*(?:Result|Option)\\b)"
+        },
+        {
           "name": "keyword.control.import.static-ts",
-          "match": "\\b(?:import|from)\\b"
+          "match": "(?<!\\.)\\b(?:import|from)\\b(?!\\s*\\()"
         },
         {
           "name": "keyword.operator.expression.static-ts",

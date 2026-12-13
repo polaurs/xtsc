@@ -2,19 +2,19 @@
 """Verify async TCP admission, connection limits and per-read deadlines."""
 
 import argparse
+from concurrent.futures import ThreadPoolExecutor
 from contextlib import ExitStack
 import json
 import os
 from pathlib import Path
-import pty
 import select
 import socket
 import subprocess
 import tempfile
-import time
 
 from bootstrap import ROOT
-from self_host import bundle_compilers
+from async_tcp_test import LINK_LIBS, check_format, sanitizer_flags, toolchain
+from self_host import WINDOWS, bundle_compilers
 
 
 LOOPS = '''import * as os from "os";
@@ -80,28 +80,27 @@ def run(command, work, status=0):
 
 
 def verify_clients(binary, work, host):
-    # A terminal makes the server's readiness and accept messages line-buffered.
-    reader, writer = pty.openpty()
-    with os.fdopen(reader, "rb", buffering=0) as output:
+    if WINDOWS:
+        reader, writer = os.pipe()
+    else:
+        import pty
+        reader, writer = pty.openpty()
+    with os.fdopen(reader, "rb") as output, ThreadPoolExecutor(1) as worker:
         try:
             child = subprocess.Popen([binary], cwd=work, stdout=writer, stderr=subprocess.PIPE)
         finally:
             os.close(writer)
 
-        pending = bytearray()
+        # Windows select() accepts sockets only. Keep one outstanding stdout
+        # read so we can also detect a third admission before a worker is free.
+        pending = worker.submit(output.readline)
 
         def line(timeout=8):
-            deadline = time.monotonic() + timeout
-            while b"\n" not in pending:
-                wait = deadline - time.monotonic()
-                assert wait > 0 and select.select([output], [], [], wait)[0], (host, pending, child.poll())
-                data = os.read(reader, 1024)
-                assert data, (host, child.poll())
-                pending.extend(data)
-            end = pending.index(b"\n")
-            text = bytes(pending[:end]).rstrip(b"\r").decode()
-            del pending[:end + 1]
-            return text
+            nonlocal pending
+            data = pending.result(timeout=timeout)
+            assert data.endswith(b"\n"), (host, data, child.poll())
+            pending = worker.submit(output.readline)
+            return data.rstrip(b"\r\n").decode()
 
         try:
             port = int(line())
@@ -116,7 +115,7 @@ def verify_clients(binary, work, host):
                 assert line() == "accepted"
                 third = client()
                 third.sendall(b"\x2a")
-                assert not select.select([third, output], [], [], 0.1)[0] and not pending
+                assert not select.select([third], [], [], 0.1)[0] and not pending.done()
                 second.sendall(b"\x2a")
                 assert second.recv(1) == b"\x2b" and second.recv(1) == b""
                 assert line() == "accepted"
@@ -145,22 +144,31 @@ def verify(compiler, sources, work, bundled, cc):
 
     example = sources / "examples/net-async-server.xts"
     source = example.read_text(encoding="utf-8")
-    assert run([compiler, "fmt", "--check", example], work).stdout == f"formatted {example}\n"
-    executable = work / "server"
-    xtsc(example, "--release", "-o", executable)
+    check_format(compiler, example, work)
+    executable = work / ("server.exe" if WINDOWS else "server")
+    extra, links = [], []
+    if WINDOWS:
+        # Flush progress messages to the pipe without changing the shipped server.
+        helper = work / "unbuffered.c"
+        helper.write_text("#include <stdio.h>\n"
+                          "__attribute__((constructor)) static void flush_port(void) { setbuf(stdout, NULL); }\n",
+                          encoding="ascii")
+        extra = [helper]
+        links = ["--link", helper]
+    xtsc(example, "--release", *links, "-o", executable)
     verify_clients(executable, work, "127.0.0.1")
 
     ipv6 = work / "server-v6.xts"
     ipv6.write_text(source.replace("net.ipv4(127, 0, 0, 1, 0)", 'net.ipv6("::1", 0)'), encoding="utf-8")
-    split = (ipv6, "--incremental", "--cache-dir", work / "cache", "--verbose", "-o", executable)
+    split = (ipv6, "--incremental", "--cache-dir", work / "cache", "--verbose", *links, "-o", executable)
     assert "0 hit" in xtsc(*split).stderr
     assert "0 compiled" in xtsc(*split).stderr
     verify_clients(executable, work, "::1")
 
     emitted = work / "server.c"
     xtsc(example, "--emit=c", "-o", emitted)
-    run([cc, "-std=c11", "-pedantic-errors", "-O1", "-fsanitize=address,undefined", "-fno-sanitize-recover=all",
-         "-I", sources / "src", emitted, "-o", executable], work)
+    run([cc, *sanitizer_flags(), "-pedantic-errors", "-I", sources / "src", emitted, *extra, *LINK_LIBS,
+         "-o", executable], work)
     verify_clients(executable, work, "127.0.0.1")
 
     loops = work / "loops.xts"
@@ -190,7 +198,7 @@ def main():
     mode.add_argument("--compiler", type=Path)
     args = parser.parse_args()
     bundle = args.bundle.resolve() if args.bundle else None
-    cc = os.environ.get("XTSC_CC", "clang")
+    cc = toolchain(bundle)
     for compiler in bundle_compilers(bundle) if bundle else (args.compiler.resolve(),):
         with tempfile.TemporaryDirectory(prefix="xts-async-server-") as directory:
             verify(compiler, bundle / "sources" if bundle else ROOT, Path(directory).resolve(), bundle is not None, cc)

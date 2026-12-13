@@ -2,7 +2,320 @@
 
 首个验收宿主为 macOS arm64。`seed.lock` 固定 Rust seed 的源码归档、逐文件摘要、二进制摘要、Rust/Cargo/Clang 身份、目标和构建选项。源码归档保留在 `seeds/`，可以离线重建。
 
-`seed-v0` 保存新增记录语法之前的 Rust 实现。`seed-v1-lexer` 和 `seed-v1-lexer-r2` 归档了早期词法器及其编译器。`seed-v2-selfhost` 保留前一版完整源码引导入口。`seed-v3-switch` 增加判别联合穷尽 `switch`，是当前固定 Rust seed，SHA-256 为 `f82bfdccbbd5b0cf3a7d0d5abe7243cb8e76986cc3e8d82bbf26ec8e7f7c07ae`。完整的语言和发布验收见 ADR。
+`seed-v0` 保存新增记录语法之前的 Rust 实现。`seed-v1-lexer` 和 `seed-v1-lexer-r2` 归档了早期词法器及其编译器。`seed-v2-selfhost` 保留前一版完整源码引导入口。`seed-v3-switch` 增加判别联合穷尽 `switch`，是 macOS arm64 的固定 Rust seed，SHA-256 为 `f82bfdccbbd5b0cf3a7d0d5abe7243cb8e76986cc3e8d82bbf26ec8e7f7c07ae`。完整的语言和发布验收见 ADR。
+
+## Windows x64
+
+Windows 10/11 x64 使用 LLVM-MinGW 的 x86_64 UCRT 工具链。Windows x64 默认使用[固定 Rust seed](#windows-离线恢复)，首次引导只需 Python 3.9+ 和工具链压缩包。使用 [LLVM-MinGW 20261202 压缩包](https://github.com/mstorsjo/llvm-mingw/releases/download/20261202/llvm-mingw-20261202-ucrt-x86_64.zip) 可以制作便携目录。脚本会在解压前核对 SHA-256，保留工具链中的许可证。每次构建使用新的输出目录。
+
+```powershell
+$archive = "$HOME\Downloads\llvm-mingw-20261202-ucrt-x86_64.zip"
+py -3 bootstrap/self_host.py --llvm-mingw $archive --output dist/xtsc-windows-x64
+py -3 bootstrap/verify_windows.py --bundle dist/xtsc-windows-x64
+py -3 bootstrap/verify_windows.py --bundle dist/xtsc-windows-x64 --incremental
+py -3 bootstrap/verify_json.py --bundle dist/xtsc-windows-x64
+py -3 bootstrap/verify_windows_cache.py --bundle dist/xtsc-windows-x64
+py -3 bootstrap/verify_collection_order.py --sanitize --bundle dist/xtsc-windows-x64
+py -3 bootstrap/verify_http_kv_snapshot.py --bundle dist/xtsc-windows-x64
+$xtsc = (Resolve-Path .\dist\xtsc-windows-x64\stage2\xtsc.exe).Path
+& $xtsc run examples/main.xts
+& $xtsc run examples/http-fetch-async.xts
+& $xtsc examples/api.xts --emit=dll -o .\dist\api.dll
+```
+
+复制便携版时保留整个目录。`stage2\xtsc.exe` 从相邻的 `sources` 和 `toolchain` 加载标准库、运行库及 Clang。只需运行编译器时无需 Rust 或 Python。也可以省略 `--llvm-mingw`，将 `XTSC_CC` 设为已解压的 LLVM-MinGW `bin\clang.exe` 绝对路径。此时固定 seed 路径会先比对完整的工具链文件树，包括 SDK、库、配置文件和文件名。此时生成的目录不含工具链，后续编译也需要可用的 LLVM-MinGW。
+
+使用 `--seed workspace-rust` 可以显式执行原有的 `cargo build --locked --offline` 开发路径。它需要本机 Rust 和 MSVC，并将实际使用的工作区源码与二进制摘要写入 `report.json`。固定 seed 校验失败会立即中止。已有验证过的 Windows 包时，可复用它的 stage2 和工具链进行下一次构建。
+
+```powershell
+py -3 bootstrap/self_host.py --from-stage dist/xtsc-windows-x64 --output target/self-host/windows-next
+```
+
+`self_host.py` 将 [Windows 宿主模块](windows/) 放入源码快照的 `compiler` 和 `stdlib`，编译器的解析、类型检查、C 生成和产物发布流程由两个平台共用。自举会比较 stage2 和 stage3 的可执行文件、C 源码、头文件以及正反例诊断。Windows 验收脚本另在仓库外测试中文和空格路径、参数转发、格式化、失败时保留已有产物、动态库导出和运行示例。
+
+Windows 默认整程序构建。生成 `.exe` 或 `.dll` 时可加入 `--incremental` 按模块编译，配合 `--cache-dir` 复用目标文件。[分模块演示与测量](#windows-分模块构建)
+
+运行库通过 Win32 处理进程和文件，通过 Winsock 处理 TCP、UDP，通过 WinHTTP 工作线程处理异步 HTTP 客户端请求。文件覆盖写使用同目录临时文件和按句柄重命名，权限遵循 Windows 文件系统规则。当前覆盖本机回环网络，未覆盖外网 HTTPS、Windows ARM64、MSVC 原生 C 后端或 `.lib` 导入库发布。`install.py` 仍面向 macOS。
+
+在仓库中使用 VS Code 扩展时，可将 `staticTs.compilerPath` 设为 `${workspaceFolder}/dist/xtsc-windows-x64/stage2/xtsc.exe`。运行 Rust 和编辑器回归时，请在当前 PowerShell 会话中按顺序执行以下命令，避免两者同时使用 `target/debug/xtsc.exe`。编辑器测试还需要 Node.js 和 npm。Windows 目录联接测试需要在临时目录创建联接的权限。
+
+```powershell
+$bundle = (Resolve-Path .\dist\xtsc-windows-x64).Path
+$env:Path = "$bundle\toolchain\bin;$env:Path"
+cargo test --locked --offline
+$env:XTSC_TEST_BUNDLE = $bundle
+$env:XTSC_TEST_CHECK_SERVER = (Resolve-Path .\target\debug\xtsc.exe).Path
+npm test --prefix editors/vscode
+```
+
+### Windows 标准库入口和命名
+
+`std` 根入口、组合导入、兼容拼写和大小写反例见[标准库规格](../docs/spec.md#标准库入口与大小写)。单独运行 `bootstrap/test_standard_library.py` 会检查两平台的标准库命名。设置 `XTSC_TEST_BUNDLE` 后还会对 stage2 和 stage3 复验 `res.Result`、`std.collect.Map`、类型定义位置、局部同名变量、旧 `result` 路径、常驻诊断、异步任务及分模块数量。
+
+```powershell
+# 已解压便携包时跳过首次构建。$archive 是上文 LLVM-MinGW 压缩包的路径。
+py -3 bootstrap/self_host.py --llvm-mingw $archive --output dist/xtsc-windows-x64-fs-directory
+$env:XTSC_TEST_BUNDLE = (Resolve-Path .\dist\xtsc-windows-x64-fs-directory).Path
+py -3 bootstrap/test_standard_library.py -v
+py -3 bootstrap/verify_path.py --bundle $env:XTSC_TEST_BUNDLE
+py -3 bootstrap/verify_os_context.py --bundle $env:XTSC_TEST_BUNDLE
+py -3 bootstrap/verify_standard_registry.py --bundle $env:XTSC_TEST_BUNDLE
+py -3 bootstrap/verify_bytes.py --bundle $env:XTSC_TEST_BUNDLE
+py -3 bootstrap/verify_fs_text.py --bundle $env:XTSC_TEST_BUNDLE
+py -3 bootstrap/verify_fs_bytes.py --bundle $env:XTSC_TEST_BUNDLE
+py -3 bootstrap/verify_fs_paths.py --bundle $env:XTSC_TEST_BUNDLE
+py -3 bootstrap/verify_fs_directory.py --bundle $env:XTSC_TEST_BUNDLE --sanitize
+py -3 bootstrap/verify_strings.py --bundle $env:XTSC_TEST_BUNDLE
+py -3 bootstrap/verify_async_connect.py --bundle $env:XTSC_TEST_BUNDLE
+py -3 bootstrap/verify_windows.py --bundle $env:XTSC_TEST_BUNDLE
+py -3 bootstrap/verify_windows.py --bundle $env:XTSC_TEST_BUNDLE --incremental --compare-cache
+& "$env:XTSC_TEST_BUNDLE\stage2\xtsc.exe" run examples/standard-library.xts
+& "$env:XTSC_TEST_BUNDLE\stage2\xtsc.exe" run examples/bytes.xts
+& "$env:XTSC_TEST_BUNDLE\stage2\xtsc.exe" run examples/windows/list-directory.xts -- examples/windows
+& "$env:XTSC_TEST_BUNDLE\stage2\xtsc.exe" run examples/windows/config-path.xts -- --check editors/vscode/package.json
+& "$env:XTSC_TEST_BUNDLE\stage2\xtsc.exe" run examples/windows/config-path.xts -- "项目 文件/配置.json"
+```
+
+[字节测试](verify_bytes.py)覆盖复制、切片、拼接、非法内容和回收压力。[文本文件测试](verify_fs_text.py)用带中文与空格的临时目录，验证拒绝超限和非法编码、保留原文件及兼容字节接口。[二进制文件测试](verify_fs_bytes.py)检查读取上限、奇数长度、源文件被覆盖后的缓冲区和写入失败时的目标文件。[文件路径测试](verify_fs_paths.py)在同一程序中混用字符串和字节路径，覆盖重命名、目录非空、枚举截断和路径校验。[安全目录枚举](verify_fs_directory.py)用两代编译器、两种构建模式验证限额、文件和目录混排、Unicode 名称、集合扩容和文件更改后的名称寿命。加 `--sanitize` 后还会在 ASan 和 UBSan 下检查 300 轮枚举前后的进程句柄数。[字符串测试](verify_strings.py)同时在 Windows 复验独立查找、UTF-8 编码、OBJ 及 DLL 的实际链接和调用。
+
+路径和进程信息专项使用两代编译器覆盖整程序与分模块构建。注册表测试在临时目录复制编译器源码并追加 28 个模块，检查别名先于隐式 `std`、组合与直接导入、补全、实际编译对象数和缓存命中。切换 `--std` 后，即使源码路径与依赖边不变，C/ABI 缓存也应区分普通模块与标准模块。临时模块不会写入便携包。
+
+下文的 VS Code 隔离宿主步骤也可用于这个版本。扩展版本使用 `0.1.64`，测试入口改为 `editors/vscode/test/standard-host.js`，在 `workspace/xts-std-*/result.json` 检查子模块补全、导入编辑、类型拼写和真实定义路径。宿主会验证 `bytes`、`fs` 的组合导入，以及 `fromUtf8`、`readText`、`writeText`、两个 `readBytes` 重载、`writeBytes`、`fileSize` 的两种路径重载及 `listDirectory` 的两个安全重载的声明跳转位置。
+
+### Windows 离线恢复
+
+Windows 引导默认使用 [`seed-windows-x64-v1-r2`](seeds/seed-windows-x64-v1-r2)。[锁文件](seed.lock)记录 Release 二进制、Rust 源码归档、逐文件清单、Cargo.lock、Rust 和 MSVC 标识、LLVM-MinGW 归档与解压文件树摘要，以及诊断和 C 输出基准。归档中的 Rust 编译器源码与引导目标的 XTS 源码分别校验。最初的 `seed-windows-x64-v1` 依赖 `VCRUNTIME140.dll`，保留用于审计。默认的 r2 使用 `+crt-static` 静态链接 C 运行库，恢复验收同时检查实际导入表。
+
+使用已打包的恢复资料时，解压整个 `xtsc-windows-x64-recovery-kit.zip`，进入含 `README.md` 的目录，执行以下命令。工具链 ZIP 保留原样放在恢复资料根目录内。请保留上一级 ZIP 旁的 SHA-256 文件，复制到另一台机器后可以用 `Get-FileHash` 复核。
+
+```powershell
+py -3 bootstrap/bootstrap.py verify seed-windows-x64-v1-r2
+py -3 bootstrap/self_host.py --llvm-mingw llvm-mingw-20261202-ucrt-x86_64.zip --output recovered
+& .\recovered\stage2\xtsc.exe run .\examples\main.xts
+```
+
+`verify` 检查固定材料并重新执行四份 Windows 语料，核对四份检查 JSON 和两份 C 输出。构建时再次检查准备执行的 seed 副本。恢复过程使用已冻结的 Rust 可执行文件生成 stage1 C，随包 Clang 链接 Windows 宿主。stage1 编译 stage2，stage2 再编译 stage3。各阶段禁用缓存，核对两代的可执行文件、生成 C、诊断及示例行为，再发布到新目录。构建记录见 `recovered/report.json`。[包内操作说明](windows/RECOVERY.md)
+
+#### 审计和更新 Windows seed
+
+只有重建或更新 Rust seed 本身需要已安装的 Rust 1.91.1、Cargo、MSVC x64 和 Windows SDK。重建从归档解出源码，使用独立的 Cargo 主目录、全新的目标目录、`--locked --offline` 和链接参数 `/Brepro`。核对完整 EXE 的 SHA-256 和六份基准后才写出结果。原有 EXE 缺失时也能执行。
+
+```powershell
+py -3 bootstrap/bootstrap.py rebuild seed-windows-x64-v1-r2 --output target/rebuilt-xtsc.exe
+```
+
+需要更新信任根时使用新的名称，例如 `py -3 bootstrap/bootstrap.py freeze seed-windows-x64-v2 --llvm-mingw $archive`。该命令会从本地源码创建新的归档、编译 seed、冻结语料并追加锁记录，拒绝覆盖旧身份。先独立重建并复核材料，再更改 [Windows 默认 seed](windows_seed.py)。
+
+#### 在仓库复测恢复链
+
+```powershell
+py -3 bootstrap/verify_windows_recovery.py --previous-bundle dist/xtsc-windows-x64-incremental-r3 --llvm-mingw $archive --rebuild-seed --output dist/xtsc-windows-x64-recovery-v1-r2
+```
+
+[验收脚本](verify_windows_recovery.py)要求新的输出目录。使用 `--rebuild-seed` 时，先在没有预编译 EXE 的独立目录从归档重建 Rust seed。省略这个选项可以在没有 Rust 的环境中走完整的三条 XTS 引导路径。脚本从实际恢复 ZIP 解出资料，在仅含 Windows 系统目录的 PATH 下，依次从固定 seed、上一版便携包的 stage2 和刚恢复的 stage2 引导，比较同一源码清单、运行库摘要、阶段产物和标准化诊断。Rust 与 XTS 的诊断格式有差异，跨实现核对退出码、成功标志、错误范围和类型提示。两代 XTS 之间再比较包含错误码和调用目标的完整标准化 JSON。
+
+输出目录中的 `bundle/` 是可直接使用的便携包，`xtsc-windows-x64-recovery-kit.zip` 是独立恢复材料，`recovery.json` 保存本次对照记录。独立宿主、隔离 CI 和连续发布仍需分别验收。
+
+本机 2026-12-12 的[三路径对照](results/2026-12-12-windows-x64-recovery.json)使用 136 份 XTS 引导源码和运行库文件。六份 stage2、stage3 编译器 SHA-256 均为 `e8ac0f584d69e18bcd1dfef50021d334d477182a349d562f82bac5c80c1c0c55`。恢复包位于 `dist/xtsc-windows-x64-recovery-v1-r2/xtsc-windows-x64-recovery-kit.zip`，SHA-256 为 `834fd6d0739c78ce2e437119c6a17d51b0a9e12416efb764f8c0076d0aaa1433`。解压后只有固定 Rust seed 作为初始编译器，LLVM-MinGW 仍是原始 ZIP。
+
+### Windows x64 构建基线
+
+2026-12-12 在 Windows 11 x64 10.0.26300、Ryzen 9 9955HX、系统可用物理内存总量 31.2 GiB、NTFS、平衡电源计划下测量。便携包内为 LLVM-MinGW Clang 23.1.7 与 LLD 23.1.7。原始数据保留了[全部 168 个计时样本与摘要](results/2026-12-12-windows-x64-native.json)。
+
+```powershell
+py -3 bootstrap/benchmark.py --bundle dist/xtsc-windows-x64 --samples 21 --output target/self-host/windows-x64-native-benchmark.json
+```
+
+每项预热后启动 21 个独立的 stage2 进程。检查用 `--check --json`，完整构建用 `--release --no-cache`，计入 C 生成、Clang 编译、链接和输出发布。操作系统文件缓存未清空。内存列为 21 次中 `xtsc.exe` 的最大峰值工作集，不含 Clang 和链接器子进程。
+
+| 工作负载 | p50（毫秒） | p95（毫秒） | 最大值（毫秒） | 峰值工作集（MiB） |
+| --- | ---: | ---: | ---: | ---: |
+| `--version` | 14.1 | 22.5 | 24.6 | 7.0 |
+| 最小入口检查 | 17.8 | 25.3 | 30.6 | 7.4 |
+| 10,104 行检查 | 51.3 | 67.1 | 68.9 | 26.8 |
+| 10,104 行完整构建 | 804.8 | 916.1 | 922.8 | 27.3 |
+| 100,104 行检查 | 219.5 | 236.9 | 266.2 | 183.9 |
+| 100,104 行完整构建 | 5,143.0 | 5,790.3 | 6,178.1 | 184.2 |
+| 编译器入口检查 | 159.9 | 181.8 | 182.9 | 56.2 |
+| stage2 重建编译器 | 7,782.2 | 8,205.0 | 8,270.9 | 56.9 |
+
+两个合成项目均含 50 个业务模块、入口和标准库。计数包含入口和业务模块，重复的整数加法可被优化器折叠，两个可执行文件均为 62,976 字节。基准校验重复构建的文件字节和运行输出。重建的编译器为 1,303,552 字节，SHA-256 与包内 stage2 和 stage3 一致。
+
+本次新进程启动、最小检查、两种规模的检查和完整构建都达到 [ADR 0001 的初始目标](../docs/adr/0001-self-hosting.md#4-初始性能口径)。这是首版便携包的单机结果。完整发布验收还需固定 seed 恢复、各阶段自举分项、增量构建、独立环境和连续基准。
+
+### Windows 整程序缓存
+
+P0 的整程序基准使用 `dist/xtsc-windows-x64-p0`。以下命令记录了当时的源码和首版便携包配合使用的方式。当前工作区生成 P1 编译器，请使用新目录。
+
+```powershell
+py -3 bootstrap/self_host.py --from-stage dist/xtsc-windows-x64 --llvm-mingw $archive --output dist/xtsc-windows-x64-p0
+$bundle = 'dist/xtsc-windows-x64-p0'
+$xtsc = (Resolve-Path "$bundle/stage2/xtsc.exe").Path
+1..2 | ForEach-Object { & $xtsc run examples/collection-order.xts --cache-dir "$env:LOCALAPPDATA/xtsc-cache" --verbose }
+py -3 bootstrap/verify_windows_cache.py --bundle $bundle
+py -3 bootstrap/verify_collection_order.py --bundle $bundle --sanitize
+py -3 bootstrap/benchmark.py --bundle $bundle --samples 21 --workload project10000 --output target/self-host/windows-x64-cache.json
+```
+
+`--cache-dir` 或环境变量 `XTSC_CACHE_DIR` 启用缓存，`--no-cache` 优先。请选择仅自己可写的目录。首次构建会生成 C 和可选的 ABI 头文件，再预处理生成的 C。目标文件缓存适用于随包 LLVM-MinGW 23 x64 布局，键包括工具链、编译选项和预处理内容。命中后仍为可执行程序和 DLL 重新链接。缓存不可用时保留普通构建。详细键与回退条件见[规格](../docs/spec.md)。
+
+同一候选编译器在 10,104 行、52 模块的 release 样本上预热后每种模式运行 21 次。表中为从启动到发布的毫秒数，含 Clang 子进程和链接时间。[原始样本及命中计数](results/2026-12-12-windows-x64-cache.json)
+
+| 模式 | p50 | p95 | 最大值 | C/ABI 命中 | 目标文件命中 |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| 关闭 | 833.6 | 985.3 | 1,006.9 | — | — |
+| 每次新缓存目录 | 1,002.8 | 1,162.3 | 1,181.2 | 0/21 | 0/21 |
+| 复用已预热目录 | 469.1 | 528.0 | 554.0 | 21/21 | 21/21 |
+
+基准逐次比对 `--verbose` 的两条记录及可执行文件字节，并核对最终运行输出。热构建 p95 降低约 46%，首次填充有额外开销。分模块基准拒绝只支持整程序构建的旧包。
+
+### Windows 分模块构建
+
+本节记录分模块构建提速时的 `dist/xtsc-windows-x64-incremental-r3`，最新候选包见 [Windows 标准库入口和命名](#windows-标准库入口和命名)。下面从 async-connect 版重建，`$archive` 指向上文的 LLVM-MinGW 压缩包。已有候选包时从设置 `$bundle` 开始。最后一行用同机保留的上一版做交替对照。
+
+```powershell
+py -3 bootstrap/self_host.py --from-stage dist/xtsc-windows-x64-async-connect --llvm-mingw $archive --output dist/xtsc-windows-x64-incremental-r3
+$bundle = 'dist/xtsc-windows-x64-incremental-r3'
+$xtsc = (Resolve-Path "$bundle/stage2/xtsc.exe").Path
+1..2 | ForEach-Object { & $xtsc run examples/map-json.xts --incremental --cache-dir .\target\map-cache --verbose }
+py -3 bootstrap/verify_windows.py --bundle $bundle --compare-cache
+py -3 bootstrap/verify_windows_cache.py --bundle $bundle
+py -3 bootstrap/verify_json.py --bundle $bundle
+py -3 bootstrap/verify_http_kv_snapshot.py --bundle $bundle --previous-bundle dist/xtsc-windows-x64-p0
+py -3 bootstrap/benchmark.py --bundle $bundle --compare-bundle dist/xtsc-windows-x64-async-connect --incremental --samples 21
+```
+
+空缓存第一次运行 `map-json.xts` 编译 4 个模块，再次运行显示 `4 hit, 0 compiled`。`--no-cache --incremental` 仍按模块编译，所有模块都重新生成。分模块构建只面向可执行文件和动态库。驱动最多同时启动四个 Clang 编译进程。未能识别工具链或预处理段时，`--verbose` 会报告回退。专项还覆盖模块损坏后的单独重建、DLL 调用和头文件恢复，以及预处理、编译、重新链接失败后的清理。
+
+#### 便携包链接路径
+
+普通 x64 程序的入口只声明参数转换所需的四个 Windows 导入。已经加载 Windows SDK 的模块沿用 SDK 声明。专项将两组声明放在同一个 C 文件中编译，并核对 UTF-8 编码参数。每次构建仍执行 Clang 预处理，读取真实头文件。
+
+带缓存的分模块 EXE 构建会校验 `toolchain/bin` 中的包装程序、Clang 23、两份配置、两个编译器 DLL 和 `ld.lld.exe`。只有路径与内容符合固定版本且没有额外链接输入或库路径覆盖时，才直接启动实际编译器和 LLD。驱动按模块顺序将已校验的对象和新编译的对象写入一个私有临时归档，LLD 通过 `--whole-archive` 链接全部成员。每次构建都重新链接。DLL、`--link`、禁用缓存和不匹配的工具链仍通过 Clang 处理链接。
+
+`--compare-cache` 为 54 个可执行示例分别比较禁用缓存、stage2 冷缓存和 stage3 热缓存的 PE 字节。`XTSC_BUILD_TIMINGS=1` 配合 `--verbose` 会在分项计时后报告 `linker=lld-archive` 或 `linker=clang`。基准拒绝在同一组计时中途切换链接方式。
+
+#### Windows 增量构建实测
+
+对照版是 async-connect（`01b88c993d6d`），候选版是 incremental-r3（`e8ac0f584d69`）。在同一台 Windows x64 主机上共用 LLVM-MinGW 23.1.7，缓存目录相互独立。每种模式和场景各 21 轮，两版交替先后顺序。下表为从启动到发布的毫秒数，包含预处理、编译、链接和清理。冷构建和切换布局时的预热另计。[逐次耗时和产物摘要](results/2026-12-12-windows-x64-incremental-r3.json)
+
+| 模式 | 场景 | 命中 / 重编 | 对照 p50 | 对照 p95 | 候选 p50 | 候选 p95 | p95 降幅 |
+| --- | --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| `-O0` | 无改动 | 52 / 0 | 464.0 | 513.4 | 230.9 | 251.8 | 51.0% |
+| `-O0` | 私有函数体 | 51 / 1 | 516.4 | 562.6 | 306.3 | 348.2 | 38.1% |
+| `-O0` | 公开布局 | 50 / 2 | 619.4 | 695.1 | 313.1 | 332.9 | 52.1% |
+| `--release` | 无改动 | 52 / 0 | 449.2 | 505.1 | 221.0 | 239.6 | 52.6% |
+| `--release` | 私有函数体 | 51 / 1 | 529.6 | 571.1 | 309.1 | 337.4 | 40.9% |
+| `--release` | 公开布局 | 50 / 2 | 616.1 | 673.3 | 322.5 | 346.0 | 48.6% |
+
+样本共 52 个模块，基础项目 10,105 行，公开布局项目 10,106 行。每轮核对命中数和运行输出。两类编辑结束后，两版分别与各自的 `--no-cache --incremental` 构建核对 PE 和头文件。同一优化模式下，两版最终 PE 摘要也一致。候选版两种模式的计时构建均使用 `lld-archive`。
+
+Release 全命中时，预处理与工具链校验并行的总时长中位数从 172.9 降至 90.1 毫秒，按每轮的 `preprocess + toolchain` 计算。恢复模块和准备链接输入从 45.6 降至 8.3 毫秒，链接从 158.9 降至 63.3 毫秒。工具链内容校验本身仍需 85.9 毫秒，与预处理重叠。当前 p95 仍高于无改动 100 毫秒、私有编辑 300 毫秒的目标。私有编辑时，每轮墙钟时间减去已计时的五个阶段，剩余部分的中位数为 89.7 毫秒，包含启动、前端、清理和发布。
+
+#### P1 的 52 模块对照
+
+对照版 `dist/xtsc-windows-x64-p1` 的编译器摘要以 `0e1ad25f1156` 开头，工具链校验在预处理之后执行。候选版 `c624a87423df` 让两者并行，命中时省去对不存在的编译输入文件的删除操作。复测这组历史对照时使用 `--bundle dist/xtsc-windows-x64-p1-r2 --compare-bundle dist/xtsc-windows-x64-p1`。两版使用同一 Clang，交替先后顺序，独立缓存。全程核对 `--verbose`、运行结果、每种编辑结束后的禁用缓存分模块构建及 PE 字节。两版同一模式的最终 PE 也逐字节一致。[原始计时、摘要和命中数](results/2026-12-12-windows-x64-incremental.json)
+
+每种模式和场景各测 21 次。基础样本 10,105 行，公开布局样本 10,106 行。时间单位为毫秒，包含进程启动、预处理、编译、链接、清理和发布。首次构建和切换布局的预热另计。
+
+| 模式 | 场景 | 命中 / 重编 | 串行版 p95 | 候选版 p50 | 候选版 p95 |
+| --- | --- | ---: | ---: | ---: | ---: |
+| `-O0` | 无改动 | 52 / 0 | 593.2 | 456.2 | 506.4 |
+| `-O0` | 私有函数体 | 51 / 1 | 671.1 | 533.5 | 576.6 |
+| `-O0` | 公开布局 | 50 / 2 | 718.7 | 612.7 | 674.0 |
+| `--release` | 无改动 | 52 / 0 | 611.1 | 462.2 | 521.4 |
+| `--release` | 私有函数体 | 51 / 1 | 674.7 | 534.7 | 587.5 |
+| `--release` | 公开布局 | 50 / 2 | 769.6 | 614.4 | 672.2 |
+
+Windows 基准为计时样本打开 `XTSC_BUILD_TIMINGS=1` 和 `--verbose`。驱动将各阶段微秒数写到标准错误。候选版 Release 全命中时，工具链校验的中位数为 80.0 毫秒。`preprocess` 只计启动和校验结束后剩余的等待，中位数为 91.7 毫秒。读取并切分快照、恢复模块、重新链接的中位数为 4.8、46.0、171.2 毫秒。分项未覆盖启动、前端、清理和发布，分位数不可直接相加。无改动与私有编辑的 p95 尚未达到 100 和 300 毫秒目标。
+
+### Windows 异步 TCP 主动连接
+
+此项验收使用 `dist/xtsc-windows-x64-async-connect`，也可用[当前候选包](#windows-分模块构建)复测。保留整个目录，在 VS Code 将 `staticTs.compilerPath` 指向包内 `stage2/xtsc.exe`。从上一版重建时先设置本页开头的 `$archive`。已有候选包时从第二行开始。
+
+```powershell
+py -3 bootstrap/self_host.py --from-stage dist/xtsc-windows-x64-check-server --llvm-mingw $archive --output dist/xtsc-windows-x64-async-connect
+$bundle = (Resolve-Path .\dist\xtsc-windows-x64-async-connect).Path
+& "$bundle\stage2\xtsc.exe" run "$bundle\sources\examples\net-async-connect.xts"
+py -3 bootstrap/verify_async_connect.py --bundle $bundle
+py -3 bootstrap/verify_async_tcp.py --bundle $bundle
+py -3 bootstrap/verify_async_server.py --bundle $bundle
+py -3 bootstrap/verify_check_server.py --bundle $bundle
+```
+
+[回环示例](../examples/net-async-connect.xts)依次输出 `IPv4 connected` 与 `IPv6 connected`。在事件循环中等待 `net.connectAsync(endpoint, timeoutMs)`，省略超时参数时使用系统连接时限。成功后关闭 `result.stream`。扩展 0.1.57 增加 `net-connect-async` 片段，补全由编译器提供。[接口和错误码](../docs/spec.md#212-异步-tcp-收发)
+
+2026-12-12 在 Windows x64 通过以下验证。
+
+- [主动连接](verify_async_connect.py)检查两代编译器的四个重载、参数顺序、跨挂起点保存端点、分模块冷热缓存、EOF、关闭后复用和负例。同一事件循环内并发的 32 个客户端都收到预期回复。绑定临时回环端口但不监听，两个地址族均收到拒绝码 5。改用 0 和 20 毫秒时均收到超时码 7。其他系统可能在截止时间前已经拒绝连接。
+- [时序探针](async_connect_probe.c)从已保留的内部槽位开始，控制截止时间与就绪顺序，验证超时、关闭、槽位重用以及登记失败后的清理。与真实连接示例一并通过 ASan 和 UBSan。
+- [收发专项](verify_async_tcp.py)复验发送缓冲区饱和、写超时、读到 EOF 和关闭唤醒。[服务端专项](verify_async_server.py)复验双 worker 上限与空闲读超时。Windows 测试用独立的 C 文件关闭 stdout 缓冲，以管道接收进度，发布的服务端示例保持原样。
+
+### Windows 常驻检查服务
+
+常驻检查的原始计时使用 `dist/xtsc-windows-x64-check-server`。从 P1 r2 重建时，`$archive` 指向上文的 LLVM-MinGW 压缩包。已有候选包时从第二行开始，运行专项不需要启动 Clang。
+
+```powershell
+py -3 bootstrap/self_host.py --from-stage dist/xtsc-windows-x64-p1-r2 --llvm-mingw $archive --output dist/xtsc-windows-x64-check-server
+$bundle = (Resolve-Path .\dist\xtsc-windows-x64-check-server).Path
+py -3 bootstrap/verify_check_server.py --bundle $bundle --samples 21 --output target/check-server.json
+```
+
+将 `staticTs.compilerPath` 设为包内 `stage2/xtsc.exe` 的绝对路径。打开 XTS 输出通道，确认 check 和 lint 都显示 `transport: server`。旧编译器不支持 v2 握手时会自动回退。设置 `XTSC_CHECK_DEBUG=1` 后，服务在 stderr 报告复用模块数、函数数和完整检查结果的命中情况。协议和缓存边界见[编辑器 ADR](../docs/adr/0003-incremental-editor-check.md)。
+
+[验收脚本](verify_check_server.py)对 stage2 和 stage3 各执行 41 次逐字节对照。覆盖相同修改时间和长度的依赖编辑、入口与导入切换、行列变化、类型和签名变化、泛型与集合、失败恢复、大响应后的小响应。另测错误路径、畸形帧、请求 ID 边界、额外参数和 EOF。协议必须返回完整 JSON 的路径错误单独校验，单次 lint 在文件不存在时只写 stderr。
+
+#### 编译器计时
+
+2026-12-12 在 Windows x64 使用 stage2 `a52894002eb3`。每次编辑依次发送 check 和 lint，逐轮交替单次进程与常驻服务的先后顺序。每组排除首次预热，保留 21 组，逐字节核对全部响应。表中为两个请求合计的毫秒数。[分项和原始计时](results/2026-12-12-windows-x64-check-server.json)
+
+| 编辑内容 | 单次进程 p50 | 单次进程 p95 | 常驻服务 p50 | 常驻服务 p95 |
+| --- | ---: | ---: | ---: | ---: |
+| `examples/main.xts` 末尾注释 | 31.68 | 36.68 | 3.89 | 5.44 |
+| 500 个函数中第一个函数体内的数字 | 42.13 | 46.76 | 10.55 | 12.66 |
+| `compiler/driver.xts` 末尾注释 | 226.64 | 263.71 | 153.45 | 176.85 |
+
+#### VS Code 保存验收
+
+[宿主探针](../editors/vscode/test/extension-host.js)在独立工作区打开中文路径，核对 `: number` 提示，交替移动类型错误和缩进警告的位置，最后修复两者，要求旧诊断清空、提示恢复。预热 6 次，计时 21 次。先测单次进程，再用独立配置测常驻服务。每个宿主的 XTS 日志都有 1 次打开检查、28 次保存检查和 28 次 lint，传输方式与配置一致。[原始计时和摘要](results/2026-12-12-windows-x64-vscode-save.json)
+
+| VS Code 1.148.0 与扩展 0.1.56 | 单次进程 p50 / p95 毫秒 | 常驻服务 p50 / p95 毫秒 |
+| --- | ---: | ---: |
+| 扩展输出的 check 耗时 | 32 / 42 | 2 / 3 |
+| 扩展输出的 lint 耗时 | 28 / 39 | 3 / 4 |
+| 调用保存至收到两类诊断的事件 | 74.8 / 133.0 | 74.5 / 121.1 |
+
+VS Code 保存时并发发起两个请求，服务内部顺序处理。两条日志的耗时不能相加。这个小文件上，扩展的检查耗时明显缩短，保存到收到诊断事件的中位数几乎相同。宿主计时包含保存流程与事件通知，未测量屏幕绘制。
+
+在 PowerShell 中用两份临时配置复测已打包的扩展。每次运行在 `target` 下创建新目录。检查 `workspace/xts-host-*/result.json` 和 `user/logs` 下的 XTS 输出。
+
+```powershell
+$root = Join-Path $PWD ("target\vscode-" + [guid]::NewGuid())
+$ext = "$root\extensions"
+code.cmd --user-data-dir "$root\install" --extensions-dir $ext --install-extension "$PWD\dist\static-ts-vscode-0.1.56.vsix"
+foreach ($enabled in @($false, $true)) {
+  $test = "$root\$enabled"
+  New-Item -ItemType Directory -Path "$test\user\User", "$test\workspace" -Force | Out-Null
+  @{
+    'staticTs.compilerPath' = "$bundle\stage2\xtsc.exe"
+    'staticTs.checkServer' = $enabled
+    'editor.formatOnSave' = $false
+    'telemetry.telemetryLevel' = 'off'
+    'update.mode' = 'none'
+    'extensions.autoUpdate' = $false
+  } | ConvertTo-Json | Set-Content -Encoding utf8 "$test\user\User\settings.json"
+  code.cmd --new-window --wait --user-data-dir "$test\user" --extensions-dir "$test\empty" `
+    --extensionDevelopmentPath="$ext\static-ts.static-ts-vscode-0.1.56" `
+    --extensionTestsPath="$PWD\editors\vscode\test\extension-host.js" "$test\workspace"
+  Get-Content "$test\workspace\xts-host-*\result.json"
+}
+```
+
+### Windows KV 快照专项
+
+[验收脚本](verify_http_kv_snapshot.py) 对 stage2、stage3 分别编译 release 版 HTTP 服务，启动回环端口并通过真实 HTTP 请求复验键顺序、空值、Unicode、容量边界、拒绝损坏文件和进程重启恢复。Windows 测试额外链接一段仅关闭 stdout 缓冲的 C 代码，便于通过管道读取端口。生产示例和运行库保持原样。
+
+Windows 通过持有已提交文件的读句柄阻止替换，macOS 则限制暂存文件大小。两种失败路径都要求更新和新增返回 HTTP 500，已提交文件逐字节不变，内存不暴露未提交的值，解除限制后可重新提交。支持分模块的 Windows 和 macOS 自举包均检查整程序构建和模块缓存的冷、热命中。传入 `--previous-bundle` 后，再让旧版双表服务和新版单表服务分别保存、加载和重写对方的快照，逐字节核对键序和转义。文件上限 256 KiB 包括末尾换行。验收覆盖恰好装满、多一个字节、满容量连续覆写和重启。
 
 ## 离线自编与复用 stage2
 
@@ -37,7 +350,7 @@ xtsc --check --json examples/main.xts
 
 `--prefix` 和 `--bin-dir` 可覆盖默认安装根目录与命令目录。命令目录必须在 `PATH` 中。
 
-将 VS Code 的 `staticTs.compilerPath` 指向包内 `stage2/xtsc` 即可使用诊断、类型提示和命名空间补全。常驻 `xtsc check-server` 目前由 Rust 工作区构建提供，客户端对 stage2 自动回退到单次检查进程；检查内容和诊断协议不变。可用以下命令验收资源的查找、覆盖和回退行为。
+将 VS Code 的 `staticTs.compilerPath` 指向包内 `stage2/xtsc` 即可使用诊断、类型提示和命名空间补全。Rust 工作区构建和[当前 Windows 自举包](#windows-异步-tcp-主动连接)提供常驻 `xtsc check-server`，旧版 stage2 不支持时自动回退到单次命令。可用以下命令验收资源的查找、覆盖和回退行为。
 
 ```sh
 python3 bootstrap/verify_bundle_resources.py target/self-host/work-3-v59-ok-if-r2-candidate
@@ -603,7 +916,7 @@ target/self-host/next/stage2/xtsc examples/main.xts --incremental \
 
 工具链探测与 C 生成并行。缓存未命中时，先启动 Clang 预处理，再写入 C/ABI 快照和读取链接计划。预处理结果在内存中归一化临时路径并按模块拆分，缓存键和未命中模块的编译继续使用同一批归一化字节。每次构建读取当前的系统头和运行库。驱动回归覆盖自定义运行库、`CPATH` 头文件改动、外部 LLVM bitcode 链接，以及包含引号、反斜杠及非 ASCII 字符的输出目录。
 
-`xtsc --complete <byte-offset> --json <input.xts>` 从 stdin 读取编辑器缓冲区，以入口路径为上下文解析命名空间导入。补全读取目标模块的导出函数签名，按名称排序并保留重载的声明顺序。两代编译器的输出由 VS Code 协议测试和 Rust seed 差分验证。
+`xtsc --complete <byte-offset> --json <input.xts>` 从 stdin 读取编辑器缓冲区，以入口路径为上下文解析命名空间导入。补全读取目标模块的导出函数签名，按名称排序并保留重载的声明顺序。类型位置和只导出类型的模块会显示导出类型、类和接口及其泛型参数。两代编译器的输出由 VS Code 协议测试和 Rust seed 差分验证。
 
 含 C ABI 导出的构建同时生成 `.h`。驱动在私有目录暂存产物，以输出目录锁串行发布，主产物发布失败时恢复旧头。`--emit=header` 可单独输出 C 头。`--emit=decl` 生成可导入的 `.d.xts`，显式输出路径也须使用 `.xts`。声明文件合并已加载模块的导出，同名记录或无法合并的重载会给出诊断。`.dylib` 的安装名使用 `@rpath/<文件名>`。
 

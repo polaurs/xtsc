@@ -1,8 +1,9 @@
-import { Bytes, emptyBytes, appendByte, byteAt } from "./buffer.xts";
+import { Bytes, emptyBytes, appendByte, byteAt, matches } from "./buffer.xts";
 import { appendRange, cBytes } from "./loader.xts";
-import { ascii, matches, terminate, disposeBytes, environment } from "./driver_bytes.xts";
+import { ascii, terminate, disposeBytes, environment } from "./driver_bytes.xts";
 import { readSource } from "./lexer.xts";
-import { calloc, close, free, realpath, memcmp, fclose, fread, ferror, exit } from "./platform.xts";
+import { calloc, close, free, memcmp, fclose, fread, ferror, exit } from "./platform.xts";
+import { realpath } from "./host.xts";
 import { creat, openReadOnly } from "./driver_posix.xts";
 import { fgetattrlist, fwrite, readFile, fdStream, streamLength, newHash, hashBytes, hashField, hashCompiler, finishKey } from "./driver_cache.xts";
 

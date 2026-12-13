@@ -1,0 +1,120 @@
+// The compiler lowers these markers only as awaited operations.
+export declare fn sleep(milliseconds: u32): void;
+export declare fn join(): void;
+export declare fn workers(): void;
+
+declare fn nativeArg(data: Ptr<u8>, result: Ptr<string>): void from "xts_windows_context_arg";
+declare fn nativeEnv(name: string, result: Ptr<string>): boolean from "xts_windows_context_env";
+declare fn nativeCwd(result: Ptr<string>): void from "xts_windows_context_cwd";
+
+export fn platform(): string { return "windows"; }
+
+// Match argumentCount() and argument(): index zero is the executable.
+export fn argCount(): usize { return argumentCount(); }
+
+export fn arg(index: usize): string | null {
+  if (index >= argumentCount()) { return null; }
+  let value: string = "";
+  unsafe(() => { nativeArg(argument(index), addressOf(value)); });
+  return value;
+}
+
+// Preserve empty values. Unknown or invalid names return null.
+export fn env(name: string): string | null {
+  let value: string = "";
+  unsafe(() => {
+    if (!nativeEnv(name, addressOf(value))) { return null; }
+    return value;
+  });
+}
+
+export fn cwd(): string {
+  let value: string = "";
+  unsafe(() => { nativeCwd(addressOf(value)); });
+  return value;
+}
+
+declare fn nativeSleep(milliseconds: u32): void from "Sleep";
+
+export fn sleepMillis(milliseconds: usize): void {
+  unsafe(() => {
+    let left = milliseconds;
+    while (left > 4294967294) {
+      nativeSleep(4294967294);
+      left = left - 4294967294;
+    }
+    nativeSleep(left as u32);
+  });
+}
+
+declare fn nativeRun(argv: Ptr<Ptr<u8>>, status: Ptr<i32>, output: Ptr<u8>,
+  capacity: usize, count: Ptr<usize>, truncated: Ptr<boolean>): u8 from "xts_windows_run";
+
+export type ProcessResult =
+  | { readonly ok: true; status: i32; }
+  | { readonly ok: false; code: u8; };
+
+export type ProcessCaptureResult =
+  | { readonly ok: true; status: i32; bytesRead: usize; truncated: boolean; }
+  | { readonly ok: false; code: u8; };
+
+// Copies the token text into words and records one pointer per non-empty token.
+// Returns the argument count, or -1 when the fixed limits are exceeded.
+fn processArguments(tokens: Slice<u8>, words: Ptr<u8>, arguments: Ptr<Ptr<u8>>): i32 {
+  unsafe(() => {
+    let count: usize = 0;
+    let offset: usize = 0;
+    let written: usize = 0;
+    while (offset < tokens.length) {
+      let start = offset;
+      while (offset < tokens.length && tokens[offset] != 0) { offset = offset + 1; }
+      const length = offset - start;
+      if (length != 0) {
+        if (count >= 16 || written >= 512 || length > 511 - written) { return -1; }
+        ptrWrite(ptrOffset(arguments, count), ptrOffset(words, written));
+        for (let index: usize = 0; index < length; index++) {
+          ptrWrite(ptrOffset(words, written + index), tokens[start + index]);
+        }
+        ptrWrite(ptrOffset(words, written + length), 0);
+        written = written + length + 1;
+        count = count + 1;
+      }
+      offset = offset + 1;
+    }
+    ptrWrite(ptrOffset(arguments, count), nullPtr());
+    return count as i32;
+  });
+}
+
+export fn runCommand(tokens: Slice<u8>): ProcessResult {
+  unsafe(() => {
+    let words: Array<u8, 512>;
+    let arguments: Array<usize, 17>;
+    const count = processArguments(tokens, addressOf(words[0]), addressOf(arguments[0]) as Ptr<Ptr<u8>>);
+    if (count < 0) { return { ok: false, code: 6 }; }
+    if (count == 0) { return { ok: false, code: 1 }; }
+    let status: i32 = 0;
+    const code = nativeRun(addressOf(arguments[0]) as Ptr<Ptr<u8>>, addressOf(status),
+      nullPtr(), 0, nullPtr() as Ptr<usize>, nullPtr() as Ptr<boolean>);
+    if (code != 0) { return { ok: false, code: code }; }
+    return { ok: true, status: status };
+  });
+}
+
+export fn runCommandCapture(tokens: Slice<u8>, output: Ptr<u8>, capacity: usize): ProcessCaptureResult {
+  unsafe(() => {
+    if (ptrIsNull(output) && capacity != 0) { return { ok: false, code: 1 }; }
+    let words: Array<u8, 512>;
+    let arguments: Array<usize, 17>;
+    const count = processArguments(tokens, addressOf(words[0]), addressOf(arguments[0]) as Ptr<Ptr<u8>>);
+    if (count < 0) { return { ok: false, code: 6 }; }
+    if (count == 0) { return { ok: false, code: 1 }; }
+    let status: i32 = 0;
+    let size: usize = 0;
+    let truncated = false;
+    const code = nativeRun(addressOf(arguments[0]) as Ptr<Ptr<u8>>, addressOf(status), output,
+      capacity, addressOf(size), addressOf(truncated));
+    if (code != 0) { return { ok: false, code: code }; }
+    return { ok: true, status: status, bytesRead: size, truncated: truncated };
+  });
+}

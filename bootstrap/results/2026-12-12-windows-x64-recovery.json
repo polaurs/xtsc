@@ -1,0 +1,163 @@
+{
+  "artifacts": {
+    "stage2": {
+      "check.json": "ebbb1d331795c20eef79d5252176e55b6403b4443587087c76e8985b30b8070b",
+      "driver.c": "809733278655d0308f9371966c5b5d77d1026abce85a56766a910b8dd0de8c7a",
+      "driver.h": "8f269093f632036e13049fa3494ecbaae431a61e371d827ca47aaf6d0656ca64",
+      "invalid.check.json": "767029174b6fd1e1151e29f7772ec22d180e6cdb4cd83d055eee50266260a34c",
+      "xtsc.exe": "e8ac0f584d69e18bcd1dfef50021d334d477182a349d562f82bac5c80c1c0c55",
+      "xtsc.h": "8f269093f632036e13049fa3494ecbaae431a61e371d827ca47aaf6d0656ca64"
+    },
+    "stage3": {
+      "check.json": "ebbb1d331795c20eef79d5252176e55b6403b4443587087c76e8985b30b8070b",
+      "driver.c": "809733278655d0308f9371966c5b5d77d1026abce85a56766a910b8dd0de8c7a",
+      "driver.h": "8f269093f632036e13049fa3494ecbaae431a61e371d827ca47aaf6d0656ca64",
+      "invalid.check.json": "767029174b6fd1e1151e29f7772ec22d180e6cdb4cd83d055eee50266260a34c",
+      "xtsc.exe": "e8ac0f584d69e18bcd1dfef50021d334d477182a349d562f82bac5c80c1c0c55",
+      "xtsc.h": "8f269093f632036e13049fa3494ecbaae431a61e371d827ca47aaf6d0656ca64"
+    }
+  },
+  "builds": {
+    "recovery": {
+      "input": {
+        "kind": "seed",
+        "sha256": "9d6643b267bebf283c3bccf791bd61bb63353707db3b53bba2dd4ea84dbe4eaf"
+      },
+      "reportSha256": "0b126d876707230c1716c4d9c4f4c4003ff762ba71520b3d7265f004d7ab4edc",
+      "seed": {
+        "name": "seed-windows-x64-v1-r2",
+        "sha256": "9d6643b267bebf283c3bccf791bd61bb63353707db3b53bba2dd4ea84dbe4eaf",
+        "sourceSha256": "b8be25a38c0881cbb6d84fb2fc7c28d899125d740816a03ca37fa846627f0dfc"
+      },
+      "stage1Sha256": "86269d83833d222edf815bfc9813a1e51860d7e24ded2b89843d047debaaff25",
+      "stepSeconds": {
+        "build stage2": 7.39,
+        "build stage3": 7.422,
+        "check with stage2": 0.203,
+        "check with stage3": 0.188,
+        "emit stage2 C": 0.157,
+        "emit stage3 C": 0.171,
+        "link stage1": 5.313,
+        "reject invalid source with stage2": 0.015,
+        "reject invalid source with stage3": 0.016,
+        "run record composition example with stage2": 0.219,
+        "run record composition example with stage3": 0.187,
+        "run slice example with stage2": 0.188,
+        "run slice example with stage3": 0.188,
+        "run std example with stage2": 0.187,
+        "run std example with stage3": 0.172,
+        "seed emits stage1 C": 0.187
+      }
+    },
+    "replay": {
+      "input": {
+        "kind": "stage2",
+        "reportSha256": "0b126d876707230c1716c4d9c4f4c4003ff762ba71520b3d7265f004d7ab4edc",
+        "sha256": "e8ac0f584d69e18bcd1dfef50021d334d477182a349d562f82bac5c80c1c0c55"
+      },
+      "reportSha256": "fe5cbeabe99a8542833c0bf3de472c0a3c08119d6eb08c65dc18f80532c0ae4e",
+      "seed": {
+        "name": "seed-windows-x64-v1-r2",
+        "sha256": "9d6643b267bebf283c3bccf791bd61bb63353707db3b53bba2dd4ea84dbe4eaf",
+        "sourceSha256": "b8be25a38c0881cbb6d84fb2fc7c28d899125d740816a03ca37fa846627f0dfc"
+      },
+      "stage1Sha256": "e8ac0f584d69e18bcd1dfef50021d334d477182a349d562f82bac5c80c1c0c55",
+      "stepSeconds": {
+        "build stage2": 7.188,
+        "build stage3": 7.14,
+        "check with stage2": 0.187,
+        "check with stage3": 0.203,
+        "emit stage2 C": 0.172,
+        "emit stage3 C": 0.157,
+        "previous stage2 builds stage1": 7.375,
+        "reject invalid source with stage2": 0.016,
+        "reject invalid source with stage3": 0.015,
+        "run record composition example with stage2": 0.172,
+        "run record composition example with stage3": 0.172,
+        "run slice example with stage2": 0.172,
+        "run slice example with stage3": 0.187,
+        "run std example with stage2": 0.187,
+        "run std example with stage3": 0.172
+      }
+    },
+    "upgrade": {
+      "input": {
+        "kind": "stage2",
+        "reportSha256": "a1529b27485d45311b198ec0195b3cc6f0cf9e2cbd1d5b28fa223527b80ce42f",
+        "sha256": "e8ac0f584d69e18bcd1dfef50021d334d477182a349d562f82bac5c80c1c0c55"
+      },
+      "reportSha256": "4a06e97caccb515d372fdf265604b1d169d2873854027577ed1f34a1ceeb69d3",
+      "seed": {
+        "name": "workspace-rust",
+        "sha256": "a6a6e198f8c3a06aea431bc5bc469b3ef9a7f7c8ff577fe9b4531ddb568f6258",
+        "sourceSha256": "8b2ea65b13c2259cf448f3d67a5344dd9636b2224555b4a046190a74957a2713"
+      },
+      "stage1Sha256": "e8ac0f584d69e18bcd1dfef50021d334d477182a349d562f82bac5c80c1c0c55",
+      "stepSeconds": {
+        "build stage2": 7.219,
+        "build stage3": 7.281,
+        "check with stage2": 0.188,
+        "check with stage3": 0.188,
+        "emit stage2 C": 0.171,
+        "emit stage3 C": 0.156,
+        "previous stage2 builds stage1": 7.547,
+        "reject invalid source with stage2": 0.016,
+        "reject invalid source with stage3": 0.015,
+        "run record composition example with stage2": 0.172,
+        "run record composition example with stage3": 0.172,
+        "run slice example with stage2": 0.172,
+        "run slice example with stage3": 0.187,
+        "run std example with stage2": 0.187,
+        "run std example with stage3": 0.188
+      }
+    }
+  },
+  "diagnostics": {
+    "inference.xts": "5337feb44752db5e69582a2f6b657c071309c6ebdfd92cd0e5d9a2f9664fb820",
+    "invalid-string.xts": "58bdc3ff78ae6bebf3c9eec12e88bf4824371a6c141122166b30f893b83365b6",
+    "invalid-type.xts": "5f2143263b1de949eb03edde8e58ce5451bf6c488e2dfc5ba453e0dcf95c4493",
+    "slice.xts": "24bbee4da976eb8cb82dcec40f6614a57a96135ba27bec4e5055e34bc282babf"
+  },
+  "kitSha256": "834fd6d0739c78ce2e437119c6a17d51b0a9e12416efb764f8c0076d0aaa1433",
+  "llvmMingw": {
+    "archive": "llvm-mingw-20261202-ucrt-x86_64.zip",
+    "archiveSha256": "89853ceeae5863c9e69b13576d0da910b586aff5b250a3a4c2951cd71b497158",
+    "native": {
+      "architecture": "x86_64",
+      "clang": "clang version 23.1.7 (https://github.com/llvm/llvm-project.git 6532c21545b74e8dbc62183785d397da73e2442e)\nTarget: x86_64-w64-windows-gnu\nThread model: posix\nInstalledDir: <bin>\nConfiguration file: <bin>/x86_64-w64-windows-gnu.cfg",
+      "clangDriverSha256": "83a3524b62e5f210a755bbb602c46302bbd46677372ef09e44bc9de86c9dcacb",
+      "clangSha256": "52d71f40514a420c7f3aca15cd8ab9e3f61a31e7b942e82fcf0378fa1d3dea58",
+      "linkerSha256": "71158e1b8e266ed2c6b80701495584cb34f55b222b16e23902270d663838f9cf",
+      "linkerVersion": "LLD 23.1.7 (https://github.com/llvm/llvm-project.git 6532c21545b74e8dbc62183785d397da73e2442e) (compatible with GNU linkers)",
+      "os": "Windows",
+      "target": "x86_64-w64-windows-gnu"
+    },
+    "treeSha256": "a7580fdbceddc568bf131b70d6de01f0e27fcb386e91abe996284150b55a5206"
+  },
+  "previousReportSha256": "a1529b27485d45311b198ec0195b3cc6f0cf9e2cbd1d5b28fa223527b80ce42f",
+  "previousSeed": {
+    "name": "workspace-rust",
+    "sha256": "a6a6e198f8c3a06aea431bc5bc469b3ef9a7f7c8ff577fe9b4531ddb568f6258",
+    "sourceSha256": "8b2ea65b13c2259cf448f3d67a5344dd9636b2224555b4a046190a74957a2713"
+  },
+  "runtimeSha256": "209fce7d283309f8098201a10edd1ebff7f989dec3b8c07e3a2583f2f0bbb660",
+  "scope": "local Windows x64, isolated PATH",
+  "seedGoldens": {
+    "inference.c": "e31f48beec38a8e1cb5f04e9049e9fdfbf39eb9d5be155c595ec641f61d0d2a1",
+    "inference.check.json": "87b6c8aa3e6fa5133de7f38188fd6b8690fbd2abc9ec1bdfed0877ffd13791cd",
+    "invalid-string.check.json": "5de672dd0dd7ed8bb9f7bcbb40b46a07ad6efe1a7dc56caf737fa74f76ae1c5e",
+    "invalid-type.check.json": "bb9361befc97f41729fa7fd70dcb52cd555c250429d474bdfd73b6438ced30b8",
+    "slice.c": "3af3e540bfe4ed6cda767c52493e29c46a7b35b7dfdd61ef890666f1de16f343",
+    "slice.check.json": "532c41d498ad93240f9ee5cf31f184643111b44ea9bf18d4bb527215cbaabef3"
+  },
+  "seedImports": [
+    "api-ms-win-core-synch-l1-2-0.dll",
+    "bcryptprimitives.dll",
+    "kernel32.dll",
+    "ntdll.dll"
+  ],
+  "seedRebuiltFromArchive": true,
+  "sourceCount": 136,
+  "sourceTreeSha256": "e61417484f908d136ae22b5f0b7d7d5d6d483fa438c05c276583f1543335ac46",
+  "version": 1
+}

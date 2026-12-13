@@ -1,19 +1,14 @@
 import * as std from "std";
-import { Bytes, emptyBytes, appendByte, byteAt } from "./buffer.xts";
+import { Bytes, emptyBytes, appendByte, byteAt, matches } from "./buffer.xts";
 import { Span, Token, Tokens, Lexer, SourceInput, readSource, readStdin, quoteBytes, validUTF8 } from "./lexer.xts";
 import { ParsedSource, nodeAt, linkAt, tokenAt, parseSource, printSyntaxMessage, syntaxText } from "./parser.xts";
-import { appendRange, cBytes, resolveInput } from "./loader.xts";
-import { calloc, free, memcmp, realpath, fclose, fflush, fdopen, close, putchar } from "./platform.xts";
-import { ascii, matches, disposeBytes, appendAscii, terminate } from "./driver_bytes.xts";
-import { unlink, rename } from "./driver_posix.xts";
+import { appendRange, cBytes, resolveInput, writePath } from "./loader.xts";
+import { calloc, free, memcmp, putchar } from "./platform.xts";
+import { realpath } from "./host.xts";
+import { ascii, disposeBytes, terminate, absolutePath } from "./driver_bytes.xts";
+import { writeFile } from "./format_io.xts";
 
-declare fn fwrite(data: Ptr<u8>, size: usize, count: usize, stream: Ptr<u8>): usize;
 declare fn write(descriptor: i32, data: Ptr<u8>, length: usize): usize;
-declare fn mkstemp(template: Ptr<u8>): i32;
-declare fn probeWrite(path: Ptr<u8>, flags: i32): i32 from "open";
-declare fn stat(path: Ptr<u8>, metadata: Ptr<u8>): i32;
-declare fn fchmod(descriptor: i32, mode: u32): i32;
-declare fn fsync(descriptor: i32): i32;
 
 type SpacingEdit = { start: usize; end: usize; space: boolean; code: i32; };
 type InlineSpacing = { edits: Ptr<SpacingEdit>; count: usize; error: i32; };
@@ -890,7 +885,7 @@ fn lintDiagnosticPath(input: Bytes): Ptr<u8> {
     const canonical = realpath(input.data, nullPtr());
     if (!ptrIsNull(canonical)) { return canonical; }
     let display = emptyBytes();
-    if (input.length == 0 || byteAt(input, 0) != 47) {
+    if (!absolutePath(input)) {
       const dot = ascii(".");
       const directory = realpath(dot.data, nullPtr());
       disposeBytes(dot);
@@ -914,78 +909,10 @@ fn equalBytes(left: Bytes, right: Bytes): boolean {
   });
 }
 
-fn temporarySibling(path: Ptr<u8>): Bytes {
-  unsafe(() => {
-    const source = cBytes(path);
-    let directoryEnd = source.length;
-    while (directoryEnd > 0 && byteAt(source, directoryEnd - 1) != 47) { directoryEnd--; }
-    return terminate(appendAscii(
-      appendRange(emptyBytes(), source, 0, directoryEnd),
-      ".xtsc-fmt.XXXXXX"
-    ));
-  });
-}
-
-fn writeFile(path: Ptr<u8>, bytes: Bytes): boolean {
-  unsafe(() => {
-    // Opening the existing file for write mirrors the seed's permission preflight.
-    // A same-directory temporary prevents a hard-linked source from being truncated.
-    const writable = probeWrite(path, 1); // O_WRONLY
-    if (writable < 0) { return false; }
-    close(writable);
-
-    const temporary = temporarySibling(path);
-    const descriptor = mkstemp(temporary.data);
-    if (descriptor < 0) {
-      disposeBytes(temporary);
-      return false;
-    }
-
-    let metadata = calloc(256, 1);
-    if (ptrIsNull(metadata) || stat(path, metadata) != 0) {
-      free(metadata);
-      close(descriptor);
-      unlink(temporary.data);
-      disposeBytes(temporary);
-      return false;
-    }
-    // Darwin arm64 struct stat places mode_t immediately after dev_t.
-    // Read the low mode bits while treating nlink_t as the upper half of u32.
-    const mode = ptrRead(ptrOffset(metadata, 4) as Ptr<u32>) % 4096;
-    free(metadata);
-
-    const binary = ascii("wb");
-    const stream = fdopen(descriptor, binary.data);
-    disposeBytes(binary);
-    if (ptrIsNull(stream)) {
-      close(descriptor);
-      unlink(temporary.data);
-      disposeBytes(temporary);
-      return false;
-    }
-
-    const written = bytes.length == 0 || fwrite(bytes.data, 1, bytes.length, stream) == bytes.length;
-    const flushed = fflush(stream) == 0;
-    const permissioned = fchmod(descriptor, mode) == 0;
-    const synced = fsync(descriptor) == 0;
-    const closed = fclose(stream) == 0;
-    if (!written || !flushed || !permissioned || !synced || !closed) {
-      unlink(temporary.data);
-      disposeBytes(temporary);
-      return false;
-    }
-
-    const replaced = rename(temporary.data, path) == 0;
-    if (!replaced) { unlink(temporary.data); }
-    disposeBytes(temporary);
-    return replaced;
-  });
-}
-
 fn printAbsolutePath(path: Ptr<u8>): void {
   unsafe(() => {
     const bytes = cBytes(path);
-    quoteBytes(bytes, 0, bytes.length);
+    writePath(bytes);
   });
 }
 
@@ -1146,6 +1073,30 @@ export fn runFormatCommand(): i32 {
   });
 }
 
+// Both producers own their input buffer. Only the parser's scratch state
+// belongs to this renderer.
+export fn lintJson(input: Bytes, source: Bytes): i32 {
+  unsafe(() => {
+    const displayPath = lintDiagnosticPath(input);
+    const parsed = parseForCommand(source);
+    if (parsed.status != 0) {
+      const result: LintResult = { issues: nullPtr() as Ptr<LintIssue>, count: 0,
+        error: parsed.status, span: parsed.ast.span, lexerError: parsed.lexer.error };
+      printLintJson(displayPath, source, result, parsed);
+      free(displayPath);
+      return 1;
+    }
+    disposeSyntax(parsed);
+    const result = lintSource(source);
+    printLintJsonForResult(displayPath, source, result);
+    free(displayPath);
+    let status: i32 = 0;
+    if (result.error != 0 || result.count != 0) { status = 1; }
+    disposeLint(result);
+    return status;
+  });
+}
+
 export fn runLintCommand(): i32 {
   unsafe(() => {
     const count = argumentCount();
@@ -1188,24 +1139,7 @@ export fn runLintCommand(): i32 {
       return 1;
     }
     if (json) {
-      const displayPath = lintDiagnosticPath(input);
-      const parsed = parseForCommand(source.bytes);
-      if (parsed.status != 0) {
-        const result: LintResult = { issues: nullPtr() as Ptr<LintIssue>, count: 0,
-          error: parsed.status, span: parsed.ast.span, lexerError: parsed.lexer.error };
-        printLintJson(displayPath, source.bytes, result, parsed);
-        free(displayPath);
-        free(source.bytes.data);
-        free(resolved);
-        return 1;
-      }
-      disposeSyntax(parsed);
-      const result = lintSource(source.bytes);
-      printLintJsonForResult(displayPath, source.bytes, result);
-      free(displayPath);
-      let status: i32 = 0;
-      if (result.error != 0 || result.count != 0) { status = 1; }
-      disposeLint(result);
+      const status = lintJson(input, source.bytes);
       free(source.bytes.data);
       free(resolved);
       return status;
@@ -1277,4 +1211,3 @@ fn printLintJsonForResult(path: Ptr<u8>, source: Bytes, result: LintResult): voi
     std.print("  ],\n  \"hints\": []\n}\n");
   });
 }
-

@@ -2,7 +2,7 @@
   "name": "static-ts-vscode",
   "displayName": "XTS",
   "description": "XTS language support for .xts files",
-  "version": "0.1.54",
+  "version": "0.1.64",
   "publisher": "static-ts",
   "engines": {
     "vscode": "^1.85.0"

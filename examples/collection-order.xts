@@ -1,0 +1,26 @@
+import { Map, Set } from "collect";
+import * as std from "std";
+
+fn main(): void {
+  const scores = new Map<string, i32>();
+  scores.set("red", 1);
+  scores.set("blue", 2);
+  scores.set("blue", 4);
+  scores.delete("red");
+  scores.set("red", 3);
+
+  let total: i32 = 0;
+  scores.forEach((value, key) => {
+    std.println(`${key}=${value}`);
+    total = total + value;
+  });
+  std.println(`total=${total}`);
+
+  const seen = new Set<i32>();
+  seen.add(3);
+  seen.add(0);
+  seen.add(3);
+  seen.forEach((value) => {
+    std.println(value);
+  });
+}

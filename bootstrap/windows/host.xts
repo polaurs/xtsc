@@ -1,0 +1,10 @@
+// Win32 bindings for the compiler. The runtime keeps canonical paths in UTF-8.
+export fn isWindows(): boolean { return true; }
+export declare fn executableLocation(path: Ptr<u8>, size: Ptr<u32>): i32 from "xtsc_executable_path";
+export declare fn realpath(path: Ptr<u8>, resolved: Ptr<u8>): Ptr<u8> from "xtsc_realpath";
+export declare fn isRegularFile(path: Ptr<u8>): boolean from "xtsc_regular_file";
+export declare fn fileLength(path: Ptr<u8>): usize from "xtsc_file_length";
+export declare fn stdoutStream(): Ptr<u8> from "xtsc_stdout";
+export declare fn fpurge(stream: Ptr<u8>): i32 from "xtsc_discard_output";
+export declare fn responseFile(): i32 from "xtsc_response_file";
+export declare fn seekResponse(fd: i32, offset: usize, origin: i32): usize from "_lseeki64";

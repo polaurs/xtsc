@@ -1,0 +1,17 @@
+import { bytes } from "std";
+
+fn main(): i32 {
+  const encoded = bytes.fromUtf8("XTS 你好");
+  if (!encoded.ok) { return 1; }
+  const buffer: bytes.Buffer = encoded.value;
+  std.println(buffer.length);
+
+  // Split inside a UTF-8 sequence, then reassemble before decoding.
+  const head = bytes.slice(buffer, 0, 5);
+  const tail = bytes.slice(buffer, 5, buffer.length);
+  if (bytes.toUtf8(head).ok) { return 2; }
+  const decoded = bytes.toUtf8(bytes.concat(head, tail));
+  if (!decoded.ok) { return 3; }
+  std.println(decoded.text);
+  return 0;
+}

@@ -1,52 +1,84 @@
 # XTS 路线图
 
-本机以 macOS arm64 验收。已验收的语言行为、安装版本和测试入口以[项目状态](status.md)为准。
+更新于 2026-12-13。macOS arm64 的最近交付记录是 v77，Windows x64 已有本机验证的便携包。两个平台的验收范围分别记录在[项目状态](status.md#当前自举包和复现)。当前优先开发原生 XTS，TypeScript 迁移与 FaaS 保持暂缓。
+
+## 下一批工作建议
+
+Windows x64 已支持[字符串路径文件操作](../examples/windows/file-ops.xts)和[安全目录枚举](../examples/windows/list-directory.xts)。`fs.listDirectory(path)` 返回名称集合，调用方无需准备缓冲区或使用 `unsafe`。下一项建议补齐 `fs.stat(path)`，让程序枚举后可以区分文件和目录，再决定读取文件还是进入子目录。
+
+Windows x64 已完成首轮增量构建提速。52 模块 Release 无改动和私有编辑的 p95 分别为 **239.6 和 337.4 毫秒**，仍高于目标。Windows 固定 seed 恢复已在本机通过，发布方向仍需把恢复流程接入隔离 CI，并在独立宿主复验。工作池等待真实 I/O 前需要先确定资源归属。
+
+| 顺序 | 要交付的结果 | 通过条件 |
+| --- | --- | --- |
+| P0 本机已验证 | Windows `fs.listDirectory(path)` 和 `fs.listDirectory(path, maxEntries)` 返回 `DirectoryResult`。成功后用 `names.size`、`has` 和 `forEach`。 | [目录专项](../bootstrap/verify_fs_directory.py)覆盖空目录、Unicode 文件名、精确上限、超限失败和文件变更后的名称寿命。保留三参数缓冲区接口。 |
+| P0 本机已验证 | Windows 的文件大小、目录创建、删除、重命名与枚举接受字符串路径。 | [两种路径接口测试](../bootstrap/verify_fs_paths.py)覆盖重载选择、UTF-8 长度限制、失败时保留源文件和完整目录项。 |
+| P0 本机已验证 | Windows `fs.readBytes`、`fs.writeBytes` 与 `bytes.Buffer` 直接配合。 | [验收](../bootstrap/verify_fs_bytes.py)覆盖空文件、奇数长度、非法 UTF-8、超限、独立持有和失败保护。 |
+| P0 本机已验证 | `bytes.Buffer` 和 Windows `fs.readText`、`fs.writeText` 共用严格 UTF-8 编解码。 | [字节缓冲区](../bootstrap/verify_bytes.py)覆盖独立持有、切片与拼接。[文件专项](../bootstrap/verify_fs_text.py)覆盖中文路径、跨块编码、超限、原子替换与失败保留。[字符串专项](../bootstrap/verify_strings.py)覆盖两种构建及 DLL 链接。 |
+| P0 本机已验证 | Windows 自举版 `path` 及 `os` 进程信息，标准库按注册表规模加载。 | [路径](../bootstrap/verify_path.py)覆盖盘符、UNC、中文和长路径。[进程信息](../bootstrap/verify_os_context.py)区分空值与缺失。[临时扩展至 41 项](../bootstrap/verify_standard_registry.py)验证导入去重、补全与缓存。 |
+| P0 已验证 | Windows 缓存整程序生成的 C、ABI 和目标文件。 | 每次重新链接，损坏的条目会重建。覆盖工具链配置、并发写入、运行库和外部链接输入变更。[专项](../bootstrap/verify_windows_cache.py) · [整程序基准](../bootstrap/README.md#windows-整程序缓存) |
+| P0 已验证 | Map 的回调依次接收值和键，Set 的回调接收元素。覆盖已有键不改变位置，删除重插排到末尾。 | 两代编译器覆盖 35 种 Map 和 5 种 Set。通过别名增删在回调返回时报错，扩容、碰撞、字符串寿命通过 ASan 与 UBSan 检查。[遍历专项](../bootstrap/verify_collection_order.py) · [集合 ADR](adr/0005-collections.md) |
+| P1 已验证 | `json.stringify` 支持七种值类型的字符串键 Map。[KV 快照](../examples/http-kv-snapshot.xts) 移除手工维护的键序表。 | 新旧服务相互读取快照，相同输入的文件逐字节一致。写盘失败后新增和更新均不可见。验证 256 KiB 边界和服务重启。[快照专项](../bootstrap/verify_http_kv_snapshot.py) |
+| P1 功能已验证 | Windows 通过 `--incremental` 分模块生成 `.exe` 和 `.dll`。 | 52 个模块在无改动、私有函数体编辑、公开布局变更时分别重编 0、1、2 个。两类编辑后的 PE 与禁用缓存的分模块构建逐字节一致。[复现和耗时](../bootstrap/README.md#windows-分模块构建) |
+| P1 性能推进中 | Windows 便携包减少入口头文件开销，在符合条件时将模块打成临时归档，直接调用 LLD。 | 54 个示例的禁用缓存、冷缓存和跨阶段热缓存 PE 逐字节一致。Release 无改动和私有编辑 p95 分别下降 52.6% 和 40.9%。[同机对照](../bootstrap/README.md#windows-增量构建实测) |
+| P1 已验证 | XTS 自举驱动提供 `check-server` v2，复用未变模块和符合条件的函数检查。 | 两代编译器各 41 次输出与单次命令逐字节一致。服务重启、回退、丢弃过期响应以及 VS Code 保存和修复已验证。[专项与实测](../bootstrap/README.md#windows-常驻检查服务) · [编辑器 ADR](adr/0003-incremental-editor-check.md) |
+| P1 已验证 | `await net.connectAsync(endpoint, timeoutMs)` 支持 IPv4 和 IPv6，超时参数可省略。 | 两代编译器通过连接、拒绝、超时和关闭回归。ASan 与 UBSan 覆盖就绪与超时竞争、资源回收和槽位复用。[Windows 验收](../bootstrap/README.md#windows-异步-tcp-主动连接) |
+| P1 本机已验证 | Windows x64 固定 `seed-windows-x64-v1-r2` 与 LLVM-MinGW 归档，可离线恢复并从源码重建 seed。 | 固定 seed、上一版 stage2 和恢复后的 stage2 三次引导均通过。六份编译器及其 C、头文件和诊断一致。[恢复流程](../bootstrap/README.md#windows-离线恢复) · [摘要](../bootstrap/results/2026-12-12-windows-x64-recovery.json) |
+
+下面几项可以独立推进。排序是基于现有缺口的建议，尚未确定 0.2.0 的发布时间和范围。
+
+| 方向 | 下一项工作 | 验收依据 |
+| --- | --- | --- |
+| 标准库 | 建议先在 Windows 实现 `fs.stat(path)`，报告文件类型、普通文件大小与修改时间，明确重解析点的处理。 | 用枚举结果拼接路径，验证普通文件、空目录、中文路径、缺失、拒绝访问与文件被移走。普通文件大小与 `fileSize` 一致。 |
+| 自举与发布 | 让独立 Windows 宿主和隔离 CI 使用恢复 ZIP 验证固定 seed 与上一版 stage2，保留 macOS 固定 seed 恢复验证。 | 两条路径对齐源码清单、诊断基准和各阶段摘要。按平台留存完整功能与性能记录，再用前一版 stage2 连续完成两次发布。[M5 与发布门禁](adr/0001-self-hosting.md#发布门禁) |
+| Windows 构建 | 进一步拆分进程启动、加载源码图、C 生成和发布耗时。评估跨构建复用工具链校验结果的条件，保留头文件变动、同大小同时间戳配置编辑、外部链接输入变更的验证。 | 在同一台主机交替测量 52 模块固定样本，核对命中数、程序输出及 PE 字节。无改动、私有编辑的 p95 目标为 100、300 毫秒。[构建性能](#并行推进的编译器与发布工作) |
+| 网络与任务 | 定义工作池等待 I/O 的套接字、缓冲区和取消责任。 | 验证挂起时释放工作线程，只恢复一次，底层操作结束后才回收缓冲区。[异步 ADR](adr/0006-native-async-runtime.md) |
+| 编辑器 | 继续测量 VS Code 保存流程，分离文件写入、检查与诊断发布的耗时。 | 在真实宿主同时记录扩展日志和诊断到达时间，增加多模块、跨文件编辑样本，核对修复后旧诊断的清理。[宿主探针](../editors/vscode/test/extension-host.js) |
 
 ## 已经能交付什么
 
 | 使用场景 | 当前可用 | 还差什么 |
 | --- | --- | --- |
-| 写原生 XTS | `.xts` 可经 C11、Clang 编成可执行文件和库。已有局部推导、重载、可返回的闭包、结构化接口、固定布局记录、引用类、判别联合、切片、受检转换、unsafe 指针及 C ABI。 | 更广的类字段类型、原生用户泛型和闭包细粒度回收。 |
-| 重建编译器 | 上一版本和固定 Rust seed 两条引导链产出一致的 stage2 和 stage3。 | 干净宿主、隔离 CI、固定 seed 诊断基准、完整性能记录及连续两次发布验证。[历次本机候选验收](status.md#当前自举包和复现) |
-| 运行 TypeScript | `ts2xts run` 可处理支持范围内的项目配置、模块初始化、实时导出绑定、泛型函数、闭包、动态数组、顶层定长基本类型重载和具名普通类。转换工具使用 Node，生成的原生程序可独立运行。 | 固定 15 个用例中有 13 个与 Node 输出一致。剩余用例是 async/await 和仅提供 JS 实现及声明文件的包。 |
-| 开发和系统调用 | 已有全局 `xtsc`、`ts2xts`，VS Code 支持格式化、诊断、类型提示、补全和函数调用到声明的跳转。`std` 提供打印和数学。`time` 提供时钟和 UTC 日期接口，`os` 提供休眠和进程，`fs` 提供同步文件和目录接口。`net` 提供同步 IPv4/IPv6 TCP 和 UDP。 | XTS 自举驱动的常驻编辑器检查、更多网络协议、异步调度及其他平台的原生加载验收。 |
-
-12 月 1 日的 TS 适配器在 v17 上全量回归 286/286、stage3 专项 42/42，全局安装后 4 项仓库外验证通过。固定样例和两个真实包入口分别统计。[本轮验收](../target/self-host/work-1-overloads-final/acceptance.json) · [v18 自举门禁](../target/self-host/work-1-v18-acceptance-r2.json) · [此前模块验收](../target/self-host/work-1-typescript-modules-acceptance.json) · [兼容性示例](../examples/typescript-compatibility/README.md)
+| 写原生 XTS | 记录、判别联合与同步具名函数支持静态泛型。已有闭包、引用类、结构化接口、切片、集合有序遍历、字符串键 Map 编码、受检转换和 C ABI。 | 一般泛型约束、类到接口转换和闭包细粒度回收。 |
+| 重建编译器 | macOS 的固定 Rust seed 与上版 stage2 已有双路径记录。Windows 的固定 Rust seed、上一版 stage2 和重新恢复的 stage2 在同一源码上生成相同的编译器与诊断。 | 独立宿主验证、隔离 CI 与连续发布。[自举工程](../bootstrap/README.md) |
+| 交付程序 | macOS 可生成可执行文件、`.o` 和 `.dylib`。Windows 可生成 `.exe`、`.obj` 和 `.dll`，已验证 XTS 链接对象及外部调用 DLL 导出。 | Windows 导入库、静态归档、XTS 主动加载动态库和跨宿主 ABI 专项。 |
+| 开发和系统调用 | VS Code 支持常驻检查、格式化、补全和回调定义跳转。标准库已有路径、文件、进程、时钟、TCP、UDP 和 HTTP。Windows 还能直接读取启动参数、环境变量和当前目录，使用字符串路径读写文本和二进制文件、枚举目录。 | 文件元数据、工作池等待真实 I/O。 |
+| 运行 TypeScript | 适配器固定 15 个样例中有 13 个与 Node 输出一致，详见[兼容性示例](../examples/typescript-compatibility/README.md)。 | 迁移恢复后再做 async/await 和仅有 JS 实现及声明文件的包。Windows 便携包未验收该适配器。 |
 
 ## 原生 XTS 语言主线
 
 当前集中开发 XTS 本身。语言设计依据是原生程序需要表达的行为、类型安全和运行成本。每项特性用 `xtsc` 直接检查、编译和运行 `.xts` 样例，并交付受影响的 VS Code 支持。已有 TypeScript 适配功能通过 `--source=ts` 显式选择，扩大可转换语义时单独排期。[交付步骤](../work/plan.md#语法变更交付步骤) · [适配器命令](../tools/typescript/README.md#使用)
 
-| 优先级 | 建议交付 | 如何验收 |
+| 状态 | 能力与边界 | 如何验收 |
 | --- | --- | --- |
 | 已实现 · 可空值与 Map | 尾部可选参数可省略。`!` 在取值时检查空值，`std.println` 可直接打印可空标量。整数和字符串键的 Map 按具体值类型返回 `V \| null`，共 35 种键值组合。 | 验证缺键、标量零值、UTF-16 内容键、哈希碰撞、扩容、别名和跨模块调用。[可运行示例](../examples/typed-map.xts) · [集合专项](../bootstrap/verify_collect.py) |
 | 已实现 · 原生 Set | `Set<K>` 支持五种键类型，提供加入、存在查询、删除和只读大小。 | 验证内容去重、删除后重插、扩容别名和借用字符串寿命。[示例](../examples/set.xts) · [集合专项](../bootstrap/verify_collect.py) |
-| 后续 · 集合遍历 | 统一 Map 和 Set 的遍历行为。再为 `Map<string, V>` 加入 JSON 编码。 | 确定插入顺序、修改后迭代器失效和编码时的键顺序。[集合路线](adr/0005-collections.md) |
-| 已实现 · 原生 JSON | `json.stringify(oc)` 编码类字段，`json.parse` 返回可收窄的值。 | [OC 往返示例](../examples/json.xts) · [语义与查找复杂度](spec.md#25-json-标准模块) · [专项验收](../bootstrap/verify_json.py) |
+| 已实现 · 集合遍历 | Map 和 Set 均支持同步 `forEach`，没有用到遍历或 Map 编码时保留原来的桶布局。 | 结构改变会使遍历失效。`Map<string, V>` JSON 编码沿用相同的键序。[遍历示例](../examples/collection-order.xts) · [集合路线](adr/0005-collections.md) |
+| 已实现 · 原生 JSON | `json.stringify` 编码类字段和字符串键 Map，`json.parse` 返回可收窄的值。 | [Map 示例](../examples/map-json.xts) · [OC 往返示例](../examples/json.xts) · [语义与查找复杂度](spec.md#25-json-标准模块) · [专项验收](../bootstrap/verify_json.py) |
 | 已实现 · 原生引用类 | 具名 `class`、`new`、构造器、字符串、数值、布尔字段和直接方法。引用经赋值和函数返回保留同一实例。 | `xtsc run examples/Counter.xts` 输出 42、41；类专项覆盖构造顺序、整程序与分模块编译、类型错误和分配区回收。[用例](../bootstrap/verify_classes.py) |
 | 已实现 · 局部回收 | 可证明局部使用的小对象和数字文本使用栈存储，较长的局部拼接结果在块退出时释放。 | 覆盖循环分支、返回、集合保存、分模块缓存及 ASan/UBSan。 [示例](../examples/local-storage.xts) · [回收基准](../bootstrap/README.md#局部对象与字符串回收) |
 | 已实现 · 具名组合 | 类按值保存可递归嵌套的纯数值和布尔记录，通过 `player.position.x` 访问。 | 对照传入坐标、字段快照和实例别名，检查内联布局、嵌套 JSON 与跨模块缓存失效。[玩家示例](../examples/player-position.xts) · [组合 ADR](adr/0004-composition.md) |
 | 后续 · 引用对象能力 | 在原生引用类的基础上推进接口互操作、`std.clone(p)` 和运行期回收。克隆依赖稳定的实例身份，可空重载按现有的空值规则定义。 | 从 `.xts` 验证克隆实例有独立身份、回收符合原生生命周期约定，并验证 `std.clone(null)`。[克隆语义](spec.md#24-引用对象的显式克隆设计待实现) |
 | 已实现 · 原生动态自有属性 | `v_object` 支持字符串键、读写、共享身份和 `Object.hasOwn`。属性值用带标签的 `v_value` 表达。 | 对照 Node 的可观察结果，核对整程序和分模块构建、循环引用回收和 C ABI 拒绝。[规格](spec.md#216-原生动态对象) · [验证](../bootstrap/verify_v_object.py) |
 | 后续 · ECMAScript 对象操作 | 补按 ECMAScript 顺序枚举自有键、删除及属性描述符，再推进原型、动态数组和函数属性。 | 用相同语料对照 Node，覆盖整数键顺序、删除后重新插入、属性标志和原型链。 |
-| 已实现 · 原生 TCP | `net` 在 macOS arm64 提供同步 IPv4 监听、连接、接受连接和字节收发。 | 回环验证读写、EOF、拒绝连接、对端重置和失效句柄。C 回调重入验证缓冲区和退出清理。[回环示例](../examples/net-loopback.xts) · [TCP 专项](../bootstrap/verify_net.py) |
+| 已实现 · 原生 TCP | `net` 提供同步 IPv4 监听、连接、接受连接和字节收发。 | 两个平台已跑通[回环示例](../examples/net-loopback.xts)。拒绝连接、对端重置、失效句柄、C 回调重入和退出清理见 [macOS 专项](../bootstrap/verify_net.py)。 |
 | 已实现 · 原生函数值 | 无捕获箭头函数、具名 `fn` 作值和 `(value: i32) => i32` 函数类型，支持跨模块传递和调用。 | 验证 `const cb = () => { ... }; cb();`、回调参数、重载选择、求值顺序、C ABI 拒绝和分模块缓存。[回调示例](../examples/callbacks.xts) · [专项](../bootstrap/verify_functions.py) |
 | 已实现 · 具名函数类型与只读函数字段 | 给同步函数签名命名，将函数值作为具名记录的只读字段初始化和调用。 | KV 的内存与快照存储通过同一 `Store` 接口注入，核对跨模块别名、闭包复制、间接调用顺序和增量构建。[用例](../examples/callable-records.xts) · [专项](../bootstrap/verify_callable_records.py) |
 | 已实现 · 闭包捕获 | 箭头可捕获共享绑定并逃逸创建函数。当前由最外层原生入口批量回收。 | 覆盖多个闭包共享绑定、离开作用域后调用、循环体重复声明、多层转发和原生入口回收。[闭包示例](../examples/closures.xts) · [专项](../bootstrap/verify_functions.py) |
 | 后续 · 闭包寿命 | 评估长驻入口的细粒度回收，以及跨原生 ABI 回调的调用约定。 | 验证循环中短寿命闭包释放、跨边界调用、长期句柄的所有权和释放顺序。 |
-| 已实现 · 原生 UDP | `net` 在 macOS arm64 提供同步 IPv4 UDP 绑定、发送和接收，返回来源和截断信息。 | 验证独立系统对端、空报文、失效句柄和截断后读取下一条报文。[UDP 回环](../examples/net-udp-loopback.xts) · [专项](../bootstrap/verify_udp.py) |
+| 已实现 · 原生 UDP | `net` 提供同步 IPv4 UDP 绑定、发送和接收，返回来源和截断信息。 | 两个平台已跑通 [UDP 回环](../examples/net-udp-loopback.xts)。独立系统对端、空报文、失效句柄和截断后读取下一条报文见 [macOS 专项](../bootstrap/verify_udp.py)。 |
 | 已实现 · IPv6 TCP | `net.ipv6` 与 TCP 监听、连接重载支持同步 IPv6。IPv6 套接字只接收 IPv6 连接。 | 在 `::1` 验证双向收发、EOF、独立系统对端和非法地址，再回归 IPv4 TCP、UDP。[IPv6 回环](../examples/net-ipv6-loopback.xts) · [专项](../bootstrap/verify_ipv6.py) |
 | 已实现 · IPv6 UDP | `bindUdp`、`sendTo`、`receiveFrom`、`receiveFromInto` 和 `close` 支持 IPv6 套接字。接收结果的来源地址可直接用于回包。 | 在 `::1` 验证报文边界、跨地址族句柄校验、独立系统对端和入口清理。[IPv6 UDP 回环](../examples/net-udp-ipv6-loopback.xts) · [专项](../bootstrap/verify_udp_ipv6.py) |
+| Windows 已验证 · 异步 TCP 主动连接 | `net.connectAsync` 支持 IPv4、IPv6 和可选的单调时钟截止时间。成功时返回可关闭的流。 | 验证回环收发、拒绝、超时、过期句柄和重复唤醒。[示例](../examples/net-async-connect.xts) · [专项](../bootstrap/verify_async_connect.py) |
 | 已实现 · 异步 TCP 收发 | `net.readAsync` 和 `net.writeAsync` 等待已建立 TCP 流的就绪，使用固定字节数组。`os.join` 同时等待两个具名异步函数。 | 验证等待数据和发送缓冲区满时定时器都能触发，并检查部分读写、EOF 和关闭唤醒。[回环](../examples/net-async-loopback.xts) · [专项](../bootstrap/verify_async_tcp.py) |
 | 已实现 · 异步 TCP 服务端 | 异步接受连接，固定 worker 数量限制活跃连接，读取可设超时。 | 一个客户端空闲时另一个正常收到回复，满载连接等待 worker 空出，空闲连接超时后关闭。[服务端示例](../examples/net-async-server.xts) · [专项](../bootstrap/verify_async_server.py) |
 | 已实现 · 最小 HTTP/1.1 | `/health`、中文 `/hello`、带长度上限的二进制 `POST /echo`。请求头和正文共享读取截止时间，每连接最多顺序处理 16 个请求。 | 通过顺序复用、流水线边界、空闲和半包超时、7 字节短写及多客户端验收。[示例](../examples/http-health-server.xts) · [专项](../bootstrap/verify_http_health.py) |
 | 已实现 · 异步写入截止 | `net.writeAsync` 支持单次写入超时，HTTP 响应头和正文共用两秒写入预算。 | 真正的发送背压触发超时，验证健康连接仍能回包，慢读连接关闭后 worker 恢复接入。[专项](../bootstrap/verify_http_health.py) |
-| 已实现 · HTTP 公共入口 | `http.createServer` 运行用户回调。`await http.fetch` 通过系统 libcurl multi 获取 HTTP 或 HTTPS 文本，等待时允许事件循环处理其他请求与定时器。 | 验证可复用服务端、短写、客户端超时、UTF-8、同循环并发、普通与增量构建和实际 VS Code 补全。[规格](spec.md#http-服务端与客户端入口) · [客户端专项](../bootstrap/verify_http_fetch.py) |
+| 已实现 · HTTP 公共入口 | `http.createServer` 运行用户回调。`await http.fetch` 在 macOS 使用 libcurl multi，在 Windows 使用 WinHTTP。 | Windows 已验收 HTTP 回环与并发定时器，外网 HTTPS 仍待验收。macOS 覆盖超时、UTF-8、同循环并发和增量构建。[规格](spec.md#http-服务端与客户端入口) · [客户端专项](../bootstrap/verify_http_fetch.py) |
 | 已实现 · HTTP 分块上传 | `POST /echo` 支持分块二进制正文、扩展和尾部字段，解码正文上限为 16 KiB。 | 核对分段、慢客户端与其他连接并发、正文上限、短写和持久连接边界。[专项](../bootstrap/verify_http_health.py) |
 | 已实现 · HTTP 应用正文 | `http.createServerWithBody` 把读完的正文借给同步回调。内存键值服务用 `strings.decodeUtf8` 处理 `PUT` 正文，并用 `GET` 读回。 | 固定长度和分块请求均通过回环测试，覆盖中文、非法 UTF-8、连接复用及普通和增量构建的持续覆写。[示例](../examples/http-kv-server.xts) · [专项](../bootstrap/verify_http_kv.py) |
 | 已实现 · 键值快照 | `http-kv-server.xts --snapshot` 用稳定的键插入顺序保存 JSON，启动时校验并恢复 `kv.json`。 | 普通和真实增量构建均通过实际文件写入失败、原文件字节核对和进程重启恢复。[快照专项](../bootstrap/verify_http_kv_snapshot.py) |
 | 已实现 · 官方 HTTP 路由 | 在 `http` 中注册方法和路径，使用路径参数和文本、JSON 响应构造。KV 示例复用官方路由。 | 验证 `HEAD`、`404`、带 `Allow` 的 `405`、分块正文、连接复用和真实增量构建。[路由示例](../examples/http-router-server.xts) · [专项](../bootstrap/verify_http_router.py) |
-| 后续 · HTTP 和网络模块 | 异步主动连接。异步 UDP、独立 DNS、TLS、KCP 和 QUIC 按依赖推进。 | 验证本机互通、错误处理和资源回收。[模块分工](../work/work-17.md#模块划分) |
+| 后续 · HTTP 和网络模块 | 异步 UDP、独立 DNS、TLS、KCP 和 QUIC 按依赖推进。 | 验证本机互通、错误处理和资源回收。[模块分工](../work/work-17.md#模块划分) |
 | 已实现 · 原生异步函数 | `async fn` 支持直接等待具名函数和 `os.sleep(ms)`。调用可跨 XTS 模块并返回标量，分支和循环体支持直接挂起。 | `xtsc run examples/async-functions.xts` 输出 `42`。专项覆盖跨模块、增量构建、跨挂起局部变量和一万层等待链。 [异步 ADR](adr/0006-native-async-runtime.md) · [专项](../bootstrap/verify_async.py) |
 | 已实现 · 工作池并行 | `task.spawn` 提交具名同步计算，`await` 读取标量结果，句柄离开作用域且完成通知后回收任务帧。 | 双线程同时运行时，事件循环仍可推进定时器。固定并发的百万次提交验证存活帧和 RSS 平稳。入口退出前等待后台工作完成。[示例](../examples/task-spawn.xts) · [专项](../bootstrap/verify_task_spawn.py) |
 | 已实现 · 可迁移定时任务 | `task.spawn` 接受仅以定时器挂起的具名 `async fn`。等待时归还线程，到期后恢复同一帧。 | 确定性测试分别在整程序和分模块构建中占用原 pthread，验证到期后从另一条线程执行续体。[异步 ADR](adr/0006-native-async-runtime.md) · [示例](../examples/task-async.xts) |
@@ -87,9 +119,9 @@
 | 议题 | 当前依据 | 处理时机 |
 | --- | --- | --- |
 | 记录、接口和类 | 记录转字段接口时复制被选中的字段。实测投影后将原记录的数值字段从 1 改为 2，普通和 release 构建均先读出接口的 1，再读出记录的 2。v19 的类引用跨函数调用保留身份。 | 持续验收共享写入、不同实例、构造完成及跨函数返回的寿命。保留已有投影语义，托管引用和含引用的聚合须有明确的 C ABI 边界。类到接口的转换、方法分派和公开对象布局单独设计。[投影发射](../compiler/codegen.xts#L542) · [ABI 检查](../compiler/c_abi.xts#L446) |
-| 两套编译器和编辑器 | 扩展 0.1.45 默认优先选择 PATH 中的编译器，再查找工作区 release 和 debug 构建。Rust 工作区构建提供常驻检查，v59 r2 使用单次原生检查。 | 交付新语法时，用同一份正反例核对终端、默认编辑器和候选编译器，并记录实际路径。常驻检查移植单独排期。[选择顺序](../editors/vscode/diagnostics.js#L153) |
-| 暂时的语言和标准库写法 | `listDirectory` 使用 `Ptr<u8>` 和容量，因为当前无法从本地数组构造可写切片。多个结果类型手写标签联合；类型种类的整数编码也同时出现在解析器、检查器和 C 发射器中。 | 二态结果逐步迁移到通用 `Result<T, E>`。安全切片入口与内部类型编号的统一表示单独排期。当前遇到实际的借用、越界或前后端不一致问题，按正确性缺陷修复。[目录接口](../stdlib/fs.xts#L617) · [类型编号](../compiler/check_types.xts#L8) |
-| 平台与构建 | 标准库文件实现直接读取 Darwin arm64 的 `stat` 字段偏移。C11/Clang 后端已经支持本机自举。 | 当前按 macOS arm64 标注实现范围。接入第二个平台时收拢平台布局并交叉验收；更换代码生成后端需要端到端构建数据支持。[文件布局](../stdlib/fs.xts) · [构建实验](../work/work-1.md#同一-apple-clang-的两种入口) |
+| 两套编译器和编辑器 | 扩展 0.1.64 优先使用显式路径，默认查找 PATH，再查找工作区 release 和 debug 构建。Rust 工作区构建及 Windows 自举驱动均提供常驻检查，旧版会回退到单次命令。 | 交付新语法时，用同一份正反例核对终端、默认编辑器和候选编译器，并记录实际路径。[选择顺序](../editors/vscode/diagnostics.js#L153) · [交付步骤](../work/plan.md#语法变更交付步骤) |
+| 暂时的语言和标准库写法 | Windows 的 `listDirectory` 已有返回集合的重载。底层目录接口仍使用 `Ptr<u8>` 和容量，当前无法从本地数组构造可写切片。多个结果类型手写标签联合。类型种类的整数编码也同时出现在解析器、检查器和 C 发射器中。 | 二态结果逐步迁移到通用 `Result<T, E>`。安全切片入口与内部类型编号的统一表示单独排期。当前遇到实际的借用、越界或前后端不一致问题，按正确性缺陷修复。[目录接口](../stdlib/fs.xts#L617) · [类型编号](../compiler/check_types.xts#L8) |
+| 平台与构建 | 两个平台共用 C11 后端。Windows 在自举快照中替换宿主绑定及 `fs`、`os` 实现，Darwin 继续使用现有文件布局。 | 对两份标准库的公开签名、错误码和路径边界做对照。用相同输入复验目录枚举、文件替换失败与进程输出截断。更换后端前先测端到端构建成本。[Darwin 文件模块](../stdlib/fs.xts) · [Windows 绑定](../bootstrap/windows/) |
 
 走入口分配区的对象在最外层原生入口返回时批量释放。类专项分别计量 8193 个实例的入口回收，以及局部对象与临时文本的循环内回收。按可达性回收与长期持有的对象另行设计。[对象分配区](../src/runtime/objects.c) · [类专项](../bootstrap/verify_classes.py)
 
@@ -103,10 +135,10 @@ TypeScript 重载迁移后续覆盖 `typeof` 分支特化、运行时 `undefined
 
 ## 并行推进的编译器与发布工作
 
-- **局部分配与栈帧。** v36 已把作用域回收用于可证明局部使用的小对象和文本。后续测量短期 Map 的反复扩容，以及静态调用图能否省掉无需分配的入口保护。对大型按值数组和记录另测跨模块拷贝与栈帧。以分配次数、栈帧大小、峰值 RSS、构建时延和回调及 FFI 寿命用例验收。[局部存储对照](../target/benchmarks/v36-local-storage/comparison.json) · [栈探针](../target/benchmarks/v33-stack/probe.xts)
-- **构建性能。** 在 v17 重测 1 万行、52 模块样本，保留真实预处理、链接和干净构建产物对照。无改动、私有编辑分别以 p95 ≤ 100 ms、≤ 300 ms 为目标。此前 Clang 入口实验使用较早的自举包，不能充当 v17 基线。另按规格度量运行速度和发布体积，包括与同语义 C 的对照、最小 CLI 的 strip 后体积及依赖。[构建实验](../work/work-1.md#同一-apple-clang-的两种入口) · [性能目标](spec.md#6-验收)
-- **本机自举走向正式发布。** 在干净 macOS arm64 宿主和隔离 CI 分别验证自举与恢复，补固定 seed 的诊断对照、1 万和 10 万行基准，以及从上版 stage2 开始的连续两次发布。M5 要求常规构建、测试和发布均无需重编 Rust。编辑器当前由 Rust release 提供常驻检查，移植到 XTS 驱动时，对照单次检查的 JSON 和实测时延。[自举 ADR](adr/0001-self-hosting.md#发布门禁) · [编辑器 ADR](adr/0003-incremental-editor-check.md)
-- **原生互操作。** macOS 已能生成动态库并由 C 客户端加载。XTS 主动加载库、静态库链接验收、Linux `.so`、Windows `.lib/.dll` 及带操作数的内联汇编分别需要相应 ABI 和目标平台测试。[原生调用规格](spec.md#4-原生调用与加载)
+- **局部分配与栈帧。** v36 已把作用域回收用于可证明局部使用的小对象和文本。后续测量短期 Map 的反复扩容，以及静态调用图能否省掉无需分配的入口保护。对大型按值数组和记录另测跨模块拷贝与栈帧。以分配次数、栈帧大小、峰值 RSS、构建时延和回调及 FFI 寿命用例验收。[局部存储对照](../bootstrap/README.md#局部对象与字符串回收) · [存储示例](../examples/local-storage.xts)
+- **构建性能。** 本轮 Windows 52 模块对照中，Release 无改动时预处理与工具链校验的总耗时中位数从 172.9 降到 90.1 毫秒，准备模块从 45.6 降到 8.3 毫秒，链接从 158.9 降到 63.3 毫秒。保留实际预处理和每次重新链接。私有编辑时，现有计时未细分的启动、前端、清理与发布等步骤合计中位数为 89.7 毫秒，下一轮先拆分这些步骤。[Windows 实测](../bootstrap/README.md#windows-增量构建实测) · [性能目标](spec.md#6-验收)
+- **本机自举走向正式发布。** 同一台机器上的两次自编只验证重建一致性。M5 还要求常规构建、测试和发布均无需重编 Rust，固定 seed 可离线恢复，并有干净宿主、隔离 CI、诊断对照、连续两轮性能记录和两版发布证据。[自举 ADR](adr/0001-self-hosting.md#发布门禁)
+- **原生互操作。** Windows 已完成 `.obj` 链接和 DLL 导出调用。为 `.lib` 分别验证静态库和导入库，覆盖缺库、缺符号和架构不匹配。XTS 主动加载库、Linux `.so` 及带操作数的内联汇编另行验收。[原生调用规格](spec.md#4-原生调用与加载)
 
 每轮可执行工具变更按人类计划请其他 work 独立复核，验收后更新全局安装，并从仓库外运行代表性样例。[协作计划](../work/plan.md)
 

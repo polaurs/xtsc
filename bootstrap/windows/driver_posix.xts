@@ -1,0 +1,33 @@
+// Child handles are opaque. Every successful spawn must have exactly one wait.
+export type Child = { status: i32; error: i32; };
+export declare fn getenv(name: Ptr<u8>): Ptr<u8>;
+export declare fn mkdtemp(path: Ptr<u8>): Ptr<u8> from "xtsc_make_temp_directory";
+export declare fn creat(path: Ptr<u8>, mode: u32): i32 from "xtsc_create_file";
+export declare fn unlink(path: Ptr<u8>): i32 from "xtsc_unlink";
+export declare fn rmdir(path: Ptr<u8>): i32 from "xtsc_rmdir";
+export declare fn rename(source: Ptr<u8>, destination: Ptr<u8>): i32 from "xtsc_move";
+export declare fn lockDirectory(path: Ptr<u8>): i32 from "xtsc_lock_directory";
+export declare fn unlockDirectory(lock: i32): i32 from "xtsc_unlock_directory";
+export declare fn backupFile(source: Ptr<u8>, destination: Ptr<u8>): i32 from "xtsc_backup_file";
+export declare fn blockPublishSignals(previous: Ptr<u32>): boolean from "xtsc_block_interrupt";
+export declare fn restorePublishSignals(previous: Ptr<u32>): boolean from "xtsc_restore_interrupt";
+declare fn run(arguments: Ptr<Ptr<u8>>, status: Ptr<i32>): i32 from "xtsc_run";
+
+export declare fn startProcess(arguments: Ptr<Ptr<u8>>, child: Ptr<Ptr<u8>>): i32 from "xtsc_start_process";
+declare fn wait(handle: Ptr<u8>, status: Ptr<i32>): i32 from "xtsc_wait_process";
+
+export fn waitProcess(handle: Ptr<u8>): Child {
+  unsafe(() => {
+    let status: i32 = 0;
+    const error = wait(handle, addressOf(status));
+    return { status: status, error: error };
+  });
+}
+
+export fn runProcess(arguments: Ptr<Ptr<u8>>): Child {
+  unsafe(() => {
+    let status: i32 = 0;
+    const error = run(arguments, addressOf(status));
+    return { status: status, error: error };
+  });
+}

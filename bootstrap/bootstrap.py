@@ -52,12 +52,12 @@ def source_files(root):
     return sorted(files, key=lambda path: path.relative_to(root).as_posix())
 
 
-def source_archive(root):
+def source_archive(root, *, paths=None):
     output = io.BytesIO()
     files = {}
     with gzip.GzipFile(fileobj=output, mode="wb", mtime=0) as compressed:
         with tarfile.open(fileobj=compressed, mode="w") as archive:
-            for path in source_files(root):
+            for path in source_files(root) if paths is None else paths:
                 name = path.relative_to(root).as_posix()
                 data = path.read_bytes()
                 info = tarfile.TarInfo(name)
@@ -133,12 +133,17 @@ def normalize_binary(path):
     run([str(path), "--version"])
 
 
-def freeze(name, executable, source_root):
+def new_seed(name):
     if not name.startswith("seed-") or Path(name).name != name:
         raise ValueError("seed name must be a simple seed-* identifier")
     data = read_lock() if LOCK.exists() else {"version": 1, "seeds": {}}
     if name in data["seeds"]:
         raise ValueError(f"{name} is already pinned; use a new seed name")
+    return data
+
+
+def freeze(name, executable, source_root):
+    data = new_seed(name)
     archive, files = source_archive(source_root)
     directory = BOOTSTRAP / "seeds" / name
     atomic_write(directory / "xtsc", executable.read_bytes(), 0o755)
@@ -192,13 +197,28 @@ def verify(name, check_tools=True, check_binary=True):
             files[member.name] = digest(stream.read())
         if files != entry["sourceFiles"]:
             raise ValueError(f"{name} source file manifest mismatch")
-    if check_tools and toolchain() != entry["toolchain"]:
-        raise ValueError(f"{name} toolchain identity mismatch; use the pinned toolchain")
+    if (digest(json.dumps(files, sort_keys=True).encode()) != entry["sourceTreeSha256"]
+            or files["Cargo.lock"] != entry["cargoLockSha256"]
+            or files["src/codegen.rs"] != entry["runtimeContainerSha256"]):
+        raise ValueError(f"{name} source metadata mismatch")
+    if check_tools:
+        if entry["toolchain"]["os"] == "Windows":
+            import windows_seed
+            windows_seed.verify_build_tools(entry)
+        elif toolchain() != entry["toolchain"]:
+            raise ValueError(f"{name} toolchain identity mismatch; use the pinned toolchain")
     return entry
 
 
 def extract_source(entry, destination):
-    with tarfile.open(checked_path(entry["source"]), "r:gz") as archive:
+    data = checked_path(entry["source"]).read_bytes()
+    if digest(data) != entry["sourceSha256"]:
+        raise ValueError("seed source changed while being copied")
+    unpack_source(data, destination)
+
+
+def unpack_source(data, destination):
+    with tarfile.open(fileobj=io.BytesIO(data), mode="r:gz") as archive:
         for member in archive.getmembers():
             path = (destination / member.name).resolve()
             if not member.isfile() or not path.is_relative_to(destination.resolve()):
@@ -209,6 +229,10 @@ def extract_source(entry, destination):
 
 def rebuild(name, output):
     entry = verify(name, check_binary=False)
+    if entry["toolchain"]["os"] == "Windows":
+        import windows_seed
+        windows_seed.rebuild(name, entry, output)
+        return
     with tempfile.TemporaryDirectory(prefix="xtsc-rebuild-") as temporary:
         directory = Path(temporary)
         source = directory / "source"
@@ -226,38 +250,53 @@ def rebuild(name, output):
     print(f"Rebuilt {name} with matching SHA-256: {output}")
 
 
-def golden_outputs(entry):
-    executable = checked_path(entry["binary"])
+def golden_outputs(entry, executable=None):
+    executable = executable or checked_path(entry["binary"])
     suffix = entry.get("goldenInputSuffix", ".tsr")
-    fixtures = {path.name: path for path in CORPUS.glob("*.xts")}
-    if "stdlib/std.xts" in entry["sourceFiles"]:
+    windows = entry["toolchain"]["os"] == "Windows"
+    fixtures = {path.name: path for path in (CORPUS / "windows" if windows else CORPUS).glob("*.xts")}
+    if windows:
+        if {name: file_digest(path) for name, path in fixtures.items()} != entry["goldenInputs"]:
+            raise ValueError("Windows golden corpus digest mismatch")
+    elif "stdlib/std.xts" in entry["sourceFiles"]:
         fixtures.update((path.name, path) for path in (CORPUS / "std").glob("*.xts"))
     outputs = {}
     with tempfile.TemporaryDirectory(prefix="xtsc-goldens-") as temporary:
         directory = Path(temporary)
         corpus = directory / "corpus"
         corpus.mkdir()
+        root = str(corpus.resolve())
+        if windows:
+            # Rust canonicalizes Windows file names with the extended path
+            # prefix. JSON and C both escape its backslashes.
+            root = "\\\\?\\UNC\\" + root[2:] if root.startswith("\\\\") else "\\\\?\\" + root
+        escaped = json.dumps(root, ensure_ascii=False)[1:-1]
         for fixture in sorted(fixtures.values(), key=lambda path: path.name):
             source = corpus / fixture.with_suffix(suffix).name
             source.write_bytes(fixture.read_bytes())
-            result = subprocess.run([str(executable), "--check", "--json", str(source)], capture_output=True, text=True)
-            if result.returncode not in (0, 1):
+            result = subprocess.run([str(executable), "--check", "--json", str(source)], capture_output=True,
+                                    encoding="utf-8", cwd=directory, timeout=60)
+            if result.returncode not in (0, 1) or result.stderr:
                 raise ValueError(f"unexpected check exit for {source}: {result.stderr}")
             payload = json.loads(result.stdout)
             # Only the workspace root is normalized. Every other field is frozen.
-            payload = json.loads(json.dumps(payload).replace(str(corpus.resolve()), "<corpus>"))
+            payload = json.loads(json.dumps(payload, ensure_ascii=False).replace(escaped, "<corpus>"))
             outputs[source.stem + ".check.json"] = (json.dumps({"exit": result.returncode, "result": payload}, indent=2, ensure_ascii=False) + "\n").encode()
             if result.returncode == 0:
                 target = directory / (source.stem + ".c")
-                run([str(executable), str(source), "--emit=c", "--no-cache", "-o", str(target)])
-                c_source = target.read_text().replace(str(corpus.resolve()), "<corpus>")
+                run([str(executable), str(source), "--emit=c", "--no-cache", "-o", str(target)],
+                    cwd=directory, encoding="utf-8", timeout=60)
+                c_source = target.read_text(encoding="utf-8").replace(escaped, "<corpus>")
                 outputs[source.stem + ".c"] = c_source.encode()
     return outputs
 
 
-def goldens(name, create):
-    entry = verify(name)
-    outputs = golden_outputs(entry)
+def goldens(name, create=False, *, entry=None, executable=None):
+    if entry is None:
+        entry = verify(name, check_tools=os.name != "nt")
+    if entry["toolchain"]["os"] != platform.system():
+        raise ValueError(f"{name} cannot run on this host")
+    outputs = golden_outputs(entry, executable)
     directory = BOOTSTRAP / "goldens" / name
     if create:
         if directory.exists():
@@ -282,7 +321,9 @@ def main():
     commands = parser.add_subparsers(dest="command", required=True)
     command = commands.add_parser("freeze")
     command.add_argument("name")
-    command.add_argument("--binary", type=Path, required=True)
+    command.add_argument("--binary", type=Path, required=os.name != "nt", help="macOS Rust binary")
+    if os.name == "nt":
+        command.add_argument("--llvm-mingw", type=Path, required=True, help="verified x64 UCRT archive")
     command.add_argument("--source-root", type=Path, default=ROOT)
     for name in ("verify", "goldens"):
         command = commands.add_parser(name)
@@ -294,17 +335,21 @@ def main():
     command.add_argument("--output", type=Path, required=True)
     args = parser.parse_args()
     try:
-        if args.command == "freeze":
+        if args.command == "freeze" and os.name == "nt":
+            if args.binary:
+                raise ValueError("Windows freeze builds the executable from the archived Rust sources")
+            import windows_seed
+            windows_seed.freeze(args.name, args.source_root.resolve(), args.llvm_mingw)
+        elif args.command == "freeze":
             freeze(args.name, args.binary.resolve(), args.source_root.resolve())
         elif args.command == "verify":
-            verify(args.name)
             goldens(args.name, False)
             print(f"Verified {args.name}")
         elif args.command == "goldens":
             goldens(args.name, args.create)
         else:
             rebuild(args.name, args.output.resolve())
-    except (ValueError, KeyError, OSError, subprocess.CalledProcessError) as error:
+    except (ValueError, KeyError, OSError, subprocess.SubprocessError) as error:
         parser.exit(1, f"bootstrap: {error}\n")
 
 

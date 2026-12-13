@@ -4,17 +4,20 @@ XTS (`xtsc`) is a native TypeScript dialect for systems programming. The current
 
 The implementation is intentionally narrow while the safety, ABI and code-generation boundaries settle.
 
-The XTS compiler can build itself on macOS arm64. The pinned Rust seed supplies initial bootstrap and recovery. See the [project status](docs/status.md) for verified builds and features, and the [roadmap](docs/roadmap.md) for TypeScript compatibility and release milestones.
+The XTS compiler can build itself on macOS arm64 and Windows x64. Both hosts can start from a pinned Rust seed or a verified stage2 for that host. See the [project status](docs/status.md) for verified builds and features, and the [roadmap](docs/roadmap.md) for TypeScript compatibility and release milestones.
 
 ## Current slice
 
-- Named and namespace ESM imports for relative modules and the bundled `std`, `json`, `collect`, `strings`, `time`, `os`, `fs`, `net` and `http` modules.
+- Use `std.println(42)` and `std.json.parse("{}")` without imports, or group modules with `import { collect, json, res, strings } from "std";`. Use `collect.Map` and `res.Result` without reserving `Map`, `Result` or `result` in your code. Direct imports and namespace aliases remain available. [Example](examples/standard-library.xts) · [Names and compatibility](docs/spec.md#标准库入口与大小写)
+- On Windows x64, use `path.join(os.cwd(), "config.json")` with `import { os, path } from "std";`. Both `os.arg(1)` and `os.env("XTS_CONFIG")` return `null` for missing values and preserve empty strings. [Configuration path example](examples/windows/config-path.xts) · [Path and process APIs](docs/spec.md#路径与-windows-进程信息)
+- Use `bytes.Buffer` to copy, slice and concatenate byte sequences. On Windows x64, `fs.readText(path)` and `fs.writeText(path, text)` handle UTF-8 files with string paths. Run `xtsc run examples/windows/config-path.xts -- --check editors/vscode/package.json` to validate a JSON file. [Bytes example](examples/bytes.xts) · [UTF-8 and file APIs](docs/spec.md#字节缓冲区与文本文件)
 - Named record types, nested fields, value copying, field-level `readonly`, type imports and generated record declarations for the C and XTS ABIs.
 - Native reference classes support constructors, direct methods, strings, numbers, booleans and inline records with numeric or boolean leaves. Run `xtsc run examples/player-position.xts` to see a coordinate copied by value and a player shared through two references. [Inline record example](examples/player-position.xts) · [String field example](examples/Player.xts)
 - Native `v_object` supports shared identity, mutable own properties, `Object.hasOwn`, and checked extraction from `v_value`. Run `xtsc run examples/v-object.xts`. [Dynamic object semantics](docs/spec.md#216-原生动态对象)
 - Native `Map<K, V>` with integer or UTF-16 string keys and seven scalar value types. `get` returns the stored value or `null`. Run `xtsc run examples/typed-map.xts`. [Typed Map example](examples/typed-map.xts)
 - Native `Set<K>` with the same five key types as Map. Supports `add`, `has`, `delete`, and a read-only `size`. [Set example](examples/set.xts)
-- Explicit JSON serialization and parsing. `json.stringify(oc)` encodes declared fields and `json.parse(text)` returns a tagged result. Run [examples/json.xts](examples/json.xts) for a class round trip.
+- Both collections support synchronous `forEach` in insertion order. Map callbacks receive the value and key. Set callbacks receive the element. Inserting or deleting a key during traversal triggers a runtime error. [Traversal example](examples/collection-order.xts)
+- Explicit JSON serialization and parsing. `json.stringify(oc)` encodes declared fields and `json.parse(text)` returns a tagged result. A `Map<string, V>` becomes a JSON object in insertion order. See the [class round trip](examples/json.xts) and [ordered map example](examples/map-json.xts).
 - Structural interfaces with single or multiple `extends` bases, canonical field projection and field contracts.
 - Discriminated unions with string-literal tags, native value layout, branch narrowing for immutable bindings and exhaustive `switch`.
 - Checked exact `as` numeric conversions, unsafe pointer conversions, process arguments and target `sizeOf`. `u8`, `u32` and `i32` convert to `number` without loss. `usize` converts to `number` only through `2^53`. Integer-to-integer and `number`-to-integer casts check the target range. Implicit numeric widening is not added.
@@ -30,7 +33,7 @@ The XTS compiler can build itself on macOS arm64. The pinned Rust seed supplies 
 - `number` keeps binary64 operations with floating-point contraction disabled.
 - UTF-16 strings, primitive `toString()`, concatenation and interpolated template literals.
 - Native function declarations use `fn`. C interoperability uses `declare fn` and exported `.o` files with generated headers.
-- macOS `.dylib` output with hidden internal symbols and exported C ABI entry points.
+- Native shared libraries with C ABI entry points on macOS (`.dylib`) and Windows (`.dll`).
 - Explicit `unsafe(() => { ... })` blocks for raw pointer and native operations.
 - Typed `Ptr<T>` reads and writes, volatile access, pointer offsets and null checks.
 - A conservatively gated `asm("nop")` form; templates with operands or register clobbers remain future work.
@@ -43,6 +46,35 @@ The XTS compiler can build itself on macOS arm64. The pinned Rust seed supplies 
 The project status tracks pending work on ECMAScript object semantics, user-declared generics, operand-bearing assembly, dynamic loading, static archives, and the npm compatibility process.
 
 ## Usage
+
+### Windows x64
+
+For a portable build, use x64 Windows 10 or 11, Python 3.9+ and the [LLVM-MinGW x64 UCRT archive](https://github.com/mstorsjo/llvm-mingw/releases/download/20261202/llvm-mingw-20261202-ucrt-x86_64.zip). The bootstrap script checks the pinned Windows seed, its golden outputs and the archive digest, then includes Clang in the output. Start with a fresh output directory. [Offline recovery](bootstrap/README.md#windows-离线恢复) works without an installed Rust toolchain or a previous XTS compiler.
+
+```powershell
+py -3 bootstrap/bootstrap.py verify seed-windows-x64-v1-r2
+py -3 bootstrap/self_host.py --llvm-mingw "$HOME\Downloads\llvm-mingw-20261202-ucrt-x86_64.zip" --output dist/xtsc-windows-x64
+py -3 bootstrap/verify_windows.py --bundle dist/xtsc-windows-x64
+py -3 bootstrap/verify_check_server.py --bundle dist/xtsc-windows-x64
+```
+
+With an existing portable build, keep the directory intact. Run these commands from the repository in PowerShell.
+
+```powershell
+$xtsc = ".\dist\xtsc-windows-x64\stage2\xtsc.exe"
+& $xtsc run examples/main.xts
+& $xtsc run examples/standard-library.xts
+& $xtsc run examples/net-async-connect.xts
+& $xtsc run examples/map-json.xts --incremental --cache-dir .\target\xtsc-cache --verbose
+& $xtsc examples/main.xts --release -o .\dist\hello.exe
+& .\dist\hello.exe
+& $xtsc examples/api.xts --emit=obj -o .\dist\api.obj
+& $xtsc examples/api.xts --emit=dll -o .\dist\api.dll
+```
+
+The Windows compiler defaults to whole-program compilation. Use `--incremental` to compile executables and DLLs by module. Add `--cache-dir` to reuse unchanged modules. The [portable Windows build](bootstrap/README.md#windows-分模块构建) links cached executables directly with LLD when the bundled toolchain matches and there are no extra link inputs. The compiler looks for Clang in the order `--cc`, `XTSC_CC`, bundled LLVM-MinGW, then `PATH`. The portable build needs no system-wide Clang installation. See [Windows bootstrap and runtime coverage](bootstrap/README.md#windows-x64) for details.
+
+### macOS arm64
 
 On macOS arm64 with the [bootstrap toolchain](bootstrap/README.md#离线自编与复用-stage2), build a local bundle in a fresh directory on first setup. If you already have a verified bundle, point `xtsc` at its `stage2/xtsc`.
 
@@ -70,9 +102,9 @@ The default native build uses Clang `-O0`. `--release` selects `-O2`. To time a 
 
 Browse the [example index](examples/README.md) for runnable XTS programs and the [15 TypeScript compatibility examples](examples/typescript-compatibility/README.md) for a repeatable comparison with `tsc` and Node.js.
 
-## Install a verified bundle
+## Install a verified bundle on macOS
 
-Install a complete verified self-host bundle with:
+To install a complete verified self-host bundle, run the following commands.
 
 ```sh
 python3 bootstrap/install.py --bundle target/self-host/work-1-http-chunked-candidate
@@ -271,7 +303,7 @@ fn describeNumber(text: string): string {
 }
 ```
 
-`Option<T>` from the same module uses `some` with `value`, or `none`. Use `T | null` for ordinary absence and `Option<T>` when absence must be distinct from a present `null`. `Result<T, E>` represents a fallible operation, such as `strings.parseInt`. The `ok` flag narrows the result to its value or error. An `if const` binding is visible in the condition and both branches. The HTTP router passes `Request<Slice<u8>>` to its synchronous callback. Application code can pass a decoded body to a helper typed as `Request<Body>`. [Runnable example](examples/generic-results.xts) · [Language spec](docs/spec.md#原生静态泛型与返回值)
+`res.Option<T>` uses `some` with `value`, or `none`. Use `T | null` for ordinary absence and `Option<T>` when absence must be distinct from a present `null`. `res.Result<T, E>` represents a fallible operation, such as `strings.parseInt`. You can also use `std.res.Result` or `import { Result } from "res";`. The old `"result"` package path still resolves to the same module. The `ok` flag narrows the result to its value or error. An `if const` binding is visible in the condition and both branches. The HTTP router passes `Request<Slice<u8>>` to its synchronous callback. Application code can pass a decoded body to a helper typed as `Request<Body>`. [Runnable example](examples/generic-results.xts) · [Language spec](docs/spec.md#原生静态泛型与返回值)
 
 ## Function overloads
 
@@ -300,7 +332,9 @@ Generated strings can use storage scoped to a local binding when the compiler ca
 
 ## Standard library
 
-The `net` module provides synchronous IPv4 and IPv6 TCP and UDP on macOS arm64. Run `xtsc run examples/net-ipv6-loopback.xts` for a TCP exchange on `::1`, or `xtsc run examples/net-udp-ipv6-loopback.xts` to send a datagram and reply to its sender. [TCP API](docs/spec.md#28-原生-tcp-标准模块) · [UDP API](docs/spec.md#210-原生-udp-数据报)
+The `net` module provides synchronous IPv4 and IPv6 TCP and UDP on macOS arm64 and Windows x64. Run `xtsc run examples/net-ipv6-loopback.xts` for a TCP exchange on `::1`, or `xtsc run examples/net-udp-ipv6-loopback.xts` to send a datagram and reply to its sender. [TCP API](docs/spec.md#28-原生-tcp-标准模块) · [UDP API](docs/spec.md#210-原生-udp-数据报)
+
+The Windows x64 self-hosted compiler supports `const result = await net.connectAsync(endpoint, 2000)` with IPv4 and IPv6 endpoints. The timeout is in milliseconds and can be omitted. Check `result.ok` and call `net.close(result.stream)` when done. Run `xtsc run examples/net-async-connect.xts` for a [loopback example](examples/net-async-connect.xts).
 
 Established TCP streams support `await net.readAsync(stream, buffer)` and `await net.writeAsync(stream, buffer)` with local fixed byte arrays. Run `xtsc run examples/net-async-loopback.xts` to see a timer trigger while another task waits for the first TCP byte. [Async TCP API](docs/spec.md#212-异步-tcp-收发)
 
@@ -371,10 +405,12 @@ one server process and pass `--snapshot` to the program:
 xtsc run /path/to/static_ts/examples/http-kv-server.xts -- --snapshot
 ```
 
-Each accepted `PUT` atomically replaces `kv.json` in the working directory.
+Each `PUT` copies the committed map, applies the update and encodes it with
+`json.stringify`. The server switches to the new map once it has atomically
+replaced `kv.json` in the working directory.
 A failed save returns HTTP 500 and keeps the previous values in memory and on
 disk. Restart from the same directory to load the saved JSON. A snapshot can
-hold up to 64 keys and 256 KiB of serialized JSON. Writes are synchronous and
+hold up to 64 keys and 256 KiB including the final newline. Writes are synchronous and
 the process stops before listening if an existing snapshot cannot be restored.
 [Snapshot implementation](examples/http-kv-snapshot.xts)
 
@@ -383,11 +419,9 @@ UTF-8 body. Pass a second argument to set a timeout in milliseconds. Run
 `xtsc run examples/http-fetch-async.xts` to see a timer and local HTTP peer run
 while the client is waiting. [HTTP fetch example](examples/http-fetch-async.xts)
 
-Import `std` explicitly wherever you write to standard output.
+The compiler provides `std` by default. An explicit namespace import can still give it another name.
 
 ```ts
-import * as std from "std";
-
 fn main(): void {
   std.print("ready=");
   std.println(true);
@@ -431,7 +465,13 @@ Import `os` to sleep or launch a process. `os.sleepMillis(milliseconds: usize)` 
 
 Import `task` to run work on the runtime's worker pool. Inside `async fn`, `const pending = task.spawn(worker, value)` submits a named XTS function with scalar inputs and returns an inferred `Task<T>`. `await pending` reads its result while keeping the event loop available. An async worker can suspend on `await os.sleep(...)` and release its thread until the timer expires. Try `XTS_TASK_WORKERS=1 xtsc run examples/task-async.xts`. [Task API](docs/spec.md#提交并行计算任务)
 
-Import `fs` for file and directory operations. Paths use UTF-8 byte slices. `fs.readFileInto(path, destination)` fills caller-owned `MutSlice<u8>` storage and returns `FileReadResult` with `bytesRead` and `truncated`. `fs.writeFile(path, data)` returns `FileWriteResult`; it stages a complete file in a private `.xts-io.*` directory, flushes it, restores the complete destination mode, fsyncs it, compares the staged entry with the opened inode and publishes it with one `renameat` call. A guard descriptor keeps that inode alive through the final check. A changed staging entry returns code 12 and leaves the old destination unchanged. Cleanup by name runs only when the parent has no group or other write permission, or has the sticky bit. `fs.fileSize(path)` returns `FileSizeResult`. Reads and size checks open the path once with `O_NONBLOCK|O_CLOEXEC` and verify that descriptor with `fstat`, so a FIFO, device or directory replacement returns code 4 instead of blocking. `fs.listDirectory(path, destination, capacity)` writes complete NUL-separated entry names into caller-owned storage and reports `bytesWritten`, `entryCount` and `truncated`. POSIX names cannot contain NUL, so entry names containing newlines remain recoverable without escaping or ambiguous collisions. `fs.makeDirectory` creates one directory. `fs.removeFile` pins the parent directory, accepts a file or symbolic link, and rejects directories with code 4. `fs.removeDirectory` removes only an empty directory, and `fs.renamePath` atomically replaces a destination on the same filesystem.
+On Windows, `fs.readText(path, maxBytes)` accepts a string path and an optional byte limit, defaulting to 16 MiB. Check `ok` before reading `text`. `fs.writeText(path, text)` replaces the file and reports `bytesWritten` on success. Error 13 means invalid text encoding and error 14 means the file exceeds the read limit. Both APIs preserve the BOM, embedded NUL characters and line endings.
+
+On Windows, `fs.readBytes(path)` returns an owned `bytes.Buffer` in `data` when `ok` is true. The optional second argument limits the number of bytes read, with the same 16 MiB default as `readText`. Pass the buffer directly to `fs.writeBytes(path, data)` for an exact binary copy. [Copy a file](examples/windows/copy-bytes.xts) · [Binary file APIs](docs/spec.md#windows-二进制文件)
+
+On Windows, `fs.fileSize`, `fs.makeDirectory`, `fs.removeFile`, `fs.removeDirectory`, `fs.renamePath` and `fs.listDirectory` accept string paths or UTF-8 byte slices. Both paths in `renamePath` must use the same representation. Use `fs.listDirectory(path)` to get a `DirectoryResult` without `unsafe`. Check `listing.ok` before using `listing.names.size`, `listing.names.has(name)` or `listing.names.forEach(visitor)`. The optional `maxEntries` argument defaults to 65,536. Exceeding it returns code 14 and no partial set. [List a directory](examples/windows/list-directory.xts) · [File and directory example](examples/windows/file-ops.xts) · [Path overloads](docs/spec.md#windows-文件与目录的字符串路径)
+
+The lower-level `fs` file and directory APIs use UTF-8 byte slices for paths. `fs.readFileInto(path, destination)` fills caller-owned `MutSlice<u8>` storage and returns `FileReadResult` with `bytesRead` and `truncated`. `fs.writeFile(path, data)` returns `FileWriteResult`; it stages a complete file in a private `.xts-io.*` directory, flushes it, restores the complete destination mode, fsyncs it, compares the staged entry with the opened inode and publishes it with one `renameat` call. A guard descriptor keeps that inode alive through the final check. A changed staging entry returns code 12 and leaves the old destination unchanged. Cleanup by name runs only when the parent has no group or other write permission, or has the sticky bit. `fs.fileSize(path)` returns `FileSizeResult`. Reads and size checks open the path once with `O_NONBLOCK|O_CLOEXEC` and verify that descriptor with `fstat`, so a FIFO, device or directory replacement returns code 4 instead of blocking. `fs.listDirectory(path, destination, capacity)` writes complete NUL-separated entry names into caller-owned storage and reports `bytesWritten`, `entryCount` and `truncated`. POSIX names cannot contain NUL, so entry names containing newlines remain recoverable without escaping or ambiguous collisions. `fs.makeDirectory` creates one directory. `fs.removeFile` pins the parent directory, accepts a file or symbolic link, and rejects directories with code 4. `fs.removeDirectory` removes only an empty directory, and `fs.renamePath` atomically replaces a destination on the same filesystem.
 
 Errors use stable codes 1 through 8 for invalid paths, missing files, permissions, wrong node type, long paths, exhausted space, other I/O failures and close failures. Directory and mutation APIs add 9 for an existing target, 10 for a non-empty directory and 11 for a cross-device rename. File publication adds 12 when its staging directory or temporary entry changes unexpectedly. Paths must be shorter than 1,024 UTF-8 bytes, with a maximum accepted length of 1,023 bytes. The implementation currently targets macOS arm64 regular files and directories; append, streaming and offset I/O, recursive deletion, metadata and parent-directory sync are not provided.
 
@@ -441,15 +481,15 @@ Process APIs use a length-bounded, NUL-separated argument slice. `os.runCommand(
 
 ## VS Code
 
-The zero-dependency extension in `editors/vscode` registers `.xts`, highlights native types and intrinsics, provides snippets, completes namespace functions after `.`, checks and lints files on save, shows inferred local types as inlay hints, and exposes a document formatting provider backed by `xtsc fmt --stdin`. Checks use the Rust seed's persistent `xtsc check-server` when available, reusing parsed modules and unchanged function checks within one VS Code window. A compiler that does not support the protocol automatically falls back to one process per request. The extension contributes itself as the default `static-ts` formatter and adds Format and Lint buttons to the editor title bar. The editor's Run button saves the current file and runs `xtsc run` in the integrated terminal.
+The zero-dependency extension in `editors/vscode` registers `.xts`, highlights native types and intrinsics, provides snippets, completes namespace functions after `.`, checks and lints files on save, shows inferred local types as inlay hints, and exposes a document formatting provider backed by `xtsc fmt --stdin`. The Rust workspace build and the current Windows self-hosted driver provide `xtsc check-server` for checks and lint. They reuse parsed modules and eligible function checks within one VS Code window. A compiler that does not support the protocol automatically falls back to one process per request. The extension contributes itself as the default `static-ts` formatter and adds Format and Lint buttons to the editor title bar. The editor's Run button saves the current file and runs `xtsc run` in the integrated terminal.
 
 ```sh
 code --extensionDevelopmentPath="$PWD/editors/vscode"
 ./editors/vscode/package-vsix.sh
-code --install-extension dist/static-ts-vscode-0.1.30.vsix
+code --install-extension dist/static-ts-vscode-0.1.64.vsix
 ```
 
-Set `staticTs.compilerPath` to the absolute path of the verified `stage2/xtsc`. When the compiler path is left as `xtsc`, the extension selects `xtsc` from `PATH`, then falls back to the workspace release or debug build. The Rust workspace build provides the persistent check protocol. Set `staticTs.checkServer` to `false` to force one process per check or lint. A packaged `.vsix` can be installed with `code --install-extension <file>.vsix`. Enable VS Code's standard `editor.formatOnSave` setting to format through the registered provider on each save.
+Set `staticTs.compilerPath` to the absolute path of the verified `stage2/xtsc`. When the compiler path is left as `xtsc`, the extension selects `xtsc` from `PATH`, then falls back to the workspace release or debug build. On Windows, point the extension at `stage2/xtsc.exe` in the [Windows bundle](bootstrap/README.md#windows-分模块构建). The XTS output channel shows the selected compiler and transport. Set `staticTs.checkServer` to `false` to force one process per check or lint. A packaged `.vsix` can be installed with `code --install-extension <file>.vsix`. Enable VS Code's standard `editor.formatOnSave` setting to format through the registered provider on each save.
 
 ## Bootstrap lexer
 
@@ -502,7 +542,7 @@ Exported functions check every `Slice<T>`, `MutSlice<T>` and `string` argument b
 
 ## Build cache
 
-The self-hosted XTS compiler uses opt-in C/ABI and object caches via `--cache-dir` or `XTSC_CACHE_DIR`. Add `--incremental` to reuse individual module objects when building an executable or dynamic library. Each module tracks the function signatures and type layouts it uses. Linking always reads the current inputs. [XTS cache behavior and benchmarks](bootstrap/README.md#xts-驱动构建原生产物)
+The self-hosted XTS compiler uses opt-in C/ABI and object caches via `--cache-dir` or `XTSC_CACHE_DIR`. Linking always reads the current inputs. On [Windows x64](bootstrap/README.md#windows-分模块构建) and macOS arm64, add `--incremental` to reuse individual module objects. `--verbose` reports how many objects were reused and compiled. Each module tracks the function signatures and type layouts it uses. [XTS cache behavior and benchmarks](bootstrap/README.md#xts-驱动构建原生产物)
 
 ### Rust seed cache
 

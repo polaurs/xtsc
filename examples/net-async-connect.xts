@@ -1,0 +1,45 @@
+import * as net from "net";
+import { TcpListener, TcpStream } from "net";
+import * as std from "std";
+
+async fn exchange(listener: TcpListener, client: TcpStream): Promise<boolean> {
+  const accepted = await net.acceptAsync(listener);
+  if (!accepted.ok) { return false; }
+  const peer = accepted.stream;
+  const ping: Array<u8, 1> = [42];
+  const sent = await net.writeAsync(client, ping, 0, 2000);
+  let buffer: Array<u8, 1>;
+  const read = await net.readAsync(peer, buffer, 2000);
+  net.close(peer);
+  return sent.ok && sent.bytesWritten == 1 && read.kind == "ok" && read.bytesRead == 1 && buffer[0] == 42;
+}
+
+async fn main(): Promise<i32> {
+  const v4 = net.listen(net.ipv4(127, 0, 0, 1, 0));
+  if (!v4.ok) { return 1; }
+  const connected = await net.connectAsync(net.ipv4(127, 0, 0, 1, v4.listener.port), 2000);
+  if (!connected.ok) {
+    net.close(v4.listener);
+    return 2;
+  }
+  const first = await exchange(v4.listener, connected.stream);
+  net.close(connected.stream);
+  net.close(v4.listener);
+  if (!first) { return 3; }
+  std.println("IPv4 connected");
+
+  const v6 = net.listen(net.ipv6("::1", 0));
+  if (!v6.ok) { return 4; }
+  const endpoint = net.ipv6("::1", v6.listener.port);
+  const connected6 = await net.connectAsync(endpoint);
+  if (!connected6.ok) {
+    net.close(v6.listener);
+    return 5;
+  }
+  const second = await exchange(v6.listener, connected6.stream);
+  net.close(connected6.stream);
+  net.close(v6.listener);
+  if (!second) { return 6; }
+  std.println("IPv6 connected");
+  return 0;
+}

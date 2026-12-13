@@ -1,8 +1,8 @@
 # XTS v0.1 技术规格
 
-**状态** 本机自举已验证，正式发布待验收 · 2026-11-30
+**状态** macOS arm64 与 Windows x64 已本机自举，正式发布待验收 · 2026-12-13
 
-XTS 编译器已能从 `.xts` 模块经静态检查生成 C11，再交由 Clang 生成原生产物。固定 Rust seed 用于首次引导和恢复。`.xts` 统一承载实现和原生声明。当前验收与后续推进见[项目状态](status.md)。
+XTS 编译器已能从 `.xts` 模块经静态检查生成 C11，再交由 Clang 生成原生产物。macOS arm64 和 Windows x64 均使用各自的固定 Rust seed，两个宿主也可从各自已验证的 stage2 重建。`.xts` 统一承载实现和原生声明。当前验收与后续推进见[项目状态](status.md)。
 
 ## 1. 产品和交付范围
 
@@ -18,7 +18,8 @@ XTS 的原生语义由本规格定义。语言特性以 `.xts` 程序在 `xtsc` 
 | v0.1 原生互操作 | 宿主指针和内联汇编、静态归档 `.a`、动态加载 `.dylib`。 |
 | v0.1 npm 兼容 | 显式适配器、常驻 Node.js 子进程、CJS、ESM 和与目标匹配的 Node-API `.node`。 |
 | FaaS 轨道（已挂起） | 调用级上下文、有界调度和显式 I/O 权限。见 [FaaS 隔离 ADR](adr/0002-faas-runtime-isolation.md)。 |
-| 后续平台 | Linux `.so` 和 Windows `.lib`、`.dll` 由各自的宿主工具链与测试环境验收。 |
+| Windows x64 | LLVM-MinGW UCRT 宿主，支持整程序缓存、分模块增量构建、`.exe`、`.obj`、`.dll` 与 C ABI 导出。默认使用固定 seed 离线恢复，`.lib` 待验收。[Windows 自举](../bootstrap/README.md#windows-离线恢复) |
+| 后续平台 | Linux `.so` 由目标宿主工具链与测试环境验收。 |
 | 后续高级抽象 | 扩展引用类字段类型、动态接口分派和闭包，按需链接托管运行库。 |
 
 `.ts` 适配层已支持泛型函数单态化、闭包转换和普通类。函数值使用代码编号、环境指针与身份编号，捕获绑定通过共享 cell 保留赋值和迭代语义。普通类通过实例指针共享字段，按身份编号比较。入口级分配区在正常结束时统一回收，长期运行的可达性回收与原生 XTS 的闭包和类语法继续推进。 [转换工具](../tools/typescript/README.md)
@@ -50,7 +51,8 @@ NodeNext 的 ESM → CommonJS 具名与 namespace 导入保留合成命名空间
 - 编译入口和相对导入只读取 `.xts` 源文件。无扩展名的 `foo` 依次查找 `foo.xts` 和 `foo/index.xts`。显式路径必须使用 `.xts` 扩展名。
 - `--emit=decl` 生成导出实现的原生 ABI 声明及签名所需的记录布局，无法跨 ABI 的签名会报错。默认输出 `<输入名>.d.xts`，也可用 `-o` 指定其他 `.xts` 路径。生成文件使用普通 `.xts` 语义，调用方通过相对导入读取声明，并链接对应的原生产物。包名、版本、依赖、目标平台和链接参数属于独立的包清单，当前包系统尚待实现。
 - 原生模块使用可静态解析的相对 ESM 导入和编译器内建模块。导出限于函数、类型和编译期常量。npm 入口通过适配器显式绑定，由 Node.js 解析包内依赖。
-- 标准库通过显式导入使用。`import * as std from "std"` 导入函数命名空间，`import { print, println } from "std"` 也可直接导入函数。`std` 还导出 `abs`、`min`、`max`、`floor`、`ceil`、`round`、`trunc`、`sqrt`、`cbrt`、`pow`、`exp`、`log`、`log2`、`log10`、`sin`、`cos`、`tan`、`asin`、`acos`、`atan`、`atan2`、`hypot` 和 `fmod`，浮点函数沿用宿主 C 数学库的非有限值、定义域和舍入行为。`abs` 有 `number` 与 `i32` 重载，`i32` 的最小值 `-2147483648` 触发语言级整数溢出 trap，不调用 C 的未定义行为。相对模块也支持命名空间导入。值可通过 `alias.function(...)` 调用，类型使用具名导入。标准库导入进入静态依赖图。基础运算、模板插值和基本类型的 `.toString()` 属于语言语义。
+- 标准库根命名空间 `std` 默认可用，`std.println(1)` 和 `std.json.parse("{}")` 无需导入。裸函数名仍需导入。支持 `import { collect, fs, json, res } from "std"`，保留 `import * as std from "std"`、`import * as lib from "std"` 和独立模块导入。见[标准库入口与大小写](#标准库入口与大小写)。
+- `std` 还导出 `abs`、`min`、`max`、`floor`、`ceil`、`round`、`trunc`、`sqrt`、`cbrt`、`pow`、`exp`、`log`、`log2`、`log10`、`sin`、`cos`、`tan`、`asin`、`acos`、`atan`、`atan2`、`hypot` 和 `fmod`，浮点函数沿用宿主 C 数学库的非有限值、定义域和舍入行为。`abs` 有 `number` 与 `i32` 重载，`i32` 的最小值 `-2147483648` 触发语言级整数溢出 trap，不调用 C 的未定义行为。相对模块也支持命名空间导入。可通过 `alias.function(...)` 调用导出的函数，通过 `alias.Type` 引用导出的类型，也可直接具名导入。标准库导入进入静态依赖图。基础运算、模板插值和基本类型的 `.toString()` 属于语言语义。
 - `time` 提供 `unixMillis`、`monotonicNanos`、`utcFromUnixSeconds`、`utcFromUnixMillis`、`unixSecondsFromUtc`、`utcIso` 和 `formatUtc`。`unixSecondsFromUtc` 用 `UnixSecondsResult` 返回成功秒值或 1 到 5 的稳定字段错误码，多个字段同时非法时按 `1 > 5 > 2 > 3 > 4` 选择代码。`utcIso` 对 9999 年以后的扩展年份添加 ISO 8601 正号。格式化函数信任调用方提供的 `DateTime` 字段。`DateTime` 是用于注解和记录字段的类型，通过 UTC 工厂构造，不能作为函数直接调用。`std`、`time`、`os`、`fs` 的函数只在当前 XTS 编译单元内使用。
 - 通过 `import * as fs from "fs"` 或具名导入使用文件和目录接口。`readFileInto(path: Slice<u8>, destination: MutSlice<u8>): FileReadResult` 最多写入目标长度字节，并在目标已满且文件仍有剩余内容时返回 `truncated: true`。`writeFile(path: Slice<u8>, data: Slice<u8>): FileWriteResult` 在目标父目录内创建 `0700` 的 `.xts-io.*` 暂存目录和 `publish.*` 文件，完成写入、刷新、权限恢复和文件同步后，以 `(st_dev, st_ino, 类型)` 核对暂存目录与文件，再用 `renameat` 原子发布。既有普通文件只复制完整权限位，发布后的 owner 和 group 是调用进程的 effective uid 和 gid，ACL、扩展属性与时间戳不保留。guard 描述符保持暂存 inode 到最终检查结束，暂存项缺失、变为符号链接或换成不同 inode 时返回码 12 并保留旧目标。成功后按名字清理自有暂存项只在父目录无 group/other 写权限或带 sticky 位时执行，其他可写父目录允许遗留空暂存目录，unowned 条目不会被删除。目标路径是有效符号链接且链接目标为普通文件，或是悬空符号链接时，替换链接本身而保留目标内容；链接目标为目录等非普通节点时返回码 4。`fileSize(path: Slice<u8>): FileSizeResult` 返回普通文件字节数。读取和大小查询以 `O_NONBLOCK|O_CLOEXEC` 打开路径一次，再对同一描述符执行 `fstat` 并核对普通文件类型，因此并发替换为 FIFO、设备或目录时返回码 4，不会阻塞等待或读取未验证的目标。路径是长度小于 1,024 字节的 UTF-8 字节切片，最大可接受 1,023 字节，拒绝空路径和嵌入 NUL，最终组件另受宿主文件系统名称上限约束。稳定错误码 1 到 8 分别表示无效路径、不存在、权限、普通文件检查拒绝的 FIFO、设备或目录、路径过长、空间不足、其他 I/O 失败和关闭失败，文件发布以 12 表示暂存身份变化。Unix socket 当前可能先在 `open` 返回 `ENXIO` 并映射为通用 I/O 错误 7，尚未纳入码 4 的非普通文件保证，后续需要明确契约。`0700` 暂存目录在完成打开后阻止其他 UID 替换 `publish.*`，但 group/other 可写且无 sticky 位的父目录不提供无条件跨 UID 隔离。同 euid 进程、root 和可获得暂存目录 ACL 权限的主体可以在最终检查与 `renameat` 之间替换源项，也可以竞争最终目标名。Darwin 没有 rename-from-fd，该窗口不能消除，`writeFile` 不提供最终名字独占所有权或 writer 串行化。
 - 目录与文件系统变更沿用同一错误表，并新增 9 已存在、10 目录非空、11 跨设备重命名。`listDirectory(path: Slice<u8>, destination: Ptr<u8>, capacity: usize): DirEntryListResult` 以单个 `0x00` 分隔完整条目名，跳过 `.` 和 `..`，顺序为宿主目录顺序且不排序。POSIX 文件名不能包含 NUL，因此含换行或任意其他非 NUL 字节的名称都能无歧义恢复。条目要么完整写入，要么不写，`truncated` 表示至少还有一个条目放不下，成功结果同时返回 `bytesWritten` 与 `entryCount`。目标参数使用指针加容量，调用方必须在 `unsafe` 中承担可写存储与生存期责任；这是固定数组到 `MutSlice<T>` 的安全构造落实前的显式边界。`makeDirectory` 只创建一级目录，权限为 `0777` 经进程 umask 过滤；`removeFile` 先以 `O_DIRECTORY|O_CLOEXEC` 固定父目录，再对最终组件执行 `fstatat(AT_SYMLINK_NOFOLLOW)` 和 `unlinkat`，因此父路径符号链接在操作期间改向不会把删除重定向到另一个目录。它接受普通文件和任意目标的符号链接，目录及以 `/` 结尾的路径返回 4；最终名字仍受同目录内名字替换竞态影响，因为 Darwin 没有按 descriptor 删除名字的操作。`removeDirectory` 只删除空目录，否则返回 10；`renamePath` 在同一文件系统内原子替换目标，跨设备返回 11。当前实现仅在 macOS arm64 验收，目录项布局只按 Darwin arm64 读取名称长度与名称偏移。不提供追加、流式或偏移读写、递归删除、元数据、符号链接创建或父目录同步；目标写入会改变 inode，不保留所有者、ACL、扩展属性或时间戳。
@@ -74,7 +76,7 @@ NodeNext 的 ESM → CommonJS 具名与 namespace 导入保留合成命名空间
 
 `type Box<T> = { readonly value: T; };` 声明具名泛型记录。判别联合使用相同的类型参数列表。类型参数只在声明体中可见，实例化写完整的类型实参，例如 `Box<u32>`。不同实参形成不同的名义类型，即使实参没有出现在字段中。每个实例按定义模块、声明和规范化类型实参复用。实例化按具体字段规则检查布局、只读和借用。仅使用到的实例进入 AOT 布局，判别联合仍以整数标签和载荷存储。泛型实例可跨 XTS 源码模块调用，在 C 头中省略相应签名，`declare fn` 和 `--emit=decl` 拒绝该签名。
 
-普通缺值使用 `T | null`，可省略的尾部参数使用 `value?: T`。需要区分正常缺失与显式空值时，库可以使用 `Option<T>`。必须把失败原因交给调用方时，使用 `Result<T, E>`。两种类型从 `result` 具名导入，用有明确类型上下文的对象字面量构造。`Result` 用布尔 `ok` 收窄，`Option` 继续按 `kind` 收窄。标签和载荷字段都只读。
+普通缺值使用 `T | null`，可省略的尾部参数使用 `value?: T`。需要区分正常缺失与显式空值时，库可以使用 `Option<T>`。必须把失败原因交给调用方时，使用 `Result<T, E>`。通过 `res.Option` 和 `res.Result` 引用这两种类型，或从 `"res"` 具名导入。构造时使用有明确类型上下文的对象字面量。`Result` 用布尔 `ok` 收窄，`Option` 继续按 `kind` 收窄。标签和载荷字段都只读。
 
 | 类型 | 变体 | 使用场景 |
 | --- | --- | --- |
@@ -85,7 +87,7 @@ NodeNext 的 ESM → CommonJS 具名与 namespace 导入保留合成命名空间
 
 `if result.ok` 的成功分支可读 `result.value`，`else` 可读 `result.error`。也可写 `if const result = parseInt(text); result.ok { ... } else { ... }`。带初始化的 `if` 等价于在一个局部块中先声明绑定，再执行普通 `if`。整条语句结束时，绑定和块内的类型收窄都随作用域结束。
 
-[标准类型](../stdlib/result.xts) · [运行示例](../examples/generic-results.xts) · [泛型验收](../bootstrap/verify_generics.py)
+[标准类型](../stdlib/res.xts) · [运行示例](../examples/generic-results.xts) · [泛型验收](../bootstrap/verify_generics.py)
 
 #### 静态泛型函数
 
@@ -146,6 +148,161 @@ switch-arm       ::= "case" (string-literal | boolean-literal) ":" block
 
 interface 方法仍然只做静态见证，`switch` 不提供基于运行时类型或方法表的动态分派。
 
+#### 标准库入口与大小写
+
+原生 XTS 的 `std` 是编译时命名空间。调用 `std.json.parse`、从 `"std"` 导入 `json` 再调用 `json.parse`、直接从 `"json"` 导入 `parse` 都绑定同一份声明。仅使用 JSON 时，编译入口模块和 `json.xts` 即可。编译器按真实文件路径合并依赖，各模块沿用既有的函数裁剪规则。
+
+| 用途 | 规则 | 示例 |
+| --- | --- | --- |
+| 标准模块名和文件名 | 小写 ASCII，后续可带数字 | `std`、`fs`、`json`、`net.xts` |
+| 函数、方法、字段、形参和局部变量 | lowerCamelCase | `readFileInto`、`forEach`、`timeoutMs` |
+| 类型、类、接口和类型参数 | PascalCase | `Map`、`Result<T, E>`、`TcpStream` |
+| 缩写和版本号 | 缩写按一个单词处理，数字紧跟其后 | `jsonResponse`、`decodeUtf8`、`JwtError`、`Ipv6Endpoint` |
+| 语言原生标量、协议字面量与外部链接名 | 沿用语言、协议或宿主约定的拼写 | `i32`、`HS256`、`open` |
+
+自举版提供 13 个子命名空间 `bytes`、`collect`、`fs`、`http`、`json`、`jwt`、`net`、`os`、`path`、`res`、`strings`、`task`、`time`。从 `"std"` 组合导入时使用小写模块名。`print`、`println` 和数学函数仍可在根入口调用或具名导入。
+
+```ts
+import { collect, res, strings } from "std";
+
+fn main(): void {
+  const result: res.Result<i32, u8> = strings.parseInt("8080");
+  if (!result.ok) { return; }
+  const ports = new collect.Map<string, i32>();
+  ports.set("http", result.value);
+  std.println(ports.get("http"));
+}
+```
+
+`Map`、`Set` 属于 `collect`，`Result`、`Option` 属于 `res`。原先从 `"std"` 直接导入这四个名字的代码需要迁移到模块限定名，或改用 `import { Map, Set } from "collect";` 和 `import { Result, Option } from "res";`。旧包路径 `"result"` 兼容直接导入，两种路径指向同一份 `res.xts`。使用旧版 `--std` 目录时，缺少 `res.xts` 才会查找 `result.xts`。
+
+局部变量可以命名为 `result`。若作用域中已有 `res` 或 `collect`，可直接使用 `std.res.Result`、`new std.collect.Map<string, i32>()`，也可以用 `import * as lib from "std";` 后写 `lib.res.Result`。限定名可用于类型注解、泛型实参和构造器。编译器只允许访问目标模块已导出的声明。
+
+工作区 Rust 引导编译器的子模块限 `fs`、`os`、`time`，已归档的 seed 保持原能力。
+
+标识符与包名区分大小写，Windows 也遵循这一规则。用户已有的局部变量、声明和显式导入优先于隐式 `std`。同一作用域内重复的显式导入仍然报错。标准 `net` 的四个旧类型名保留具名导入兼容，`IPv4Endpoint`、`IPv6Endpoint`、`IPv6Address`、`IPv6SocketAddress` 分别绑定到相应的 `Ipv` 拼写。两种拼写共享同一类型身份，补全和新示例统一使用新名称。
+
+[组合导入示例](../examples/standard-library.xts) · [标准库命名和用例检查](../bootstrap/test_standard_library.py)
+
+#### 路径与 Windows 进程信息
+
+`path` 只处理字符串，不访问文件系统、展开环境变量或查询当前目录。两种 `join` 重载分别接受两个或三个字符串。下列路径规则适用于 Windows x64 自举版。
+
+| 调用 | 行为 |
+| --- | --- |
+| `path.join(left, right)`、`path.join(left, middle, right)` | 忽略空段，插入分隔符后统一规范化。全部为空时返回 `.`。有根路径应放在第一段，后续段不会替换先前路径。 |
+| `path.normalize(input)` | 接受 `/` 和 `\`，输出 `\`。合并连续分隔符及 `.`，消去可抵消的 `..`，保留相对路径开头无法抵消的 `..`。`..` 不能越过盘符根或 UNC 共享根。保留末尾分隔符，空输入返回 `.`。 |
+| `path.dirname(input)`、`path.basename(input)` | 分别取目录和最后一段，保留选中部分的原始拼写。普通单文件名的目录为 `.`。 |
+| `path.extname(input)` | 取末段最后一个扩展名，含前导点。`.env` 返回空串，`.env.local` 返回 `.local`。 |
+| `path.isAbsolute(input)` | 返回布尔值。`C:\data`、`\data` 和 `\\host\share` 为真，`C:data` 和空串为假。 |
+
+Windows 进程信息可以通过 `import { os, path } from "std";` 或 `std.os`、`std.path` 使用。
+
+| 调用 | 返回值 |
+| --- | --- |
+| `os.platform()` | Windows 版返回字符串 `"windows"`。 |
+| `os.argCount()`、`os.arg(index)` | 数量是 `usize`，包含索引 0 的程序名。索引类型为 `usize`，结果为 `string \| null`。越界返回 `null`，显式空参数保留为空串。 |
+| `os.env(name)` | 以 Windows 的大小写规则读取环境变量，结果为 `string \| null`。空值保留为空串。缺失、读取失败、空名称或名称含 `NUL`、`=` 时返回 `null`。 |
+| `os.cwd()` | 读出当前工作目录字符串。系统调用失败时触发运行时错误。 |
+
+[配置路径示例](../examples/windows/config-path.xts) 优先使用显式输入路径，其次是 `XTS_CONFIG`，最后是工作目录下的 `config.json`。示例拒绝空串和 `C:file` 这类依赖每个盘符当前目录的输入。默认只打印路径，`--check` 读取并校验 JSON，`--copy 目标文件` 校验后复制原文并读回核对。
+
+#### Windows 文件与目录的字符串路径
+
+Windows 自举版为下列 `fs` 操作提供 `string` 路径重载。原有 `Slice<u8>` 路径重载仍可使用。两种写法共用 Win32 操作和错误码。路径不得为空或含 NUL，必须能表示为有效 UTF-8，编码后最多为 1023 字节。路径无效返回 1，过长返回 5。字符串路径的调用无需手工编码或构造字节数组。
+
+| 调用 | 行为 |
+| --- | --- |
+| `fs.fileSize(path)` | 返回 `FileSizeResult`。成功时 `size` 是普通文件的字节数，文件缺失返回错误码 2，目录返回 4。 |
+| `fs.makeDirectory(path)` | 创建一级目录。已存在时返回 9，不自动创建父目录。 |
+| `fs.removeFile(path)`、`fs.removeDirectory(path)` | 分别删除文件和空目录。删除非空目录返回 10，不递归删除。 |
+| `fs.renamePath(source, target)` | 移动或重命名文件和目录。两个参数都用字符串或都用字节切片。目标为已存在的文件时可能替换它。 |
+| `fs.listDirectory(path: string)`、`fs.listDirectory(path: string, maxEntries: usize)` | 返回 `DirectoryResult`。成功时 `names` 为 `collect.Set<string>`，失败时 `code` 为 `u8`。默认上限 65,536 项。 |
+| `fs.listDirectory(path, destination, capacity)` | 输出是调用方提供的可写缓冲区，指针操作需要 `unsafe`。条目以 NUL 分隔，容量不足时设置 `truncated`，不写入半个名称。 |
+
+创建、删除和重命名均返回 `FsResult`，失败时读取 `code`。[示例](../examples/windows/file-ops.xts) 只在本次成功创建的目录中操作。[两种路径接口的回归测试](../bootstrap/verify_fs_paths.py)
+
+#### Windows 安全目录枚举
+
+`fs.listDirectory` 同步读取一级目录中的文件和子目录名称，跳过 `.` 和 `..`。名称不带父路径，按系统发现顺序加入集合，不排序。同名条目按集合规则去重，每个读到的条目都计入上限。名称由运行库持有，关闭搜索句柄、重命名或删除文件后仍可使用。枚举期间其他进程的修改可能影响结果。
+
+`maxEntries` 为零时只有空目录会成功。普通文件返回 4，名称编码无效返回 13，超过上限返回 14。失败时没有部分集合。需要自行处理截断或复用缓冲区时可使用三参数重载。
+
+```xts
+import { fs } from "std";
+
+fn main(): void {
+  const listing = fs.listDirectory(".", 1024);
+  if (!listing.ok) {
+    std.println(listing.code);
+    return;
+  }
+  listing.names.forEach((name) => { std.println(name); });
+}
+```
+
+自举编译器允许判别联合用 `readonly` 字段保存非空的标准 `Set` 和 `Map` 引用。字段不能重新赋值，集合内容仍能通过集合方法修改。读取 `names` 前必须通过 `ok` 缩窄类型。包含这类引用的结果不能传入原生声明或作为裸指针元素。[完整示例](../examples/windows/list-directory.xts) · [回归测试](../bootstrap/verify_fs_directory.py)
+
+#### 字节缓冲区与文本文件
+
+`bytes.Buffer` 是拥有自身存储的只读字节序列。`length` 和下标以字节为单位。将它传给其他同步函数无需手动释放内存。切片和拼接会复制数据。`storage` 是实现使用的只读存储字段，可能含有任意二进制数据。请通过模块函数创建和解码，手工拼出的无效存储长度或尾部填充会触发运行时检查。当前异步帧不支持把这种记录直接保存为局部变量。
+
+| 调用 | 行为 |
+| --- | --- |
+| `bytes.from(data)` | 复制 `Slice<u8>`，保留零字节和非文本数据。 |
+| `bytes.fromUtf8(text)` | 编码为 UTF-8。成功时从 `EncodeResult.value` 取得缓冲区。未配对的 UTF-16 代理项导致 `ok` 为假。 |
+| `bytes.toUtf8(buffer)` | 严格解码。成功时从 `DecodeResult.text` 取得字符串。非法或不完整的 UTF-8 导致 `ok` 为假。 |
+| `bytes.at(buffer, index)` | 下标为 `usize`，从零开始。返回 `u8`，越界返回 `null`。 |
+| `bytes.slice(buffer, start, end)` | 复制字节区间 `[start, end)`，上界最多到缓冲区末尾。起点越界或区间倒置时得到空缓冲区。 |
+| `bytes.concat(left, right)` | 按顺序拼接两个缓冲区。可以先拼接分块的多字节字符，再解码。 |
+
+Windows 自举版提供同步文本文件接口。三个入口共用严格 UTF-8 编解码，保留 BOM、内嵌 NUL 和原换行符，不自动添加 BOM 或末尾换行。
+
+| 调用 | 行为 |
+| --- | --- |
+| `fs.readText(path)`、`fs.readText(path, maxBytes)` | 读取整个普通文件。默认上限 16 MiB，可用 `usize` 指定原始字节上限，恰好达到上限仍成功。上限为零时只接受空文件。成功时读取 `TextReadResult.text`，失败时读取 `code`，不返回截断内容。 |
+| `fs.writeText(path, text)` | 先验证并编码完整字符串，再沿用 `writeFile` 的同目录临时文件和原子替换。成功时 `FileWriteResult.bytesWritten` 是实际写入的 UTF-8 字节数。写入空串会发布空文件。 |
+
+路径类型均为 `string`。路径为空、含 NUL 或无效 UTF-16 时返回错误码 1，UTF-8 路径达到 1024 字节时返回 5。文件缺失返回 2。错误码 12 保留给已有的文件发布冲突。文本内容编码无效返回 13，读取超出上限返回 14。需要按固定容量读入已有缓冲区时仍可使用 `fs.readFileInto`。
+
+下面的文本示例先解析 JSON，再保存原文。
+
+```ts
+import { fs, json } from "std";
+
+fn main(): i32 {
+  const input = fs.readText("配置.json", 1048576);
+  if (!input.ok) { return 1; }
+  if (!json.parse(input.text).ok) { return 2; }
+  const output = fs.writeText("配置副本.json", input.text);
+  if (!output.ok) { return 3; }
+  std.println(output.bytesWritten);
+  return 0;
+}
+```
+
+[字节示例](../examples/bytes.xts) · [字节验收](../bootstrap/verify_bytes.py) · [文件验收](../bootstrap/verify_fs_text.py)
+
+#### Windows 二进制文件
+
+`fs.readBytes(path: string)` 和 `fs.readBytes(path: string, maxBytes: usize)` 返回 `fs.BytesReadResult`。当 `ok` 为真时，`data` 是独立持有的只读 `bytes.Buffer`，`data.length` 为实际文件大小。覆盖源文件不会影响已读出的内容。默认上限 16 MiB，恰好达到上限可以读取。超限返回错误码 14，不返回部分数据。零上限只允许空文件。
+
+`fs.writeBytes(path: string, data: bytes.Buffer)` 返回 `fs.FileWriteResult`。成功时 `bytesWritten` 等于 `data.length`，即使长度为奇数也不会写出存储的补齐字节。使用与 `writeText` 相同的路径限制和原子替换过程，空缓冲区写出空文件。缓冲区长度或填充无效时返回错误码 1，保留目标文件。文件内容不做文字解码，不增减 BOM 或转换换行，允许零字节及任意非法 UTF-8 序列。
+
+```ts
+import { fs } from "std";
+
+fn copy(source: string, destination: string): i32 {
+  const input = fs.readBytes(source);
+  if (!input.ok) { return 1; }
+  const output = fs.writeBytes(destination, input.data);
+  if (!output.ok) { return 2; }
+  return 0;
+}
+```
+
+[命令行复制示例](../examples/windows/copy-bytes.xts) · [二进制读写验收](../bootstrap/verify_fs_bytes.py)
+
 ### 2.2 数值和字符串
 
 - `number` 使用 binary64。支持的浮点运算保留 JavaScript 对 NaN、无穷、负零和求值顺序的语义。生成 C 时关闭会改变这些结果的浮点优化和隐式浮点乘加融合。
@@ -175,13 +332,15 @@ interface 方法仍然只做静态见证，`switch` 不提供基于运行时类�
 
 通过 `import * as json from "json";` 使用模块，也可具名导入。调用 `json.stringify(value)` 时，编译器依据实参的静态类型选择编码器。记录和原生类按声明顺序编码字段，实参只求值一次。布尔和数值写为 JSON 标量，非有限浮点数写为 `null`，字符串按 JSON 规则转义。元素为标量的定长数组和切片写为 JSON 数组。裸指针及含不可编码字段的静态类型在编译时报告错误。
 
+`json.stringify` 将原生 `Map<string, V>` 编码为 JSON 对象，支持下节列出的七种值类型。成员按键首次插入的顺序写出，包括看起来像整数的字符串键。覆盖值保留位置，删除再插入排到末尾。空表写作 `{}`，可空 Map 的空值写作 `null`。键与字符串值使用相同的转义规则。整数键 Map 和 Set 会在检查时报告 `unsupported_json_type`。[示例](../examples/map-json.xts) · [测试](../bootstrap/verify_json.py)
+
 `json.parse(text)` 读取一份完整的 JSON 文本。成功得到 `{ ok: true, value: Value }`，失败得到 `{ ok: false, offset: usize }`，偏移从 0 开始，以 UTF-16 码元计。嵌套容器最多 256 层，读出的 number 使用 binary64。根据 `Value.kind` 区分 null、boolean、number、string、array、object。解析对象后，应用可校验所需字段并显式调用类构造器。
 
 `get(obj, key)`、`at(array, index)` 和 `keyAt(obj, index)` 返回 `ok`、`missing` 或 `error`。存在且为 null 的字段得到 `ok`，其值的 `kind` 是 `"null"`。按键查找重复键取最后一项，枚举按源码顺序保留重复项。容器保留已验证的文本，每次查找扫描该容器。序列化动态容器会再次验证其标签和文本，压紧字符串外部的空白并保留成员顺序及数字原拼写。例如回写解析得到的整个 `[1e400]` 仍得到 `[1e400]`；单独读取第 0 项得到浮点正无穷，回写该数值得到 `null`。手工构造的非法容器在序列化时触发 trap。[可运行示例](../examples/json.xts) · [模块接口](../stdlib/json.xts)
 
 ### 2.6 原生 Map 与具体类特化
 
-通过 `import { Map } from "collect";` 导入。构造时写出键和值的类型，例如 `new Map<string, i32>()`。赋值和传参共享同一实例，扩容后原有别名继续有效。
+用 `new std.collect.Map<string, i32>()` 直接创建，也可在 `import { collect } from "std";` 后写 `new collect.Map<string, i32>()`。下文使用 `import { Map } from "collect";` 的简写。赋值和传参共享同一实例，扩容后原有别名继续有效。
 
 标准模块名固定为 `collect`。早期草案中的 `collections` 已移除，导入该名称会报告 `unknown_package`，不提供别名或迁移兼容层。
 
@@ -196,24 +355,32 @@ interface 方法仍然只做静态见证，`switch` 不提供基于运行时类�
 | `get(key: K): V \| null` | 命中返回保存的值，缺键返回 `null`。检查 `v != null` 后可直接使用该值。 |
 | `has(key: K): boolean` | 返回键是否存在。 |
 | `delete(key: K): boolean` | 删除键，返回本次调用是否删除了元素。 |
+| `forEach(visit: (value: V, key: K) => void): void` | 按插入顺序同步调用，先传值再传键。 |
 | `readonly size: usize` | 当前键的数量。 |
 
 字符串键按完整的 UTF-16 码元序列比较，空串、内嵌 NUL 和代理码元都参与比较。编译器按项目中实际使用的键值组合实例化，多个实例类型可在同一模块中共存。普通用户可以声明具体类，例如 `class Pair<i32, string> { ... }`，同名类以完整的具体参数列表区分。用户可声明泛型记录和判别联合。泛型类仍保留显式特化的用法。
 
-哈希表在扩容时释放旧桶。Map 把最多四个 UTF-16 码元的键与长度直接保存在槽位，较长键的码元按集合的寿命保存。删除或覆盖后，先前取得的字符串值在当前原生入口期间可继续读取。最外层原生入口结束时回收由入口持有的桶和字符串。本版 Map 支持按键访问，JSON 编码、迭代和直接通过 C ABI 传递 Map 均留待后续。[多种键值的示例](../examples/typed-map.xts) · [标准库](../stdlib/collect.xts) · [集合设计](adr/0005-collections.md)
+哈希表在扩容时释放旧桶。Map 把最多四个 UTF-16 码元的键与长度直接保存在槽位，较长键的码元按集合的寿命保存。删除或覆盖后，先前取得的字符串值在当前原生入口期间可继续读取。最外层原生入口结束时回收由入口持有的桶和字符串。字符串键 Map 可编码为 JSON 对象。C ABI 仍不接收 Map。[多种键值的示例](../examples/typed-map.xts) · [标准库](../stdlib/collect.xts) · [集合设计](adr/0005-collections.md)
 
 #### 原生 Set
 
-使用 `import { Set } from "collect";` 导入，通过 `new Set<string>()` 等方式创建空集合。元素支持 `string`、`i32`、`u32`、`u8` 和 `usize`。
+通过 `new std.collect.Set<string>()` 创建空集合，也可以在 `import { Set } from "collect";` 后写 `new Set<string>()`。元素支持 `string`、`i32`、`u32`、`u8` 和 `usize`。
 
 | 成员 | 语义 |
 | --- | --- |
 | `add(key: K): void` | 加入元素。重复加入保持集合大小。 |
 | `has(key: K): boolean` | 查询元素是否存在。 |
 | `delete(key: K): boolean` | 删除元素并返回本次是否删除成功。 |
+| `forEach(visit: (value: K) => void): void` | 按插入顺序同步传入每个元素。 |
 | `readonly size: usize` | 当前元素数量。 |
 
-`Set<i32>`、`Set<u32>` 和 `Set<u8>` 在每个 32 位桶内保存完整键，单独记录零值是否存在。`Set<usize>`、字符串 Set 和 Map 使用连续哈希区及单独的载荷区。字符串按完整 UTF-16 内容匹配，保存的键在集合可访问期间有效。赋值和传参共享同一个 Set，扩容后原有别名继续有效。当前公开接口支持按键访问，迭代和 JSON 编码留待后续。[原生示例](../examples/set.xts)
+`Set<i32>`、`Set<u32>` 和 `Set<u8>` 在每个 32 位桶内保存完整键，单独记录零值是否存在。`Set<usize>`、字符串 Set 和 Map 使用连续哈希区及单独的载荷区。字符串按完整 UTF-16 内容匹配，保存的键在集合可访问期间有效。赋值和传参共享同一个 Set，扩容后原有别名继续有效。[原生示例](../examples/set.xts)
+
+#### Map 与 Set 的有序遍历
+
+`forEach` 接收同步具名函数或箭头函数，空集合不调用回调。扩容和覆盖已有键保留原顺序，删除后重新插入排到末尾。允许嵌套遍历、重复加入已有元素、删除不存在的键和覆盖 Map 的已有值。尚未访问的键会读到更新后的值。
+
+遍历期间新增键或成功删除元素会使当前遍历失效，包括通过别名修改、删后立即重插和最后一次回调中的修改。回调返回后，运行库先检查是否失效，再读取下一个槽位。失效时在调用处报告 `collection modified during forEach` 并终止程序。若需增删，可先记录待处理的键，等遍历结束后统一修改。[遍历示例](../examples/collection-order.xts) · [类型与运行时回归](../bootstrap/verify_collection_order.py)
 
 C 后端可以让原生字符串 Set 和 Map 的转发方法在调用期间借用作为直接实参的数字 `toString()` 结果。插入时保存的字符串按其使用范围取得稳定存储。由 `const` 直接构造，且只用于读取 `size` 或调用原生转发方法的 Map 和字符串 Set 可在作用域退出时释放其桶和键。字符串 Map 涉及 `get()` 时，值保持入口寿命。返回、传参或存在别名的实例使用原生入口的分配区。[存储设计](adr/0005-collections.md#集合的局部存储)
 
@@ -233,12 +400,13 @@ C 后端可以让原生字符串 Set 和 Map 的转发方法在调用期间借�
 
 ### 2.8 原生 TCP 标准模块
 
-通过 `import * as net from "net"` 或具名导入使用。macOS arm64 已验收同步阻塞的 IPv4 和 IPv6 TCP。`net.ipv4(a, b, c, d, port)` 以四个字节和一个端口构造 IPv4 地址。`net.ipv6(address, port, scopeId?)` 以 IPv6 数值地址文本构造 `IPv6Endpoint`，`scopeId` 默认为 `0`。监听允许端口 `0`，系统选择的实际端口可从 `listener.port` 读取。连接使用 `1..65535` 的端口。
+通过 `import * as net from "net"` 或具名导入使用。macOS arm64 已验收同步阻塞的 IPv4 和 IPv6 TCP。`net.ipv4(a, b, c, d, port)` 以四个字节和一个端口构造 IPv4 地址。`net.ipv6(address, port, scopeId?)` 以 IPv6 数值地址文本构造 `Ipv6Endpoint`，`scopeId` 默认为 `0`。监听允许端口 `0`，系统选择的实际端口可从 `listener.port` 读取。连接使用 `1..65535` 的端口。
 
 | 接口 | 行为 |
 | --- | --- |
 | `listen(endpoint, backlog?)` | 绑定并监听。省略 backlog 时使用 128。成功返回监听句柄。 |
 | `connect(endpoint)`、`accept(listener)` | 返回已连接的流。 |
+| `await connectAsync(endpoint)`、`await connectAsync(endpoint, timeoutMs)` | 异步连接 IPv4 或 IPv6 数字地址，绑定 `StreamResult`。详见 [2.12](#212-异步-tcp-收发)。 |
 | `readInto(stream, MutSlice<u8>)`、`read(stream, Ptr<u8>, capacity)` | 读取当前可交付的字节并返回数量。对正容量读到流末尾时返回 `eof`，零容量成功返回 0。裸指针版本在 `unsafe` 中使用，调用方保证缓冲区可写。 |
 | `write(stream, Slice<u8>, offset?)` | 从偏移处写入并返回实际字节数，调用方可按返回值继续写剩余数据。省略偏移时从 0 开始。 |
 | `close(listener)`、`close(stream)` | 关闭句柄。复制的句柄共享同一套接字，关闭同时使旧副本失效。 |
@@ -289,7 +457,7 @@ fn main(): i32 {
 
 `receiveFromInto(socket, destination)` 将一条数据报读入缓冲区。需要向裸指针写入时，在 `unsafe` 中调用 `receiveFrom(socket, pointer, capacity)`。返回实际写入的 `bytesRead`、发送者 `sender` 和 `truncated`。缓冲区不足时，报文尾部被丢弃，下一次接收读取下一条数据报。空报文成功返回 0 字节和发送者。零容量接收也消费一条数据报，收到非空报文时 `truncated` 为 `true`。
 
-IPv4 的 `sender` 为 `IPv4Endpoint`。IPv6 的 `sender` 为 `IPv6SocketAddress`，包含 `port`、`scopeId` 和 128 位的 `address`。`address.word0` 到 `address.word3` 依次为每四个网络字节解码成的 `u32`，例如 `::1` 对应 `(0, 0, 0, 1)`。来源地址按值返回，接收无需分配字符串。IPv6 的 `sendTo` 同时接受 `net.ipv6` 构造的文本端点和收到的 `sender`，因此可直接回包。IPv6 文本区域、IPv4 映射地址的校验沿用 TCP 规则。
+IPv4 的 `sender` 为 `Ipv4Endpoint`。IPv6 的 `sender` 为 `Ipv6SocketAddress`，包含 `port`、`scopeId` 和 128 位的 `address`。`address.word0` 到 `address.word3` 依次为每四个网络字节解码成的 `u32`，例如 `::1` 对应 `(0, 0, 0, 1)`。来源地址按值返回，接收无需分配字符串。IPv6 的 `sendTo` 同时接受 `net.ipv6` 构造的文本端点和收到的 `sender`，因此可直接回包。IPv6 文本区域、IPv4 映射地址的校验沿用 TCP 规则。
 
 `close` 按 `UdpSocket` 和 `Udp6Socket` 重载。运行库分别校验 TCP 监听、TCP 流、IPv4 UDP 和 IPv6 UDP 的句柄，入口正常退出时关闭仍持有的套接字。其他系统错误沿用 TCP 的稳定编号。[IPv4 回环](../examples/net-udp-loopback.xts) · [IPv6 回环](../examples/net-udp-ipv6-loopback.xts) · [IPv6 专项](../bootstrap/verify_udp_ipv6.py)
 
@@ -309,10 +477,10 @@ async fn delayed(value: i32): Promise<i32> {
 }
 ```
 
-- 可执行程序可用无参数、无导出的 `async fn main()`。返回类型为 `Promise<void>` 或 `Promise<i32>`，`i32` 作为进程退出状态。具名异步辅助函数支持必填的布尔、数值和 `net.TcpStream`、`net.TcpListener` 参数，结果可为 `void`、布尔或数值，以 `Promise<T>` 标注。`export async fn` 允许 XTS 源码模块调用，C ABI 导出仍只接受同步函数。
+- 可执行程序可用无参数、无导出的 `async fn main()`。返回类型为 `Promise<void>` 或 `Promise<i32>`，`i32` 作为进程退出状态。具名异步辅助函数支持必填的布尔、数值、`net.TcpStream`、`net.TcpListener`、`net.Ipv4Endpoint`、`net.Ipv6Endpoint` 参数，结果可为 `void`、布尔或数值，以 `Promise<T>` 标注。`export async fn` 允许 XTS 源码模块调用，C ABI 导出仍只接受同步函数。
 - 异步函数可在函数体、普通块、`if` 分支以及 `while` 和 `for` 循环体中写 `await child(...)`、`let` 或 `const` 的直接 `await` 初始化，以及 `return await child(...)`。恢复后从同一分支继续，循环条件、更新、`break` 和 `continue` 维持原有语义。实参按源码顺序各求值一次。调用方挂起，子函数完成后把结果写入调用方帧，再将调用方放入就绪队列。`Promise<T>` 当前是返回注解。可保存的 Promise、复合表达式、循环头和 `switch` 内的挂起点留待扩展。
 - `os.sleep(milliseconds: u32)` 由 `await` 直接调用。定时器使用单调时钟，`0` 毫秒也经过调度器。定时器登记、任务帧分配或事件循环失败时，程序输出错误并以状态 70 退出。同步等待使用 `os.sleepMillis(milliseconds: usize)`，会阻塞当前线程，遇到 `EINTR` 时继续等待剩余时长。
-- 异步函数的挂起作用域可保存布尔、数值、固定字节数组，以及 `net` 的 TCP 句柄和监听、连接、读写结果。跨挂起点访问的变量保存在协程帧里。普通同步子块沿用原有局部变量规则。异步函数体内的 `unsafe` 和箭头函数会报错。普通及增量可执行构建均支持此语法。纯同步项目按需省略异步运行时。
+- 异步函数的挂起作用域可保存布尔、数值、固定字节数组，以及 `net` 的 IPv4 和 IPv6 端点、TCP 句柄和监听、连接、读写结果。跨挂起点访问的变量保存在协程帧里。普通同步子块沿用原有局部变量规则。异步函数体内的 `unsafe` 和箭头函数会报错。普通及增量可执行构建均支持此语法。纯同步项目按需省略异步运行时。
 
 `xtsc run examples/async-functions.xts` 等待异步函数并打印 `42`。 [原生示例](../examples/async-functions.xts) · [异步专项](../bootstrap/verify_async.py) · [运行时 ADR](adr/0006-native-async-runtime.md)
 
@@ -341,7 +509,11 @@ async fn main(): Promise<i32> {
 
 ### 2.12 异步 TCP 收发
 
-macOS arm64 支持在已建立的 IPv4 或 IPv6 `TcpStream` 上直接等待 `net.readAsync(stream, buffer)` 与 `net.writeAsync(stream, buffer)`。监听和主动连接使用 2.8 节的同步入口，异步接受连接见 2.13 节。`buffer` 必须是当前异步函数的固定 `Array<u8, N>` 局部变量，读取要求 `let`，写入可用 `let` 或 `const`。编译器把缓冲区放在所属协程帧，等待期间地址稳定。
+Windows x64 已验证 `const result = await net.connectAsync(endpoint)` 和 `const result = await net.connectAsync(endpoint, timeoutMs)`。两种形式均接受 `Ipv4Endpoint` 或 `Ipv6Endpoint`，复用同步连接的地址校验和错误码。参数从左到右各求值一次。调用方必须绑定 `StreamResult`。成功后通过 `result.stream` 收发并负责关闭。省略 `await` 会报 `async_call_requires_await`，直接丢弃结果会报 `async_connect_requires_binding`。该操作限事件循环，工作池任务目前只允许等待定时器。
+
+`timeoutMs` 是 `u32` 毫秒数。省略时遵循系统连接超时。传入 0 仍会尝试一次非阻塞连接，需要等待时立即返回 7。无效端点返回 1，拒绝连接返回 5。等待期间若截止时间与就绪同时到达，超时优先。失败和超时由运行库关闭套接字，成功后沿用 `TcpStream` 的关闭规则。仅接受数字地址。[回环示例](../examples/net-async-connect.xts) · [验收脚本](../bootstrap/verify_async_connect.py)
+
+在已建立的 IPv4 或 IPv6 `TcpStream` 上可直接等待 `net.readAsync(stream, buffer)` 与 `net.writeAsync(stream, buffer)`。同步监听和主动连接见 2.8 节，异步接受连接见 2.13 节。`buffer` 必须是当前异步函数的固定 `Array<u8, N>` 局部变量，读取要求 `let`，写入可用 `let` 或 `const`。编译器把缓冲区放在所属协程帧，等待期间地址稳定。
 
 读、写分别返回与同步 API 一样的 `ReadResult` 和 `WriteResult`。一次调用返回实际完成的字节数，可能小于缓冲区长度。`await net.writeAsync(stream, buffer, offset)` 从 `usize` 偏移发送剩余数据，调用方将 `bytesWritten` 加到偏移后可继续发送。偏移等于缓冲区长度时成功返回 0，超过长度返回错误码 1。正容量读在对端关闭写入且数据读完后返回 `eof`。本端关闭会唤醒等待该套接字的任务，操作返回错误码 9。TCP 就绪等待与 `os.sleep()` 共用单线程事件循环。
 
@@ -396,7 +568,7 @@ macOS arm64 支持在已建立的 IPv4 或 IPv6 `TcpStream` 上直接等待 `net
 
 `await http.createServerWithBody(listener, workers, handler)` 在首部和正文均读完后调用同步处理函数。回调接收 `(data: Slice<u8>, head: RequestHead, body: Slice<u8>) => ServerResponse`，两段切片只在调用期间借用。`body.length` 是实际解码的字节数，空正文得到长度为零的切片。`head.contentLength` 保留首部声明的长度，分块请求中为零。固定长度和分块正文共用首部的两秒读取预算，解码上限为 16 KiB。首部或正文无效、读取未完成或超时时，服务端在调用处理函数前终止请求。返回 `echo: true` 时沿用回显约束，要求状态为 `200`、`text` 为空串、请求声明正文分帧方式且方法为非 `HEAD`。服务端会将正文后的字节留给同一连接的下一条请求。[内存键值服务示例](../examples/http-kv-server.xts)
 
-键值示例在传入 `--snapshot` 时从当前目录的 `kv.json` 恢复状态。文件缺失时从空表启动。文件存在时要求根值为 JSON 对象，键沿用路由的 ASCII 规则，拒绝重复键和非字符串值。上限为 64 个键、每个值 16 KiB UTF-8、整个快照 256 KiB。已有文件读取或校验失败会在监听前退出。每次 `PUT` 以首次插入顺序编码完整快照，调用 `fs.writeFile` 同步原子发布，成功后更新内存并返回 `204`。保存超限或文件写入失败时返回 `500`，原有内存值和磁盘快照保留。每个快照目录由单个服务进程使用。同步文件写入期间事件循环会等待，恢复保证覆盖进程重启。[键值示例](../examples/http-kv-server.xts) · [失败及重启专项](../bootstrap/verify_http_kv_snapshot.py)
+键值示例在传入 `--snapshot` 时从当前目录的 `kv.json` 恢复状态。文件缺失时从空表启动。文件存在时要求根值为 JSON 对象，键沿用路由的 ASCII 规则，拒绝重复键和非字符串值。上限为 64 个键、每个值 16 KiB UTF-8、整个快照 256 KiB，包含末尾换行。已有文件读取或校验失败会在监听前退出。每次 `PUT` 用 `forEach` 复制当前 Map，在副本上修改并调用 `json.stringify`。`fs.writeFile` 同步原子替换文件成功后才切换内存中的 Map 并返回 `204`。保存超限或文件写入失败时返回 `500`，原有内存值和磁盘快照保留。每个快照目录由单个服务进程使用。同步文件写入期间事件循环会等待，恢复保证覆盖进程重启。[键值示例](../examples/http-kv-server.xts) · [失败及重启专项](../bootstrap/verify_http_kv_snapshot.py)
 
 `await http.fetch(url)` 或 `await http.fetch(url, timeoutMs)` 异步执行 HTTP 或 HTTPS GET，得到 `{ ok: true, status, body }` 或 `{ ok: false, code }`。在 `async fn` 中直接等待，或用 `const`、`let` 绑定等待结果。macOS 上由系统 libcurl multi 将网络就绪和超时交给 XTS 事件循环，同一循环可在等待响应时继续处理定时器、套接字和其他请求。[客户端示例](../examples/http-fetch-async.xts) · [libcurl multi](https://curl.se/libcurl/c/libcurl-multi.html)
 
@@ -510,7 +682,9 @@ xtsc --source=ts app.ts --check --json
 
 服务端按规范化模块路径和精确源码文本复用 lex/parse 结果。缓存 AST 时同时校验模块的 `source_id`，模块顺序变化会使受影响项重新解析。函数级类型检查复用还要求编辑器接口摘要逐字节一致，函数声明范围的源码完全一致，函数声明位置也完全一致。接口摘要覆盖模块导入及绑定、类型声明与布局、导出标志、函数和重载签名、外部符号和符号表；任一接口变化都会使该次请求放弃函数复用。函数正文不变但其前方注释导致声明下移时，也必须重新检查并更新提示坐标。依赖文件内容、导入拓扑、类型布局、签名、导出可见性或函数位移因此不会返回旧诊断。
 
-检查结果 JSON 的结束位置使用按源文件预计算的行起点，再二分定位并只计算所在行的字符列，不逐条重扫整个文件。该优化必须保持与 `span_end_position` 完全相同的 1-based 行列语义，Unicode、CRLF、空行和文件末尾位置由差分测试覆盖。当前常驻服务实现于 Rust 工作区构建，固定恢复种子和 v18 自举驱动均未实现该协议；客户端检测到握手或协议不支持时回退到每次启动 `--check --json` 或 `lint --json`，不改变诊断内容。
+Rust 检查结果 JSON 的结束位置使用按源文件预计算的行起点，再二分定位并只计算所在行的字符列，不逐条重扫整个文件。该优化必须保持与 `span_end_position` 完全相同的 1-based 行列语义，Unicode、CRLF、空行和文件末尾位置由差分测试覆盖。当前 Rust 工作区构建与 Windows XTS 自举驱动均提供 v2 协议。固定恢复种子和旧自举包缺少协议时，客户端回退到 `--check --json` 或 `lint --json`。
+
+XTS 自举驱动每次重新解析导入路径并读取源码。只保留最近一次检查成功的模块图。所有模块路径、内容、顺序、导入边和标准库身份一致时可重发完整 JSON。发生编辑后，只对声明、节点索引及位置稳定、函数源码未变且需要恢复的类型编号为内建类型的普通同步函数复用检查结果。泛型特化、集合和任务等项目采取保守重查。失败检查和 lint 不替换成功缓存。客户端的请求时限覆盖写请求、读取响应头、正文及末尾换行。[Windows 验收](../bootstrap/README.md#windows-常驻检查服务)
 
 `xtsc fmt <file>` 先完成词法和语法校验，再把结果写回原文件。格式器按花括号层级使用每层两个空格缩进，行首连续的闭合花括号各自回到对应层级，把同一行内二元运算符和赋值号两侧的纯空白间隔规范为一个空格，统一使用 LF，保留至多一个连续空行，删除受保护文本之外的尾随空白，并让非空文件以一个换行结束。连续的 `<<` 和 `>>` 作为一个运算符处理，类型泛型的尖括号、一元运算符、字符串、模板和注释中的内容不参与间距改写。语法错误时不写文件。需要改写时，新内容先写入同目录临时文件，完整刷新后恢复原权限位并原子替换目标；失败或进程在发布前退出时，不截断原文件。`--check` 在需要改写时返回 1 且不写文件，`--stdin` 从标准输入读取未保存缓冲区并把结果写到标准输出，二者不能同时使用，也不能再附带输入文件。
 
@@ -569,19 +743,21 @@ Rust seed 的整程序内容寻址缓存键覆盖所有模块的路径和源码�
 
 只要 `LIBRARY_PATH`、`COMPILER_PATH` 或 `CCC_OVERRIDE_OPTIONS` 非空，当前实现就禁用整程序缓存，因为这些机制可以注入未纳入键的归档、对象、响应文件或配置输入。主输出与派生 `.h` 或 `--keep-c` `.c` 路径冲突时构建报错，避免覆盖主产物；macOS 和 Windows 按大小写不敏感方式检查该冲突。新建缓存根目录在 Unix 上使用 `0700`。缓存目录属于可执行内容信任边界，SHA-256 用于发现意外损坏，不能防御同时改写产物和 manifest 的写入者；不得将缓存目录放在不可信用户可写的共享位置。编译器与 SDK 安装及普通输入文件应在一次构建期间保持稳定；前后快照会拒绝可观察到的并发变化，但不隔离能够反复换入换出输入的敌对进程。无导出构建成功时会删除带 xtsc 标记的旧派生头文件，不删除其他用户文件。
 
-XTS 自举驱动的 `--cache-dir` 或 `XTSC_CACHE_DIR` 启用整程序 C/ABI 和目标文件缓存。C/ABI 键覆盖运行中的 Mach-O 签名摘要、规范化模块路径、读取到的源码字节、实际导入边、标准库身份及输出种类。命中后复用生成的 C、头文件或声明。独立 `--check --json` 仍完整检查。
+XTS 自举驱动的 `--cache-dir` 或 `XTSC_CACHE_DIR` 启用整程序 C/ABI 和目标文件缓存。C/ABI 键覆盖运行中的编译器身份、规范化模块路径、读取到的源码字节、实际导入边、标准库身份及输出种类。macOS 使用 Mach-O 签名摘要，Windows 使用编译器可执行文件的 SHA-256。命中后复用生成的 C、头文件或声明。独立 `--check --json` 仍完整检查。
 
 目标文件键覆盖预处理后的 C 字节、运行中的 XTS 编译器身份、Clang 编译参数及工具链身份。预处理保留系统头文件行标记，将生成 C 的临时文件名归一。未命中时 Clang 编译参与哈希的同一份快照。原生构建每次预处理，可执行文件和动态库每次链接，`--link` 输入的变化由链接器直接读取。转发脚本、无法确认的 Clang 配置和失败的快照构建回退到普通 Clang 调用。缓存目录必须由当前用户控制，文件内容校验用于发现意外损坏。`--no-cache` 强制绕过两级缓存。
 
 macOS 的系统 `/usr/bin/clang` 由 `xcrun` 转发。驱动每次通过 `xcrun --find clang` 获取实际编译器，使用同一路径执行探测、预处理和对象编译，并由 `xcrun` 提供 SDK 环境。工具链回执包含实际编译器与其加载的库。无法解析路径或验证回执时，驱动按用户提供的命令构建整程序。
 
-可执行文件和动态库支持显式 `--incremental`。Clang 一次预处理共享运行库和全部模块段，再将预处理结果拆成独立编译单元。每段包含本模块实现和声明、已绑定跨模块调用的原型，以及所用类型的传递布局。目标文件以共享运行库、本模块段、编译器和工具链身份为键。私有函数体改动及未被引用的公开签名改动通常只重编定义模块。已使用的签名或布局改动也会使依赖它的模块失效。生成 C 前检查整个项目中同一原生符号的声明是否一致。运行库需求、模块编号或重载次序的变化仍可能扩大失效范围。最多同时编译四个模块。
+Windows 目标文件缓存适用于便携包的 LLVM-MinGW 23 x64 布局。整程序目标文件的键包含 C/ABI 键、优化级别、预处理快照及工具链路径和内容摘要。驱动校验 `clang.exe`、实际驱动、目标配置、公共配置和两个编译器 DLL。无法确认该布局时保留整程序构建。缓存项通过同目录临时文件发布，读取时核对键、长度和内容摘要，损坏时重新生成。Windows 分模块构建同时启动预处理和工具链校验。模块键包含共享前缀、模块编号与段内容、编译器及工具链、优化级别和 DLL 模式。启用缓存的 Windows 分模块 EXE 构建在无 `--link` 输入时可以直接调用 LLD。驱动核对便携包的工具链目录、编译器、配置、DLL 和链接器内容摘要。符合条件时，按模块顺序将校验后的缓存内容与本轮新编译的目标文件写入一个私有临时归档，使用 `--whole-archive` 链接全部成员。缓存内容最多在内存保留 256 MiB，超出后恢复到暂存目录。禁用缓存、DLL、额外链接输入、库路径覆盖或与固定版本不匹配时保留 Clang 响应文件链接。无法验证工具链或切分预处理快照时回退到整程序构建，`--verbose` 会报告回退。[专项](../bootstrap/verify_windows_cache.py)
 
-分模块构建每次加载和解析完整源码图。启用缓存时，每个入口、产物类别和头文件模式保留一份 C/ABI 快照。源码图、编译器和缓存内容校验通过时，直接使用快照进入预处理。校验未通过时执行全量绑定、类型检查和 C 生成。原生输出每次链接。
+macOS 和 Windows 的可执行文件和动态库支持显式 `--incremental`。单独使用该选项会分模块构建，跨次复用还需要启用缓存。Clang 一次预处理共享运行库和全部模块段，再将预处理结果拆成独立编译单元。每段包含本模块实现和声明、已绑定跨模块调用的原型，以及所用类型的传递布局。目标文件以共享运行库、本模块段、编译器和工具链身份为键。私有函数体改动及未被引用的公开签名改动通常只重编定义模块。已使用的签名或布局改动也会使依赖它的模块失效。生成 C 前检查整个项目中同一原生符号的声明是否一致。运行库需求、模块编号或重载次序的变化仍可能扩大失效范围。最多同时编译四个模块。
+
+分模块构建每次加载和解析完整源码图。启用缓存时，C/ABI 快照区分入口、产物类别和头文件模式。源码图、编译器和缓存内容校验通过时，直接使用快照进入预处理。校验未通过时执行全量绑定、类型检查和 C 生成。原生输出每次链接。
 
 macOS 上，模块目标可直接以 Mach-O 文件存入缓存，文件扩展属性保存覆盖键和对象内容的 SHA-256。写入通过临时文件加原子重命名发布。命中后链接器通过文件描述符读取校验过的同一 inode。缓存缺少校验值或内容不符时按未命中处理。文件系统无法保存扩展属性时继续使用容器格式。文件描述符不足或链接器无法使用描述符时，复制对象到私有暂存目录后链接。显式 `--link` 输入仍由链接器每次读取。
 
-分模块工具链探测可同时获取 Clang 选出的编译命令和 Darwin 链接命令。解析确认只有一个编译作业和一个原生 `ld` 作业后，驱动将有序模块对象及本次暂存产物路径填入链接参数，直接启动 `ld`。每次重新取得链接参数，保留 Clang 选出的 SDK、目标和库。含额外编译作业、无法确认的计划以及直接链接失败仍通过 Clang 驱动处理。该路径只复用本次探测的参数，构建仍执行链接。
+macOS 的分模块工具链探测可同时获取 Clang 选出的编译命令和 Darwin 链接命令。解析确认只有一个编译作业和一个原生 `ld` 作业后，驱动将有序模块对象及本次暂存产物路径填入链接参数，直接启动 `ld`。每次重新取得链接参数，保留 Clang 选出的 SDK、目标和库。含额外编译作业、无法确认的计划以及直接链接失败仍通过 Clang 驱动处理。该路径只复用本次探测的参数，构建仍执行链接。
 
 ## 4. 原生调用与加载
 

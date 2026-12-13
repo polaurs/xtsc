@@ -296,7 +296,7 @@ impl<'a> Codegen<'a> {
         output.push('\n');
         output.push_str(include_str!("runtime/gc.h"));
         if self.emission.text.allocation {
-            output.push_str(&include_str!("runtime/strings.c").replace("#include \"gc.h\"\n", ""));
+            output.push_str(&include_str!("runtime/strings.c").replace("#include \"gc.h\"", ""));
             output.push('\n');
         }
         if self.emission.text.format {
@@ -473,9 +473,15 @@ impl<'a> Codegen<'a> {
             return;
         };
         let entry = &self.program.functions[entry_id];
-        output.push_str(
-            "int main(int argc, char **argv) {\n  xts_argc = (size_t)argc;\n  xts_argv = argv;\n",
-        );
+        if cfg!(windows) {
+            output.push_str(include_str!("runtime/windows_entry.h"));
+            output.push('\n');
+        }
+        output.push_str("int main(int argc, char **argv) {\n");
+        if cfg!(windows) {
+            output.push_str("  argv = xts_windows_arguments(&argc);\n  if (!argv) return 70;\n");
+        }
+        output.push_str("  xts_argc = (size_t)argc;\n  xts_argv = argv;\n");
         if self.emission.text.allocation {
             emit_string_scope(output);
         }

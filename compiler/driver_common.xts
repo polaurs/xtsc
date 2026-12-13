@@ -1,0 +1,123 @@
+import * as std from "std";
+import { Bytes, emptyBytes, byteAt, appendByte, appendAscii } from "./buffer.xts";
+import { Graph, beginDiagnostic, endDiagnostic, printDefaultDiagnosticSpan, printMessage } from "./loader.xts";
+import { Emission, generateOutput } from "./codegen.xts";
+import { calloc, free, close, exit } from "./platform.xts";
+import { Child, creat } from "./driver_posix.xts";
+import { ascii, disposeBytes, terminate, concatenateDirectory } from "./driver_bytes.xts";
+
+declare fn write(descriptor: i32, data: Ptr<u8>, length: usize): usize;
+
+export type NativeEnvironment = { bytes: Bytes; values: Ptr<Ptr<u8>>; };
+
+export fn emptyNativeEnvironment(): NativeEnvironment {
+  unsafe(() => { return { bytes: emptyBytes(), values: nullPtr() as Ptr<Ptr<u8>> }; });
+}
+
+export type Options = {
+  input: Bytes; output: Bytes; compiler: Bytes; stdPath: Bytes; runtime: Bytes;
+  xcrunClang: Bytes; nativeEnvironment: NativeEnvironment;
+  release: boolean; kind: i32; check: boolean; json: boolean; launch: boolean;
+  completion: Bytes; definition: Bytes;
+  cacheDir: Bytes; noCache: boolean; verbose: boolean; incremental: boolean;
+  links: Ptr<Ptr<u8>>; linkCount: usize;
+  sourceFlag: usize; typescript: boolean; project: boolean; convertedOutput: boolean; runFlag: usize;
+  firstProgramArgument: usize; help: boolean; version: boolean; error: string;
+};
+
+export type Stage = { directory: Bytes; source: Bytes; program: Bytes; header: Bytes; backup: Bytes; };
+
+export fn report(path: Bytes, code: string, message: string): i32 {
+  unsafe(() => {
+    beginDiagnostic(path, code); std.print(","); printDefaultDiagnosticSpan();
+    printMessage(message); endDiagnostic();
+    return 1;
+  });
+}
+
+export fn reportProcess(path: Bytes, code: string, message: string, result: Child): i32 {
+  unsafe(() => {
+    beginDiagnostic(path, code); std.print(","); printDefaultDiagnosticSpan(); printMessage(message);
+    std.print(",\"status\":"); std.print(result.status);
+    std.print(",\"errno\":"); std.print(result.error); endDiagnostic();
+    return 1;
+  });
+}
+
+export type ClangArgs = { values: Ptr<Ptr<u8>>; owned: Ptr<Ptr<u8>>; count: usize; ownedCount: usize; };
+
+export fn appendClangArg(context: Ptr<ClangArgs>, value: Ptr<u8>): void {
+  unsafe(() => {
+    let args = ptrRead(context);
+    ptrWrite(ptrOffset(args.values, args.count), value);
+    args.count++;
+    ptrWrite(context, args);
+  });
+}
+
+export fn ownClangArg(context: Ptr<ClangArgs>, value: Bytes): void {
+  unsafe(() => {
+    appendClangArg(context, value.data);
+    let args = ptrRead(context);
+    ptrWrite(ptrOffset(args.owned, args.ownedCount), value.data);
+    args.ownedCount++;
+    ptrWrite(context, args);
+  });
+}
+
+export fn clangFlag(context: Ptr<ClangArgs>, flag: string): void {
+  unsafe(() => { ownClangArg(context, ascii(flag)); });
+}
+
+export fn generateStaged(graph: Graph, stage: Stage, wantHeader: boolean, kind: i32): Emission {
+  unsafe(() => {
+    const descriptor = creat(stage.source.data, 384); // 0600 inside the private staging directory.
+    if (descriptor < 0) { return { status: report(stage.source, "output_open", "cannot open generated file"), header: false }; }
+    let header: i32 = -1;
+    if (wantHeader) {
+      header = creat(stage.header.data, 384);
+      if (header < 0) {
+        close(descriptor);
+        return { status: report(stage.header, "output_open", "cannot open generated header"), header: false };
+      }
+    }
+    const generated = generateOutput(graph, descriptor, kind, header);
+    const closed = close(descriptor);
+    let closedHeader: i32 = 0;
+    if (header >= 0) { closedHeader = close(header); }
+    if (generated.status == 74 || closed != 0 || closedHeader != 0) {
+      return { status: report(stage.source, "output_write", "cannot write generated file"), header: false };
+    }
+    return generated;
+  });
+}
+
+export fn traceCache(message: string): void {
+  unsafe(() => {
+    const text = ascii(message);
+    write(2, text.data, text.length);
+    disposeBytes(text);
+  });
+}
+
+export fn decimal(bytes: Bytes, value: usize): Bytes {
+  unsafe(() => {
+    let result = bytes;
+    if (value >= 10) { result = decimal(result, value / 10); }
+    return appendByte(result, 48 + ((value % 10) as u8));
+  });
+}
+
+export fn unitPath(directory: Bytes, index: usize, suffix: string): Bytes {
+  unsafe(() => { return terminate(appendAscii(decimal(concatenateDirectory(directory, "unit-"), index + 1), suffix)); });
+}
+
+export fn traceSplit(hits: usize, misses: usize): void {
+  unsafe(() => {
+    let message = decimal(appendAscii(emptyBytes(), "xtsc: module objects: "), hits);
+    message = decimal(appendAscii(message, " hit, "), misses);
+    message = appendByte(appendAscii(message, " compiled"), 10);
+    write(2, message.data, message.length);
+    disposeBytes(message);
+  });
+}

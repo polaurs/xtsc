@@ -11,12 +11,25 @@ fn matches(data: Slice<u8>, length: usize, expected: Slice<u8>): boolean {
 }
 
 fn main(): i32 {
-  const command: Array<u8, 20> = [
-  47, 98, 105, 110, 47, 101, 99, 104, 111, 0, 112, 114, 111, 99, 101, 115, 115, 45, 111, 107
-  ];
-  const captureCommand: Array<u8, 18> = [
-  47, 98, 105, 110, 47, 101, 99, 104, 111, 0, 99, 97, 112, 116, 117, 114, 101, 100
-  ];
+  // Run this executable as the child so the example needs no external shell or echo binary.
+  if (argumentCount() == 2) {
+    unsafe(() => {
+      if (ptrRead(argument(1)) == 49) { std.println("process-ok"); }
+      else { std.println("captured"); }
+    });
+    return 0;
+  }
+  let command: Array<u8, 512>;
+  let length: usize = 0;
+  unsafe(() => {
+    const name = argument(0);
+    while (length < 510 && ptrRead(ptrOffset(name, length)) != 0) {
+      command[length] = ptrRead(ptrOffset(name, length));
+      length++;
+    }
+  });
+  if (length >= 510) { return 1; }
+  command[length + 1] = 49;
   const expected: Array<u8, 9> = [99, 97, 112, 116, 117, 114, 101, 100, 10];
 
   const commandResult: ProcessResult = os.runCommand(command);
@@ -31,8 +44,9 @@ fn main(): i32 {
 
   let buffer: Array<u8, 32> = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0];
   let pending: ProcessCaptureResult = { ok: false, code: 7 };
+  command[length + 1] = 50;
   unsafe(() => {
-    pending = os.runCommandCapture(captureCommand, addressOf(buffer[0]), buffer.length);
+    pending = os.runCommandCapture(command, addressOf(buffer[0]), buffer.length);
   });
   const captured: ProcessCaptureResult = pending;
   if (!captured.ok) {

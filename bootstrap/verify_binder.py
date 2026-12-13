@@ -23,11 +23,20 @@ def verify_bindings(project):
         use = modules[module]["nodes"][node]
         declarations = binding["declarations"]
         kind = binding["kind"]
+        if kind == "type_parameter":
+            assert use["kind"] == "type" and "qualifier" not in use, binding
+            assert target == module and declarations == [], binding
+            position = binding["parameter"] - 1
+            nodes = modules[module]["nodes"]
+            assert any(owner["start"] <= use["start"] < owner["end"]
+                       and 0 <= position < len(owner.get("typeParameters", []))
+                       and nodes[owner["typeParameters"][position]]["name"] == use["name"] for owner in nodes), binding
+            continue
         if kind == "namespace":
             assert use["kind"] == "identifier" and declarations == [], binding
             continue
         assert kind in ("type", "function") and declarations == sorted(set(declarations)), binding
-        expected = ("type_declaration", "interface_declaration", "class_declaration", "class_template") if kind == "type" else ("function",)
+        expected = ("type_declaration", "type_alias", "interface_declaration", "class_declaration", "class_template") if kind == "type" else ("function",)
         assert declarations, binding
         if kind == "type" and use["kind"] == "type":
             assert len(declarations) == 1, binding
@@ -84,7 +93,7 @@ def verify(binder, compiler, directory):
     own = invoke(entry)
     paths, edges = verify_graph(own)
     own_sources = {(ROOT / "compiler" / f"{name}.xts").resolve()
-                   for name in ("binder", "loader", "parser", "lexer", "buffer", "platform")}
+                   for name in ("binder", "loader", "standard", "parser", "lexer", "buffer", "host", "platform")}
     assert paths[0] == entry.resolve() and set(paths) == own_sources | {standard.resolve()}, paths
     assert own == invoke(entry, cwd=directory, std=standard)
     verify_bindings(own)

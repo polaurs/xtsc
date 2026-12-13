@@ -50,7 +50,9 @@ seed 的固定需要同时约束源码、二进制、工具链和目标。实现
 
 首次使用和每次 bootstrap CI 都必须先校验 seed 摘要。摘要不匹配时中止，不自动下载另一个版本，不静默回退到本地旧二进制。
 
-M0 冻结 `seed-v0`。随着编译器开始使用新语法，按词法器、parser、checker 与 driver 的实际需求更新固定 seed。当前用于完整源码引导的版本为加入判别联合穷尽 `switch` 的 `seed-v3-switch`，旧版本保留用于审计。该 seed 已从源码归档离线重建并核对完整二进制摘要。后续 seed 更新继续使用新版本，并保留 bootstrap 验证与旧版本恢复材料。
+M0 冻结 `seed-v0`。随着编译器开始使用新语法，按词法器、parser、checker 与 driver 的实际需求更新固定 seed。macOS arm64 完整源码引导使用加入判别联合穷尽 `switch` 的 `seed-v3-switch`，旧版本保留用于审计。该 seed 已从源码归档离线重建并核对完整二进制摘要。后续 seed 更新继续使用新版本，并保留 bootstrap 验证与旧版本恢复材料。
+
+Windows x64 使用 `seed-windows-x64-v1-r2` 和固定的 LLVM-MinGW 20261202 UCRT 归档。Windows seed 从独立的 Rust 源码归档离线构建，启用静态 C 运行库和 MSVC `/Brepro`，比较完整的 PE 摘要。最初的 v1 依赖 `VCRUNTIME140.dll`，保留其归档、可执行文件和语料以便审计。恢复/升级对照必须保留各自真实的 seed 来源，并在同一份 XTS 源码上核对运行库、诊断与 stage2、stage3 产物。[Windows 恢复流程](../../bootstrap/README.md#windows-离线恢复)
 
 这里的“固定”是每个发布版本和每次 bootstrap 使用的 seed 身份固定、可复现、可核验。引导信任根本身不能凭空消失。一个没有任何已编译 XTS 编译器的干净环境，首次建立编译器仍然需要固定 seed，或者需要另一个等价的可信解释器或预编译引导产物。
 

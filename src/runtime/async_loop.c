@@ -6,7 +6,12 @@
 
 #include <errno.h>
 #include <limits.h>
+#ifdef _WIN32
+#include <winsock2.h>
+typedef ULONG nfds_t;
+#else
 #include <poll.h>
+#endif
 #include <stdlib.h>
 #include <time.h>
 
@@ -160,11 +165,11 @@ static bool reserve_watch(xts_async_loop *loop) {
   return true;
 }
 
-bool xts_async_watch(xts_async_loop *loop, xts_async_job *job, int descriptor, bool write) {
+bool xts_async_watch(xts_async_loop *loop, xts_async_job *job, xts_descriptor descriptor, bool write) {
   return xts_async_watch_events(loop, job, descriptor, write ? POLLOUT : POLLIN);
 }
 
-bool xts_async_watch_events(xts_async_loop *loop, xts_async_job *job, int descriptor, short events) {
+bool xts_async_watch_events(xts_async_loop *loop, xts_async_job *job, xts_descriptor descriptor, short events) {
   if (loop == NULL || job == NULL || job->resume == NULL || job->owner != NULL || descriptor < 0 ||
       !reserve_watch(loop)) return false;
   const size_t index = loop->watch_count++;
@@ -189,11 +194,11 @@ static xts_async_job *remove_watch(xts_async_loop *loop, size_t index) {
   return removed;
 }
 
-void xts_async_wake_fd(xts_async_loop *loop, int descriptor) {
+void xts_async_wake_fd(xts_async_loop *loop, xts_descriptor descriptor) {
   if (loop == NULL) return;
   size_t index = 0;
   while (index < loop->watch_count) {
-    if (loop->descriptors[index].fd == descriptor) enqueue_job(loop, remove_watch(loop, index));
+    if ((xts_descriptor)loop->descriptors[index].fd == descriptor) enqueue_job(loop, remove_watch(loop, index));
     else ++index;
   }
 }
@@ -260,8 +265,13 @@ static int poll_timeout(uint64_t remaining) {
 }
 
 static bool poll_ready(xts_async_loop *loop, int timeout) {
+#ifdef _WIN32
+  int ready = WSAPoll(loop->descriptors, (nfds_t)loop->watch_count, timeout);
+  if (ready < 0) return WSAGetLastError() == WSAEINTR;
+#else
   int ready = poll(loop->descriptors, (nfds_t)loop->watch_count, timeout);
   if (ready < 0) return errno == EINTR;
+#endif
   size_t index = 0;
   while (ready > 0 && index < loop->watch_count) {
     const short events = loop->descriptors[index].revents;

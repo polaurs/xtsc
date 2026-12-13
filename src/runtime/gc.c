@@ -1,5 +1,10 @@
 /* Conservative reclamation for the native event-loop entry. */
+#ifdef _WIN32
+#include <winsock2.h>
+#include <windows.h>
+#else
 #include <pthread.h>
+#endif
 #include <setjmp.h>
 #include <stdlib.h>
 #include <string.h>
@@ -260,8 +265,14 @@ __attribute__((noinline)) static void xts_gc_collect(void) {
   jmp_buf registers;
   (void)setjmp(registers);
   uintptr_t low = (uintptr_t)&registers;
+#ifdef _WIN32
+  ULONG_PTR stack_low, high;
+  GetCurrentThreadStackLimits(&stack_low, &high);
+  if (low < stack_low || high <= low) return;
+#else
   uintptr_t high = (uintptr_t)pthread_get_stackaddr_np(pthread_self());
   if (high <= low || high - low > pthread_get_stacksize_np(pthread_self())) return;
+#endif
 
   xts_gc_work_count = 0;
   xts_gc_build_ranges();

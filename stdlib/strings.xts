@@ -1,4 +1,4 @@
-import { Result } from "result";
+import { Result } from "res";
 
 // Text positions and lengths count UTF-16 code units, matching string.length.
 // The native implementation lives in src/runtime/text.c.

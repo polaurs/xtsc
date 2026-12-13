@@ -1,0 +1,372 @@
+{
+  "compilerSha256": "a52894002eb32bcc4274da69c4da5cdaf908863ba4b02a140d22a5be93a20e40",
+  "extensionVsixSha256": "f80bde8d496e74c9f413bcbb279d23d964d06d8adae8e827ad6f0794426d4bba",
+  "probeSha256": "fac1d7e9d07149aa5745dfce8e743069f7e05056dbe2a8ef7687d64e45cb4e94",
+  "workload": "Separate VS Code extension test hosts. Alternate error line and wait for both diagnostics. Warm up with 6 saves, measure 21, then fix and check inlay hint.",
+  "order": [
+    "one-shot",
+    "server"
+  ],
+  "one-shot": {
+    "vscode": "1.148.0",
+    "warmup": 6,
+    "samples": [
+      {
+        "totalMs": 133.0055,
+        "beforeSaveEventMs": 94.5501,
+        "afterSaveEventMs": 38.4554
+      },
+      {
+        "totalMs": 74.6988,
+        "beforeSaveEventMs": 31.8188,
+        "afterSaveEventMs": 42.88
+      },
+      {
+        "totalMs": 73.3944,
+        "beforeSaveEventMs": 31.573,
+        "afterSaveEventMs": 41.8214
+      },
+      {
+        "totalMs": 74.0972,
+        "beforeSaveEventMs": 34.8989,
+        "afterSaveEventMs": 39.1983
+      },
+      {
+        "totalMs": 74.2465,
+        "beforeSaveEventMs": 29.5893,
+        "afterSaveEventMs": 44.6572
+      },
+      {
+        "totalMs": 75.298,
+        "beforeSaveEventMs": 32.8599,
+        "afterSaveEventMs": 42.4381
+      },
+      {
+        "totalMs": 150.6198,
+        "beforeSaveEventMs": 110.5359,
+        "afterSaveEventMs": 40.0839
+      },
+      {
+        "totalMs": 74.8318,
+        "beforeSaveEventMs": 31.2313,
+        "afterSaveEventMs": 43.6005
+      },
+      {
+        "totalMs": 75.9916,
+        "beforeSaveEventMs": 30.0329,
+        "afterSaveEventMs": 45.9587
+      },
+      {
+        "totalMs": 72.5483,
+        "beforeSaveEventMs": 37.9852,
+        "afterSaveEventMs": 34.5631
+      },
+      {
+        "totalMs": 73.3441,
+        "beforeSaveEventMs": 28.2811,
+        "afterSaveEventMs": 45.063
+      },
+      {
+        "totalMs": 75.8364,
+        "beforeSaveEventMs": 31.0603,
+        "afterSaveEventMs": 44.7761
+      },
+      {
+        "totalMs": 75.152,
+        "beforeSaveEventMs": 36.4663,
+        "afterSaveEventMs": 38.6857
+      },
+      {
+        "totalMs": 105.1254,
+        "beforeSaveEventMs": 55.3809,
+        "afterSaveEventMs": 49.7445
+      },
+      {
+        "totalMs": 133.0413,
+        "beforeSaveEventMs": 37.1204,
+        "afterSaveEventMs": 95.9209
+      },
+      {
+        "totalMs": 74.0503,
+        "beforeSaveEventMs": 33.8108,
+        "afterSaveEventMs": 40.2395
+      },
+      {
+        "totalMs": 72.9653,
+        "beforeSaveEventMs": 28.325,
+        "afterSaveEventMs": 44.6403
+      },
+      {
+        "totalMs": 74.1302,
+        "beforeSaveEventMs": 28.1159,
+        "afterSaveEventMs": 46.0143
+      },
+      {
+        "totalMs": 73.3352,
+        "beforeSaveEventMs": 29.1784,
+        "afterSaveEventMs": 44.1568
+      },
+      {
+        "totalMs": 120.406,
+        "beforeSaveEventMs": 82.2519,
+        "afterSaveEventMs": 38.1541
+      },
+      {
+        "totalMs": 101.2312,
+        "beforeSaveEventMs": 30.1777,
+        "afterSaveEventMs": 71.0535
+      }
+    ],
+    "extension": "0.1.56",
+    "checkServer": false,
+    "totalMs": {
+      "p50": 74.8318,
+      "p95": 133.0413
+    },
+    "beforeSaveEventMs": {
+      "p50": 31.8188,
+      "p95": 94.5501
+    },
+    "afterSaveEventMs": {
+      "p50": 43.6005,
+      "p95": 71.0535
+    },
+    "recovered": true,
+    "transportCount": 57,
+    "checkLogMs": {
+      "p50": 32,
+      "p95": 42,
+      "samples": [
+        37,
+        31,
+        30,
+        32,
+        39,
+        31,
+        29,
+        32,
+        30,
+        29,
+        33,
+        29,
+        42,
+        43,
+        32,
+        34,
+        31,
+        31,
+        32,
+        36,
+        30
+      ]
+    },
+    "lintLogMs": {
+      "p50": 28,
+      "p95": 39,
+      "samples": [
+        31,
+        28,
+        27,
+        27,
+        32,
+        27,
+        25,
+        26,
+        27,
+        28,
+        27,
+        25,
+        35,
+        36,
+        44,
+        28,
+        39,
+        26,
+        28,
+        33,
+        27
+      ]
+    }
+  },
+  "server": {
+    "vscode": "1.148.0",
+    "warmup": 6,
+    "samples": [
+      {
+        "totalMs": 89.1083,
+        "beforeSaveEventMs": 29.014,
+        "afterSaveEventMs": 60.0943
+      },
+      {
+        "totalMs": 68.6225,
+        "beforeSaveEventMs": 17.9934,
+        "afterSaveEventMs": 50.6291
+      },
+      {
+        "totalMs": 74.9677,
+        "beforeSaveEventMs": 16.9478,
+        "afterSaveEventMs": 58.0199
+      },
+      {
+        "totalMs": 73.3458,
+        "beforeSaveEventMs": 17.4093,
+        "afterSaveEventMs": 55.9365
+      },
+      {
+        "totalMs": 121.1109,
+        "beforeSaveEventMs": 71.1819,
+        "afterSaveEventMs": 49.929
+      },
+      {
+        "totalMs": 74.7363,
+        "beforeSaveEventMs": 18.04,
+        "afterSaveEventMs": 56.6963
+      },
+      {
+        "totalMs": 74.5403,
+        "beforeSaveEventMs": 17.4315,
+        "afterSaveEventMs": 57.1088
+      },
+      {
+        "totalMs": 138.403,
+        "beforeSaveEventMs": 84.2623,
+        "afterSaveEventMs": 54.1407
+      },
+      {
+        "totalMs": 73.7536,
+        "beforeSaveEventMs": 16.1616,
+        "afterSaveEventMs": 57.592
+      },
+      {
+        "totalMs": 74.581,
+        "beforeSaveEventMs": 16.8187,
+        "afterSaveEventMs": 57.7623
+      },
+      {
+        "totalMs": 74.4924,
+        "beforeSaveEventMs": 17.7802,
+        "afterSaveEventMs": 56.7122
+      },
+      {
+        "totalMs": 74.0269,
+        "beforeSaveEventMs": 16.8067,
+        "afterSaveEventMs": 57.2202
+      },
+      {
+        "totalMs": 74.1953,
+        "beforeSaveEventMs": 16.6161,
+        "afterSaveEventMs": 57.5792
+      },
+      {
+        "totalMs": 70.4853,
+        "beforeSaveEventMs": 18.662,
+        "afterSaveEventMs": 51.8233
+      },
+      {
+        "totalMs": 88.1827,
+        "beforeSaveEventMs": 34.3628,
+        "afterSaveEventMs": 53.8199
+      },
+      {
+        "totalMs": 81.9301,
+        "beforeSaveEventMs": 25.0496,
+        "afterSaveEventMs": 56.8805
+      },
+      {
+        "totalMs": 74.2893,
+        "beforeSaveEventMs": 19.1852,
+        "afterSaveEventMs": 55.1041
+      },
+      {
+        "totalMs": 75.9548,
+        "beforeSaveEventMs": 14.8294,
+        "afterSaveEventMs": 61.1254
+      },
+      {
+        "totalMs": 73.0438,
+        "beforeSaveEventMs": 22.0426,
+        "afterSaveEventMs": 51.0012
+      },
+      {
+        "totalMs": 75.05,
+        "beforeSaveEventMs": 15.8255,
+        "afterSaveEventMs": 59.2245
+      },
+      {
+        "totalMs": 73.2539,
+        "beforeSaveEventMs": 16.0246,
+        "afterSaveEventMs": 57.2293
+      }
+    ],
+    "extension": "0.1.56",
+    "checkServer": true,
+    "totalMs": {
+      "p50": 74.5403,
+      "p95": 121.1109
+    },
+    "beforeSaveEventMs": {
+      "p50": 17.7802,
+      "p95": 71.1819
+    },
+    "afterSaveEventMs": {
+      "p50": 56.8805,
+      "p95": 60.0943
+    },
+    "recovered": true,
+    "transportCount": 57,
+    "checkLogMs": {
+      "p50": 2,
+      "p95": 3,
+      "samples": [
+        2,
+        2,
+        2,
+        2,
+        2,
+        2,
+        2,
+        2,
+        2,
+        3,
+        2,
+        3,
+        2,
+        3,
+        3,
+        3,
+        2,
+        2,
+        2,
+        2,
+        2
+      ]
+    },
+    "lintLogMs": {
+      "p50": 3,
+      "p95": 4,
+      "samples": [
+        3,
+        3,
+        3,
+        3,
+        3,
+        3,
+        3,
+        3,
+        3,
+        3,
+        3,
+        3,
+        4,
+        4,
+        3,
+        4,
+        4,
+        3,
+        3,
+        3,
+        3
+      ]
+    }
+  }
+}

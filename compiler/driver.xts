@@ -1,36 +1,17 @@
 import * as std from "std";
-import { Bytes, emptyBytes, byteAt, appendByte } from "./buffer.xts";
-import { Graph, cBytes, appendRange, loadProject, disposeGraph, moduleAt, beginDiagnostic, endDiagnostic, printDefaultDiagnosticSpan, printMessage } from "./loader.xts";
-import { Emission, generateOutput } from "./codegen.xts";
+import { Bytes, emptyBytes, byteAt, appendByte, stringView, asciiByte, appendAscii, matches } from "./buffer.xts";
+import { Graph, cBytes, appendRange, loadProject, disposeGraph, moduleAt, pathSeparator } from "./loader.xts";
+import { Options, Stage, emptyNativeEnvironment, report, reportProcess } from "./driver_common.xts";
+import { buildStaged } from "./driver_build.xts";
 import { runChecker, runDefinition } from "./typecheck.xts";
 import { complete } from "./completion.xts";
 import { runFormatCommand, runLintCommand } from "./format.xts";
-import { readStdin, readStream, validUTF8 } from "./lexer.xts";
-import { calloc, free, close, realpath, memcmp, fopen, fgetc, fclose, ferror, isRegularFile, exit } from "./platform.xts";
-import { Child, Spawned, InheritedFiles, PipedOutput, mkdtemp, creat, unlink, rmdir, rename, lockDirectory, backupFile, runProcess, spawnProcess, spawnCaptured, spawnInherited, spawnPipedStdout, inheritedFileCeiling, waitChild, blockPublishSignals, restorePublishSignals } from "./driver_posix.xts";
-import { stringView, asciiByte, terminate, appendAscii, ascii, matches, environment, disposeBytes, concatenateDirectory } from "./driver_bytes.xts";
-import { EmissionCache, startEmissionCache, openCache, disposeEmissionCache, restoreEmission, storeEmission, restoreModuleObject, copyModuleObject, storeModuleObject, readFile, fdStream } from "./driver_cache.xts";
-import { LinkPlan, emptyLinkPlan, disposeLinkPlan, clangLinkPlan, directCompiler, clangReceipt, snapshotObjectInput, readSplitSnapshot, readSnapshot, splitPrefixKey, splitUnitKey, writeSplitUnit } from "./native_cache.xts";
-
-declare fn write(descriptor: i32, data: Ptr<u8>, length: usize): usize;
-declare fn executableLocation(path: Ptr<u8>, size: Ptr<u32>): i32 from "_NSGetExecutablePath";
-
-type NativeEnvironment = { bytes: Bytes; values: Ptr<Ptr<u8>>; };
-
-fn emptyNativeEnvironment(): NativeEnvironment {
-  unsafe(() => { return { bytes: emptyBytes(), values: nullPtr() as Ptr<Ptr<u8>> }; });
-}
-
-type Options = {
-  input: Bytes; output: Bytes; compiler: Bytes; stdPath: Bytes; runtime: Bytes;
-  xcrunClang: Bytes; nativeEnvironment: NativeEnvironment;
-  release: boolean; kind: i32; check: boolean; json: boolean; launch: boolean;
-  completion: Bytes; definition: Bytes;
-  cacheDir: Bytes; noCache: boolean; verbose: boolean; incremental: boolean;
-  links: Ptr<Ptr<u8>>; linkCount: usize;
-  sourceFlag: usize; typescript: boolean; project: boolean; convertedOutput: boolean; runFlag: usize;
-  firstProgramArgument: usize; help: boolean; version: boolean; error: string;
-};
+import { runCheckServer } from "./check_server.xts";
+import { readStdin, validUTF8 } from "./lexer.xts";
+import { calloc, free, close, memcmp, fopen, fgetc, fclose, exit } from "./platform.xts";
+import { isWindows, isRegularFile, realpath, executableLocation } from "./host.xts";
+import { mkdtemp, unlink, rmdir, rename, lockDirectory, backupFile, runProcess, blockPublishSignals, restorePublishSignals, unlockDirectory } from "./driver_posix.xts";
+import { terminate, ascii, environment, disposeBytes, concatenateDirectory } from "./driver_bytes.xts";
 
 fn emptyOptions(): Options {
   unsafe(() => {
@@ -100,7 +81,7 @@ fn parseOptions(): Options {
       else if (matches(flag, "--emit=exe")) { result.kind = 0; }
       else if (matches(flag, "--emit=c")) { result.kind = 1; }
       else if (matches(flag, "-c") || matches(flag, "--emit=obj")) { result.kind = 2; }
-      else if (matches(flag, "--emit=dylib")) { result.kind = 3; }
+      else if (matches(flag, "--emit=dylib") || (isWindows() && matches(flag, "--emit=dll"))) { result.kind = 3; }
       else if (matches(flag, "--emit=header")) { result.kind = 4; }
       else if (matches(flag, "--emit=decl")) { result.kind = 5; }
       else if (matches(flag, "--check")) { result.check = true; }
@@ -154,6 +135,7 @@ fn parseOptions(): Options {
 fn printUsage(): void {
   std.print("usage: xtsc <input.xts> [-o output] [--emit=exe|obj|dylib|c|header|decl] [--release]\n");
   std.print("       xtsc <input.xts> --check --json\n");
+  std.print("       xtsc check-server\n");
   std.print("       xtsc <input.xts> --complete <byte-offset> --json < source.xts\n");
   std.print("       xtsc <input.xts> --definition <byte-offset> --json < source.xts\n");
   std.print("       xtsc run <input.xts> [--release] [-- <program args>...]\n");
@@ -163,15 +145,8 @@ fn printUsage(): void {
   std.print("       xtsc lint [--json] <input.xts>\n");
   std.print("       resource options: --std <file> --runtime-dir <directory>\n");
   std.print("       link options: --cc <clang> --link <artifact>\n");
-  std.print("       build options: --incremental --cache-dir <directory> --no-cache --verbose\n");
-}
-
-fn report(path: Bytes, code: string, message: string): i32 {
-  unsafe(() => {
-    beginDiagnostic(path, code); std.print(","); printDefaultDiagnosticSpan();
-    printMessage(message); endDiagnostic();
-    return 1;
-  });
+  if (isWindows()) { std.print("       Windows x64: LLVM-MinGW, --emit=dll, --incremental --cache-dir <directory> --no-cache --verbose\n"); }
+  else { std.print("       build options: --incremental --cache-dir <directory> --no-cache --verbose\n"); }
 }
 
 // Bound the decimal offset by the input length before multiplying.
@@ -228,21 +203,44 @@ fn runSourceQuery(options: Options): i32 {
   });
 }
 
-fn reportProcess(path: Bytes, code: string, message: string, result: Child): i32 {
+fn outputNameStart(output: Bytes): usize {
   unsafe(() => {
-    beginDiagnostic(path, code); std.print(","); printDefaultDiagnosticSpan(); printMessage(message);
-    std.print(",\"status\":"); std.print(result.status);
-    std.print(",\"errno\":"); std.print(result.error); endDiagnostic();
-    return 1;
+    let index = output.length;
+    while (index > 0 && !pathSeparator(byteAt(output, index - 1))) { index--; }
+    return index;
   });
 }
 
 fn outputParent(output: Bytes): Bytes {
   unsafe(() => {
-    let index = output.length;
-    while (index > 0 && byteAt(output, index - 1) != 47) { index--; }
+    const index = outputNameStart(output);
     if (index == 0) { return ascii("."); }
     return { data: output.data, length: index, capacity: 0 };
+  });
+}
+
+fn stagedProgram(stage: Bytes, options: Options): Bytes {
+  unsafe(() => {
+    if (!isWindows()) { return concatenateDirectory(stage, "program"); }
+    if (options.kind == 2) { return concatenateDirectory(stage, "program.obj"); }
+    if (options.kind != 3) { return concatenateDirectory(stage, "program.exe"); }
+    // The linker records the basename in the PE export directory. Consumers
+    // linking this DLL directly must find its published name after the move.
+    const output = options.output;
+    const start = outputNameStart(output);
+    const end = output.length;
+    const lower = stringView(".dll");
+    const upper = stringView(".DLL");
+    if (end - start > lower.length) {
+      for (let i: usize = 0; i < lower.length; i++) {
+        const ch = byteAt(output, end - lower.length + i);
+        if (ch != asciiByte(lower, i) && ch != asciiByte(upper, i)) {
+          return concatenateDirectory(stage, "program.dll");
+        }
+      }
+      return terminate(appendRange(concatenateDirectory(stage, ""), output, start, end));
+    }
+    return concatenateDirectory(stage, "program.dll");
   });
 }
 
@@ -309,7 +307,7 @@ fn bundleSources(): Bytes {
     const parent = outputParent(executable);
     const basename: Bytes = { data: ptrOffset(executable.data, parent.length), length: executable.length - parent.length, capacity: 0 };
     let sources = emptyBytes();
-    if (parent.length > 1 && matches(basename, "xtsc")) {
+    if (parent.length > 1 && (matches(basename, "xtsc") || (isWindows() && matches(basename, "xtsc.exe")))) {
       const stage: Bytes = { data: parent.data, length: parent.length - 1, capacity: 0 };
       const bundle = outputParent(stage);
       const name: Bytes = { data: ptrOffset(stage.data, bundle.length), length: stage.length - bundle.length, capacity: 0 };
@@ -327,9 +325,10 @@ fn bundleSources(): Bytes {
 fn resourceDefaults(context: Ptr<Options>): void {
   unsafe(() => {
     let options = ptrRead(context);
-    const needsRuntime = options.runtime.length == 0 && !options.check && options.completion.length == 0
+    const needsCompiler = !options.check && options.completion.length == 0 && options.definition.length == 0
         && (options.kind == 0 || options.kind == 2 || options.kind == 3);
-    if (options.stdPath.length != 0 && !needsRuntime) { return; }
+    const needsRuntime = options.runtime.length == 0 && needsCompiler;
+    if (options.stdPath.length != 0 && !needsCompiler) { return; }
     const sources = bundleSources();
     if (options.stdPath.length == 0) {
       if (sources.length == 0) { options.stdPath = ascii("stdlib/std.xts"); }
@@ -339,6 +338,15 @@ fn resourceDefaults(context: Ptr<Options>): void {
       if (sources.length == 0) { options.runtime = ascii("src"); }
       else { options.runtime = concatenateDirectory(sources, "src"); }
     }
+    if (needsCompiler && options.compiler.length == 0) {
+      options.compiler = environment("XTSC_CC");
+      if (isWindows() && sources.length != 0 && options.compiler.length == 0) {
+        const bundled = concatenateDirectory(sources, "../toolchain/bin/clang.exe");
+        if (isRegularFile(bundled.data)) { options.compiler = bundled; }
+        else { disposeBytes(bundled); }
+      }
+      if (options.compiler.length == 0) { options.compiler = ascii("clang"); }
+    }
     disposeBytes(sources);
     ptrWrite(context, options);
   });
@@ -347,6 +355,11 @@ fn resourceDefaults(context: Ptr<Options>): void {
 fn defaultOutput(input: Bytes, kind: i32): Bytes {
   unsafe(() => {
     const base = appendRange(emptyBytes(), input, 0, input.length - 4);
+    if (isWindows()) {
+      if (kind == 0) { return terminate(appendAscii(base, ".exe")); }
+      if (kind == 2) { return terminate(appendAscii(base, ".obj")); }
+      if (kind == 3) { return terminate(appendAscii(base, ".dll")); }
+    }
     if (kind == 1) { return terminate(appendAscii(base, ".c")); }
     if (kind == 2) { return terminate(appendAscii(base, ".o")); }
     if (kind == 3) { return terminate(appendAscii(base, ".dylib")); }
@@ -371,123 +384,6 @@ fn matchesSource(graph: Graph, output: Bytes): boolean {
   });
 }
 
-fn installName(path: Bytes): Bytes {
-  unsafe(() => {
-    let index = path.length;
-    while (index > 0 && byteAt(path, index - 1) != 47) { index--; }
-    return terminate(appendRange(appendAscii(emptyBytes(), "@rpath/"), path, index, path.length));
-  });
-}
-
-type ClangArgs = { values: Ptr<Ptr<u8>>; owned: Ptr<Ptr<u8>>; count: usize; ownedCount: usize; };
-
-fn appendClangArg(context: Ptr<ClangArgs>, value: Ptr<u8>): void {
-  unsafe(() => {
-    let args = ptrRead(context);
-    ptrWrite(ptrOffset(args.values, args.count), value);
-    args.count++;
-    ptrWrite(context, args);
-  });
-}
-
-fn ownClangArg(context: Ptr<ClangArgs>, value: Bytes): void {
-  unsafe(() => {
-    appendClangArg(context, value.data);
-    let args = ptrRead(context);
-    ptrWrite(ptrOffset(args.owned, args.ownedCount), value.data);
-    args.ownedCount++;
-    ptrWrite(context, args);
-  });
-}
-
-fn clangFlag(context: Ptr<ClangArgs>, flag: string): void {
-  unsafe(() => { ownClangArg(context, ascii(flag)); });
-}
-
-// 0 builds normally. The cache path uses 1 compile probe, 2 preprocess, 3 compile,
-// 4 link through Clang, and 5 probe both the compiler and the linker.
-fn spawnClangUsing(options: Options, stage: Bytes, source: Bytes, program: Bytes, action: i32, log: Bytes, files: InheritedFiles): Spawned {
-  unsafe(() => {
-    let args: ClangArgs = {
-      values: calloc(28 + options.linkCount, sizeOf(options.compiler.data)) as Ptr<Ptr<u8>>,
-      owned: calloc(28, sizeOf(options.compiler.data)) as Ptr<Ptr<u8>>, count: 0, ownedCount: 0,
-    };
-    if (ptrIsNull(args.values) || ptrIsNull(args.owned)) { exit(70); return { process: 0, error: 12 }; }
-    const argv = addressOf(args);
-    const probing = action == 1 || action == 5;
-    const nativeEnvironment = options.nativeEnvironment.values;
-    const viaXcrun = options.xcrunClang.length != 0 && ptrIsNull(nativeEnvironment);
-    if (options.xcrunClang.length == 0) { appendClangArg(argv, options.compiler.data); }
-    else {
-      if (viaXcrun) {
-        clangFlag(argv, "/usr/bin/xcrun"); clangFlag(argv, "--run");
-        // Apple's protected executables strip DYLD variables on entry.
-        if (probing) { clangFlag(argv, "/usr/bin/env"); clangFlag(argv, "DYLD_PRINT_LIBRARIES=1"); }
-      }
-      appendClangArg(argv, options.xcrunClang.data);
-    }
-    if (action != 4) {
-      clangFlag(argv, "-std=c11"); clangFlag(argv, "-pedantic-errors");
-      clangFlag(argv, "-fno-fast-math"); clangFlag(argv, "-ffp-contract=off");
-    }
-    if (options.release) { clangFlag(argv, "-O2"); } else { clangFlag(argv, "-O0"); }
-    if (action == 0 || action == 2) {
-      const prefix = appendAscii(emptyBytes(), "-ffile-prefix-map=");
-      ownClangArg(argv, terminate(appendAscii(appendRange(prefix, stage, 0, stage.length), "=.")));
-    }
-    if (action <= 2 || action == 5) {
-      ownClangArg(argv, terminate(appendRange(appendAscii(emptyBytes(), "-I"), options.runtime, 0, options.runtime.length)));
-    }
-    if (probing) { clangFlag(argv, "-###"); clangFlag(argv, "-x"); clangFlag(argv, "c"); }
-    if (action == 3) {
-      clangFlag(argv, "-Wno-unused-command-line-argument"); clangFlag(argv, "-x"); clangFlag(argv, "cpp-output");
-    }
-    appendClangArg(argv, source.data);
-    if (action == 5 && options.linkCount != 0) { clangFlag(argv, "-x"); clangFlag(argv, "none"); }
-    clangFlag(argv, "-o");
-    appendClangArg(argv, program.data);
-    if (action == 1 || action == 3 || (action == 0 && options.kind == 2)) { clangFlag(argv, "-c"); }
-    if (action == 2) { clangFlag(argv, "-E"); }
-    if (options.kind == 3 && action == 0) { clangFlag(argv, "-dynamiclib"); }
-    if (options.kind == 3 && action != 4) { clangFlag(argv, "-fPIC"); }
-    if (action == 0 || action == 4 || action == 5) {
-      if (options.kind == 3) {
-        if (action != 0) { clangFlag(argv, "-dynamiclib"); }
-        clangFlag(argv, "-install_name"); ownClangArg(argv, installName(options.output));
-      }
-      for (let i: usize = 0; i < options.linkCount; i++) { appendClangArg(argv, ptrRead(ptrOffset(options.links, i))); }
-      if (options.kind != 2) { clangFlag(argv, "-lm"); }
-    }
-    let result: Spawned = { process: 0, error: 0 };
-    if (log.length == 0) { result = spawnProcess(args.values, nativeEnvironment); }
-    else {
-      const descriptor = creat(log.data, 384);
-      if (descriptor < 0) { result.error = 5; }
-      else if (files.count != 0) {
-        result = spawnInherited(args.values, files, descriptor, nativeEnvironment);
-        if (close(descriptor) != 0) { result.error = 5; }
-      } else {
-        let monitor = emptyBytes();
-        if (probing && !viaXcrun) { monitor = ascii("DYLD_PRINT_LIBRARIES=1"); }
-        result = spawnCaptured(args.values, descriptor, nativeEnvironment, monitor.data);
-        if (close(descriptor) != 0) { result.error = 5; }
-        disposeBytes(monitor);
-      }
-    }
-    for (let i: usize = 0; i < args.ownedCount; i++) { free(ptrRead(ptrOffset(args.owned, i))); }
-    free(args.owned as Ptr<u8>); free(args.values as Ptr<u8>);
-    return result;
-  });
-}
-
-fn spawnClang(options: Options, stage: Bytes, source: Bytes, program: Bytes, action: i32, log: Bytes): Spawned {
-  unsafe(() => { return spawnClangUsing(options, stage, source, program, action, log, { data: nullPtr() as Ptr<i32>, count: 0 }); });
-}
-
-fn clangCommand(options: Options, stage: Bytes, source: Bytes, program: Bytes, action: i32, log: Bytes): Child {
-  unsafe(() => { return waitChild(spawnClang(options, stage, source, program, action, log)); });
-}
-
 fn runProgram(program: Bytes, first: usize): i32 {
   unsafe(() => {
     const count = argumentCount() - first;
@@ -504,14 +400,11 @@ fn runProgram(program: Bytes, first: usize): i32 {
   });
 }
 
-type Stage = { directory: Bytes; source: Bytes; program: Bytes; header: Bytes; backup: Bytes; };
-type NativeStage = { raw: Bytes; snapshot: Bytes; object: Bytes; log: Bytes; };
-
 fn extensionStart(output: Bytes): usize {
   unsafe(() => {
     let dot = output.length;
-    while (dot > 0 && byteAt(output, dot - 1) != 46 && byteAt(output, dot - 1) != 47) { dot--; }
-    if (dot > 1 && byteAt(output, dot - 1) == 46 && byteAt(output, dot - 2) != 47) { return dot - 1; }
+    while (dot > 0 && byteAt(output, dot - 1) != 46 && !pathSeparator(byteAt(output, dot - 1))) { dot--; }
+    if (dot > 1 && byteAt(output, dot - 1) == 46 && !pathSeparator(byteAt(output, dot - 2))) { return dot - 1; }
     return output.length;
   });
 }
@@ -589,13 +482,13 @@ fn publish(graph: Graph, artifact: Bytes, options: Options, stage: Stage, attach
       else {
         let previous: Array<u32, 1>;
         if (!blockPublishSignals(addressOf(previous[0]))) {
-          close(lock);
+          unlockDirectory(lock);
           status = report(options.output, "output_publish", "cannot defer termination signals during output publish");
         } else {
           if (collision) {
             if (rename(artifact.data, options.output.data) != 0) { status = report(options.output, "output_publish", "cannot publish build output"); }
           } else { status = publishWithHeaderLocked(artifact, options.output, stage, header, attached); }
-          const closed = close(lock);
+          const closed = unlockDirectory(lock);
           if (!restorePublishSignals(addressOf(previous[0]))) {
             status = report(options.output, "output_publish", "cannot restore termination signal mask");
           } else if (closed != 0 && status == 0) {
@@ -609,646 +502,16 @@ fn publish(graph: Graph, artifact: Bytes, options: Options, stage: Stage, attach
   });
 }
 
-fn generateStaged(graph: Graph, stage: Stage, wantHeader: boolean, kind: i32): Emission {
-  unsafe(() => {
-    const descriptor = creat(stage.source.data, 384); // 0600 inside the private staging directory.
-    if (descriptor < 0) { return { status: report(stage.source, "output_open", "cannot open generated file"), header: false }; }
-    let header: i32 = -1;
-    if (wantHeader) {
-      header = creat(stage.header.data, 384);
-      if (header < 0) {
-        close(descriptor);
-        return { status: report(stage.header, "output_open", "cannot open generated header"), header: false };
-      }
-    }
-    const generated = generateOutput(graph, descriptor, kind, header);
-    const closed = close(descriptor);
-    let closedHeader: i32 = 0;
-    if (header >= 0) { closedHeader = close(header); }
-    if (generated.status == 74 || closed != 0 || closedHeader != 0) {
-      return { status: report(stage.source, "output_write", "cannot write generated file"), header: false };
-    }
-    return generated;
-  });
-}
-
-fn traceCache(message: string): void {
-  unsafe(() => {
-    const text = ascii(message);
-    write(2, text.data, text.length);
-    disposeBytes(text);
-  });
-}
-
-type PreparedEmission = { output: Emission; cache: EmissionCache; store: boolean; };
-
-fn generateOrRestore(graph: Graph, options: Options, stage: Stage, kind: i32): PreparedEmission {
-  unsafe(() => {
-    const wantHeader = !options.launch && options.kind <= 3;
-    if (options.noCache || options.cacheDir.length == 0) {
-      return { output: generateStaged(graph, stage, wantHeader, kind), cache: openCache(emptyBytes(), emptyBytes()), store: false };
-    }
-    const cache = startEmissionCache(options.cacheDir, graph, kind, wantHeader);
-    const restored = restoreEmission(cache, stage.source, stage.header, 384);
-    let generated: Emission = { status: 0, header: restored == 1 };
-    if (restored < 0) {
-      if (options.verbose) {
-        if (cache.directory < 0) { traceCache("xtsc: C/ABI cache unavailable\n"); }
-        else { traceCache("xtsc: C/ABI cache miss\n"); }
-      }
-      generated = generateStaged(graph, stage, wantHeader, kind);
-    } else if (options.verbose) { traceCache("xtsc: C/ABI cache hit\n"); }
-    return { output: generated, cache: cache, store: restored < 0 && generated.status == 0 && cache.directory >= 0 };
-  });
-}
-
-fn finishEmission(prepared: PreparedEmission, stage: Stage): void {
-  unsafe(() => {
-    if (prepared.store) { storeEmission(prepared.cache, stage.source, stage.header, prepared.output.header); }
-    disposeEmissionCache(prepared.cache);
-  });
-}
-
-type XcrunQuery = { output: PipedOutput; log: Bytes; };
-type NativeSelection = { compiler: Bytes; system: boolean; path: XcrunQuery; environment: XcrunQuery; };
-
-fn startXcrunQuery(stage: Bytes, name: string, option: string, tool: string, nulOutput: boolean, closeInChild: i32): XcrunQuery {
-  unsafe(() => {
-    const log = concatenateDirectory(stage, name);
-    const descriptor = creat(log.data, 384);
-    let query: XcrunQuery = { output: { task: { process: 0, error: 0 }, descriptor: -1 }, log: log };
-    if (descriptor < 0) { return query; }
-    const xcrun = ascii("/usr/bin/xcrun");
-    const command = ascii(option);
-    const program = ascii(tool);
-    const nul = ascii("-0");
-    const args = calloc(5, sizeOf(xcrun.data)) as Ptr<Ptr<u8>>;
-    if (ptrIsNull(args)) { exit(70); }
-    ptrWrite(args, xcrun.data);
-    ptrWrite(ptrOffset(args, 1), command.data);
-    ptrWrite(ptrOffset(args, 2), program.data);
-    if (nulOutput) { ptrWrite(ptrOffset(args, 3), nul.data); }
-    query.output = spawnPipedStdout(args, descriptor, closeInChild);
-    if (close(descriptor) != 0) { query.output.task.error = 5; }
-    free(args as Ptr<u8>);
-    disposeBytes(xcrun); disposeBytes(command); disposeBytes(program); disposeBytes(nul);
-    return query;
-  });
-}
-
-fn finishXcrunQuery(query: XcrunQuery): Bytes {
-  unsafe(() => {
-    let bytes = emptyBytes();
-    if (query.output.descriptor >= 0) {
-      const input = readStream(fdStream(query.output.descriptor, "rb"));
-      const child = waitChild(query.output.task);
-      if (input.error == 0 && quietClang(child, query.log)) { bytes = input.bytes; }
-      else { disposeBytes(input.bytes); }
-    }
-    unlink(query.log.data); disposeBytes(query.log);
-    return bytes;
-  });
-}
-
-fn startNativeCompiler(command: Bytes, stage: Bytes): NativeSelection {
-  unsafe(() => {
-    const compiler = directCompiler(command);
-    const empty: XcrunQuery = { output: { task: { process: 0, error: 0 }, descriptor: -1 }, log: emptyBytes() };
-    if (!matches(compiler, "/usr/bin/clang")) { return { compiler: compiler, system: false, path: empty, environment: empty }; }
-    const path = startXcrunQuery(stage, "xcrun.log", "--find", "clang", false, -1);
-    const env = startXcrunQuery(stage, "xcrun-env.log", "--run", "/usr/bin/env", true, path.output.descriptor);
-    return { compiler: compiler, system: true, path: path, environment: env };
-  });
-}
-
-// Takes ownership of the NUL-separated environment, including on failure.
-fn decodeNativeEnvironment(bytes: Bytes): NativeEnvironment {
-  unsafe(() => {
-    const empty = emptyNativeEnvironment();
-    if (bytes.length == 0 || byteAt(bytes, bytes.length - 1) != 0) { disposeBytes(bytes); return empty; }
-
-    let entries: usize = 0;
-    let start: usize = 0;
-    let binding = false;
-    for (let i: usize = 0; i < bytes.length; i++) {
-      const byte = byteAt(bytes, i);
-      if (byte == 61 && i > start) { binding = true; }
-      if (byte != 0) { continue; }
-      if (!binding || byteAt(bytes, start) == 61) { disposeBytes(bytes); return empty; }
-      entries++;
-      start = i + 1;
-      binding = false;
-    }
-    const values = calloc(entries + 1, sizeOf(bytes.data)) as Ptr<Ptr<u8>>;
-    if (ptrIsNull(values)) { disposeBytes(bytes); return empty; }
-    start = 0;
-    for (let i: usize = 0; i < entries; i++) {
-      const data = ptrOffset(bytes.data, start);
-      ptrWrite(ptrOffset(values, i), data);
-      start = start + cBytes(data).length + 1;
-    }
-    return { bytes: bytes, values: values };
-  });
-}
-
-fn finishNativeCompiler(context: Ptr<Options>, selection: NativeSelection): Bytes {
-  unsafe(() => {
-    if (!selection.system) { return selection.compiler; }
-    disposeBytes(selection.compiler);
-    // Drain both pipes even if one query failed or source checking stopped the build.
-    let path = finishXcrunQuery(selection.path);
-    const env = finishXcrunQuery(selection.environment);
-    let valid = path.length > 1 && byteAt(path, 0) == 47 && byteAt(path, path.length - 1) == 10;
-    for (let i: usize = 0; valid && i + 1 < path.length; i++) {
-      const byte = byteAt(path, i);
-      valid = byte >= 32 && byte != 127;
-    }
-    if (valid) {
-      path.length--;
-      path = terminate(path);
-      const actual = directCompiler(path);
-      if (actual.length != 0 && !matches(actual, "/usr/bin/clang")) {
-        let options = ptrRead(context);
-        options.xcrunClang = path;
-        options.nativeEnvironment = decodeNativeEnvironment(env);
-        ptrWrite(context, options);
-        return actual;
-      }
-      disposeBytes(actual);
-    }
-    disposeBytes(path); disposeBytes(env);
-    return emptyBytes();
-  });
-}
-
-fn disposeNativeCompiler(options: Options): void {
-  unsafe(() => {
-    disposeBytes(options.xcrunClang);
-    disposeBytes(options.nativeEnvironment.bytes);
-    free(options.nativeEnvironment.values as Ptr<u8>);
-  });
-}
-
-fn startClangProbe(options: Options, stage: Bytes, log: Bytes, withLink: boolean): Spawned {
-  unsafe(() => {
-    const sink = ascii("/dev/null");
-    let action: i32 = 1;
-    if (withLink) { action = 5; }
-    const child = spawnClang(options, stage, sink, sink, action, log);
-    disposeBytes(sink);
-    return child;
-  });
-}
-
-fn finishClangProbe(task: Spawned, compiler: Bytes, log: Bytes): Bytes {
-  unsafe(() => {
-    const child = waitChild(task);
-    if (child.status != 0 || child.error != 0) { return emptyBytes(); }
-    return clangReceipt(log, compiler);
-  });
-}
-
-fn probeClang(options: Options, stage: Bytes, compiler: Bytes, log: Bytes): Bytes {
-  unsafe(() => { return finishClangProbe(startClangProbe(options, stage, log, false), compiler, log); });
-}
-
-fn finishLinkProbe(task: Spawned, compiler: Bytes, log: Bytes): LinkPlan {
-  unsafe(() => {
-    const child = waitChild(task);
-    if (child.status != 0 || child.error != 0) { return emptyLinkPlan(); }
-    return clangLinkPlan(log, compiler);
-  });
-}
-
-fn quietClang(child: Child, log: Bytes): boolean {
-  unsafe(() => {
-    if (child.error != 0 || child.status != 0) { return false; }
-    const file = readFile(log);
-    if (ptrIsNull(file)) { return false; }
-    const quiet = fgetc(file) == -1 && ferror(file) == 0;
-    const closed = fclose(file);
-    return quiet && closed == 0;
-  });
-}
-
-fn buildObject(options: Options, stage: Stage, native: NativeStage, compiler: Bytes, receipt: Bytes): boolean {
-  unsafe(() => {
-    const preprocessed = clangCommand(options, stage.directory, stage.source, native.raw, 2, native.log);
-    if (!quietClang(preprocessed, native.log)) { return false; }
-    const key = snapshotObjectInput(native.raw, native.snapshot, stage.source, receipt);
-    const absent = emptyBytes();
-    const cache = openCache(options.cacheDir, key);
-    let ready = false;
-    if (cache.directory >= 0) {
-      if (restoreEmission(cache, native.object, absent, 438) >= 0) { // 0666 subject to umask, as for Clang.
-        ready = true;
-        if (options.verbose) { traceCache("xtsc: object cache hit\n"); }
-      } else {
-        if (options.verbose) { traceCache("xtsc: object cache miss\n"); }
-        const child = clangCommand(options, stage.directory, native.snapshot, native.object, 3, native.log);
-        if (quietClang(child, native.log)) {
-          const verified = probeClang(options, stage.directory, compiler, native.log);
-          ready = verified.length == receipt.length && memcmp(verified.data, receipt.data, receipt.length) == 0;
-          if (ready) { storeEmission(cache, native.object, absent, false); }
-          disposeBytes(verified);
-        }
-      }
-    }
-    disposeEmissionCache(cache);
-    return ready;
-  });
-}
-
-fn tryObjectBuild(options: Options, stage: Stage, compiler: Bytes): boolean {
-  unsafe(() => {
-    const native: NativeStage = { raw: concatenateDirectory(stage.directory, "preprocessed.i"),
-      snapshot: concatenateDirectory(stage.directory, "snapshot.i"), object: concatenateDirectory(stage.directory, "program.o"),
-      log: concatenateDirectory(stage.directory, "clang.log") };
-    const receipt = probeClang(options, stage.directory, compiler, native.log);
-    const ready = receipt.length != 0 && buildObject(options, stage, native, compiler, receipt);
-    if (!ready) { unlink(native.object.data); }
-    disposeBytes(receipt);
-    unlink(native.raw.data); unlink(native.snapshot.data); unlink(native.log.data);
-    disposeBytes(native.raw); disposeBytes(native.snapshot); disposeBytes(native.log); disposeBytes(native.object);
-    return ready;
-  });
-}
-
-fn compile(options: Options, stage: Stage): Child {
-  unsafe(() => {
-    const absent = emptyBytes();
-    if (!options.noCache && options.cacheDir.length != 0) {
-      let nativeOptions = options;
-      const selection = startNativeCompiler(options.compiler, stage.directory);
-      const compiler = finishNativeCompiler(addressOf(nativeOptions), selection);
-      const built = compiler.length != 0 && tryObjectBuild(nativeOptions, stage, compiler);
-      disposeBytes(compiler);
-      if (built) {
-        const object = concatenateDirectory(stage.directory, "program.o");
-        let child: Child = { status: 0, error: 0 };
-        if (options.kind == 2) {
-          if (rename(object.data, stage.program.data) != 0) { child.error = 5; }
-        } else { child = clangCommand(nativeOptions, stage.directory, object, stage.program, 4, absent); }
-        unlink(object.data); disposeBytes(object);
-        disposeNativeCompiler(nativeOptions);
-        return child;
-      }
-      disposeNativeCompiler(nativeOptions);
-    }
-    return clangCommand(options, stage.directory, stage.source, stage.program, 0, absent);
-  });
-}
-
-type Unit = { object: Bytes; key: Bytes; source: Bytes; log: Bytes; task: Spawned; store: boolean; descriptor: i32; };
-type SplitBuild = { ready: boolean; child: Child; };
-
-fn decimal(bytes: Bytes, value: usize): Bytes {
-  unsafe(() => {
-    let result = bytes;
-    if (value >= 10) { result = decimal(result, value / 10); }
-    return appendByte(result, 48 + ((value % 10) as u8));
-  });
-}
-
-fn unitPath(directory: Bytes, index: usize, suffix: string): Bytes {
-  unsafe(() => { return terminate(appendAscii(decimal(concatenateDirectory(directory, "unit-"), index + 1), suffix)); });
-}
-
-fn traceSplit(hits: usize, misses: usize): void {
-  unsafe(() => {
-    let message = decimal(appendAscii(emptyBytes(), "xtsc: module objects: "), hits);
-    message = decimal(appendAscii(message, " hit, "), misses);
-    message = appendByte(appendAscii(message, " compiled"), 10);
-    write(2, message.data, message.length);
-    disposeBytes(message);
-  });
-}
-
-fn runPlannedLink(plan: LinkPlan, first: Bytes, other: Ptr<Ptr<u8>>, count: usize,
-    output: Bytes, files: InheritedFiles, log: Bytes): Child {
-  unsafe(() => {
-    const descriptor = creat(log.data, 384);
-    if (descriptor < 0) { return { status: 0, error: 5 }; }
-    const argv = calloc(plan.command.count + count, sizeOf(first.data)) as Ptr<Ptr<u8>>;
-    if (ptrIsNull(argv)) { exit(70); }
-    let cursor: usize = 0;
-    for (let index: usize = 0; index < plan.command.count; index++) {
-      let argument = ptrRead(ptrOffset(plan.command.values, index));
-      if (index == plan.output) { argument = output.data; }
-      if (index == plan.input) { argument = first.data; }
-      ptrWrite(ptrOffset(argv, cursor), argument);
-      cursor++;
-      if (index != plan.input) { continue; }
-      for (let module: usize = 0; module + 1 < count; module++) {
-        ptrWrite(ptrOffset(argv, cursor), ptrRead(ptrOffset(other, module)));
-        cursor++;
-      }
-    }
-    let child = spawnInherited(argv, files, descriptor, nullPtr() as Ptr<Ptr<u8>>);
-    if (close(descriptor) != 0) { child.error = 5; }
-    free(argv as Ptr<u8>);
-    return waitChild(child);
-  });
-}
-
-fn linkSplit(options: Options, stage: Stage, units: Ptr<Unit>, count: usize, inherited: usize, log: Bytes, plan: LinkPlan): Child {
-  unsafe(() => {
-    let linked = options;
-    linked.linkCount = count - 1 + options.linkCount;
-    linked.links = calloc(linked.linkCount, sizeOf(stage.source.data)) as Ptr<Ptr<u8>>;
-    if (linked.linkCount != 0 && ptrIsNull(linked.links)) { exit(70); }
-    let descriptor: i32 = 0;
-    const files = calloc(inherited, sizeOf(descriptor)) as Ptr<i32>;
-    const aliases = calloc(inherited, sizeOf(stage.source.data)) as Ptr<Ptr<u8>>;
-    if (inherited != 0 && (ptrIsNull(files) || ptrIsNull(aliases))) { exit(70); }
-    let first = emptyBytes();
-    let index: usize = 0;
-    for (let i: usize = 0; i < count; i++) {
-      const unit = ptrRead(ptrOffset(units, i));
-      let object = unit.object;
-      if (unit.descriptor > 2) {
-        object = terminate(decimal(ascii("/dev/fd/"), unit.descriptor as usize));
-        ptrWrite(ptrOffset(files, index), unit.descriptor);
-        ptrWrite(ptrOffset(aliases, index), object.data);
-        index++;
-      }
-      if (i == 0) { first = object; }
-      else { ptrWrite(ptrOffset(linked.links, i - 1), object.data); }
-    }
-    for (let i: usize = 0; i < options.linkCount; i++) {
-      ptrWrite(ptrOffset(linked.links, count - 1 + i), ptrRead(ptrOffset(options.links, i)));
-    }
-    const descriptors: InheritedFiles = { data: files, count: inherited };
-    let child: Child = { status: 0, error: 0 };
-    if (plan.command.count != 0) { child = runPlannedLink(plan, first, linked.links, count, stage.program, descriptors, log); }
-    else { child = waitChild(spawnClangUsing(linked, stage.directory, first, stage.program, 4, log, descriptors)); }
-    for (let i: usize = 0; i < inherited; i++) { free(ptrRead(ptrOffset(aliases, i))); }
-    free(aliases as Ptr<u8>); free(files as Ptr<u8>);
-    free(linked.links as Ptr<u8>);
-    return child;
-  });
-}
-
-fn replayLinkMessages(log: Bytes): void {
-  unsafe(() => {
-    const content = readSnapshot(log);
-    let offset: usize = 0;
-    while (offset < content.length) {
-      const written = write(2, ptrOffset(content.data, offset), content.length - offset);
-      if (written == 0 || written > content.length - offset) { break; }
-      offset = offset + written;
-    }
-    disposeBytes(content);
-  });
-}
-
-fn linkModuleObjects(options: Options, stage: Stage, units: Ptr<Unit>, count: usize, inherited: usize, plan: LinkPlan): Child {
-  unsafe(() => {
-    if (inherited == 0 && plan.command.count == 0) { return linkSplit(options, stage, units, count, 0, emptyBytes(), plan); }
-    const log = concatenateDirectory(stage.directory, "link.log");
-    let child = linkSplit(options, stage, units, count, inherited, log, plan);
-    if (child.status == 0 && child.error == 0) { replayLinkMessages(log); }
-    else {
-      // A linker may require named files. Retry with the same verified bytes and
-      // report its usual diagnostics if the retry also fails.
-      if (options.verbose) { traceCache("xtsc: direct link failed; retrying through Clang with staged module objects\n"); }
-      let copied = true;
-      for (let i: usize = 0; i < count && copied; i++) {
-        const slot = ptrOffset(units, i);
-        let unit = ptrRead(slot);
-        if (unit.descriptor > 2) {
-          copied = copyModuleObject(unit.descriptor, unit.object);
-          close(unit.descriptor);
-          unit.descriptor = 0;
-          ptrWrite(slot, unit);
-        }
-      }
-      if (copied) {
-        unlink(stage.program.data);
-        child = linkSplit(options, stage, units, count, 0, emptyBytes(), emptyLinkPlan());
-      } else { replayLinkMessages(log); }
-    }
-    unlink(log.data); disposeBytes(log);
-    return child;
-  });
-}
-
-fn waitUnits(units: Ptr<Unit>, begin: usize, end: usize): boolean {
-  unsafe(() => {
-    let ready = true;
-    for (let i = begin; i < end; i++) {
-      const unit = ptrRead(ptrOffset(units, i));
-      if (unit.log.length == 0) { continue; }
-      const child = waitChild(unit.task);
-      if (!quietClang(child, unit.log)) { ready = false; }
-      unlink(unit.source.data); unlink(unit.log.data);
-      disposeBytes(unit.source); disposeBytes(unit.log);
-    }
-    return ready;
-  });
-}
-
-fn splitObjects(options: Options, stage: Stage, probeLog: Bytes, compiler: Bytes, receipt: Bytes,
-    file: Bytes, offsets: Ptr<usize>, count: usize, plan: LinkPlan): SplitBuild {
-  unsafe(() => {
-    let initial: Unit = { object: emptyBytes(), key: emptyBytes(), source: emptyBytes(), log: emptyBytes(),
-      task: { process: 0, error: 0 }, store: false, descriptor: 0 };
-    const units = calloc(count, sizeOf(initial)) as Ptr<Unit>;
-    if (ptrIsNull(units)) { exit(70); }
-    const prefix = ptrRead(offsets);
-    const cache = openCache(options.cacheDir, splitPrefixKey(file, prefix, receipt));
-    let inheritBelow: usize = 0;
-    if (cache.directory >= 0) { inheritBelow = inheritedFileCeiling(); }
-    let inherited: usize = 0;
-    let hits: usize = 0;
-    let misses: usize = 0;
-    let prepared: usize = 0;
-    let collected: usize = 0;
-    let pending: usize = 0;
-    let ready = true;
-    while (ready && prepared < count) {
-      const index = prepared;
-      const start = ptrRead(ptrOffset(offsets, index));
-      const end = ptrRead(ptrOffset(offsets, index + 1));
-      let unit = initial;
-      unit.object = unitPath(stage.directory, index, ".o");
-      if (cache.directory >= 0) { unit.key = splitUnitKey(file, start, end, cache.key); }
-      const entry: EmissionCache = { directory: cache.directory, path: cache.path, key: unit.key, slot: emptyBytes() };
-      const restored = restoreModuleObject(entry, unit.object, inheritBelow);
-      if (restored >= 0) {
-        hits++;
-        unit.descriptor = restored;
-        if (restored > 2) { inherited++; }
-      }
-      else {
-        misses++;
-        unit.source = unitPath(stage.directory, index, ".i");
-        ready = writeSplitUnit(unit.source, file, prefix, start, end);
-        if (ready) {
-          unit.log = unitPath(stage.directory, index, ".log");
-          unit.task = spawnClang(options, stage.directory, unit.source, unit.object, 3, unit.log);
-          unit.store = cache.directory >= 0;
-          pending++;
-        } else { unlink(unit.source.data); disposeBytes(unit.source); }
-      }
-      ptrWrite(ptrOffset(units, index), unit);
-      prepared++;
-      // Bound the number of simultaneous Clang processes and reap every started child on failure.
-      if (pending == 4) {
-        ready = waitUnits(units, collected, prepared);
-        collected = prepared;
-        pending = 0;
-      }
-    }
-    const drained = waitUnits(units, collected, prepared);
-    ready = ready && drained;
-    let result: SplitBuild = { ready: ready, child: { status: 0, error: 0 } };
-    if (ready) {
-      const fillingCache = cache.directory >= 0 && misses != 0;
-      let task: Spawned = { process: 0, error: 0 };
-      const planned = plan.command.count != 0;
-      if (fillingCache) { task = startClangProbe(options, stage.directory, probeLog, planned); }
-      result.child = linkModuleObjects(options, stage, units, count, inherited, plan);
-      if (fillingCache) {
-        let checked = emptyLinkPlan();
-        if (planned) { checked = finishLinkProbe(task, compiler, probeLog); }
-        else { checked.receipt = finishClangProbe(task, compiler, probeLog); }
-        ready = checked.receipt.length == receipt.length && memcmp(checked.receipt.data, receipt.data, receipt.length) == 0;
-        disposeLinkPlan(checked);
-        if (!ready) { unlink(stage.program.data); }
-        result.ready = ready;
-      }
-      if (ready && options.verbose) { traceSplit(hits, misses); }
-    }
-    for (let index: usize = 0; index < prepared; index++) {
-      const unit = ptrRead(ptrOffset(units, index));
-      if (ready && unit.store) {
-        const entry: EmissionCache = { directory: cache.directory, path: cache.path, key: unit.key, slot: emptyBytes() };
-        storeModuleObject(entry, unit.object);
-      }
-      disposeBytes(unit.key);
-      if (unit.descriptor > 2) { close(unit.descriptor); }
-      else { unlink(unit.object.data); }
-      disposeBytes(unit.object);
-    }
-    disposeEmissionCache(cache); free(units as Ptr<u8>);
-    return result;
-  });
-}
-
-fn compileSplit(options: Options, stage: Stage, count: usize, compiler: Bytes, probeLog: Bytes,
-    probe: Spawned, prepared: PreparedEmission): SplitBuild {
-  unsafe(() => {
-    let result: SplitBuild = { ready: false, child: { status: 0, error: 0 } };
-    const raw = concatenateDirectory(stage.directory, "preprocessed.i");
-    // In split mode preprocessing happens once for the complete module graph.
-    const preLog = concatenateDirectory(stage.directory, "preprocess.log");
-    const preprocessing = spawnClang(options, stage.directory, stage.source, raw, 2, preLog);
-    // Preprocessing and cache publication only read the staged C and ABI files.
-    finishEmission(prepared, stage);
-    const plan = finishLinkProbe(probe, compiler, probeLog);
-    let receipt = plan.receipt;
-    if (receipt.length == 0) {
-      if (options.verbose) { traceCache("xtsc: link plan unavailable; using Clang driver\n"); }
-      receipt = probeClang(options, stage.directory, compiler, probeLog);
-    }
-    const child = waitChild(preprocessing);
-    if (receipt.length != 0 && quietClang(child, preLog)) {
-      let sample: usize = 0;
-      const offsets = calloc(count + 1, sizeOf(sample)) as Ptr<usize>;
-      if (ptrIsNull(offsets)) { exit(70); }
-      const file = readSplitSnapshot(raw, stage.source, offsets, count);
-      if (file.length != 0) {
-        let cachedReceipt = receipt;
-        if (options.noCache || options.cacheDir.length == 0) { cachedReceipt = emptyBytes(); }
-        result = splitObjects(options, stage, probeLog, compiler, cachedReceipt, file, offsets, count, plan);
-      }
-      free(offsets as Ptr<u8>); disposeBytes(file);
-    }
-    if (plan.receipt.length == 0) { disposeBytes(receipt); }
-    disposeLinkPlan(plan);
-    unlink(preLog.data); disposeBytes(preLog);
-    unlink(raw.data); disposeBytes(raw);
-    return result;
-  });
-}
-
-fn generateAndCompileSplit(graph: Graph, options: Options, stage: Stage, emission: Ptr<Emission>): SplitBuild {
-  unsafe(() => {
-    let nativeOptions = options;
-    const selection = startNativeCompiler(options.compiler, stage.directory);
-    let compiler = selection.compiler;
-    let probe: Spawned = { process: 0, error: 0 };
-    let log = emptyBytes();
-    if (compiler.length != 0) {
-      log = concatenateDirectory(stage.directory, "clang.log");
-      if (!selection.system) { probe = startClangProbe(nativeOptions, stage.directory, log, true); }
-    }
-    let kind: i32 = 6;
-    if (options.kind == 3) { kind = 7; }
-    let emissionOptions = options;
-    if (compiler.length == 0) { emissionOptions.noCache = true; }
-    // C emission depends only on the XTS graph, so it can run during SDK discovery.
-    let prepared = generateOrRestore(graph, emissionOptions, stage, kind);
-    if (selection.system) {
-      compiler = finishNativeCompiler(addressOf(nativeOptions), selection);
-      if (compiler.length == 0) { prepared.store = false; }
-      else if (prepared.output.status == 0) { probe = startClangProbe(nativeOptions, stage.directory, log, true); }
-    }
-    ptrWrite(emission, prepared.output);
-    let result: SplitBuild = { ready: false, child: { status: 0, error: 0 } };
-    if (compiler.length != 0 && prepared.output.status == 0) {
-      result = compileSplit(nativeOptions, stage, graph.moduleCount, compiler, log, probe, prepared);
-    } else {
-      waitChild(probe);
-      finishEmission(prepared, stage);
-    }
-    if (log.length != 0) { unlink(log.data); disposeBytes(log); }
-    disposeNativeCompiler(nativeOptions);
-    disposeBytes(compiler);
-    return result;
-  });
-}
-
-fn buildStaged(graph: Graph, options: Options, stage: Stage): i32 {
-  unsafe(() => {
-    if (options.incremental) {
-      let split: Emission = { status: 0, header: false };
-      const built = generateAndCompileSplit(graph, options, stage, addressOf(split));
-      if (split.status != 0) { return split.status; }
-      if (built.ready) {
-        if (built.child.error != 0 || built.child.status != 0) {
-          return reportProcess(options.input, "clang_failed", "C compiler failed", built.child);
-        }
-        if (options.launch) { return runProgram(stage.program, options.firstProgramArgument); }
-        return publish(graph, stage.program, options, stage, split.header);
-      }
-      if (options.verbose) { traceCache("xtsc: module objects unavailable; using whole-program build\n"); }
-    }
-    const prepared = generateOrRestore(graph, options, stage, options.kind);
-    finishEmission(prepared, stage);
-    const generated = prepared.output;
-    if (generated.status != 0) { return generated.status; }
-
-    let artifact = stage.source;
-    if (options.kind == 0 || options.kind == 2 || options.kind == 3) {
-      const child = compile(options, stage);
-      if (child.error != 0 || child.status != 0) {
-        return reportProcess(options.input, "clang_failed", "C compiler failed", child);
-      }
-      artifact = stage.program;
-    }
-    if (options.launch) { return runProgram(artifact, options.firstProgramArgument); }
-    return publish(graph, artifact, options, stage, generated.header);
-  });
-}
-
 fn build(graph: Graph, options: Options): i32 {
   unsafe(() => {
     let parent = emptyBytes();
     if (options.launch) {
       parent = environment("TMPDIR");
-      if (parent.length == 0) { parent = ascii("/tmp"); }
+      if (isWindows()) {
+        if (parent.length == 0) { parent = environment("TEMP"); }
+        if (parent.length == 0) { parent = environment("TMP"); }
+        if (parent.length == 0) { parent = ascii("."); }
+      } else if (parent.length == 0) { parent = ascii("/tmp"); }
     } else {
       if (options.kind == 5) {
         const dot = extensionStart(options.output);
@@ -1267,9 +530,16 @@ fn build(graph: Graph, options: Options): i32 {
       return report(options.input, "output_stage", "cannot create a private staging directory");
     }
     const files: Stage = { directory: stage, source: concatenateDirectory(stage, "compiler.c"),
-      program: concatenateDirectory(stage, "program"), header: concatenateDirectory(stage, "generated.h"),
+      program: stagedProgram(stage, options), header: concatenateDirectory(stage, "generated.h"),
       backup: concatenateDirectory(stage, "previous.h") };
-    const status = buildStaged(graph, options, files);
+    const result = buildStaged(graph, options, files);
+    let status = result.status;
+    if (status == 0) {
+      let artifact = files.source;
+      if (options.kind == 0 || options.kind == 2 || options.kind == 3) { artifact = files.program; }
+      if (options.launch) { status = runProgram(artifact, options.firstProgramArgument); }
+      else { status = publish(graph, artifact, options, files, result.header); }
+    }
     unlink(files.source.data); unlink(files.program.data); unlink(files.header.data); rmdir(stage.data);
     disposeBytes(files.source); disposeBytes(files.program); disposeBytes(files.header);
     disposeBytes(files.backup); disposeBytes(stage);
@@ -1290,6 +560,14 @@ fn main(): i32 {
       const command = cBytes(argument(1));
       if (matches(command, "fmt")) { return runFormatCommand(); }
       if (matches(command, "lint")) { return runLintCommand(); }
+      if (matches(command, "check-server")) {
+        let server = emptyOptions();
+        server.check = true;
+        resourceDefaults(addressOf(server));
+        const result = runCheckServer(server.stdPath);
+        disposeBytes(server.stdPath);
+        return result;
+      }
     }
     let options = parseOptions();
     if (options.help) { printUsage(); disposeLinks(options); return 0; }
@@ -1308,8 +586,6 @@ fn main(): i32 {
     if (status == 0) {
       if (options.check) { status = runChecker(project.graph); }
       else {
-        if (options.compiler.length == 0) { options.compiler = environment("XTSC_CC"); }
-        if (options.compiler.length == 0) { options.compiler = ascii("clang"); }
         if (!options.noCache && options.cacheDir.length == 0) { options.cacheDir = environment("XTSC_CACHE_DIR"); }
         if (options.output.length == 0 && !options.launch) {
           options.output = defaultOutput(moduleAt(project.graph, 1).path, options.kind);

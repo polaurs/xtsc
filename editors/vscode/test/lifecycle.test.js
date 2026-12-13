@@ -3,6 +3,7 @@
 const assert = require("node:assert/strict");
 const fs = require("node:fs");
 const Module = require("node:module");
+const childProcess = require("node:child_process");
 const os = require("node:os");
 const path = require("node:path");
 const test = require("node:test");
@@ -165,11 +166,12 @@ async function waitFor(predicate, timeout = 3000) {
 
 test(
   "extension lifecycle discards stale results and reports protocol failures",
-  { skip: process.platform === "win32" ? "shell wrapper probe requires Unix" : false },
   async (t) => {
     const root = fs.mkdtempSync(path.join(os.tmpdir(), "xtsc-vscode-lifecycle-"));
-    t.after(() => {
-      fs.rmSync(root, { recursive: true, force: true });
+    let extension;
+    t.after(async () => {
+      extension?.deactivate();
+      await fs.promises.rm(root, { recursive: true, force: true, maxRetries: 5 });
     });
 
     const fakeCompiler = path.join(root, "fake-xtsc.js");
@@ -273,13 +275,11 @@ if (mode === "definition") {
 `,
     );
 
+    const commands = new Map();
     function compiler(mode) {
       const filePath = path.join(root, `xtsc-${mode}`);
-      fs.writeFileSync(
-        filePath,
-        `#!/bin/sh\nexec "${process.execPath}" "${fakeCompiler}" "${mode}" "$@"\n`,
-        { mode: 0o755 },
-      );
+      fs.writeFileSync(filePath, mode);
+      commands.set(filePath, mode);
       return filePath;
     }
 
@@ -423,12 +423,24 @@ if (mode === "definition") {
       if (request === "vscode") {
         return vscode;
       }
+      if (request === "node:child_process") {
+        return {
+          ...childProcess,
+          spawn(command, args, options) {
+            if (!commands.has(command)) return childProcess.spawn(command, args, options);
+            return childProcess.spawn(process.execPath, [fakeCompiler, commands.get(command), ...args], options);
+          },
+        };
+      }
       return originalLoad.call(this, request, parent, isMain);
     };
 
-    const extension = require("../extension");
-    extension.activate({ subscriptions: [] });
-    Module._load = originalLoad;
+    try {
+      extension = require("../extension");
+      extension.activate({ subscriptions: [] });
+    } finally {
+      Module._load = originalLoad;
+    }
 
     assert.ok(formattingProvider);
     assert.ok(saveListener);
@@ -687,6 +699,5 @@ if (mode === "definition") {
       /Unable to start xtsc/,
     );
 
-    extension.deactivate();
   },
 );

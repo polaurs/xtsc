@@ -4,12 +4,20 @@
 import argparse
 import json
 import os
+import shutil
 import subprocess
+import sys
 import tempfile
 from pathlib import Path
 
 from bootstrap import ROOT
-from self_host import bundle_compilers
+from self_host import WINDOWS, bundle_compilers, bundled_clang
+
+
+if not __debug__:
+    raise SystemExit("verify_strings.py requires assertions; do not run Python with -O")
+
+EXE = ".exe" if WINDOWS else ""
 
 
 PROGRAM = '''import * as std from "std";
@@ -234,11 +242,11 @@ fn main(): i32 {
 """
 
 
-def run(command, env, stdin=None):
+def run(command, env, stdin=None, *, cwd=ROOT):
     return subprocess.run(
         command,
         input=stdin,
-        cwd=ROOT,
+        cwd=cwd,
         env=env,
         capture_output=True,
         timeout=60,
@@ -254,7 +262,7 @@ def build(compiler, source, binary, env, stdlib, runtime_dir, *flags, modules=No
         "--runtime-dir",
         runtime_dir,
         "--cc",
-        os.environ.get("XTSC_CC", "clang"),
+        env.get("XTSC_CC", "clang"),
         *flags,
     ]
     if modules is None:
@@ -282,7 +290,7 @@ def emit_c(compiler, source, output, env, stdlib, runtime_dir):
             "--runtime-dir",
             runtime_dir,
             "--cc",
-            os.environ.get("XTSC_CC", "clang"),
+            env.get("XTSC_CC", "clang"),
             "--no-cache",
             "-o",
             output,
@@ -293,45 +301,94 @@ def emit_c(compiler, source, output, env, stdlib, runtime_dir):
     return Path(output).read_bytes()
 
 
+def coff_names(artifact, section, env):
+    reader = Path(env["XTSC_CC"]).with_name("llvm-readobj.exe")
+    symbols = run([reader, f"--coff-{section}", artifact], env)
+    assert symbols.returncode == 0 and not symbols.stderr, symbols
+    return [line.split(b":", 1)[1].strip() for line in symbols.stdout.splitlines()
+            if line.strip().startswith(b"Name:")]
+
+
+def verify_windows_exports(artifact, env):
+    if artifact.suffix == ".obj":
+        nm = Path(env["XTSC_CC"]).with_name("llvm-nm.exe")
+        symbols = run([nm, "--extern-only", "--defined-only", artifact], env)
+        assert symbols.returncode == 0 and not symbols.stderr, symbols
+        names = [line.split()[-1] for line in symbols.stdout.splitlines() if line.strip()]
+    else:
+        names = coff_names(artifact, "exports", env)
+    assert len(names) == 1 and names[0].startswith(b"xts_api_normalizedLength_"), names
+    if artifact.suffix == ".dll":
+        # A separate process releases the DLL before temporary directory cleanup.
+        probe = """import ctypes as c, sys
+class String(c.Structure):
+    _fields_ = [("data", c.POINTER(c.c_uint16)), ("len", c.c_size_t)]
+units = (c.c_uint16 * 6)(32, 32, 0xd83d, 0xde00, 32, 32)
+length = getattr(c.WinDLL(sys.argv[1]), sys.argv[2])
+length.argtypes = [String]
+length.restype = c.c_size_t
+sys.exit(0 if length(String(units, len(units))) == 2 else 1)
+"""
+        executed = run([sys.executable, "-c", probe, artifact, names[0].decode("ascii")], env)
+        assert executed.returncode == 0 and not executed.stderr and not executed.stdout, executed
+    return names[0]
+
+
 def verify_linkage(compiler, directory, env, stdlib, runtime_dir):
     directory.mkdir()
     library = directory / "library.xts"
-    library.write_text(LIBRARY)
+    library.write_bytes(LIBRARY.encode())
     client = directory / "client.xts"
-    client.write_text(CLIENT)
+    client.write_bytes(CLIENT.encode())
     build(compiler, library, directory / "library.d.xts", env, stdlib, runtime_dir, "--emit=decl")
-    object_file = directory / "library.o"
+    object_file = directory / ("library.obj" if WINDOWS else "library.o")
     build(compiler, library, object_file, env, stdlib, runtime_dir, "--emit=obj", "--release")
-    dylib = directory / "library.dylib"
-    build(compiler, library, dylib, env, stdlib, runtime_dir, "--emit=dylib", "--release")
-    split_dylib = directory / "library-split.dylib"
-    build(compiler, library, split_dylib, env, stdlib, runtime_dir, "--emit=dylib", "--release", modules=(0, 3))
-    for artifact in (object_file, dylib, split_dylib):
-        symbols = run(["nm", "-gU", artifact], env)
-        assert symbols.returncode == 0 and not symbols.stderr, symbols
-        names = [line.split()[-1] for line in symbols.stdout.splitlines() if line.strip()]
-        assert len(names) == 1 and names[0].startswith(b"_xts_api_normalizedLength_"), names
-    binary = directory / "client"
+    kind = "dll" if WINDOWS else "dylib"
+    dylib = directory / f"library.{kind}"
+    build(compiler, library, dylib, env, stdlib, runtime_dir, f"--emit={kind}", "--release")
+    split_dylib = directory / f"library-split.{kind}"
+    build(compiler, library, split_dylib, env, stdlib, runtime_dir, f"--emit={kind}", "--release", modules=(0, 3))
+    artifacts = (object_file, dylib, split_dylib)
+    if WINDOWS:
+        exported = [verify_windows_exports(artifact, env) for artifact in artifacts]
+        assert len(set(exported)) == 1, exported
+    else:
+        for artifact in artifacts:
+            symbols = run(["nm", "-gU", artifact], env)
+            assert symbols.returncode == 0 and not symbols.stderr, symbols
+            names = [line.split()[-1] for line in symbols.stdout.splitlines() if line.strip()]
+            assert len(names) == 1 and names[0].startswith(b"_xts_api_normalizedLength_"), names
+    binary = directory / f"client{EXE}"
     build(compiler, client, binary, env, stdlib, runtime_dir, "--link", object_file)
     executed = run([binary], env)
     assert executed.returncode == 0 and not executed.stderr and not executed.stdout, executed
-    binary = directory / "client-split"
+    binary = directory / f"client-split{EXE}"
     build(compiler, client, binary, env, stdlib, runtime_dir, "--link", object_file, modules=(0, 4))
     executed = run([binary], env)
     assert executed.returncode == 0 and not executed.stderr and not executed.stdout, executed
-    binary = directory / "client-dylib"
-    build(compiler, client, binary, env, stdlib, runtime_dir, "--link", split_dylib)
-    executed = run([binary], dict(env, DYLD_LIBRARY_PATH=str(directory)))
-    assert executed.returncode == 0 and not executed.stderr and not executed.stdout, executed
+    if WINDOWS:
+        for artifact in (dylib, split_dylib):
+            binary = directory / f"client-{artifact.stem}.exe"
+            build(compiler, client, binary, env, stdlib, runtime_dir, "--link", artifact)
+            # The loader needs the published basename, even when the DLL was staged.
+            imports = coff_names(binary, "imports", env)
+            assert artifact.name.encode() in imports and b"program.dll" not in imports, imports
+            executed = run([binary], env, cwd=directory)
+            assert executed.returncode == 0 and not executed.stderr and not executed.stdout, executed
+    else:
+        binary = directory / "client-dylib"
+        build(compiler, client, binary, env, stdlib, runtime_dir, "--link", split_dylib)
+        executed = run([binary], dict(env, DYLD_LIBRARY_PATH=str(directory)))
+        assert executed.returncode == 0 and not executed.stderr and not executed.stdout, executed
 
 
 def verify(compiler, directory, name, env, stdlib, runtime_dir):
     supports_utf8 = (runtime_dir / "runtime/utf8.h").is_file()
-    strings_source = stdlib.with_name("strings.xts").read_text()
+    strings_source = stdlib.with_name("strings.xts").read_text(encoding="utf-8")
     supports_utf8_encode = "export fn encodeUtf8Into(" in strings_source
     supports_ascii_match = "export fn matchesAscii(" in strings_source
     source = directory / f"{name}.xts"
-    source.write_text(PROGRAM)
+    source.write_bytes(PROGRAM.encode())
 
     checked = run([compiler, source, "--check", "--json", "--std", stdlib], env)
     assert checked.returncode == 0 and checked.stderr == b"", checked
@@ -356,13 +413,13 @@ def verify(compiler, directory, name, env, stdlib, runtime_dir):
         expected_items["matchesAscii"] = ["matchesAscii(text: string, data: Slice<u8>, start: usize, end: usize): boolean"]
     assert items == expected_items, items
 
-    binary = directory / name
+    binary = directory / f"{name}{EXE}"
     build(compiler, source, binary, env, stdlib, runtime_dir)
     executed = run([binary], env)
     assert executed.returncode == 0 and executed.stderr == b"", executed
     assert executed.stdout == EXPECTED, executed.stdout
 
-    incremental = directory / f"{name}-incremental"
+    incremental = directory / f"{name}-incremental{EXE}"
     build(compiler, source, incremental, env, stdlib, runtime_dir, modules=(0, 4))
     build(compiler, source, incremental, env, stdlib, runtime_dir, modules=(4, 0))
     split_executed = run([incremental], env)
@@ -374,23 +431,25 @@ def verify(compiler, directory, name, env, stdlib, runtime_dir):
     assert b"xts_text_index_of" in generated
 
     control_source = directory / f"{name}-control.xts"
-    control_source.write_text('import * as strings from "strings";\n\n' + CONTROL)
+    control_source.write_bytes(('import * as strings from "strings";\n\n' + CONTROL).encode())
     control = emit_c(compiler, control_source, directory / f"{name}-control.c", env, stdlib, runtime_dir)
     assert b"runtime/text.c" not in control and b"xts_text_" not in control, control
     assert b"runtime/strings.c" not in control, control
 
     search_source = directory / f"{name}-search.xts"
-    search_source.write_text(SEARCH)
+    search_source.write_bytes(SEARCH.encode())
     search = emit_c(compiler, search_source, directory / f"{name}-search.c", env, stdlib, runtime_dir)
     assert b"runtime/text.c" in search and b"runtime/strings.c" not in search, search
-    search_binary = directory / f"{name}-search"
-    build(compiler, search_source, search_binary, env, stdlib, runtime_dir)
-    executed = run([search_binary], env)
-    assert executed.returncode == 0 and not executed.stderr and not executed.stdout, executed
+    # Search-only builds still use memcmp without the allocation or stdout runtime.
+    for mode, modules in (("whole", None), ("split", (0, 3))):
+        search_binary = directory / f"{name}-search-{mode}{EXE}"
+        build(compiler, search_source, search_binary, env, stdlib, runtime_dir, modules=modules)
+        executed = run([search_binary], env)
+        assert executed.returncode == 0 and not executed.stderr and not executed.stdout, executed
 
     if supports_ascii_match:
         ascii_source = directory / f"{name}-ascii.xts"
-        ascii_source.write_text('''import { matchesAscii } from "strings";
+        ascii_source.write_bytes('''import { matchesAscii } from "strings";
 
 fn main(): i32 {
   const data: Array<u8, 4> = [47, 88, 0, 233];
@@ -400,8 +459,8 @@ fn main(): i32 {
   if (matchesAscii("", data, 3, 2) || matchesAscii("", data, 5, 5)) { return 4; }
   return 0;
 }
-''')
-        ascii_binary = directory / f"{name}-ascii"
+'''.encode())
+        ascii_binary = directory / f"{name}-ascii{EXE}"
         build(compiler, ascii_source, ascii_binary, env, stdlib, runtime_dir)
         executed = run([ascii_binary], env)
         assert executed.returncode == 0 and not executed.stderr and not executed.stdout, executed
@@ -409,30 +468,30 @@ fn main(): i32 {
     verify_linkage(compiler, directory / f"{name}-linkage", env, stdlib, runtime_dir)
     if supports_utf8:
         utf8_source = directory / f"{name}-utf8.xts"
-        utf8_source.write_text(UTF8_PROGRAM)
+        utf8_source.write_bytes(UTF8_PROGRAM.encode())
         for mode, modules in (("whole", None), ("split", (0, 4))):
-            utf8_binary = directory / f"{name}-utf8-{mode}"
+            utf8_binary = directory / f"{name}-utf8-{mode}{EXE}"
             build(compiler, utf8_source, utf8_binary, env, stdlib, runtime_dir, modules=modules)
             executed = run([utf8_binary], env)
             assert executed.returncode == 0 and not executed.stderr, executed
             assert executed.stdout == "A中😀\x00Z\n中😀\n".encode(), executed
         combined = directory / f"{name}-utf8-and-fetch.xts"
-        combined.write_text(UTF8_AND_FETCH)
-        combined_binary = directory / f"{name}-utf8-and-fetch"
+        combined.write_bytes(UTF8_AND_FETCH.encode())
+        combined_binary = directory / f"{name}-utf8-and-fetch{EXE}"
         build(compiler, combined, combined_binary, env, stdlib, runtime_dir, modules=(0, 7))
         executed = run([combined_binary], env)
         assert executed.returncode == 0 and not executed.stderr and not executed.stdout, executed
     if supports_utf8_encode:
         encode_source = directory / f"{name}-utf8-encode.xts"
-        encode_source.write_text(UTF8_ENCODE)
+        encode_source.write_bytes(UTF8_ENCODE.encode())
         for mode, modules in (("whole", None), ("split", (0, 3))):
-            encode_binary = directory / f"{name}-utf8-encode-{mode}"
+            encode_binary = directory / f"{name}-utf8-encode-{mode}{EXE}"
             build(compiler, encode_source, encode_binary, env, stdlib, runtime_dir, modules=modules)
             executed = run([encode_binary], env)
             assert executed.returncode == 0 and not executed.stderr and not executed.stdout, executed
         surrogate_source = directory / f"{name}-utf8-encode-surrogates.xts"
-        surrogate_source.write_text(UTF8_ENCODE_LONE_SURROGATES)
-        surrogate_binary = directory / f"{name}-utf8-encode-surrogates"
+        surrogate_source.write_bytes(UTF8_ENCODE_LONE_SURROGATES.encode())
+        surrogate_binary = directory / f"{name}-utf8-encode-surrogates{EXE}"
         build(compiler, surrogate_source, surrogate_binary, env, stdlib, runtime_dir)
         executed = run([surrogate_binary], env)
         assert executed.returncode == 0 and not executed.stderr and not executed.stdout, executed
@@ -464,6 +523,13 @@ def main():
 
     env = dict(os.environ)
     env.pop("XTSC_CACHE_DIR", None)
+    env.pop("XTSC_BUILD_TIMINGS", None)
+    if WINDOWS:
+        bundle = args.bundle or args.compiler.resolve().parent.parent
+        cc = bundled_clang(bundle) or shutil.which(env.get("XTSC_CC", "clang"))
+        if not cc:
+            parser.error("cannot locate LLVM-MinGW, set XTSC_CC to clang.exe")
+        env["XTSC_CC"] = str(Path(cc).absolute())
     with tempfile.TemporaryDirectory(prefix="xts-strings-verify-") as temporary:
         directory = Path(temporary)
         env["TMPDIR"] = temporary
