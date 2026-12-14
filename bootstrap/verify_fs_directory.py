@@ -1,12 +1,12 @@
 #!/usr/bin/env python3
-"""Verify safe Windows directory enumeration, limits and owned Unicode names."""
+"""Verify safe directory enumeration, limits and owned Unicode names."""
 import argparse
 from pathlib import Path
 import subprocess
 import tempfile
 
 from async_tcp_test import LINK_LIBS, sanitizer_flags, toolchain
-from self_host import WINDOWS, bundle_compilers
+from self_host import bundle_compilers
 
 
 PROGRAM = r'''import { fs } from "std";
@@ -104,9 +104,20 @@ fn main(): i32 {
     subprocess.run([compiler, source, "--emit=c", "--no-cache", "-o", generated], cwd=root, check=True, timeout=60)
     with generated.open("ab") as output:
         output.write(b'''
+#ifndef _WIN32
+#include <fcntl.h>
+#include <unistd.h>
+#endif
 uint32_t xts_test_handles(void) {
+#ifdef _WIN32
   DWORD count;
   return GetProcessHandleCount(GetCurrentProcess(), &count) ? count : 0;
+#else
+  uint32_t count = 0;
+  int max = getdtablesize();
+  for (int i = 0; i < max; ++i) if (fcntl(i, F_GETFD) >= 0) count++;
+  return count;
+#endif
 }
 ''')
     src = bundle / "sources/src"
@@ -120,8 +131,8 @@ if __name__ == "__main__":
     parser.add_argument("--bundle", type=Path, required=True)
     parser.add_argument("--sanitize", action="store_true", help="check native handle counts under ASan and UBSan")
     args = parser.parse_args()
-    if not WINDOWS or not __debug__:
-        parser.error("requires Windows with Python assertions enabled")
+    if not __debug__:
+        parser.error("requires Python assertions enabled")
     bundle = args.bundle.resolve(strict=True)
     for compiler in bundle_compilers(bundle):
         with tempfile.TemporaryDirectory(prefix="xts 列表 ") as temp:

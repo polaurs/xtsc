@@ -1,11 +1,11 @@
 #!/usr/bin/env python3
-"""Exercise Windows UTF-8 file I/O and its shared byte-buffer paths."""
+"""Exercise UTF-8 file I/O and its shared byte-buffer paths."""
 import argparse
 from pathlib import Path
 import subprocess
 import tempfile
 
-from self_host import WINDOWS, bundle_compilers
+from self_host import bundle_compilers
 
 
 PROGRAM = r'''import { fs } from "std";
@@ -124,8 +124,8 @@ def main():
     parser.add_argument("--std", type=Path)
     parser.add_argument("--runtime-dir", type=Path)
     args = parser.parse_args()
-    if not WINDOWS or not __debug__:
-        parser.error("requires Windows and Python assertions enabled")
+    if not __debug__:
+        parser.error("requires Python assertions enabled")
     compilers = bundle_compilers(args.bundle.resolve(strict=True)) if args.bundle else (args.compiler.resolve(strict=True),)
     options = []
     if args.std:
@@ -135,7 +135,7 @@ def main():
     for compiler in compilers:
         with tempfile.TemporaryDirectory(prefix="xts fs 文本 ") as folder:
             verify(compiler, Path(folder).resolve(), options)
-        print(f"{compiler.parent.name}: Windows UTF-8 file I/O and byte-buffer regression passed")
+        print(f"{compiler.parent.name}: UTF-8 file I/O and byte-buffer regression passed")
 
 
 if __name__ == "__main__":

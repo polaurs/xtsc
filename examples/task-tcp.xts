@@ -1,0 +1,36 @@
+import { net, task } from "std";
+import { TcpStream } from "net";
+
+async fn echo(stream: TcpStream): Promise<boolean> {
+  let data: Array<u8, 1>;
+  const read = await net.readAsync(stream, data, 3000);
+  if (read.kind != "ok" || read.bytesRead != 1) { return false; }
+  const sent = await net.writeAsync(stream, data, 0, 3000);
+  return sent.ok && sent.bytesWritten == 1;
+}
+
+async fn ping(stream: TcpStream): Promise<boolean> {
+  const data: Array<u8, 1> = [42];
+  const sent = await net.writeAsync(stream, data);
+  if (!sent.ok) { return false; }
+  let reply: Array<u8, 1>;
+  const read = await net.readAsync(stream, reply, 3000);
+  return read.kind == "ok" && read.bytesRead == 1 && reply[0] == 42;
+}
+
+async fn main(): Promise<i32> {
+  const bound = net.listen(net.ipv4(127, 0, 0, 1, 0));
+  if (!bound.ok) { return 1; }
+  const client = net.connect(net.ipv4(127, 0, 0, 1, bound.listener.port));
+  if (!client.ok) { return 2; }
+  const server = net.accept(bound.listener);
+  if (!server.ok || !net.close(bound.listener).ok) { return 3; }
+  const receiver = task.spawn(echo, server.stream);
+  const sender = task.spawn(ping, client.stream);
+  const received = await receiver;
+  const sent = await sender;
+  if (!net.close(client.stream).ok || !net.close(server.stream).ok) { return 4; }
+  if (!received || !sent) { return 5; }
+  std.println("pong");
+  return 0;
+}

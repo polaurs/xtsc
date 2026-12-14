@@ -53,9 +53,9 @@ npm test --prefix editors/vscode
 `std` 根入口、组合导入、兼容拼写和大小写反例见[标准库规格](../docs/spec.md#标准库入口与大小写)。单独运行 `bootstrap/test_standard_library.py` 会检查两平台的标准库命名。设置 `XTSC_TEST_BUNDLE` 后还会对 stage2 和 stage3 复验 `res.Result`、`std.collect.Map`、类型定义位置、局部同名变量、旧 `result` 路径、常驻诊断、异步任务及分模块数量。
 
 ```powershell
-# 已解压便携包时跳过首次构建。$archive 是上文 LLVM-MinGW 压缩包的路径。
-py -3 bootstrap/self_host.py --llvm-mingw $archive --output dist/xtsc-windows-x64-fs-directory
-$env:XTSC_TEST_BUNDLE = (Resolve-Path .\dist\xtsc-windows-x64-fs-directory).Path
+# 从含 fs.stat、文件流和工作任务 I/O 的源码构建新包。$archive 是上文 LLVM-MinGW 压缩包的路径。
+py -3 bootstrap/self_host.py --llvm-mingw $archive --output dist/xtsc-windows-x64-v80
+$env:XTSC_TEST_BUNDLE = (Resolve-Path .\dist\xtsc-windows-x64-v80).Path
 py -3 bootstrap/test_standard_library.py -v
 py -3 bootstrap/verify_path.py --bundle $env:XTSC_TEST_BUNDLE
 py -3 bootstrap/verify_os_context.py --bundle $env:XTSC_TEST_BUNDLE
@@ -65,6 +65,9 @@ py -3 bootstrap/verify_fs_text.py --bundle $env:XTSC_TEST_BUNDLE
 py -3 bootstrap/verify_fs_bytes.py --bundle $env:XTSC_TEST_BUNDLE
 py -3 bootstrap/verify_fs_paths.py --bundle $env:XTSC_TEST_BUNDLE
 py -3 bootstrap/verify_fs_directory.py --bundle $env:XTSC_TEST_BUNDLE --sanitize
+py -3 bootstrap/verify_fs_stat.py --bundle $env:XTSC_TEST_BUNDLE
+py -3 bootstrap/verify_fs_stream.py --bundle $env:XTSC_TEST_BUNDLE
+py -3 bootstrap/verify_task_io.py --bundle $env:XTSC_TEST_BUNDLE
 py -3 bootstrap/verify_strings.py --bundle $env:XTSC_TEST_BUNDLE
 py -3 bootstrap/verify_async_connect.py --bundle $env:XTSC_TEST_BUNDLE
 py -3 bootstrap/verify_windows.py --bundle $env:XTSC_TEST_BUNDLE
@@ -72,15 +75,26 @@ py -3 bootstrap/verify_windows.py --bundle $env:XTSC_TEST_BUNDLE --incremental -
 & "$env:XTSC_TEST_BUNDLE\stage2\xtsc.exe" run examples/standard-library.xts
 & "$env:XTSC_TEST_BUNDLE\stage2\xtsc.exe" run examples/bytes.xts
 & "$env:XTSC_TEST_BUNDLE\stage2\xtsc.exe" run examples/windows/list-directory.xts -- examples/windows
+& "$env:XTSC_TEST_BUNDLE\stage2\xtsc.exe" run examples/fs-stat.xts -- examples/windows
 & "$env:XTSC_TEST_BUNDLE\stage2\xtsc.exe" run examples/windows/config-path.xts -- --check editors/vscode/package.json
 & "$env:XTSC_TEST_BUNDLE\stage2\xtsc.exe" run examples/windows/config-path.xts -- "项目 文件/配置.json"
 ```
 
 [字节测试](verify_bytes.py)覆盖复制、切片、拼接、非法内容和回收压力。[文本文件测试](verify_fs_text.py)用带中文与空格的临时目录，验证拒绝超限和非法编码、保留原文件及兼容字节接口。[二进制文件测试](verify_fs_bytes.py)检查读取上限、奇数长度、源文件被覆盖后的缓冲区和写入失败时的目标文件。[文件路径测试](verify_fs_paths.py)在同一程序中混用字符串和字节路径，覆盖重命名、目录非空、枚举截断和路径校验。[安全目录枚举](verify_fs_directory.py)用两代编译器、两种构建模式验证限额、文件和目录混排、Unicode 名称、集合扩容和文件更改后的名称寿命。加 `--sanitize` 后还会在 ASan 和 UBSan 下检查 300 轮枚举前后的进程句柄数。[字符串测试](verify_strings.py)同时在 Windows 复验独立查找、UTF-8 编码、OBJ 及 DLL 的实际链接和调用。
 
+[元数据专项](verify_fs_stat.py)检查只读字段、类型收窄、普通文件大小和修改时间、文件移走、带尾部分隔符的条目、非法路径和目录遍历。Windows 用目录联接验证重解析点，macOS 另测断链、FIFO、4 GiB 以上稀疏文件、负时间戳和非特权用户的访问拒绝。macOS v79 完整门禁还固定两份 Windows 覆盖模块并用 `test_standard_library.py` 比较两端的导出类型和重载。Windows 原生验证需使用包含 `fs.stat` 的新包。
+
+v80 增加[流式文件专项](verify_fs_stream.py)和[工作池 I/O 专项](verify_task_io.py)。使用两代编译器对照空文件、短读、整块、超出 16 MiB、旧文件保留和跨线程等待。后者需要本机回环权限。macOS 还通过进程文件大小限制模拟部分写入后失败，并可用以下命令复验 ASan 与 UBSan。Windows 本机回归需用包含这两项功能的新包。
+
+```sh
+export XTSC_CC=/opt/homebrew/opt/llvm/bin/clang
+python3 bootstrap/verify_fs_stream.py --bundle target/self-host/work-2-v80-r1-candidate --sanitize
+python3 bootstrap/verify_task_io.py --bundle target/self-host/work-2-v80-r1-candidate --sanitize
+```
+
 路径和进程信息专项使用两代编译器覆盖整程序与分模块构建。注册表测试在临时目录复制编译器源码并追加 28 个模块，检查别名先于隐式 `std`、组合与直接导入、补全、实际编译对象数和缓存命中。切换 `--std` 后，即使源码路径与依赖边不变，C/ABI 缓存也应区分普通模块与标准模块。临时模块不会写入便携包。
 
-下文的 VS Code 隔离宿主步骤也可用于这个版本。扩展版本使用 `0.1.64`，测试入口改为 `editors/vscode/test/standard-host.js`，在 `workspace/xts-std-*/result.json` 检查子模块补全、导入编辑、类型拼写和真实定义路径。宿主会验证 `bytes`、`fs` 的组合导入，以及 `fromUtf8`、`readText`、`writeText`、两个 `readBytes` 重载、`writeBytes`、`fileSize` 的两种路径重载及 `listDirectory` 的两个安全重载的声明跳转位置。
+下文的 VS Code 隔离宿主步骤也可用于这个版本。扩展版本使用 `0.1.66`，测试入口改为 `editors/vscode/test/standard-host.js`，在 `workspace/xts-std-*/result.json` 检查子模块补全、导入编辑、类型拼写和真实定义路径。宿主会验证 `bytes`、`fs` 的组合导入，以及 `fromUtf8`、`readText`、`writeText`、两个 `readBytes` 重载、`writeBytes`、`fileSize` 的两种路径重载、`listDirectory` 的两个安全重载以及 `stat`、`FileStream`、`openRead`、`readAsync` 和带长度的 `writeAsync` 的声明跳转位置。
 
 ### Windows 离线恢复
 
@@ -344,29 +358,29 @@ XTSC_TEST_BUNDLE=target/self-host/next node --test editors/vscode/test/*.test.js
 已验收的构建包可用 `install.py` 安装到当前用户目录。安装器校验资源标记和 `report.json` 中的 stage2 摘要，复制完整包到 `~/.local/share/xtsc/versions/`，切换 `current`，并建立 `~/.local/bin/xtsc`。随后用安装后的路径执行一次包资源检查。
 
 ```sh
-python3 -B bootstrap/install.py --bundle target/self-host/work-18-v76-task-async-candidate
+python3 -B bootstrap/install.py --bundle target/self-host/work-2-v80-r1-candidate
 xtsc --check --json examples/main.xts
 ```
 
 `--prefix` 和 `--bin-dir` 可覆盖默认安装根目录与命令目录。命令目录必须在 `PATH` 中。
 
-将 VS Code 的 `staticTs.compilerPath` 指向包内 `stage2/xtsc` 即可使用诊断、类型提示和命名空间补全。Rust 工作区构建和[当前 Windows 自举包](#windows-异步-tcp-主动连接)提供常驻 `xtsc check-server`，旧版 stage2 不支持时自动回退到单次命令。可用以下命令验收资源的查找、覆盖和回退行为。
+将 VS Code 的 `staticTs.compilerPath` 指向包内 `stage2/xtsc` 即可使用诊断、类型提示和命名空间补全。Rust 工作区构建、macOS v78 及以上自举包和[当前 Windows 自举包](#windows-常驻检查服务)提供常驻 `xtsc check-server`，旧版 stage2 不支持时自动回退到单次命令。可用以下命令验收资源的查找、覆盖和回退行为。
 
 ```sh
-python3 bootstrap/verify_bundle_resources.py target/self-host/work-3-v59-ok-if-r2-candidate
+python3 bootstrap/verify_bundle_resources.py target/self-host/work-2-v80-r1-candidate
 ```
 
 ## 发布候选本机验收
 
-候选验收对照上一版包、由上一版重建的候选包以及由固定 seed 引导的恢复包。主脚本默认并行执行互相独立的套件，保留串行时的套件顺序、断言和报告结构。参考编译器用于词法、类型检查、C 生成、switch 和系统 API 差分。门禁在系统 PATH 中运行，显式选择 Clang 和 Node。[v59 r2 验收报告](../target/self-host/work-3-v59-ok-if-r2-acceptance.json)
+候选验收对照上一版包、由上一版重建的候选包以及由固定 seed 引导的恢复包。主脚本默认并行执行互相独立的套件，保留串行时的套件顺序、断言和报告结构。参考编译器用于词法、类型检查、C 生成、switch 和系统 API 差分。门禁在系统 PATH 中运行，显式选择 Clang 和 Node。[macOS 双路径基线](results/2026-12-14-macos-arm64-v79.json)
 
 ```sh
 XTSC_CC=/opt/homebrew/opt/llvm/bin/clang python3 -B bootstrap/verify_candidate.py \
-  --previous target/self-host/work-1-v58-async-fetch-r2-candidate \
-  --candidate target/self-host/work-3-v59-ok-if-r2-candidate \
-  --recovery target/self-host/work-3-v59-ok-if-r2-recovery \
-  --reference target/release/xtsc \
-  --output target/self-host/next-acceptance.json
+  --previous target/self-host/work-2-v79-r2-candidate \
+  --candidate target/self-host/work-2-v80-r1-candidate \
+  --recovery target/self-host/work-2-v80-r1-recovery \
+  --reference target/work-18-v65-reference/release/xtsc \
+  --jobs 4 --output target/self-host/next-acceptance.json
 ```
 
 门禁验证三份包的完整性、引导来源和两条链的 stage2/stage3 一致性。功能测试在候选的冻结源码上运行，覆盖词法、解析、加载、绑定、类型检查、C 生成、ABI、驱动与缓存、包资源、格式工具、静态接口、引用类、对象分配区、原生 Map、Set 与可空类型、标准库 JSON 编解码、系统文件 I/O、目录与文件系统变更 API、switch 和编辑器协议。确定性脚本对两代各执行 9 次无缓存构建，迁移示例项目及其标准库和运行库，并轮换临时目录和 locale。脚本比较 C、声明、原生可执行文件和规范化的正负诊断 JSON。

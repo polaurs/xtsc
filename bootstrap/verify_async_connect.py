@@ -194,15 +194,20 @@ def verify(compiler, sources, work):
     run([compiler, concurrent, "--release", "--no-cache", "-o", binary], work)
     run([binary], work, expected=b"ok\n" * 32)
 
-    # Hold both loopback ports open but never listen. No remote peers or
-    # assumptions about an unused public port are needed for refusal.
+    # Reserve both ports during compilation. Darwin can stall on a bound
+    # non-listening socket, so release them just before the refusal check.
     with socket.socket(socket.AF_INET) as v4, socket.socket(socket.AF_INET6) as v6:
         v4.bind(("127.0.0.1", 0))
         v6.bind(("::1", 0))
         text = ERRORS.replace("@PORT4@", str(v4.getsockname()[1])).replace("@PORT6@", str(v6.getsockname()[1]))
         path = work / "errors.xts"
         path.write_bytes(text.replace("@MS4@", "10000").replace("@MS6@", "10000").encode())
-        run([compiler, "run", path, "--release", "--no-cache"], work, expected=b"5\n5\n")
+        refused = work / ("refused.exe" if WINDOWS else "refused")
+        run([compiler, path, "--release", "--no-cache", "-o", refused], work)
+        if not WINDOWS:
+            v4.close()
+            v6.close()
+        run([refused], work, expected=b"5\n5\n")
         # Some kernels reject a loopback connection before the deadline can
         # expire. Both outcomes must retire the socket, never publish a stream.
         path.write_bytes(text.replace("@MS4@", "0").replace("@MS6@", "20").encode())

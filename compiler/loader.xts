@@ -209,9 +209,9 @@ export fn isTaskSpawnDeclaration(file: ParsedSource, node: usize): boolean {
 
 // Callers establish the canonical module before identifying an await marker.
 export fn asyncIntrinsicDeclaration(file: ParsedSource, node: usize,
-    osModule: boolean, netModule: boolean, httpModule: boolean): i32 {
+    osModule: boolean, netModule: boolean, httpModule: boolean, fsModule: boolean): i32 {
   unsafe(() => {
-    if (!osModule && !netModule && !httpModule) { return 0; }
+    if (!osModule && !netModule && !httpModule && !fsModule) { return 0; }
     const source = nodeAt(file, node);
     const signature = source.syntax;
     if (signature.kind != "function" || !signature.exported || signature.asynchronous || signature.body != 0
@@ -228,11 +228,16 @@ export fn asyncIntrinsicDeclaration(file: ParsedSource, node: usize,
         if (markerName(file, signature.name, workers)) { return 28; }
       }
     }
-    if (netModule) {
+    if (netModule || fsModule) {
       const readAsync: Array<u8, 9> = [114, 101, 97, 100, 65, 115, 121, 110, 99];
       const writeAsync: Array<u8, 10> = [119, 114, 105, 116, 101, 65, 115, 121, 110, 99];
       const acceptAsync: Array<u8, 11> = [97, 99, 99, 101, 112, 116, 65, 115, 121, 110, 99];
       const connectAsync: Array<u8, 12> = [99, 111, 110, 110, 101, 99, 116, 65, 115, 121, 110, 99];
+      if (fsModule) {
+        if (markerName(file, signature.name, readAsync)) { return 53; }
+        if (markerName(file, signature.name, writeAsync)) { return 54; }
+        return 0;
+      }
       if (markerName(file, signature.name, readAsync)) { return 24; }
       if (markerName(file, signature.name, writeAsync)) { return 25; }
       if (markerName(file, signature.name, acceptAsync)) { return 27; }

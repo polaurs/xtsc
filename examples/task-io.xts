@@ -1,0 +1,38 @@
+import { fs, os, task } from "std";
+import { FileStream } from "fs";
+
+async fn copy(input: FileStream, output: FileStream): Promise<boolean> {
+  let buffer: Array<u8, 65536>;
+  while (true) {
+    const chunk = await fs.readAsync(input, buffer);
+    if (!chunk.ok) { return false; }
+    if (chunk.bytesRead == 0) { return true; }
+    const written = await fs.writeAsync(output, buffer, chunk.bytesRead);
+    if (!written.ok) { return false; }
+  }
+  return false;
+}
+
+fn argumentPath(index: usize): string {
+  const value = os.arg(index);
+  if (value == null) { return ""; }
+  return value;
+}
+
+async fn main(): Promise<i32> {
+  const input = fs.openRead(argumentPath(1));
+  if (!input.ok) { return 1; }
+  const output = fs.openWrite(argumentPath(2));
+  if (!output.ok) {
+    fs.close(input.stream);
+    return 2;
+  }
+  const pending = task.spawn(copy, input.stream, output.stream);
+  const copied = await pending;
+  if (!fs.close(input.stream).ok || !copied) {
+    fs.close(output.stream);
+    return 3;
+  }
+  if (!fs.commit(output.stream).ok) { return 4; }
+  return 0;
+}

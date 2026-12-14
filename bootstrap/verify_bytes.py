@@ -79,7 +79,7 @@ fn main(): void {
 }
 '''
 
-WINDOWS_TEXT = '''import { bytes, strings, fs } from "std";
+FILE_TEXT = '''import { bytes, strings, fs } from "std";
 fn main(): i32 {
   const encoded = bytes.fromUtf8("a世😀b");
   if (!encoded.ok) { return 1; }
@@ -117,9 +117,7 @@ def verify(compiler, work, runtime):
         diagnostics = json.loads(result.stdout)["diagnostics"]
         assert result.returncode and diagnostics[0]["code"] == "readonly_field_assignment", diagnostics
 
-    sources = [PROGRAM, FORGED]
-    if os.name == "nt":
-        sources.append(WINDOWS_TEXT)
+    sources = [PROGRAM, FORGED, FILE_TEXT]
     for source in sources:
         entry.write_bytes(source.encode())
         if source == FORGED:
@@ -135,7 +133,7 @@ def verify(compiler, work, runtime):
                 assert result.returncode and b"invalid bytes.Buffer length" in result.stderr, (flags, result)
             else:
                 assert result.returncode == 0 and result.stdout == "a世😀b\n".encode(), (flags, result)
-                if source == WINDOWS_TEXT:
+                if source == FILE_TEXT:
                     assert (work / "字节.txt").read_bytes() == "a世😀b".encode()
     print(f"{compiler.parent.name}: bytes, malformed input, readonly fields and GC stress passed in both modes")
 

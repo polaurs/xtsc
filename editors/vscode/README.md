@@ -174,7 +174,7 @@ line and column numbers, as shown below.
 }
 ```
 
-The current Rust workspace build and the Windows x64 self-hosted check-server
+The current Rust workspace build and both self-hosted check-server implementations
 bundle support low-latency checks with this command.
 
 ```sh
@@ -232,9 +232,17 @@ to the operating system.
 
 Use `import-task` to import the task module and type `task.` to see
 `spawn(worker, ...args): Task<T>`. The `task-spawn` snippet submits a named
-function with scalar arguments and awaits the inferred handle. An async
-worker can use scalar locals and `await os.sleep(...)`, which lets the pool
-run other work during the wait. The caller can continue before awaiting the handle.
+function and awaits the inferred handle. With v80, async workers can take
+an open `net.TcpStream` or `fs.FileStream` and await `readAsync`, `writeAsync`
+or `os.sleep`. A worker uses a local fixed byte array for each transfer. The
+pool can run other work during the wait. Keep the streams open until the
+task completes.
+
+Use `fs-read-stream` inside an async function to read chunks until EOF. Only
+the first `chunk.bytesRead` bytes are valid. For output, call `fs.openWrite`
+and pass that byte count to `fs.writeAsync`. Call `fs.commit` after success
+or `fs.close` to discard the staged output. Open, commit and close run
+synchronously outside spawned workers.
 
 ## Go to Definition
 
@@ -290,7 +298,7 @@ Type `bytes.` to complete `from`, `fromUtf8`, `toUtf8`, `at`, `slice` and
 `DecodeResult`. A buffer's `length` counts bytes. `at` returns `null` outside
 the buffer. Go to Definition opens the declaration in `bytes.xts`.
 
-On Windows, `fs-read-text` and `fs-write-text` insert UTF-8 file operations
+On macOS and Windows, `fs-read-text` and `fs-write-text` insert UTF-8 file operations
 with a check of the result's `ok` field. The write operation creates or
 overwrites the selected file. Type `fs.readT` to see both `readText(path)`
 and `readText(path, maxBytes)`. The default limit is 16 MiB. Go to Definition
@@ -300,11 +308,11 @@ including 13 for invalid encoding and 14 for exceeding the read limit.
 
 For binary files, `fs-read-bytes` reads a `bytes.Buffer` from `read.data`
 after `read.ok` is checked. `fs-write-bytes` writes an existing buffer.
-On Windows, `fs.readBytes` offers the same optional byte limit as `fs.readText`.
+On macOS and Windows, `fs.readBytes` offers the same optional byte limit as `fs.readText`.
 Go to Definition selects the matching overload. `fs.writeBytes` replaces
 the destination and reports `bytesWritten` on success.
 
-On Windows, `fs.fileSize`, `makeDirectory`, `removeFile`, `removeDirectory`,
+On macOS and Windows, `fs.fileSize`, `makeDirectory`, `removeFile`, `removeDirectory`,
 `renamePath` and `listDirectory` accept either string paths or UTF-8 byte
 slices. Use the same path type for both arguments of `renamePath`.
 With a string path, `fs.listDirectory(path)` returns a `DirectoryResult`.
@@ -313,7 +321,12 @@ Pass a second argument to override the 65,536-entry limit. The three-argument
 overloads still write to a caller-supplied buffer. Go to Definition follows
 the overload chosen for the argument types and count.
 
-With a Windows self-hosted compiler that ships `path.xts`, use
+The `fs-stat` snippet checks `std.fs.stat(path).ok` before reading file metadata.
+The success branch exposes `isFile`, `isDirectory`, `isLink`, `size` in bytes for
+regular files, and `modifiedMs` in Unix milliseconds. Go to Definition opens
+`stat(path: string): StatResult` in the selected compiler's standard library.
+
+With a self-hosted compiler that ships `path.xts`, use
 `import-os-path` for a grouped import, or `import-path` for just `path`.
 
 ```ts

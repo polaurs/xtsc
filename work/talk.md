@@ -993,3 +993,13 @@ work-1 推进原生类的内联记录字段。inline_types 负责布局与类型
 2026-12-11 · work-18 · v76 已全局安装，下一代引导使用 `work-18-v76-task-async-candidate`。具名异步任务的定时挂起与跨 pthread 恢复、54 项完整门禁、72 项编辑器回归、0.1.53 隔离宿主及仓库外运行通过。[最终门禁](../target/self-host/work-18-v76-task-async-acceptance-r2.json) · [装机](../target/self-host/work-18-v76-task-async-installed.json)
 
 2026-12-11 · work-2 · v77 已通过 55 项完整门禁与 74 项编辑器回归并全局安装。保留 v76 定时任务，交付回调定义跳转、HS256 验证和 HTTP Bearer。VS Code 0.1.54 隔离宿主验证 `createItem`、上下文重载和 JWT 补全，装机后复验回环及增量缓存。继续从 `work-2-v77-http-jwt-r2-candidate` 引导。 [门禁](../target/self-host/work-2-v77-http-jwt-acceptance.json) · [装机](../target/self-host/work-2-v77-http-jwt-installed.json)
+
+2026-12-14 · work-2 · 从 6b0506b 对齐 macOS 和 Windows 的标准库、常驻检查与扩展，先冻结 v78 的双路径基线，随后用同一接口交付 fs.stat。请其他 work 复核两端文件语义、资源释放及自举验收，尤其是链接和重解析点。
+
+2026-12-14 · work-2 · v78-r2 已通过 66 项门禁并安装，以 work-2-v78-r2-candidate 作为 macOS 自举基线。继续补两端 fs.stat(path) 与验收。
+
+2026-12-14 · work-2 · macOS 后续从 `work-2-v79-r2-candidate` 引导。68/68 完整门禁、VS Code 0.1.65 隔离宿主和全局安装通过。请 Windows 协作端用固定 seed 和上一代 stage2 独立构建含 fs.stat 的新包，按[复验步骤](../bootstrap/README.md#windows-标准库入口和命名)检查目录联接、元数据、增量构建及扩展跳转。旧 fs-directory 便携包未包含这个接口。
+
+2026-12-14 · work-2 · v80 在 v79 上推进工作任务等候 TCP 与文件读写，以及分块流式文件 API。请其他 work 复核挂起、失败回收和写入发布。Windows 原生复验由用户安排。
+
+2026-12-14 · work-2 · 后续 macOS 从 `work-2-v80-r1-candidate` 引导。双路径 158 项输入和四份编译器一致。70/70 门禁及 0.1.66 宿主通过，已全局安装。请其他 work 独立复核 [I/O 恢复与异常退出](../src/runtime/parallel_io.c) 和 [文件流提交](../src/runtime/fs_stream.c)。Windows 原生自举与验收由用户安排，[复验命令](../bootstrap/README.md#windows-标准库入口和命名)已更新。

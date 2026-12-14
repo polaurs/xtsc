@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Verify Windows string and byte paths against the same files."""
+"""Verify string and byte paths against the same files."""
 import argparse
 from pathlib import Path
 import subprocess
@@ -66,15 +66,18 @@ def verify(compiler, root):
     emitted = source.with_suffix(".c")
     subprocess.run([compiler, source, "--emit=c", "--no-cache", "-o", emitted], cwd=root, check=True, timeout=60)
     code = emitted.read_bytes()
-    assert b"runtime/strings.c" not in code and b"runtime/text_utf8.h" not in code
+    assert b"#define XTS_FS_STAT" not in code
+    assert b"runtime/strings.c" not in code and b"runtime/bytes.c" not in code
+    # Only Darwin needs a UTF-8 encoder to pass string paths to the host.
+    assert (b"runtime/text_utf8.h" not in code) == WINDOWS
 
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--bundle", type=Path, required=True)
     args = parser.parse_args()
-    if not WINDOWS or not __debug__:
-        parser.error("requires Windows with Python assertions enabled")
+    if not __debug__:
+        parser.error("requires Python assertions enabled")
     for compiler in bundle_compilers(args.bundle.resolve(strict=True)):
         with tempfile.TemporaryDirectory(prefix="xts 路径 ") as temp:
             verify(compiler, Path(temp).resolve())

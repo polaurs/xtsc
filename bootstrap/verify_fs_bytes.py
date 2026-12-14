@@ -1,11 +1,11 @@
 #!/usr/bin/env python3
-"""Check owned binary file I/O with the two Windows compilers."""
+"""Check owned binary file I/O with both compiler stages."""
 import argparse
 from pathlib import Path
 import subprocess
 import tempfile
 
-from self_host import WINDOWS, bundle_compilers
+from self_host import bundle_compilers
 
 
 PROGRAM = r'''import { bytes, fs } from "std";
@@ -75,8 +75,8 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--bundle", required=True, type=Path)
     args = parser.parse_args()
-    if not WINDOWS or not __debug__:
-        parser.error("requires Windows and Python assertions enabled")
+    if not __debug__:
+        parser.error("requires Python assertions enabled")
     for compiler in bundle_compilers(args.bundle.resolve(strict=True)):
         with tempfile.TemporaryDirectory(prefix="xts 二进制 ") as directory:
             verify(compiler, Path(directory).resolve())

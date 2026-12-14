@@ -1,0 +1,34 @@
+import { fs, os } from "std";
+import { FileStream } from "fs";
+
+fn copy(input: FileStream, output: FileStream): boolean {
+  let buffer: Array<u8, 65536>;
+  while (true) {
+    const chunk = fs.readInto(input, buffer);
+    if (!chunk.ok) { return false; }
+    if (chunk.bytesRead == 0) { return true; }
+    const written = fs.write(output, buffer, chunk.bytesRead);
+    if (!written.ok) { return false; }
+  }
+  return false;
+}
+
+fn main(): i32 {
+  const source = os.arg(1);
+  const target = os.arg(2);
+  if (source == null || target == null) { return 1; }
+  const input = fs.openRead(source);
+  if (!input.ok) { return 2; }
+  const output = fs.openWrite(target);
+  if (!output.ok) {
+    fs.close(input.stream);
+    return 3;
+  }
+  const copied = copy(input.stream, output.stream);
+  if (!fs.close(input.stream).ok || !copied) {
+    fs.close(output.stream);
+    return 4;
+  }
+  if (!fs.commit(output.stream).ok) { return 5; }
+  return 0;
+}

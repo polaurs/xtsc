@@ -11,7 +11,7 @@ import { signatureStatus, printExportName, printCIdentifier, printFieldName, pri
 import { putchar, fflush, ferror, clearerr, dup, dup2, close, exit, calloc, realloc, free, memcmp } from "./platform.xts";
 import { fpurge, stdoutStream, isWindows } from "./host.xts";
 
-type RuntimeUses = { format: boolean; allocation: boolean; objects: boolean; collections: boolean; orderedCollections: boolean; collectionUses: Ptr<u8>; jsonEncode: boolean; jsonRead: boolean; arrows: boolean; closures: boolean; asynchronous: boolean; asyncTcp: boolean; httpFetch: boolean; httpServerText: boolean; stringTools: boolean; pathTools: boolean; byteTools: boolean; fsText: boolean; fsBytes: boolean; vObject: boolean; parallel: boolean; };
+type RuntimeUses = { format: boolean; allocation: boolean; objects: boolean; collections: boolean; orderedCollections: boolean; collectionUses: Ptr<u8>; jsonEncode: boolean; jsonRead: boolean; arrows: boolean; closures: boolean; asynchronous: boolean; asyncTcp: boolean; httpFetch: boolean; httpServerText: boolean; stringTools: boolean; pathTools: boolean; byteTools: boolean; fsText: boolean; fsBytes: boolean; stringPaths: boolean; fsStat: boolean; fsStreams: boolean; asyncFiles: boolean; osContext: boolean; vObject: boolean; parallel: boolean; };
 type Callable = { ordinal: usize; lastUse: usize; };
 // Binding kinds: entry (0), collection (1), collection with entry-lived values
 // (2), stack object (3), stack number text (4), local string join (5),
@@ -369,6 +369,11 @@ fn validateModule(state: Emitter, textRuntime: Ptr<RuntimeUses>): boolean {
         if (call.intrinsic == 48 && emitsNode(state, node)) { text.parallel = true; }
         if (call.intrinsic == 50 && emitsNode(state, node)) { text.orderedCollections = true; }
         if (asyncTcpCall(call.intrinsic) && emitsNode(state, node)) { text.asyncTcp = true; }
+        if (asyncFileCall(call.intrinsic) && emitsNode(state, node)) {
+          text.fsStreams = true;
+          text.asyncFiles = true;
+          text.parallel = true;
+        }
         if (call.intrinsic == 29 && emitsNode(state, node)) {
           text.httpFetch = true;
           text.allocation = true;
@@ -400,19 +405,31 @@ fn validateModule(state: Emitter, textRuntime: Ptr<RuntimeUses>): boolean {
               if (id == 1 || (call.target == state.types.graph.bytesModule && matches(symbol, "xts_bytes_from_utf8"))) {
                 text.allocation = true;
               }
-            } else if (call.target == state.types.graph.fsModule && isWindows()
-                && (matches(symbol, "xts_windows_read_bytes") || matches(symbol, "xts_windows_write_bytes"))) {
+            } else if (call.target == state.types.graph.fsModule
+                && (matches(symbol, "xts_darwin_stat") || matches(symbol, "xts_windows_stat"))) {
+              text.fsStat = true;
+            } else if (call.target == state.types.graph.fsModule && (matches(symbol, "xts_file_open")
+                || matches(symbol, "xts_file_read") || matches(symbol, "xts_file_write") || matches(symbol, "xts_file_close"))) {
+              text.fsStreams = true;
+            } else if (call.target == state.types.graph.fsModule && matches(symbol, "xts_darwin_path")) {
+              text.stringPaths = true;
+            } else if (call.target == state.types.graph.fsModule
+                && (matches(symbol, "xts_windows_read_bytes") || matches(symbol, "xts_windows_write_bytes")
+                || matches(symbol, "xts_darwin_read_all") || matches(symbol, "xts_darwin_buffer"))) {
               text.fsBytes = true;
               text.allocation = true;
-            } else if (call.target == state.types.graph.fsModule && isWindows()
-                && (matches(symbol, "xts_windows_read_text") || matches(symbol, "xts_windows_write_text"))) {
+            } else if (call.target == state.types.graph.fsModule
+                && (matches(symbol, "xts_darwin_encode") || matches(symbol, "xts_windows_read_text") || matches(symbol, "xts_windows_write_text"))) {
               text.fsText = true;
+              if (isWindows()) { text.allocation = true; }
+            } else if (call.target == state.types.graph.fsModule
+                && (matches(symbol, "xts_windows_next_name") || matches(symbol, "xts_darwin_name"))) {
               text.allocation = true;
-            } else if (call.target == state.types.graph.fsModule && isWindows() && matches(symbol, "xts_windows_next_name")) {
-              text.allocation = true;
-            } else if (call.target == state.types.graph.osModule && isWindows()
-                && (matches(symbol, "xts_windows_context_arg") || matches(symbol, "xts_windows_context_env")
+            } else if (call.target == state.types.graph.osModule
+                && (matches(symbol, "xts_darwin_context_arg") || matches(symbol, "xts_darwin_context_env")
+                || matches(symbol, "xts_darwin_context_cwd") || matches(symbol, "xts_windows_context_arg") || matches(symbol, "xts_windows_context_env")
                 || matches(symbol, "xts_windows_context_cwd"))) {
+              text.osContext = true;
               text.allocation = true;
             }
           }
@@ -2183,7 +2200,7 @@ fn localType(state: Emitter, local: usize): usize {
 fn emitLocal(state: Emitter, node: usize): void {
   unsafe(() => {
     const value = facts(state, node);
-    if (typeAt(state.types, value.annotation).kind == 10) {
+    if (typeAt(state.types, value.annotation).kind == 10 || typeAt(state.types, value.annotation).kind == 11) {
       const original = typeAt(state.types, localType(state, value.local));
       if (original.kind == 12) {
         std.print("{ .data = "); localSlot(state, value.local); std.print(".data, .length = ");
@@ -2345,7 +2362,7 @@ fn emitExpression(state: Emitter, node: usize): void {
       if (id != 1) {
         const operand = facts(state, ungroup(state.file, syntax.expression));
         const operation = operand.intrinsic;
-        if (asyncTcpCall(operation)) { emitAsyncTcpResult(state, node, id, operation); }
+        if (asyncTcpCall(operation) || asyncFileCall(operation)) { emitAsyncTransferResult(state, node, id, operation); }
         else if (operation == 29) { emitAsyncFetchResult(state, node, id); }
         else if (operation == 49) {
           tempStart(state, node); localSlot(state, operand.local);
@@ -2749,6 +2766,10 @@ fn emitAllocationScopes(runtime: RuntimeUses, net: boolean): void {
     std.print("xts_object_scope xts_objects __attribute__((cleanup(xts_leave_object_scope))) = {0};\n");
     std.print("xts_enter_object_scope(&xts_objects);\n");
   }
+  if (runtime.fsStreams) {
+    std.print("xts_file_scope xts_files __attribute__((cleanup(xts_leave_file_scope))) = {0};\n");
+    std.print("xts_enter_file_scope(&xts_files);\n");
+  }
   if (net) {
     std.print("xts_net_scope xts_sockets __attribute__((cleanup(xts_leave_net_scope))) = {0};\n");
     std.print("xts_enter_net_scope(&xts_sockets);\n");
@@ -2862,7 +2883,7 @@ fn isAsyncMarker(state: Emitter, node: usize): boolean {
   unsafe(() => {
     if (state.module == state.types.graph.taskModule && isTaskSpawnDeclaration(state.file, node)) { return true; }
     return asyncIntrinsicDeclaration(state.file, node, state.module == state.types.graph.osModule,
-      state.module == state.types.graph.netModule, state.module == state.types.graph.httpModule) != 0;
+      state.module == state.types.graph.netModule, state.module == state.types.graph.httpModule, state.module == state.types.graph.fsModule) != 0;
   });
 }
 
@@ -3522,16 +3543,21 @@ fn emitParallelHelpers(state: Emitter): void {
   });
 }
 
-fn emitWindowsRuntime(root: Emitter): void {
+fn emitHostRuntime(root: Emitter): void {
   unsafe(() => {
-    if (isWindows()) {
-      if (root.text.fsBytes) { std.print("#define XTS_FS_BYTES 1\n"); }
-      if (root.text.fsText) { std.print("#define XTS_FS_TEXT 1\n"); }
+    if (root.text.fsStat) { std.print("#define XTS_FS_STAT 1\n"); }
+    if (root.text.fsText) { std.print("#define XTS_FS_TEXT 1\n"); }
+    if (root.text.fsBytes) { std.print("#define XTS_FS_BYTES 1\n"); }
+    if (!isWindows()) {
+      if (root.text.stringPaths || root.text.fsBytes || root.text.fsStreams) { std.print("#include \"runtime/darwin_fs.c\"\n"); }
+      if (root.text.osContext) { std.print("#include \"runtime/darwin_os.c\"\n"); }
+    } else {
       if (root.types.graph.fsModule != 0) { std.print("#include \"runtime/windows_fs.c\"\n"); }
       if (root.types.graph.osModule != 0) { std.print("#include \"runtime/windows_os.c\"\n"); }
       if (root.types.graph.timeModule != 0) { std.print("#include \"runtime/windows_time.c\"\n"); }
       if (root.types.graph.jwtModule != 0) { std.print("#include \"runtime/windows_jwt.c\"\n"); }
     }
+    if (root.text.fsStreams) { std.print("#include \"runtime/fs_stream.c\"\n"); }
   });
 }
 
@@ -3542,7 +3568,7 @@ fn writeSplitProject(root: Emitter, entry: usize): void {
       const state = moduleEmitter(root, module);
       std.print("#line 1 \"xts-unit-"); std.print(module); std.print(".c\"\n");
       if (module == 1) {
-        emitWindowsRuntime(root);
+        emitHostRuntime(root);
         std.print("size_t xts_argc;\nchar **xts_argv;\n");
         if (root.text.allocation) { std.print("_Thread_local xts_string_scope *xts_active_string_scope;\n"); }
         if (root.text.objects) { std.print("_Thread_local xts_object_scope *xts_active_object_scope;\n"); }
@@ -3602,8 +3628,11 @@ fn writeProject(types: TypeContext, project: Emitter, entry: usize): void {
     // The preprocessor runs before unit splitting. Share both UTF-8 helpers
     // in the prefix so independent units can use the same guarded definitions.
     if (root.text.fsBytes) { std.print("#include \"runtime/bytes_storage.h\"\n"); }
-    if (root.text.byteTools || root.text.fsText) { std.print("#include \"runtime/text_utf8.h\"\n"); }
-    if (!split) { emitWindowsRuntime(root); }
+    if (root.text.byteTools || root.text.fsText || root.text.stringPaths || (!isWindows() && root.text.osContext)) { std.print("#include \"runtime/text_utf8.h\"\n"); }
+    if (split && root.text.fsStreams) { std.print("#include \"runtime/fs_stream.h\"\n"); }
+    if (root.text.asyncFiles) { std.print("#define XTS_TASK_FILES 1\n"); }
+    if (root.text.parallel && root.text.asyncTcp) { std.print("#define XTS_TASK_TCP 1\n"); }
+    if (!split) { emitHostRuntime(root); }
     if (root.text.objects) { std.print("#include \"runtime/objects.c\"\n"); }
     if (root.text.vObject) {
       if (split) { std.print("#include \"runtime/v_object.h\"\n"); }
@@ -3747,7 +3776,7 @@ fn planAsyncFrame(state: Emitter, first: usize, body: usize, statements: usize, 
         const operand = facts(state, ungroup(state.file, syntax.expression));
         if (operand.intrinsic == 49) { ptrWrite(ptrOffset(state.asyncSlots, operand.local - 1), 2); }
       }
-      if (syntax.kind == "call" && (known.intrinsic == 24 || known.intrinsic == 25)) {
+      if (syntax.kind == "call" && (known.intrinsic == 24 || known.intrinsic == 25 || asyncFileCall(known.intrinsic))) {
         const buffer = linkAt(state.file, linkAt(state.file, syntax.arguments).next).node;
         ptrWrite(ptrOffset(state.asyncSlots, facts(state, buffer).local - 1), 2);
       }
@@ -3765,25 +3794,29 @@ fn emitAsyncFinish(state: Emitter): void {
   } else { std.print("xts_async_finish(xts_loop, &xts_frame->task);\nreturn;\n"); }
 }
 
+fn asyncFileCall(intrinsic: i32): boolean { return intrinsic == 53 || intrinsic == 54; }
+
 fn asyncTcpConnect(intrinsic: i32): boolean { return intrinsic == 51 || intrinsic == 52; }
 
 fn asyncTcpCall(intrinsic: i32): boolean {
   return intrinsic == 24 || intrinsic == 25 || intrinsic == 27 || asyncTcpConnect(intrinsic);
 }
 
-fn emitAsyncTcpResult(state: Emitter, node: usize, id: usize, operation: i32): void {
+fn emitAsyncTransferResult(state: Emitter, node: usize, id: usize, operation: i32): void {
   unsafe(() => {
     const type = typeAt(state.types, id);
     const file = moduleAt(state.types.graph, type.module).file;
     const ok = aggregateVariants(state.types, type);
     const read = operation == 24;
+    let field = "io";
+    if (asyncFileCall(operation)) { field = "file_io"; }
     let error = linkAt(file, ok).next;
     if (read) { error = linkAt(file, error).next; }
-    tempStart(state, node); std.print("{0};\nif (xts_frame->io.code != 0) {\n");
+    tempStart(state, node); std.print("{0};\nif (xts_frame->"); std.print(field); std.print(".code != 0) {\n");
     temp(node); std.print(".tag = ");
     std.print(variantOrdinal(state.types, id, error)); std.print(";\n");
     temp(node); std.print(".payload."); armName(state, id, error);
-    std.print(".f_code = xts_frame->io.code;\n}");
+    std.print(".f_code = xts_frame->"); std.print(field); std.print(".code;\n}");
     if (read) {
       std.print(" else if (xts_frame->io.count == 0) {\n");
       temp(node); std.print(".tag = 1;\n}");
@@ -3792,8 +3825,8 @@ fn emitAsyncTcpResult(state: Emitter, node: usize, id: usize, operation: i32): v
     temp(node); std.print(".payload."); armName(state, id, ok);
     if (operation == 27 || asyncTcpConnect(operation)) { std.print(".f_stream.f_handle = xts_frame->io.stream;\n"); }
     else {
-      if (read) { std.print(".f_bytesRead"); } else { std.print(".f_bytesWritten"); }
-      std.print(" = xts_frame->io.count;\n");
+      if (read || operation == 53) { std.print(".f_bytesRead"); } else { std.print(".f_bytesWritten"); }
+      std.print(" = xts_frame->"); std.print(field); std.print(".count;\n");
     }
     std.print("}\n");
   });
@@ -3903,7 +3936,7 @@ fn emitAsyncConnectWait(state: Emitter, arguments: usize, ipv6: boolean): void {
   });
 }
 
-fn emitAsyncTcpWait(state: Emitter, arguments: usize, operation: i32): void {
+fn emitAsyncTransferWait(state: Emitter, arguments: usize, operation: i32): void {
   unsafe(() => {
     if (asyncTcpConnect(operation)) { emitAsyncConnectWait(state, arguments, operation == 52); return; }
     const stream = linkAt(state.file, arguments);
@@ -3921,6 +3954,29 @@ fn emitAsyncTcpWait(state: Emitter, arguments: usize, operation: i32): void {
       emitValueFor(state, option.node);
       writeTimeout = option.next;
       if (writeTimeout != 0) { emitValueFor(state, linkAt(state.file, writeTimeout).node); }
+    }
+    const disk = asyncFileCall(operation);
+    if (state.parallelResult != 0 || disk) {
+      if (state.parallelResult != 0) {
+        std.print("return xts_parallel_transfer(&xts_frame->task, &xts_frame->bridge, ");
+        if (disk) { std.print("&xts_frame->file_io, true, "); }
+        else { std.print("&xts_frame->io, false, "); }
+      } else { std.print("xts_async_file_start(xts_loop, &xts_frame->file_io, xts_job, "); }
+      valueRef(state, stream.node); std.print(".f_handle, ");
+      localSlot(state, local); std.print(".data, sizeof("); localSlot(state, local); std.print(".data), ");
+      if (operation == 25 || operation == 54) { std.print("true, "); }
+      else { std.print("false, "); }
+      if (buffer.next != 0 && operation != 24) { valueRef(state, linkAt(state.file, buffer.next).node); }
+      else if (disk) { std.print("sizeof("); localSlot(state, local); std.print(".data)"); }
+      else { std.print("0"); }
+      if (state.parallelResult != 0) {
+        let timeout = writeTimeout;
+        if (operation == 24) { timeout = buffer.next; }
+        if (timeout == 0) { std.print(", false, 0"); }
+        else { std.print(", true, "); valueRef(state, linkAt(state.file, timeout).node); }
+      }
+      std.print(");\n");
+      return;
     }
     if (writeTimeout != 0) { std.print("xts_async_tcp_write_timeout_start"); }
     else if (buffer.next != 0 && operation == 25) { std.print("xts_async_tcp_write_start"); }
@@ -3948,15 +4004,15 @@ fn emitAsyncOperation(state: Emitter, inner: usize, keepResult: boolean): void {
     }
     const call = nodeAt(state.file, inner).syntax;
     if (call.kind != "call") { exit(70); return; }
-    if (!asyncTcpCall(known.intrinsic) && known.intrinsic != 26 && known.intrinsic != 28) {
+    if (!asyncTcpCall(known.intrinsic) && !asyncFileCall(known.intrinsic) && known.intrinsic != 26 && known.intrinsic != 28) {
       evaluateArguments(state, call.arguments);
       convertArguments(state, call.arguments);
     }
     if (known.intrinsic == 23) {
       std.print("if (!xts_async_after(xts_loop, xts_job, "); emitArgumentTemps(state, call.arguments);
       std.print(")) xts_loop->failure = \"could not schedule timer\";\n");
-    } else if (asyncTcpCall(known.intrinsic)) {
-      emitAsyncTcpWait(state, call.arguments, known.intrinsic);
+    } else if (asyncTcpCall(known.intrinsic) || asyncFileCall(known.intrinsic)) {
+      emitAsyncTransferWait(state, call.arguments, known.intrinsic);
     } else if (known.intrinsic == 29) {
       emitAsyncFetchWait(state, call.arguments);
     } else if (known.intrinsic == 26) {
@@ -3980,8 +4036,14 @@ fn emitAsyncSuspension(state: Emitter, awaitNode: usize, next: usize, keepResult
       std.print("return;\n");
     } else {
       const call = nodeAt(state.file, inner).syntax;
-      if (call.kind != "call" || facts(state, inner).intrinsic != 23) { exit(70); return; }
+      if (call.kind != "call") { exit(70); return; }
       std.print("xts_frame->next = "); std.print(next); std.print(";\n");
+      const operation = facts(state, inner).intrinsic;
+      if (operation != 23) {
+        if (operation != 24 && operation != 25 && !asyncFileCall(operation)) { exit(70); return; }
+        emitAsyncTransferWait(state, call.arguments, operation);
+        return;
+      }
       evaluateArguments(state, call.arguments);
       convertArguments(state, call.arguments);
       std.print("return (xts_task_outcome){ .action = XTS_TASK_SLEEP, .milliseconds = ");
@@ -4030,6 +4092,7 @@ fn emitAsyncResume(root: Emitter, node: usize, body: usize, parameters: usize, e
     }
     let usesResult = false;
     let usesIo = false;
+    let usesFiles = false;
     let usesFetch = false;
     if (state.asyncLabels) {
       for (let index = first; index < body; index++) {
@@ -4037,6 +4100,7 @@ fn emitAsyncResume(root: Emitter, node: usize, body: usize, parameters: usize, e
         if (syntax.kind == "await") {
           const operation = facts(state, ungroup(state.file, syntax.expression)).intrinsic;
           if (asyncTcpCall(operation)) { usesIo = true; }
+          else if (asyncFileCall(operation)) { usesFiles = true; }
           if (operation == 29) { usesFetch = true; }
         } else if (!usesResult && (syntax.kind == "binding" || syntax.kind == "return")) {
           const suspension = asyncSuspension(state.file, index);
@@ -4044,7 +4108,7 @@ fn emitAsyncResume(root: Emitter, node: usize, body: usize, parameters: usize, e
             const waited = nodeAt(state.file, suspension - 1).syntax;
             if (waited.kind == "await") {
               const operation = facts(state, ungroup(state.file, waited.expression)).intrinsic;
-              if (!asyncTcpCall(operation) && operation != 29 && operation != 49) { usesResult = true; }
+              if (!asyncTcpCall(operation) && !asyncFileCall(operation) && operation != 29 && operation != 49) { usesResult = true; }
             }
           }
         }
@@ -4059,6 +4123,7 @@ fn emitAsyncResume(root: Emitter, node: usize, body: usize, parameters: usize, e
           if (wait.kind == "await") {
             const operation = facts(state, ungroup(state.file, wait.expression)).intrinsic;
             if (asyncTcpCall(operation)) { usesIo = true; }
+            else if (asyncFileCall(operation)) { usesFiles = true; }
             else if (operation == 29) { usesFetch = true; }
             else if (operation != 49 && suspension != statement + 1
                 && facts(state, suspension - 1).annotation != 1) { usesResult = true; }
@@ -4069,6 +4134,8 @@ fn emitAsyncResume(root: Emitter, node: usize, body: usize, parameters: usize, e
     }
     if (usesResult) { std.print("xts_async_result awaited;\n"); }
     if (usesIo) { std.print("xts_async_tcp_request io;\n"); }
+    if (usesFiles) { std.print("xts_async_file_request file_io;\n"); }
+    if (state.parallelResult != 0 && (usesIo || usesFiles)) { std.print("xts_parallel_io bridge;\n"); }
     if (usesFetch) { std.print("xts_http_fetch_request fetch;\n"); }
     if (state.parallelResult != 0) { std.print("};\nstatic xts_task_outcome "); }
     else { std.print("};\nstatic void "); }
@@ -4443,7 +4510,7 @@ fn disposeEmissionPlan(root: Emitter): void {
 
 fn emitProject(types: TypeContext, descriptor: i32, kind: i32, header: i32): Emission {
   unsafe(() => {
-    let text: RuntimeUses = { format: false, allocation: false, objects: false, collections: false, orderedCollections: false, collectionUses: nullPtr(), jsonEncode: false, jsonRead: false, arrows: false, closures: false, asynchronous: false, asyncTcp: false, httpFetch: false, httpServerText: false, stringTools: false, pathTools: false, byteTools: false, fsText: false, fsBytes: false, vObject: false, parallel: false };
+    let text: RuntimeUses = { format: false, allocation: false, objects: false, collections: false, orderedCollections: false, collectionUses: nullPtr(), jsonEncode: false, jsonRead: false, arrows: false, closures: false, asynchronous: false, asyncTcp: false, httpFetch: false, httpServerText: false, stringTools: false, pathTools: false, byteTools: false, fsText: false, fsBytes: false, stringPaths: false, fsStat: false, fsStreams: false, asyncFiles: false, osContext: false, vObject: false, parallel: false };
     let root: Emitter = { types: types, module: 1, file: moduleAt(types.graph, 1).file, text: text,
       symbols: nullPtr() as Ptr<Ptr<Callable>>, typeNames: nullPtr(), unused: nullPtr() as Ptr<Ptr<u8>>,
       localStorage: nullPtr() as Ptr<LocalStorage>, callbackAdapters: nullPtr() as Ptr<Ptr<u8>>, asyncSlots: nullPtr(), asyncLabels: false,

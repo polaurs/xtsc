@@ -255,8 +255,19 @@ fn printLibrarySignature(file: ParsedSource, node: usize, library: i32): void {
       std.print("\"spawn(worker, ...args): Task<T>\"");
       return;
     }
-    const operation = asyncIntrinsicDeclaration(file, node, library == 1, library == 2, library == 3);
-    if (operation == 24) {
+    const operation = asyncIntrinsicDeclaration(file, node, library == 1, library == 2, library == 3, library == 5);
+    if (operation == 53) {
+      std.print("\"readAsync(stream: FileStream, destination: Array<u8, N>): Promise<ChunkResult>\"");
+    } else if (operation == 54) {
+      const signature = nodeAt(file, node).syntax;
+      if (signature.kind != "function") { return; }
+      std.print("\"writeAsync(stream: FileStream, data: Array<u8, N>");
+      if (signature.parameters != 0) {
+        const second = linkAt(file, signature.parameters).next;
+        if (second != 0 && linkAt(file, second).next != 0) { std.print(", length: usize"); }
+      }
+      std.print("): Promise<FileWriteResult>\"");
+    } else if (operation == 24) {
       const signature = nodeAt(file, node).syntax;
       if (signature.kind != "function") { return; }
       if (signature.parameters == 0) { printSignature(file, node, false, true); return; }
@@ -313,7 +324,7 @@ fn printMembers(file: ParsedSource, functions: usize, fields: usize, instance: b
         else { std.print(",\"kind\":\"method\""); }
       }
       if (library == 4 && isTaskSpawnDeclaration(file, first.node)) {
-        std.print(",\"documentation\":\"Schedule a named function with scalar arguments. Async workers may await os.sleep. Await the returned Task to get its result.\"");
+        std.print(",\"documentation\":\"Schedule a named function. Async workers may await os.sleep and TCP or file transfers. Await the returned Task to get its result.\"");
       }
       std.print(",\"signatures\":[");
       if (jsonModule && (index + 1 == count || compareName(first.name, ptrRead(ptrOffset(members, index + 1)).name) != 0)
@@ -457,17 +468,20 @@ fn printNamespace(state: Lexer, local: ParsedSource, site: MemberSite, input: By
     const net = resolveLibrary(standard, "net");
     const http = resolveLibrary(standard, "http");
     const task = resolveLibrary(standard, "task");
+    const disk = resolveLibrary(standard, "fs");
     let library: i32 = 0;
     if (compareName(os, target) == 0) { library = 1; }
     else if (compareName(net, target) == 0) { library = 2; }
     else if (compareName(http, target) == 0) { library = 3; }
     else if (compareName(task, target) == 0) { library = 4; }
+    else if (compareName(disk, target) == 0) { library = 5; }
     free(standard.data);
     free(json.data);
     free(os.data);
     free(net.data);
     free(http.data);
     free(task.data);
+    free(disk.data);
     free(target.data);
     if (contents.error != 0) { return; }
     const file = parseExportSignatures(contents.bytes);

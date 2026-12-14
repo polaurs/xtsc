@@ -8,7 +8,7 @@ import subprocess
 import tempfile
 import unittest
 
-from self_host import ROOT, WINDOWS, bundle_compilers
+from self_host import ROOT, bundle_compilers
 from verify_check_server import session, single
 
 
@@ -24,6 +24,22 @@ def declarations(source):
 
 
 class Naming(unittest.TestCase):
+    def test_host_api_parity(self):
+        # These two modules are replaced at bootstrap. Compare public result
+        # fields and every overload, including parameter names used by VS Code.
+        def public_api(path):
+            text = path.read_text(encoding="utf-8")
+            items = re.findall(
+                r"^export (?:declare )?fn [^{;]+|^export type [^\n]+(?:\n[ \t]*\|[^\n]+)*",
+                text, re.M)
+            self.assertEqual(len(items), len(re.findall(r"^export ", text, re.M)))
+            return sorted(" ".join(item.split()) for item in items)
+
+        for module in ("fs.xts", "os.xts"):
+            with self.subTest(module=module):
+                self.assertEqual(public_api(ROOT / "stdlib" / module),
+                                 public_api(ROOT / "bootstrap/windows/stdlib" / module))
+
     def test_standard_sources(self):
         for base in (ROOT / "stdlib", ROOT / "bootstrap/windows/stdlib"):
             for path in sorted(base.glob("*.xts")):
@@ -125,7 +141,7 @@ class StandardLibrary(unittest.TestCase):
                  'const encoded: std.bytes.EncodeResult = std.bytes.fromUtf8("汉字"); }', None),
             ])
         fs_source = (self.bundle / "sources/stdlib/fs.xts").read_text(encoding="utf-8")
-        if WINDOWS and "export type DirectoryResult" in fs_source:
+        if "export type DirectoryResult" in fs_source:
             cases.extend([
                 ('import { fs, collect } from "std"; fn list(): void { '
                  'const d: fs.DirectoryResult = std.fs.listDirectory(".", 3); '
@@ -146,7 +162,7 @@ class StandardLibrary(unittest.TestCase):
                 ('fn f(): void { let d = std.fs.listDirectory("."); unsafe(() => { const p = addressOf(d); }); }',
                  "invalid_address_target"),
             ])
-        if WINDOWS and "export fn readBytes(" in fs_source:
+        if "export fn readBytes(" in fs_source:
             cases.extend([
                 ('import { fs, bytes } from "std"; import { writeBytes } from "fs"; '
                  'fn copy(src: string, dst: string): void { const read: fs.BytesReadResult = std.fs.readBytes(src, 32); '
@@ -154,7 +170,7 @@ class StandardLibrary(unittest.TestCase):
                 ('fn main(): void { const s: string = std.fs.readBytes("a"); }', "type_mismatch"),
                 ('fn main(): void { std.fs.ReadBytes("a"); }', "namespace_member_not_exported"),
             ])
-        if self.has_bytes and WINDOWS:
+        if self.has_bytes and "export fn readText(" in fs_source:
             cases.extend([
                 ('import { fs } from "std"; import * as files from "fs"; '
                  'fn copy(src: string, dest: string): void { '
@@ -163,7 +179,7 @@ class StandardLibrary(unittest.TestCase):
                 ('fn main(): void { std.fs.ReadText("a"); }', "namespace_member_not_exported"),
                 ('fn main(): void { const text: string = std.fs.readText("a"); }', "type_mismatch"),
             ])
-        if WINDOWS:
+        if "export fn argCount(" in (self.bundle / "sources/stdlib/os.xts").read_text(encoding="utf-8"):
             cases.extend([
                 ('import { os, path } from "std"; import * as lib from "std"; '
                  'fn main(): void { const p = path.join(os.cwd(), "配置.json"); '

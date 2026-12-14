@@ -135,7 +135,7 @@ uint8_t xts_windows_read(xts_windows_bytes path, uint8_t *data, size_t capacity,
   return xts_fs_read(file, &data, capacity, capacity, count, truncated);
 }
 
-static uint8_t xts_fs_write(const wchar_t *name, const uint8_t *data, size_t length) {
+static uint8_t xts_fs_stage(const wchar_t *name, HANDLE *out, FILE_RENAME_INFO **target) {
   wchar_t temp[2048], *leaf;
   uint8_t code = 0;
   DWORD size = GetFullPathNameW(name, 2048, temp, &leaf);
@@ -172,6 +172,13 @@ static uint8_t xts_fs_write(const wchar_t *name, const uint8_t *data, size_t len
     free(rename);
     return code;
   }
+  *out = file;
+  *target = rename;
+  return 0;
+}
+
+static uint8_t xts_fs_write_chunks(HANDLE file, const uint8_t *data, size_t length) {
+  uint8_t code = 0;
   for (size_t offset = 0; offset < length;) {
     DWORD written;
     if (!WriteFile(file, data + offset, xts_fs_chunk(length - offset), &written, NULL)) {
@@ -181,15 +188,28 @@ static uint8_t xts_fs_write(const wchar_t *name, const uint8_t *data, size_t len
     if (!written) { code = 7; break; }
     offset += written;
   }
-  if (!code && !SetFileInformationByHandle(file, FileRenameInfo, rename, info_size))
+  return code;
+}
+
+static uint8_t xts_fs_finish(HANDLE file, FILE_RENAME_INFO *rename, uint8_t code, bool publish) {
+  const DWORD info_size = sizeof(FILE_RENAME_INFO) + rename->FileNameLength;
+  if (publish && !code && !SetFileInformationByHandle(file, FileRenameInfo, rename, info_size))
     code = xts_fs_error(GetLastError());
   free(rename);
-  if (code) {
+  if (!publish || code) {
     FILE_DISPOSITION_INFO discard = { .DeleteFile = TRUE };
-    SetFileInformationByHandle(file, FileDispositionInfo, &discard, sizeof(discard));
+    if (!SetFileInformationByHandle(file, FileDispositionInfo, &discard, sizeof(discard)) && !code)
+      code = xts_fs_error(GetLastError());
   }
   if (!CloseHandle(file) && !code) return 8;
   return code;
+}
+
+static uint8_t xts_fs_write(const wchar_t *name, const uint8_t *data, size_t length) {
+  HANDLE file;
+  FILE_RENAME_INFO *target;
+  uint8_t code = xts_fs_stage(name, &file, &target);
+  return code ? code : xts_fs_finish(file, target, xts_fs_write_chunks(file, data, length), true);
 }
 
 uint8_t xts_windows_write(xts_windows_bytes path, xts_windows_bytes data, size_t length) {
@@ -415,3 +435,28 @@ uint8_t xts_windows_change_path(xts_string path, xts_string target, uint8_t acti
   if (!code && action == 3) code = xts_fs_string_path(target, destination);
   return code ? code : xts_fs_change(source, destination, action);
 }
+
+#ifdef XTS_FS_STAT
+// GetFileAttributesExW reports the final link rather than its target.
+// Treat any reparse point as a link, including directory junctions.
+uint8_t xts_windows_stat(xts_string path, uint8_t *kind, size_t *size, double *modified_ms) {
+  wchar_t name[1024];
+  uint8_t code = xts_fs_string_path(path, name);
+  if (code) return code;
+  size_t end = wcslen(name);
+  while (end > 1 && (name[end - 1] == L'/' || name[end - 1] == L'\\') && name[end - 2] != L':')
+    name[--end] = 0;
+  WIN32_FILE_ATTRIBUTE_DATA entry;
+  if (!GetFileAttributesExW(name, GetFileExInfoStandard, &entry)) return xts_fs_error(GetLastError());
+  DWORD flags = entry.dwFileAttributes;
+  *kind = (flags & FILE_ATTRIBUTE_REPARSE_POINT) ? 3 : (flags & FILE_ATTRIBUTE_DIRECTORY) ? 2 :
+          (flags & FILE_ATTRIBUTE_DEVICE) ? 0 : 1;
+  if (path.len != end && *kind != 2 && *kind != 3) return 4;
+  *size = *kind == 1 ? ((uint64_t)entry.nFileSizeHigh << 32) | entry.nFileSizeLow : 0;
+  uint64_t ticks = ((uint64_t)entry.ftLastWriteTime.dwHighDateTime << 32) | entry.ftLastWriteTime.dwLowDateTime;
+  // Truncate to milliseconds before the signed conversion. Dates before
+  // 1970 retain their sign and round down, matching Darwin's timespec.
+  *modified_ms = (double)(ticks / 10000) - 11644473600000.0;
+  return 0;
+}
+#endif

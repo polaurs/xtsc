@@ -34,6 +34,9 @@ test("the grammar and snippet expose the XTS async entry point", () => {
   assert.ok(connect.body.includes("\tnet.close(${4});"));
   assert.equal(snippets["XTS task import"].prefix, "import-task");
   assert.equal(snippets["XTS spawn task"].prefix, "task-spawn");
+  const stream = snippets["XTS read file stream"];
+  assert.equal(stream.prefix, "fs-read-stream");
+  assert.match(stream.body.join("\n"), /await std\.fs\.readAsync\([^)]+\)[\s\S]*bytesRead == 0[\s\S]*std\.fs\.close/);
   assert.deepEqual(snippets["XTS async main"].body, [
     'import * as os from "os";', "",
     "async fn main(): Promise<void> {", "\tawait os.sleep(${1:10});", "\t$0", "}",
@@ -44,6 +47,37 @@ const bundle = process.env.XTSC_TEST_BUNDLE;
 const hasAsyncModule = bundle && fs.existsSync(path.resolve(bundle, "sources/stdlib/os.xts"));
 const hasTaskModule = bundle && fs.existsSync(path.resolve(bundle, "sources/stdlib/task.xts"));
 const hasTaskTimers = bundle && fs.existsSync(path.resolve(bundle, "sources/examples/task-async.xts"));
+
+if (bundle && fs.existsSync(path.resolve(bundle, "sources/examples/task-io.xts"))) {
+  test("stream snippets and I/O workers check with the shipped compiler", t => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "xts-editor-stream-"));
+    t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+    const snippets = JSON.parse(fs.readFileSync(path.join(__dirname, "../snippets/static-ts.code-snippets"), "utf8"));
+    const defaults = {};
+    const body = snippets["XTS read file stream"].body.join("\n")
+      .replace(/\$\{(\d+):([^}]+)\}/g, (_, index, text) => (defaults[index] = text))
+      .replace(/\$(\d+)/g, (_, index) => defaults[index]);
+    const file = path.join(dir, "main.xts");
+    for (const stage of ["stage2", "stage3"]) {
+      const compiler = path.resolve(bundle, stage, "xtsc");
+      function check(source) {
+        fs.writeFileSync(file, source);
+        const check = spawnSync(compiler, [file, "--check", "--json"],
+          { cwd: dir, encoding: "utf8", timeout: 10000 });
+        assert.ifError(check.error);
+        return JSON.parse(check.stdout);
+      }
+      const source = "async fn main(): Promise<void> {\n" + body + "\n}";
+      const valid = check(source);
+      assert.equal(valid.success, true, JSON.stringify(valid.diagnostics));
+      assert.equal(check(source.replace("await ", "")).diagnostics[0].code, "async_call_requires_await");
+      for (const name of ["fs-stream", "task-io", "task-tcp"]) {
+        const output = check(fs.readFileSync(path.resolve(bundle, "sources/examples", name + ".xts"), "utf8"));
+        assert.equal(output.success, true, JSON.stringify(output.diagnostics));
+      }
+    }
+  });
+}
 
 if (hasTaskModule) {
   test("task spawn describes the API and infers the handle and result types", t => {

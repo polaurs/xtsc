@@ -28,13 +28,17 @@ const hasQualifiedTypes = bundle && fs.existsSync(path.resolve(bundle, "sources/
 const hasTime = bundle && fs.existsSync(path.resolve(bundle, "sources/stdlib/time.xts"));
 const hasPath = bundle && fs.existsSync(path.resolve(bundle, "sources/stdlib/path.xts"));
 const hasBytes = bundle && fs.existsSync(path.resolve(bundle, "sources/stdlib/bytes.xts"));
-const hasTextFiles = hasBytes && process.platform === "win32";
+const hasTextFiles = hasBytes && fs.readFileSync(path.resolve(bundle, "sources/stdlib/fs.xts"), "utf8").includes("export fn readText(");
 const hasBinaryFiles = hasTextFiles &&
   fs.readFileSync(path.resolve(bundle, "sources/stdlib/fs.xts"), "utf8").includes("export fn readBytes(");
 const hasFilePaths = hasBinaryFiles &&
   fs.readFileSync(path.resolve(bundle, "sources/stdlib/fs.xts"), "utf8").includes("fileSize(path: string)");
 const hasDirectoryNames = hasFilePaths &&
   fs.readFileSync(path.resolve(bundle, "sources/stdlib/fs.xts"), "utf8").includes("export type DirectoryResult");
+const hasStat = hasFilePaths &&
+  fs.readFileSync(path.resolve(bundle, "sources/stdlib/fs.xts"), "utf8").includes("export fn stat(");
+const hasStreams = hasFilePaths &&
+  fs.readFileSync(path.resolve(bundle, "sources/stdlib/fs.xts"), "utf8").includes("export fn openRead(");
 const hasOsContext = hasPath && (process.platform === "win32" ||
   fs.readFileSync(path.resolve(bundle, "sources/stdlib/os.xts"), "utf8").includes("export fn argCount("));
 
@@ -204,6 +208,26 @@ test("native time, OS, path, bytes and filesystem namespaces complete their publ
         "readBytes(path: string, maxBytes: usize): BytesReadResult",
       ]);
       assert.deepEqual(disk.get("writeBytes"), ["writeBytes(path: string, data: Buffer): FileWriteResult"]);
+    }
+    if (hasStat) {
+      names.push("stat");
+      assert.deepEqual(disk.get("stat"), ["stat(path: string): StatResult"]);
+    }
+    if (hasStreams) {
+      names.push("openRead", "openWrite", "close", "commit", "readInto", "write", "readAsync", "writeAsync");
+      for (const name of ["openRead", "openWrite"]) {
+        assert.deepEqual(disk.get(name), [name + "(path: string): OpenResult"]);
+      }
+      for (const name of ["commit", "close"]) {
+        assert.deepEqual(disk.get(name), [name + "(stream: FileStream): FsResult"]);
+      }
+      assert.deepEqual(disk.get("readAsync"), [
+        "readAsync(stream: FileStream, destination: Array<u8, N>): Promise<ChunkResult>",
+      ]);
+      assert.deepEqual(disk.get("writeAsync"), [
+        "writeAsync(stream: FileStream, data: Array<u8, N>): Promise<FileWriteResult>",
+        "writeAsync(stream: FileStream, data: Array<u8, N>, length: usize): Promise<FileWriteResult>",
+      ]);
     }
     assert.deepEqual([...disk.keys()], names.sort());
     const paths = hasFilePaths ? ["Slice<u8>", "string"] : ["Slice<u8>"];

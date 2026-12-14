@@ -10,6 +10,9 @@ typedef enum {
   XTS_TASK_DONE,
   XTS_TASK_YIELD,
   XTS_TASK_SLEEP,
+#ifdef XTS_PARALLEL_IO
+  XTS_TASK_IO,
+#endif
 } xts_task_action;
 
 typedef struct {

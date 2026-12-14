@@ -56,6 +56,16 @@ exports.run = async function () {
       "  fs.removeDirectory(dest);",
       "  const listing = fs.listDirectory(src);",
       "  const bounded = std.fs.listDirectory(src, 10);",
+      "  const meta = fs.stat(src);",
+      "  const input = fs.openRead(src);",
+      "  if (input.ok) { fs.close(input.stream); }",
+      "}",
+      "async fn copyOne(src: fs.FileStream, dst: fs.FileStream): Promise<void> {",
+      "  let buffer: Array<u8, 4096>;",
+      "  const chunk = await fs.readAsync(src, buffer);",
+      "  if (chunk.ok) {",
+      "    const saved = await fs.writeAsync(dst, buffer, chunk.bytesRead);",
+      "  }",
       "}",
     ].join("\n");
     fs.writeFileSync(file, source);
@@ -130,6 +140,15 @@ exports.run = async function () {
     assert.equal(result.fileSize, "fileSize(path: Slice<u8>): FileSizeResult (+1 overload)");
     result.listDirectory = (await member(38, "  const listing = fs.", "listDirectory")).detail;
     assert.equal(result.listDirectory, "listDirectory(path: string): DirectoryResult (+3 overloads)");
+    result.stat = (await member(40, "  const meta = fs.", "stat")).detail;
+    assert.equal(result.stat, "stat(path: string): StatResult");
+    result.openRead = (await member(41, "  const input = fs.", "openRead")).detail;
+    assert.equal(result.openRead, "openRead(path: string): OpenResult");
+    assert.equal((await member(44, "async fn copyOne(src: fs.", "FileStream")).kind, vscode.CompletionItemKind.Struct);
+    result.readAsync = (await member(46, "  const chunk = await fs.", "readAsync")).detail;
+    assert.equal(result.readAsync, "readAsync(stream: FileStream, destination: Array<u8, N>): Promise<ChunkResult>");
+    result.writeAsync = (await member(48, "    const saved = await fs.", "writeAsync")).detail;
+    assert.match(result.writeAsync, /Promise<FileWriteResult> \(\+1 overload\)/);
     for (const [line, prefix, filename, name] of [
       [7, "  const result: res.", "res.xts", "Result"],
       [8, "  const m = new std.collect.", "collect.xts", "Map"],
@@ -153,6 +172,11 @@ exports.run = async function () {
       [37, "  fs.", "fs.xts", "removeDirectory"],
       [38, "  const listing = fs.", "fs.xts", "listDirectory"],
       [39, "  const bounded = std.fs.", "fs.xts", "listDirectory"],
+      [40, "  const meta = fs.", "fs.xts", "stat"],
+      [41, "  const input = fs.", "fs.xts", "openRead"],
+      [44, "async fn copyOne(src: fs.", "fs.xts", "FileStream"],
+      [46, "  const chunk = await fs.", "fs.xts", "readAsync"],
+      [48, "    const saved = await fs.", "fs.xts", "writeAsync"],
     ]) {
       const [target] = await vscode.commands.executeCommand("vscode.executeDefinitionProvider", doc.uri,
         new vscode.Position(line, prefix.length + 1));
@@ -169,7 +193,9 @@ exports.run = async function () {
         const signature = declaration.lineAt(range.start.line).text;
         assert.match(signature, /\): DirectoryResult/);
         assert.equal(signature.includes("maxEntries: usize"), line === 39);
-      } else if (line >= 32) {
+      } else if (name === "writeAsync") {
+        assert.match(declaration.lineAt(range.start.line).text, /length: usize/);
+      } else if (line >= 32 && line <= 41) {
         assert.equal(declaration.lineAt(range.start.line).text.includes(": string"), line !== 33);
       } else if (name === "readText") {
         assert.match(declaration.lineAt(range.start.line).text, /maxBytes: usize/);

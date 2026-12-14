@@ -395,3 +395,9 @@ work-19 完成 Windows `fs.readBytes`、`fs.writeBytes` 和 VS Code 0.1.62。UTF
 work-19 完成 Windows 文件和目录操作的六个字符串路径重载及 VS Code 0.1.63 验收。[交付记录](work-19.md#windows-文件与目录路径重载)
 
 work-19 完成 Windows 安全目录枚举、集合结果类型检查与 VS Code 0.1.64 验收。[交付记录](work-19.md#windows-安全目录枚举) · [下一批工作](../docs/roadmap.md#下一批工作建议)
+
+2026-12-14 · work-2 · macOS arm64 v78-r2 双路径自举、66 项门禁和 VS Code 0.1.64 隔离宿主通过。对齐 fs、os、路径、字节缓冲、集合、异步 TCP 主动连接和常驻检查。[记录](work-2.md#2026-12-14--macos-和-windows-公共能力)
+
+2026-12-14 · work-2 · v79-r2 加入两端 `fs.stat`、[目录遍历示例](../examples/fs-stat.xts)和标准库公开接口对照。macOS 双路径自举、68 项门禁、81 项编辑器测试通过，全局已安装 v79 和 VS Code 0.1.65。Windows 新增接口已交叉编译，原生复验待完成。[记录](work-2.md#2026-12-14--v79-文件元数据) · [基线](../bootstrap/results/2026-12-14-macos-arm64-v79.json)
+
+2026-12-14 · work-2 · v80-r1 支持工作任务等待 TCP、文件传输和分块文件读写，写流显式提交或放弃。macOS 双路径自举、70 项完整门禁、82 项编辑器测试和两代 ASan/UBSan 专项通过。全局已安装 v80 与 VS Code 0.1.66。Windows x64 原生待复验。[记录](work-2.md#2026-12-14--v80-工作池-io-和文件流) · [基线](../bootstrap/results/2026-12-14-macos-arm64-v80.json)

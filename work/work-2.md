@@ -222,3 +222,49 @@ work-5 后续更新：当前 0.1.7 归档已包含 release/debug 最新构建选
 **编辑器** 0.1.54 VSIX 摘要 `29e80bd04a4dfff9b1d501690be5492c258bbc490206ea00dc753f3d92bed52d`。隔离 VS Code 1.150.0 真实扩展宿主验收了未保存编辑中的 `createItem`、按期望类型选出的导入重载、命名空间前缀的光标边界及 JWT 补全。 [VSIX](../dist/static-ts-vscode-0.1.54.vsix) · [宿主验收](../target/self-host/work-2-v77-http-jwt-editor.json)
 
 **交付** 55 项门禁用时 216.264 秒。冻结的两代编译器在整程序和真实增量构建中各通过 66 项 HS256 向量、11 项 HTTP 请求及 4 项密钥启动拒绝用例。74 项编辑器测试无跳过。已全局安装 v77 与 VS Code 0.1.54，并逐文件验证 116 个源码资源和 10 个扩展文件。仓库外复验 `createItem`、JWT 回环和 12 个对象的全部热命中。 [门禁](../target/self-host/work-2-v77-http-jwt-acceptance.json) · [装机](../target/self-host/work-2-v77-http-jwt-installed.json)
+
+## 2026-12-14 · macOS 和 Windows 公共能力
+
+从 6b0506b 和 macOS v77 开始。先在独立源码目录验证更新后的上游，上一代 stage2 与固定 seed 都能引导，四份编译器的 SHA-256 为 `8843fdd76b3d61ad3de0ae02d251351cf62e51e11d3eb45f0cb7d3f05189341a`。上游在 Darwin 仍缺少字符串文件操作和进程信息。
+
+macOS 的字符串和切片路径共用已存在的文件检查、目录遍历与原子替换。UTF-8 文本和字节读取使用同一个带上限的描述符读取循环。高层目录枚举优先显示，验证文件及目录变更后仍可使用旧名称。Windows 读取环境变量时不区分大小写，macOS 区分。共享测试按两端的宿主规则分别断言。新增检查对照两端 fs 和 os 导出类型、参数名和重载。
+
+首轮验证修正了无关字节操作引入字符串运行库、目录重载补全顺序以及环境变量样本。完整回归中 Darwin 的异步连接拒绝测试对仍占用的端口返回了超时，改为与同步 TCP 一样在编译后释放预留端口。保留拒绝码 5 的断言，独立复跑两代及 ASan、UBSan 通过。真实 VS Code 1.150.0 的隔离宿主已验证 0.1.64 自动导入、补全、重载选择和跳转。
+
+v78-r2 的 151 项输入，上一版与固定 seed 引导的四份编译器、生成 C、头文件和诊断一致。源码树 `4ac1fd12eac0243e89fcec4b219962e6618e9a0feaa99b7d4ae93f98828b5ff3`，stage2 和 stage3 `b68fa7cba8eed40478212b4a71dc5c70bc0a6765795a34e35b46910707d5c617`。完整门禁 66/66，含编辑器 81/81。另跑标准库 9 项、Rust 119 项、格式和 Clippy，目录句柄专项在每代各验证 300 轮。两个阶段检查 65 个样例，仅故意越界的 bounds.xts 被拒绝。Windows 四个文件样例在 Mac 通过临时选择 Win32 发射分支、加载 Windows 标准库覆盖层、使用 Clang 和 MinGW 头文件交叉生成 x64 COFF 对象，未在 Windows 执行。
+
+[自举](../target/self-host/work-2-v78-r2-candidate/report.json) · [验收](../target/self-host/work-2-v78-final-acceptance.json) · [检查性能](../target/self-host/work-2-v78-r2-check-server.json) · [仓库外验证](../target/self-host/work-2-v78-installed.json)
+
+## 2026-12-14 · v79 文件元数据
+
+v78-r2 的 stage2 与固定 `seed-v3-switch` 独立引导 v79-r2。152 个输入的源码树为 `12b612e8697cc3201a3f09681aecf6c3b01a809069c3a5b5580eb0ad51b6cf00`，两条路径各自的 stage2、stage3 均为 `2ccfa861eb152a3e610a28f9f900b59276186983c732f9060e115e9f0b2698d6`。早期使用字符串标签的 v79 实验包不作为后续基线。
+
+`fs.stat(path: string)` 以 `.ok` 收窄到只读成功或错误分支。普通字符串不能直接与文本字面量比较，采用 `isFile`、`isDirectory`、`isLink` 三个互斥布尔值，其他类型全部为假。普通文件报告 `size`，时间 `modifiedMs` 按 Unix 毫秒向下取整。Darwin 调用 `lstat`，Windows 使用 `GetFileAttributesExW` 并将重解析点归入链接。查询末段不解引用，父路径仍由宿主解析。仅在用到查询时生成 `XTS_FS_STAT`。
+
+macOS 两代编译器分别以整程序和分模块构建验证中文路径、文件被移走、目录、断链、尾斜杠、FIFO、4 GiB 以上稀疏文件、毫秒精度、负时间戳、权限拒绝和只读字段。两代各检查 69 个示例，只有预期的 `bounds.xts` 返回 `invalid_index`。目录专项在 ASan 和 UBSan 下每代 300 轮，句柄数一致。Rust 测试 135 项、格式与 Clippy 均通过。两端公开 API 对照与元数据专项已纳入冻结门禁。首轮 6 路并行有 67/68 项通过，stage2 读取 256 层依赖超过 15 秒。独立重跑 26 个加载器用例通过，保持原断言和超时时间，以 4 路并行复验相同候选。
+
+VSIX 0.1.65 摘要 `8547dcc71b0eea997054e656d5e429f6364e0d03493a8b8f326b5f58b2c30916`。真实 VS Code 1.150.0 隔离宿主验证补全、导入和定义跳转，通过后将报告写入 [result.json](../target/self-host/work-2-v79-r2-host/workspace/xts-std-1pIihL/result.json)。扩展测试进程退出码为 0，滞留的隔离 VS Code 主进程经核对路径与 PID 后手动结束。展开的 fs-stat 片段在两代均正确处理正常文件与文件消失。
+
+Windows 端采用四个原有文件示例、新增遍历示例和专项探针，交叉编译了六个 x64 COFF 目标文件。这里只验证 XTS 类型、发射与 C 编译。还需 Windows 原生双路径自举和运行，尤其是目录联接、重解析点及缓存一致性。已在协作区请求复核，本轮尚未收到独立复核结果。
+
+4 路全量复验在 338.849 秒内通过 68/68 项，含 81/81 编辑器测试和 9 项标准库测试。交付后全局指向 `work-2-v79-r2-candidate-12b612e8697c`，VS Code 0.1.65 已安装。仓库外运行遍历示例验证文件、目录、断链及其大小、时间戳。冷构建编译 7 项，第二次 7 项命中、0 项重编，输出一致。后续 macOS 自举请使用 `target/self-host/work-2-v79-r2-candidate`。
+
+[双路径基线](../bootstrap/results/2026-12-14-macos-arm64-v79.json) · [候选](../target/self-host/work-2-v79-r2-candidate/report.json) · [固定种子恢复](../target/self-host/work-2-v79-r2-recovery/report.json) · [完整门禁](../target/self-host/work-2-v79-accepted-acceptance.json) · [装机](../target/self-host/work-2-v79-installed.json)
+
+## 2026-12-14 · v80 工作池 I/O 和文件流
+
+在 v79-r2 上交付两个相互配合的改动。Windows 原生复验留给用户。
+
+- `fs.openRead`、`openWrite` 返回文件流。同步 `readInto`、`write` 与异步 `readAsync`、`writeAsync` 都支持分块传输。成功读取 0 字节是 EOF。写流用 `commit` 原子替换，用 `close` 放弃，写失败后不能发布。失效或错误模式返回 15，在途冲突返回 16。macOS 不接受组或其他用户可写且没有 sticky bit 的输出父目录。
+- 具名异步工作任务可接收已打开的 TCP 和文件流，等待传输时归还计算线程。事件循环持有句柄表。TCP 使用已有就绪和超时机制，文件传输在每个入口按需启动的一条专用线程上串行执行。关闭、打开和提交同步执行，工作任务内接入、连接和外部取消留待后续。
+- 新增[同步流](../examples/fs-stream.xts)、[文件工作任务](../examples/task-io.xts)、[TCP 工作任务](../examples/task-tcp.xts)、[流式验收](../bootstrap/verify_fs_stream.py)及[工作池 I/O 验收](../bootstrap/verify_task_io.py)。编辑器 0.1.66 加入 `fs-read-stream` 片段、异步签名和重载跳转验收。
+
+### 验收记录
+
+- v79-r2 和 seed-v3-switch 各自产生 stage1 至 stage3。158 项源码输入相同，四份 stage2/stage3 的 SHA-256 为 `129ec905c79fcdb07f176718190ac3bdef44370bd049d4d750ded2cf1290d638`。完整门禁 4 路并行 340.679 秒，通过 70/70 项，含 9 项标准库和 82 项编辑器测试，108 项验收输入与本地一致。两代各检查 72 个示例，只有预期的 bounds.xts 报 invalid_index。Rust 135 项通过，fmt、Clippy 和 git diff --check 通过。
+- 两代都通过 ASan 与 UBSan 专项。文件大小限制为 4096 字节时，部分写入失败后原目标保持不变。单工作线程回环、超时关流、重复等待、文件忙与失效句柄、后台任务、异常退出以及人为阻塞文件线程后的计时器和计算任务进度通过。额外探针将 TCP 接收、文件写入和 TCP 发送放进同一任务，两代、整程序与分模块、1 和 4 个计算线程共 80 次运行均验证回包与文件内容。
+- Release 单次样本以 64 KiB 缓冲区分别复制 1 MiB + 17 B、256 MiB + 17 B。用 wait4 测子进程峰值 RSS，同步两次均为 1,785,856 B，异步两次均为 1,884,160 B。输入输出 SHA-256 一致。该测量不代表并发吞吐。
+- VS Code 1.150.0 隔离宿主安装 VSIX 后验证流类型、自动导入、异步补全、带长度写入重载跳转，扩展宿主以 0 退出后关闭隔离应用。全局安装 `work-2-v80-r1-candidate-fa89c5dc4e48` 和 0.1.66，核对二进制摘要与扩展版本。仓库外单计算线程执行 TCP 示例输出 pong。同步和异步复制 16,777,476 字节一致。异步冷构建编译 6 项，热构建 6 项全命中。
+- Win32 发射分支和 MinGW 头文件交叉编译 8 个示例为 x64 COFF，未在 Windows 链接、运行或重建原生包。已在协作区请求独立复核，尚未收到反馈。
+
+[基线](../bootstrap/results/2026-12-14-macos-arm64-v80.json) · [候选](../target/self-host/work-2-v80-r1-candidate/report.json) · [恢复](../target/self-host/work-2-v80-r1-recovery/report.json) · [完整门禁](../target/self-host/work-2-v80-final-acceptance.json) · [安装复验](../target/self-host/work-2-v80-installed.json)

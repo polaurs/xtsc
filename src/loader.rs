@@ -288,15 +288,35 @@ fn is_relative_import(module: &str) -> bool {
     module.starts_with("./") || module.starts_with("../")
 }
 
+// The bootstrap subset excludes APIs that require self-hosted collection
+// types and native host bindings. Keep its low-level implementation shared.
+fn seed_module(source: &str) -> String {
+    let mut result = String::new();
+    let mut include = true;
+    for line in source.lines() {
+        match line {
+            "// Self-hosted XTS extensions" => include = false,
+            "// End self-hosted extensions" => include = true,
+            _ if include => {
+                result.push_str(line);
+                result.push('\n');
+            }
+            _ => {}
+        }
+    }
+    assert!(include, "unterminated self-hosted section");
+    result
+}
+
 pub(crate) fn read_module_source(path: &Path) -> std::io::Result<String> {
     if path == Path::new(STD_PATH) {
         Ok(STD_SOURCE.to_owned())
     } else if path == Path::new(TIME_PATH) {
         Ok(TIME_SOURCE.to_owned())
     } else if path == Path::new(OS_PATH) {
-        Ok(OS_SOURCE.to_owned())
+        Ok(seed_module(OS_SOURCE))
     } else if path == Path::new(FS_PATH) {
-        Ok(FS_SOURCE.to_owned())
+        Ok(seed_module(FS_SOURCE))
     } else {
         fs::read_to_string(path)
     }

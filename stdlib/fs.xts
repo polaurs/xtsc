@@ -1,6 +1,6 @@
 // Public system file I/O for the current macOS acceptance slice. POSIX supplies the API
-// model, but the stat layout used below has only been verified on macOS. Paths are UTF-8
-// byte slices; this layer never converts UTF-16 strings to C strings. Empty paths,
+// model, but the stat layout used below has only been verified on macOS. Slice paths are UTF-8
+// bytes. String overloads validate UTF-16 and encode into the same stack buffer. Empty paths,
 // embedded NUL bytes, and paths of 1024 bytes or more are rejected before calling libc.
 //
 // Stable file error codes:
@@ -372,17 +372,22 @@ export fn readFileInto(path: Slice<u8>, destination: Ptr<u8>, capacity: usize): 
   });
 }
 
-fn ioWriteStream(stream: Ptr<u8>, data: Slice<u8>, length: usize): u8 {
+fn ioWriteStream(stream: Ptr<u8>, data: Slice<u8>, raw: Ptr<u8>, length: usize): u8 {
   unsafe(() => {
     let buffer: Array<u8, 4096>;
     let offset: usize = 0;
     while (offset < length) {
       let chunk = length - offset;
       if (chunk > 4096) { chunk = 4096; }
-      for (let index: usize = 0; index < chunk; index++) { buffer[index] = data[offset + index]; }
+      let source = addressOf(buffer[0]);
+      if (ptrIsNull(raw)) {
+        for (let index: usize = 0; index < chunk; index++) { buffer[index] = data[offset + index]; }
+      } else {
+        source = ptrOffset(raw, offset);
+      }
       let written: usize = 0;
       while (written < chunk) {
-        const count = nativeIoFwrite(ptrOffset(addressOf(buffer[0]), written), 1, chunk - written, stream);
+        const count = nativeIoFwrite(ptrOffset(source, written), 1, chunk - written, stream);
         if (count > 0) { written = written + count; }
         if (nativeIoFerror(stream) != 0) {
           if (ioInterrupted()) { nativeIoClearerr(stream); continue; }
@@ -424,23 +429,29 @@ export fn writeFile(path: Slice<u8>, data: Slice<u8>, length: usize): FileWriteR
     let staged: Array<u8, 1024>;
     const pathCode = ioPath(path, addressOf(staged[0]));
     if (pathCode != 0) { return { ok: false, code: pathCode }; }
-    if (path[path.length - 1] == 47) { return { ok: false, code: 4 }; }
+    return ioPublish(addressOf(staged[0]), path.length, data, nullPtr(), length);
+  });
+}
 
-    let separator = path.length;
-    while (separator > 0 && path[separator - 1] != 47) { separator--; }
+fn ioPublish(staged: Ptr<u8>, pathLength: usize, data: Slice<u8>, raw: Ptr<u8>, length: usize): FileWriteResult {
+  unsafe(() => {
+    if (ptrRead(ptrOffset(staged, pathLength - 1)) == 47) { return { ok: false, code: 4 }; }
+
+    let separator = pathLength;
+    while (separator > 0 && ptrRead(ptrOffset(staged, separator - 1)) != 47) { separator--; }
     let parentLiteral: Array<u8, 2> = [46, 0];
     let parentPath = addressOf(parentLiteral[0]);
     let baseOffset: usize = 0;
     if (separator > 0) {
       baseOffset = separator;
       if (separator > 1) {
-        ptrWrite(ptrOffset(addressOf(staged[0]), separator - 1), 0);
-        parentPath = addressOf(staged[0]);
+        ptrWrite(ptrOffset(staged, separator - 1), 0);
+        parentPath = staged;
       } else {
         parentLiteral[0] = 47;
       }
     }
-    const basename = ptrOffset(addressOf(staged[0]), baseOffset);
+    const basename = ptrOffset(staged, baseOffset);
     const parent = ioOpenat(-2, parentPath, 17825792); // O_DIRECTORY | O_CLOEXEC
     if (parent < 0) { return { ok: false, code: ioFsErrorCode() }; }
 
@@ -550,7 +561,7 @@ export fn writeFile(path: Slice<u8>, data: Slice<u8>, length: usize): FileWriteR
       return { ok: false, code: code };
     }
 
-    let failed = ioWriteStream(stream, data, length);
+    let failed = ioWriteStream(stream, data, raw, length);
     if (failed == 0 && ioFlush(stream) != 0) { failed = ioErrorCode(); }
     // Writing through the descriptor clears setuid and setgid on Darwin, so restore
     // the complete existing mode after the data is flushed and before the final fsync.
@@ -600,7 +611,13 @@ export fn fileSize(path: Slice<u8>): FileSizeResult {
     let staged: Array<u8, 1024>;
     const pathCode = ioPath(path, addressOf(staged[0]));
     if (pathCode != 0) { return { ok: false, code: pathCode }; }
-    const opened = ioOpenRegular(addressOf(staged[0]));
+    return ioFileSize(addressOf(staged[0]));
+  });
+}
+
+fn ioFileSize(staged: Ptr<u8>): FileSizeResult {
+  unsafe(() => {
+    const opened = ioOpenRegular(staged);
     if (opened.descriptor < 0) { return { ok: false, code: opened.code }; }
     let failed: u8 = 0;
     if (nativeIoClose(opened.descriptor) != 0) { failed = 8; }
@@ -608,6 +625,241 @@ export fn fileSize(path: Slice<u8>): FileSizeResult {
     return { ok: true, size: opened.size };
   });
 }
+
+// The borrowed name is valid until the next readdir or closedir.
+fn ioNextName(stream: Ptr<u8>, length: Ptr<usize>, failed: Ptr<u8>): Ptr<u8> {
+  unsafe(() => {
+    while (true) {
+      ptrWrite(nativeErrno(), 0);
+      const entry = nativeIoReaddir(stream);
+      if (ptrIsNull(entry)) {
+        const error = ptrRead(nativeErrno());
+        if (error == 4) { continue; } // EINTR
+        if (error != 0) { ptrWrite(failed, ioFsErrorCode()); }
+        return nullPtr();
+      }
+      const nameLength = (ptrRead(ptrOffset(entry, 18)) as usize) + (ptrRead(ptrOffset(entry, 19)) as usize) * 256;
+      const name = ptrOffset(entry, 21);
+      if (nameLength == 1 && ptrRead(name) == 46) { continue; }
+      if (nameLength == 2 && ptrRead(name) == 46 && ptrRead(ptrOffset(name, 1)) == 46) { continue; }
+      ptrWrite(length, nameLength);
+      return name;
+    }
+    return nullPtr();
+  });
+}
+
+// Self-hosted XTS extensions
+import { Buffer } from "bytes";
+import { Set } from "collect";
+
+declare fn nativePath(path: string, destination: Ptr<u8>): u8 from "xts_darwin_path";
+declare fn nativePathLength(path: Ptr<u8>): usize from "strlen";
+declare fn nativeReadAll(fd: i32, size: usize, limit: usize, storage: Ptr<string>, count: Ptr<usize>, text: boolean): u8 from "xts_darwin_read_all";
+declare fn nativeEncode(text: string, data: Ptr<Ptr<u8>>, length: Ptr<usize>): u8 from "xts_darwin_encode";
+declare fn nativeFree(data: Ptr<u8>): void from "free";
+declare fn nativeBuffer(storage: string, length: usize, data: Ptr<Ptr<u8>>): boolean from "xts_darwin_buffer";
+declare fn nativeName(name: Ptr<u8>, length: usize, out: Ptr<string>): boolean from "xts_darwin_name";
+
+export type BytesReadResult =
+| { readonly ok: true; data: Buffer; }
+| { readonly ok: false; code: u8; };
+
+export type TextReadResult =
+| { readonly ok: true; text: string; }
+| { readonly ok: false; code: u8; };
+
+// The native entry owns these streams. A writer publishes only on commit.
+// Errors 15 and 16 mean closed/wrong mode and transfer in progress.
+export type FileStream = { readonly handle: usize; };
+export type OpenResult =
+| { readonly ok: true; readonly stream: FileStream; }
+| { readonly ok: false; readonly code: u8; };
+
+export type ChunkResult =
+| { readonly ok: true; readonly bytesRead: usize; }
+| { readonly ok: false; readonly code: u8; };
+
+declare fn streamOpen(path: string, writing: boolean, handle: Ptr<usize>): u8 from "xts_file_open";
+declare fn streamRead(handle: usize, destination: Ptr<u8>, capacity: usize, count: Ptr<usize>): u8 from "xts_file_read";
+declare fn streamWrite(handle: usize, data: Slice<u8>, length: usize): u8 from "xts_file_write";
+declare fn streamClose(handle: usize, publish: boolean): u8 from "xts_file_close";
+
+export declare fn readAsync(stream: FileStream, destination: MutSlice<u8>): ChunkResult;
+export declare fn writeAsync(stream: FileStream, data: Slice<u8>): FileWriteResult;
+export declare fn writeAsync(stream: FileStream, data: Slice<u8>, length: usize): FileWriteResult;
+
+fn openStream(path: string, writing: boolean): OpenResult {
+  unsafe(() => {
+    let handle: usize = 0;
+    const code = streamOpen(path, writing, addressOf(handle));
+    if (code != 0) { return { ok: false, code: code }; }
+    return { ok: true, stream: { handle: handle } };
+  });
+}
+
+export fn openRead(path: string): OpenResult { return openStream(path, false); }
+export fn openWrite(path: string): OpenResult { return openStream(path, true); }
+
+// A successful read of zero bytes means EOF. Empty destinations are invalid.
+export fn readInto(stream: FileStream, destination: MutSlice<u8>): ChunkResult {
+  if (destination.length == 0) { return { ok: false, code: 1 }; }
+  unsafe(() => {
+    let count: usize = 0;
+    const code = streamRead(stream.handle, addressOf(destination[0]), destination.length, addressOf(count));
+    if (code != 0) { return { ok: false, code: code }; }
+    return { ok: true, bytesRead: count };
+  });
+}
+
+export fn write(stream: FileStream, data: Slice<u8>): FileWriteResult {
+  return write(stream, data, data.length);
+}
+
+export fn write(stream: FileStream, data: Slice<u8>, length: usize): FileWriteResult {
+  unsafe(() => {
+    const code = streamWrite(stream.handle, data, length);
+    if (code != 0) { return { ok: false, code: code }; }
+    return { ok: true, bytesWritten: length };
+  });
+}
+
+fn finishStream(stream: FileStream, publish: boolean): FsResult {
+  unsafe(() => {
+    const code = streamClose(stream.handle, publish);
+    if (code != 0) { return { ok: false, code: code }; }
+    return { ok: true };
+  });
+}
+
+export fn commit(stream: FileStream): FsResult { return finishStream(stream, true); }
+export fn close(stream: FileStream): FsResult { return finishStream(stream, false); }
+
+declare fn nativeStat(path: Ptr<u8>, kind: Ptr<u8>, size: Ptr<usize>, modifiedMs: Ptr<number>): i32 from "xts_darwin_stat";
+
+export type StatResult =
+| { readonly ok: true; readonly isFile: boolean; readonly isDirectory: boolean; readonly isLink: boolean; readonly size: usize; readonly modifiedMs: number; }
+| { readonly ok: false; readonly code: u8; };
+
+// Inspect the final entry without following links. Only files report a size.
+// modifiedMs counts whole milliseconds since the Unix epoch.
+export fn stat(path: string): StatResult {
+  unsafe(() => {
+    let tag: u8 = 0;
+    let size: usize = 0;
+    let modifiedMs: number = 0;
+    let staged: Array<u8, 1024>;
+    const code = nativePath(path, addressOf(staged[0]));
+    if (code != 0) { return { ok: false, code: code }; }
+    if (nativeStat(addressOf(staged[0]), addressOf(tag), addressOf(size), addressOf(modifiedMs)) != 0) {
+      return { ok: false, code: ioFsErrorCode() };
+    }
+    return { ok: true, isFile: tag == 1, isDirectory: tag == 2, isLink: tag == 3, size: size, modifiedMs: modifiedMs };
+  });
+}
+
+export type DirectoryResult =
+| { readonly ok: true; readonly names: Set<string>; }
+| { readonly ok: false; code: u8; };
+
+export fn readBytes(path: string): BytesReadResult {
+  return readBytes(path, 16777216);
+}
+
+export fn readBytes(path: string, maxBytes: usize): BytesReadResult {
+  unsafe(() => {
+    let staged: Array<u8, 1024>;
+    const pathCode = nativePath(path, addressOf(staged[0]));
+    if (pathCode != 0) { return { ok: false, code: pathCode }; }
+    const opened = ioOpenRegular(addressOf(staged[0]));
+    if (opened.descriptor < 0) { return { ok: false, code: opened.code }; }
+    let storage = "";
+    let length: usize = 0;
+    const code = nativeReadAll(opened.descriptor, opened.size, maxBytes, addressOf(storage), addressOf(length), false);
+    if (code != 0) { return { ok: false, code: code }; }
+    return { ok: true, data: { storage: storage, length: length } };
+  });
+}
+
+export fn writeBytes(path: string, data: Buffer): FileWriteResult {
+  unsafe(() => {
+    let staged: Array<u8, 1024>;
+    const pathCode = nativePath(path, addressOf(staged[0]));
+    if (pathCode != 0) { return { ok: false, code: pathCode }; }
+    let raw: Ptr<u8> = nullPtr();
+    if (!nativeBuffer(data.storage, data.length, addressOf(raw))) { return { ok: false, code: 1 }; }
+    // The slice is unused when the input is backed by owned byte storage.
+    let unused: Array<u8, 1> = [0];
+    return ioPublish(addressOf(staged[0]), nativePathLength(addressOf(staged[0])), unused, raw, data.length);
+  });
+}
+
+export fn readText(path: string): TextReadResult {
+  return readText(path, 16777216);
+}
+
+export fn readText(path: string, maxBytes: usize): TextReadResult {
+  unsafe(() => {
+    let staged: Array<u8, 1024>;
+    const pathCode = nativePath(path, addressOf(staged[0]));
+    if (pathCode != 0) { return { ok: false, code: pathCode }; }
+    const opened = ioOpenRegular(addressOf(staged[0]));
+    if (opened.descriptor < 0) { return { ok: false, code: opened.code }; }
+    let text = "";
+    let count: usize = 0;
+    const code = nativeReadAll(opened.descriptor, opened.size, maxBytes, addressOf(text), addressOf(count), true);
+    if (code != 0) { return { ok: false, code: code }; }
+    return { ok: true, text: text };
+  });
+}
+
+export fn writeText(path: string, text: string): FileWriteResult {
+  unsafe(() => {
+    let staged: Array<u8, 1024>;
+    const pathCode = nativePath(path, addressOf(staged[0]));
+    if (pathCode != 0) { return { ok: false, code: pathCode }; }
+    let raw: Ptr<u8> = nullPtr();
+    let length: usize = 0;
+    const code = nativeEncode(text, addressOf(raw), addressOf(length));
+    if (code != 0) { return { ok: false, code: code }; }
+    let unused: Array<u8, 1> = [0];
+    const result = ioPublish(addressOf(staged[0]), nativePathLength(addressOf(staged[0])), unused, raw, length);
+    nativeFree(raw);
+    return result;
+  });
+}
+
+export fn listDirectory(path: string): DirectoryResult {
+  return listDirectory(path, 65536);
+}
+
+export fn listDirectory(path: string, maxEntries: usize): DirectoryResult {
+  unsafe(() => {
+    let staged: Array<u8, 1024>;
+    const pathCode = nativePath(path, addressOf(staged[0]));
+    if (pathCode != 0) { return { ok: false, code: pathCode }; }
+    const stream = ioOpendir(addressOf(staged[0]));
+    if (ptrIsNull(stream)) { return { ok: false, code: ioFsErrorCode() }; }
+    const names = new Set<string>();
+    let failed: u8 = 0;
+    let remaining = maxEntries;
+    while (true) {
+      let nameLength: usize = 0;
+      const name = ioNextName(stream, addressOf(nameLength), addressOf(failed));
+      if (ptrIsNull(name)) { break; }
+      if (remaining == 0) { failed = 14; break; }
+      let text = "";
+      if (!nativeName(name, nameLength, addressOf(text))) { failed = 13; break; }
+      names.add(text);
+      remaining--;
+    }
+    if (nativeIoClosedir(stream) != 0 && failed == 0) { failed = 8; }
+    if (failed != 0) { return { ok: false, code: failed }; }
+    return { ok: true, names: names };
+  });
+}
+
+// End self-hosted extensions
 
 // listDirectory writes UTF-8 entry names separated by a single 0x00 byte and skips
 // "." and "..". POSIX file names cannot contain NUL, so the output is reversible even
@@ -624,8 +876,14 @@ export fn listDirectory(path: Slice<u8>, destination: Ptr<u8>, capacity: usize):
     let staged: Array<u8, 1024>;
     const pathCode = ioPath(path, addressOf(staged[0]));
     if (pathCode != 0) { return { ok: false, code: pathCode }; }
+    return ioList(addressOf(staged[0]), destination, capacity);
+  });
+}
+
+fn ioList(staged: Ptr<u8>, destination: Ptr<u8>, capacity: usize): DirEntryListResult {
+  unsafe(() => {
     if (ptrIsNull(destination) && capacity != 0) { return { ok: false, code: 1 }; }
-    const stream = ioOpendir(addressOf(staged[0]));
+    const stream = ioOpendir(staged);
     if (ptrIsNull(stream)) { return { ok: false, code: ioFsErrorCode() }; }
 
     let offset: usize = 0;
@@ -633,18 +891,9 @@ export fn listDirectory(path: Slice<u8>, destination: Ptr<u8>, capacity: usize):
     let truncated = false;
     let failed: u8 = 0;
     while (true) {
-      ptrWrite(nativeErrno(), 0);
-      const entry = nativeIoReaddir(stream);
-      if (ptrIsNull(entry)) {
-        const error = ptrRead(nativeErrno());
-        if (error == 4) { continue; } // EINTR
-        if (error != 0) { failed = ioFsErrorCode(); }
-        break;
-      }
-      const nameLength = (ptrRead(ptrOffset(entry, 18)) as usize) + (ptrRead(ptrOffset(entry, 19)) as usize) * 256;
-      const name = ptrOffset(entry, 21);
-      if (nameLength == 1 && ptrRead(name) == 46) { continue; }
-      if (nameLength == 2 && ptrRead(name) == 46 && ptrRead(ptrOffset(name, 1)) == 46) { continue; }
+      let nameLength: usize = 0;
+      const name = ioNextName(stream, addressOf(nameLength), addressOf(failed));
+      if (ptrIsNull(name)) { break; }
       let needed = nameLength;
       if (count != 0) { needed = needed + 1; }
       if (offset + needed > capacity) { truncated = true; break; }
@@ -674,23 +923,29 @@ export fn removeFile(path: Slice<u8>): FsResult {
     let staged: Array<u8, 1024>;
     const pathCode = ioPath(path, addressOf(staged[0]));
     if (pathCode != 0) { return { ok: false, code: pathCode }; }
-    if (path[path.length - 1] == 47) { return { ok: false, code: 4 }; }
+    return ioRemove(addressOf(staged[0]), path.length);
+  });
+}
 
-    let separator = path.length;
-    while (separator > 0 && path[separator - 1] != 47) { separator--; }
+fn ioRemove(staged: Ptr<u8>, pathLength: usize): FsResult {
+  unsafe(() => {
+    if (ptrRead(ptrOffset(staged, pathLength - 1)) == 47) { return { ok: false, code: 4 }; }
+
+    let separator = pathLength;
+    while (separator > 0 && ptrRead(ptrOffset(staged, separator - 1)) != 47) { separator--; }
     let parentLiteral: Array<u8, 2> = [46, 0];
     let parentPath = addressOf(parentLiteral[0]);
     let baseOffset: usize = 0;
     if (separator > 0) {
       baseOffset = separator;
       if (separator > 1) {
-        ptrWrite(ptrOffset(addressOf(staged[0]), separator - 1), 0);
-        parentPath = addressOf(staged[0]);
+        ptrWrite(ptrOffset(staged, separator - 1), 0);
+        parentPath = staged;
       } else {
         parentLiteral[0] = 47;
       }
     }
-    const basename = ptrOffset(addressOf(staged[0]), baseOffset);
+    const basename = ptrOffset(staged, baseOffset);
     const parent = ioOpenat(-2, parentPath, 17825792); // O_DIRECTORY | O_CLOEXEC
     if (parent < 0) { return { ok: false, code: ioFsErrorCode() }; }
 
@@ -732,8 +987,14 @@ export fn makeDirectory(path: Slice<u8>): FsResult {
     let staged: Array<u8, 1024>;
     const pathCode = ioPath(path, addressOf(staged[0]));
     if (pathCode != 0) { return { ok: false, code: pathCode }; }
-    let status = nativeIoMkdir(addressOf(staged[0]), 511);
-    while (status != 0 && ioInterrupted()) { status = nativeIoMkdir(addressOf(staged[0]), 511); }
+    return ioMkdir(addressOf(staged[0]));
+  });
+}
+
+fn ioMkdir(staged: Ptr<u8>): FsResult {
+  unsafe(() => {
+    let status = nativeIoMkdir(staged, 511);
+    while (status != 0 && ioInterrupted()) { status = nativeIoMkdir(staged, 511); }
     if (status != 0) { return { ok: false, code: ioFsErrorCode() }; }
     return { ok: true };
   });
@@ -745,8 +1006,14 @@ export fn removeDirectory(path: Slice<u8>): FsResult {
     let staged: Array<u8, 1024>;
     const pathCode = ioPath(path, addressOf(staged[0]));
     if (pathCode != 0) { return { ok: false, code: pathCode }; }
-    let status = nativeIoRmdir(addressOf(staged[0]));
-    while (status != 0 && ioInterrupted()) { status = nativeIoRmdir(addressOf(staged[0])); }
+    return ioRmdir(addressOf(staged[0]));
+  });
+}
+
+fn ioRmdir(staged: Ptr<u8>): FsResult {
+  unsafe(() => {
+    let status = nativeIoRmdir(staged);
+    while (status != 0 && ioInterrupted()) { status = nativeIoRmdir(staged); }
     if (status != 0) { return { ok: false, code: ioFsErrorCode() }; }
     return { ok: true };
   });
@@ -762,11 +1029,76 @@ export fn renamePath(source: Slice<u8>, target: Slice<u8>): FsResult {
     let stagedTarget: Array<u8, 1024>;
     const targetCode = ioPath(target, addressOf(stagedTarget[0]));
     if (targetCode != 0) { return { ok: false, code: targetCode }; }
-    let status = nativeIoRename(addressOf(stagedSource[0]), addressOf(stagedTarget[0]));
+    return ioRename(addressOf(stagedSource[0]), addressOf(stagedTarget[0]));
+  });
+}
+
+fn ioRename(staged: Ptr<u8>, target: Ptr<u8>): FsResult {
+  unsafe(() => {
+    let status = nativeIoRename(staged, target);
     while (status != 0 && ioInterrupted()) {
-      status = nativeIoRename(addressOf(stagedSource[0]), addressOf(stagedTarget[0]));
+      status = nativeIoRename(staged, target);
     }
     if (status != 0) { return { ok: false, code: ioFsErrorCode() }; }
     return { ok: true };
   });
 }
+
+// Self-hosted XTS extensions
+export fn fileSize(path: string): FileSizeResult {
+  unsafe(() => {
+    let staged: Array<u8, 1024>;
+    const pathCode = nativePath(path, addressOf(staged[0]));
+    if (pathCode != 0) { return { ok: false, code: pathCode }; }
+    return ioFileSize(addressOf(staged[0]));
+  });
+}
+
+export fn listDirectory(path: string, destination: Ptr<u8>, capacity: usize): DirEntryListResult {
+  unsafe(() => {
+    let staged: Array<u8, 1024>;
+    const pathCode = nativePath(path, addressOf(staged[0]));
+    if (pathCode != 0) { return { ok: false, code: pathCode }; }
+    return ioList(addressOf(staged[0]), destination, capacity);
+  });
+}
+
+export fn removeFile(path: string): FsResult {
+  unsafe(() => {
+    let staged: Array<u8, 1024>;
+    const pathCode = nativePath(path, addressOf(staged[0]));
+    if (pathCode != 0) { return { ok: false, code: pathCode }; }
+    return ioRemove(addressOf(staged[0]), nativePathLength(addressOf(staged[0])));
+  });
+}
+
+export fn makeDirectory(path: string): FsResult {
+  unsafe(() => {
+    let staged: Array<u8, 1024>;
+    const pathCode = nativePath(path, addressOf(staged[0]));
+    if (pathCode != 0) { return { ok: false, code: pathCode }; }
+    return ioMkdir(addressOf(staged[0]));
+  });
+}
+
+export fn removeDirectory(path: string): FsResult {
+  unsafe(() => {
+    let staged: Array<u8, 1024>;
+    const pathCode = nativePath(path, addressOf(staged[0]));
+    if (pathCode != 0) { return { ok: false, code: pathCode }; }
+    return ioRmdir(addressOf(staged[0]));
+  });
+}
+
+export fn renamePath(source: string, target: string): FsResult {
+  unsafe(() => {
+    let stagedSource: Array<u8, 1024>;
+    const sourceCode = nativePath(source, addressOf(stagedSource[0]));
+    if (sourceCode != 0) { return { ok: false, code: sourceCode }; }
+    let stagedTarget: Array<u8, 1024>;
+    const targetCode = nativePath(target, addressOf(stagedTarget[0]));
+    if (targetCode != 0) { return { ok: false, code: targetCode }; }
+    return ioRename(addressOf(stagedSource[0]), addressOf(stagedTarget[0]));
+  });
+}
+// End self-hosted extensions

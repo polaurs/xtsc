@@ -122,6 +122,8 @@ fn main(): i32 {
         }
         if (examples / "net-async-connect.xts").is_file():
             expected["net-async-connect"] = b"IPv4 connected\nIPv6 connected\n"
+        if (examples / "task-tcp.xts").is_file():
+            expected["task-tcp"] = b"pong\n"
         if (examples / "collection-order.xts").is_file():
             expected["collection-order"] = b"blue=4\nred=3\ntotal=7\n3\n0\n"
         if (examples / "map-json.xts").is_file():
@@ -167,6 +169,26 @@ fn main(): i32 {
             elif path.stem == "time":
                 clock = run(executable)
                 require(b"elapsed>=5ms: true" in clock and b"wall-clock-ready: true" in clock, "clock failed")
+                ran += 1
+            elif path.stem in ("fs-stream", "task-io"):
+                src, dst = work / "输入 🌈.bin", work / "输出 🌈.bin"
+                for data in (b"", bytes(range(256)) * 65537 + b"tail"):
+                    src.write_bytes(data)
+                    dst.write_bytes(b"old")
+                    run(executable, src.name, dst.name, expect=b"")
+                    require(dst.read_bytes() == data, f"{path.stem} copy failed")
+                ran += 1
+            elif path.stem == "fs-stat":
+                folder = work / "文件信息 🌈"
+                folder.mkdir()
+                doc, subdir = folder / "消息.txt", folder / "目录"
+                doc.write_bytes(b"abc")
+                subdir.mkdir()
+                entries = run(executable, folder.name).decode().splitlines()
+                require(sorted(entries) == sorted([
+                    f"file 3 {doc.stat().st_mtime_ns // 1_000_000} {doc.name}",
+                    f"directory 0 {subdir.stat().st_mtime_ns // 1_000_000} {subdir.name}",
+                ]), "incorrect file metadata")
                 ran += 1
             elif path.stem == "list-directory":
                 folder = work / "目录列表 🌈"

@@ -1,0 +1,211 @@
+{
+  "date": "2026-12-14",
+  "scope": "macOS arm64 self-hosting",
+  "versions": {
+    "v80": {
+      "previous": "v79-r2",
+      "seed": {
+        "name": "seed-v3-switch",
+        "sha256": "f82bfdccbbd5b0cf3a7d0d5abe7243cb8e76986cc3e8d82bbf26ec8e7f7c07ae",
+        "sourceSha256": "46188bfa45fa8d02f3eb9d4892e911919dd2bcc2d796c5e2aa0da7f89d6a3445"
+      },
+      "toolchain": {
+        "architecture": "arm64",
+        "clang": "Homebrew clang version 22.1.6\nTarget: arm64-apple-darwin27.2.0\nThread model: posix\nInstalledDir: /opt/homebrew/Cellar/llvm/22.1.6/bin\nConfiguration file: /opt/homebrew/Cellar/llvm/22.1.6/etc/clang/arm64-apple-darwin.cfg",
+        "clangSha256": "9a3ebf66e99cded4cee3f6efe79103994ed155694be5abcfdbb0bdf1910007cf",
+        "developerDir": null,
+        "linkerVersion": "27106.1",
+        "os": "Darwin",
+        "sdkBuild": "26B118",
+        "target": "arm64-apple-darwin27.2.0"
+      },
+      "sourceFiles": 158,
+      "sourceTreeSha256": "fa89c5dc4e48ab65f5210ef6ab76d86f627a50c48a8a9899cb33e90ce3602713",
+      "runtimeSha256": "19ea58c109adbefb238f944b4d85dbbfaa3331f809e2941a728990d221300000",
+      "identicalStage2AndStage3": {
+        "check.json": "9e41576943767db75e1abc7d01fcb67f48937d59f6b6bfcf79e6bf534edf6ceb",
+        "driver.c": "b093d1e5c20f1af696410be24809dfba7f91cea96829997c5e8229c9af1a0ae2",
+        "driver.h": "fbed2b6b1aad79f22f34e6d0696a98fab1d3cafbab406fd23cf2ded75e27e025",
+        "invalid.check.json": "3e50c02ed971ca119fb30099238078b58300f5d794525339506cf7a4eed19e56",
+        "xtsc": "129ec905c79fcdb07f176718190ac3bdef44370bd049d4d750ded2cf1290d638",
+        "xtsc.h": "fbed2b6b1aad79f22f34e6d0696a98fab1d3cafbab406fd23cf2ded75e27e025"
+      },
+      "bundleReportSha256": {
+        "candidate": "967f14deeba0db830e812f3ba8f2ba1e151443b28bf2ef5eb3d290be8bcbbce6",
+        "previous": "96ff94d83729fbd6469d7c8dd74c705c40d6f9a726a479036bbafe706c0d0a6c",
+        "recovery": "f3d19dc7ee9da7af1c25f5dcf3da64ed75ed367f368f1d86856958ef800789e1"
+      },
+      "verificationScriptSha256": "ae297eda1c6a3e59280783efadbc6b6510d65c9b1d327fda8670c76a8d985ef7",
+      "referenceSha256": "e0dfccff0f1b46a34eb47cce2803a95afe89382cd477209f2835999a2c58fb8b",
+      "gate": {
+        "passed": 70,
+        "jobs": 4,
+        "wallSeconds": 340.679
+      },
+      "editor": {
+        "nodeTests": {
+          "tests": 82,
+          "pass": 82,
+          "fail": 0,
+          "cancelled": 0,
+          "skipped": 0,
+          "todo": 0
+        },
+        "vscode": "1.150.0",
+        "extension": "0.1.66",
+        "openRead": "openRead(path: string): OpenResult",
+        "readAsync": "readAsync(stream: FileStream, destination: Array<u8, N>): Promise<ChunkResult>",
+        "writeAsync": "writeAsync(stream: FileStream, data: Array<u8, N>): Promise<FileWriteResult> (+1 overload)",
+        "vsixSha256": "14015ebab00c805fccf56a7d5370dafca168c91463fad8b1042dcbb3e742f647",
+        "hostExit": "The isolated extension host exited with code 0 before the test application was closed."
+      },
+      "examples": {
+        "stage2": {
+          "total": 72,
+          "rejected": {
+            "bounds.xts": [
+              "invalid_index"
+            ]
+          }
+        },
+        "stage3": {
+          "total": 72,
+          "rejected": {
+            "bounds.xts": [
+              "invalid_index"
+            ]
+          }
+        }
+      },
+      "passedSuites": [
+        "bundle_resources",
+        "abi",
+        "classes",
+        "collect",
+        "determinism",
+        "driver",
+        "format",
+        "fs",
+        "functions",
+        "interface",
+        "io",
+        "ipv6",
+        "json",
+        "net",
+        "nullable",
+        "process",
+        "std",
+        "switch",
+        "time",
+        "udp",
+        "udp_ipv6",
+        "borrowed_records",
+        "callable_records",
+        "generics",
+        "generic_functions",
+        "http_request_pipeline",
+        "if_initializer",
+        "async",
+        "async_tcp",
+        "async_connect",
+        "async_server",
+        "http_health",
+        "http_kv",
+        "http_kv_snapshot",
+        "http_router",
+        "jwt",
+        "http_fetch",
+        "strings",
+        "gc",
+        "task_scheduler",
+        "task_spawn",
+        "v_object",
+        "http_soak",
+        "bytes",
+        "path",
+        "collection_order",
+        "check_server",
+        "standard_registry",
+        "os_context",
+        "fs_paths",
+        "fs_directory",
+        "fs_text",
+        "fs_bytes",
+        "fs_stat",
+        "fs_stream",
+        "task_io",
+        "standard_library",
+        "stage2_binder",
+        "stage2_codegen",
+        "stage2_lexer",
+        "stage2_loader",
+        "stage2_parser",
+        "stage2_typecheck",
+        "stage3_binder",
+        "stage3_codegen",
+        "stage3_lexer",
+        "stage3_loader",
+        "stage3_parser",
+        "stage3_typecheck",
+        "editor"
+      ],
+      "installedSmoke": {
+        "fromOutsideCheckout": true,
+        "identicalOutput": true,
+        "compiledCold": 6,
+        "compiledWarm": 0,
+        "warmHits": 6,
+        "tcp": "pong\n",
+        "copiedBytes": 16777476,
+        "workers": 1
+      },
+      "memory": {
+        "description": "macOS wait4 ru_maxrss for a single release run per case, 64 KiB buffer, XTS_TASK_WORKERS=1. Output SHA-256 matched input.",
+        "samples": [
+          {
+            "example": "fs-stream",
+            "inputBytes": 1048593,
+            "peakRssBytes": 1785856,
+            "sha256": "92416a3eb7948844f444a0380b039703284233d8ec1481588e97587956698790"
+          },
+          {
+            "example": "task-io",
+            "inputBytes": 1048593,
+            "peakRssBytes": 1884160,
+            "sha256": "92416a3eb7948844f444a0380b039703284233d8ec1481588e97587956698790"
+          },
+          {
+            "example": "fs-stream",
+            "inputBytes": 268435473,
+            "peakRssBytes": 1785856,
+            "sha256": "d25db7058efb5da781231a4990c57bf6ee3889e53383e667481898dbc5996c2e"
+          },
+          {
+            "example": "task-io",
+            "inputBytes": 268435473,
+            "peakRssBytes": 1884160,
+            "sha256": "d25db7058efb5da781231a4990c57bf6ee3889e53383e667481898dbc5996c2e"
+          }
+        ]
+      }
+    }
+  },
+  "windows": {
+    "scope": "API comparison and x64 COFF cross-compilation only",
+    "nativeExecution": false,
+    "examples": [
+      "fs-stream.xts",
+      "task-io.xts",
+      "task-tcp.xts",
+      "fs-stat.xts",
+      "config-path.xts",
+      "copy-bytes.xts",
+      "file-ops.xts",
+      "list-directory.xts"
+    ],
+    "overlaySha256": {
+      "bootstrap/windows/stdlib/fs.xts": "ab71ecbb15ff5176351b7893db5071f0971a617a1eb7eeff9e0d796526e95718",
+      "bootstrap/windows/stdlib/os.xts": "c838d17f2639499919f2d458e5d0d29d420bcb6b68d9b2405b1efa94b8b77aa3"
+    }
+  }
+}

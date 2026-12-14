@@ -35,7 +35,9 @@ if (bundle && fs.existsSync(path.resolve(bundle, "sources/stdlib/path.xts"))) {
     t.after(() => fs.rmSync(directory, { recursive: true, force: true }));
     const entry = path.join(directory, "路径.xts");
     fs.writeFileSync(entry, "fn main(): void {}\n");
-    const textFiles = process.platform === "win32" && fs.existsSync(path.resolve(bundle, "sources/stdlib/bytes.xts"));
+    const fsSource = fs.readFileSync(path.resolve(bundle, "sources/stdlib/fs.xts"), "utf8");
+    const textFiles = fsSource.includes("export fn readText(");
+    const hasStat = fsSource.includes("export fn stat(");
     const source = [
       'import { path, fs } from "std";',
       "fn main(): void {",
@@ -45,6 +47,7 @@ if (bundle && fs.existsSync(path.resolve(bundle, "sources/stdlib/path.xts"))) {
         "  const first = fs.readText(file);",
         "  const next = std.fs.readText(fallback, 4096);",
       ] : []),
+      ...(hasStat ? ["  const info = fs.stat(file);"] : []),
       "}",
     ].join("\n");
     const calls = [
@@ -54,13 +57,16 @@ if (bundle && fs.existsSync(path.resolve(bundle, "sources/stdlib/path.xts"))) {
     if (textFiles) {
       calls.push(["fs.", "readText(path: string)"], ["std.fs.", "readText(path: string, maxBytes: usize)"]);
     }
+    if (hasStat) calls.push(["fs.", "stat(path: string)"]);
     for (const [prefix, signature] of calls) {
       const filename = prefix.replace(/^std\./, "") + "xts";
       const target = fs.realpathSync(path.resolve(bundle, "sources/stdlib", filename));
       const start = fs.readFileSync(target).indexOf(signature);
       assert.notEqual(start, -1);
       const end = start + signature.indexOf("(");
-      const offset = Buffer.byteLength(source.slice(0, source.indexOf(prefix) + prefix.length + 1));
+      const call = source.indexOf(prefix + signature.slice(0, signature.indexOf("(") + 1));
+      assert.notEqual(call, -1);
+      const offset = Buffer.byteLength(source.slice(0, call + prefix.length + 1));
       for (const stage of ["stage2", "stage3"]) {
         const args = buildEditorQueryArguments("--definition", entry, offset);
         const result = spawnSync(path.resolve(bundle, stage, "xtsc"), args,

@@ -28,6 +28,9 @@ typedef struct {
   size_t timer_count, timer_capacity;
   uint64_t next_timer_order;
   size_t pending;
+#ifdef XTS_PARALLEL_IO
+  void (*park_io)(xts_task_frame *);
+#endif
   bool persistent;
   bool closing;
   bool failed;
@@ -151,6 +154,14 @@ static bool task_suspend(xts_task_scheduler *scheduler, xts_task_frame *frame, x
       task_ready(scheduler, frame);
       pthread_cond_signal(&scheduler->changed);
       return true;
+#ifdef XTS_PARALLEL_IO
+    case XTS_TASK_IO:
+      // Publish only after resume has returned. The loop takes the same lock
+      // before touching the frame or requeuing it. Pending remains unchanged.
+      if (!scheduler->park_io) return false;
+      scheduler->park_io(frame);
+      return true;
+#endif
     case XTS_TASK_SLEEP: {
       uint64_t now;
       if (outcome.milliseconds > UINT64_MAX / XTS_TASK_NANOS_PER_MILLISECOND ||

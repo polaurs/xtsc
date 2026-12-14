@@ -105,6 +105,15 @@ def bundle_suites(bundle):
         suites = (*suites, "v_object")
     if (bundle / "sources/examples/http-alloc-server.xts").is_file():
         suites = (*suites, "http_soak")
+    if (bundle / "sources/stdlib/bytes.xts").is_file():
+        suites = (*suites, "bytes", "path", "collection_order", "check_server", "standard_registry")
+    fs = bundle / "sources/stdlib/fs.xts"
+    if fs.is_file() and "export type DirectoryResult" in fs.read_text(encoding="utf-8"):
+        suites = (*suites, "os_context", "fs_paths", "fs_directory", "fs_text", "fs_bytes")
+    if (bundle / "sources/examples/fs-stat.xts").is_file():
+        suites = (*suites, "fs_stat")
+    if (bundle / "sources/examples/task-io.xts").is_file():
+        suites = (*suites, "fs_stream", "task_io")
     return suites
 
 
@@ -184,6 +193,14 @@ def snapshot_suite(workspace, candidate, reference, seed_binary):
     suites = bundle_suites(candidate)
     names = ("bootstrap", "self_host", *(f"verify_{name}" for name in suites + COMPILER_SUITES),
              "verify_bundle_resources", "verify_json_parse")
+    if "check_server" in suites:
+        names = (*names, "benchmark")
+    if "fs_stat" in suites:
+        names = (*names, "test_standard_library")
+        overlays = scripts / "windows/stdlib"
+        overlays.mkdir(parents=True, exist_ok=True)
+        for module in ("fs.xts", "os.xts"):
+            shutil.copy2(ROOT / "bootstrap/windows/stdlib" / module, overlays)
     for name in names:
         shutil.copy2(ROOT / "bootstrap" / f"{name}.py", scripts)
     if any(name in suites for name in ("async_tcp", "async_server", "async_connect")):
@@ -203,7 +220,8 @@ def snapshot_suite(workspace, candidate, reference, seed_binary):
     shutil.copy2(reference, snapshot)
     if not os.access(snapshot, os.X_OK):
         raise ValueError("Rust reference is not executable")
-    tools = (seed, *scripts.glob("*.py"), *scripts.glob("*.c"), *(path for path in editor.rglob("*") if path.is_file()))
+    tools = (seed, *scripts.glob("*.py"), *scripts.glob("*.c"), *scripts.rglob("*.xts"),
+             *(path for path in editor.rglob("*") if path.is_file()))
     hashes = {path.relative_to(workspace).as_posix(): file_digest(path) for path in sorted(tools)}
     return snapshot, hashes
 
@@ -222,6 +240,8 @@ def suite_commands(workspace, bundle, reference, cc, node):
         if name == "v_object":
             arguments.extend(("--node", node))
         yield name, script(name, *arguments)
+    if (workspace / "bootstrap/test_standard_library.py").is_file():
+        yield "standard_library", [sys.executable, "-B", workspace / "bootstrap/test_standard_library.py"]
     for stage in ("stage2", "stage3"):
         compiler = bundle / stage / "xtsc"
         for name in COMPILER_SUITES:

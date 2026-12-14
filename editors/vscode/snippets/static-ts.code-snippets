@@ -77,6 +77,40 @@
     "body": ["import * as ${1:fs} from \"fs\";", "$0"],
     "description": "Import file and directory APIs"
   },
+  "XTS inspect file metadata": {
+    "scope": "static-ts",
+    "prefix": "fs-stat",
+    "body": [
+      "const ${1:info} = std.fs.stat(\"${2:input.txt}\");",
+      "if ($1.ok) {",
+      "  if ($1.isFile) { std.println($1.size); }",
+      "  $0",
+      "} else {",
+      "  std.println($1.code);",
+      "}"
+    ],
+    "description": "Inspect an entry without following the final link"
+  },
+  "XTS read file stream": {
+    "scope": "static-ts",
+    "prefix": "fs-read-stream",
+    "body": [
+      "const ${1:input} = std.fs.openRead(\"${2:input.bin}\");",
+      "if ($1.ok) {",
+      "  let ${3:buffer}: Array<u8, ${4:65536}>;",
+      "  while (true) {",
+      "    const ${5:chunk} = await std.fs.readAsync($1.stream, $3);",
+      "    if (!$5.ok) { std.println($5.code); break; }",
+      "    if ($5.bytesRead == 0) { break; }",
+      "    ${0:std.println($5.bytesRead);}",
+      "  }",
+      "  std.fs.close($1.stream);",
+      "} else {",
+      "  std.println($1.code);",
+      "}"
+    ],
+    "description": "Read a binary file in chunks inside an async function"
+  },
   "XTS read text file": {
     "scope": "static-ts",
     "prefix": "fs-read-text",
@@ -89,7 +123,7 @@
       "  std.println($1.code);",
       "}"
     ],
-    "description": "Read a UTF-8 file and check the result (Windows)"
+    "description": "Read a UTF-8 file and check the result"
   },
   "XTS write text file": {
     "scope": "static-ts",
@@ -103,7 +137,7 @@
       "}",
       "$0"
     ],
-    "description": "Create or overwrite a UTF-8 file and check the result (Windows)"
+    "description": "Create or overwrite a UTF-8 file and check the result"
   },
   "XTS read binary file": {
     "scope": "static-ts",
@@ -117,7 +151,7 @@
       "  std.println($1.code);",
       "}"
     ],
-    "description": "Read a binary file and check the result (Windows)"
+    "description": "Read a binary file and check the result"
   },
   "XTS write binary file": {
     "scope": "static-ts",
@@ -131,7 +165,7 @@
       "}",
       "$0"
     ],
-    "description": "Create or overwrite a binary file and check the result (Windows)"
+    "description": "Create or overwrite a binary file and check the result"
   },
   "XTS HTTP import": {
     "scope": "static-ts",
@@ -204,7 +238,7 @@
       "const ${4:result} = await ${1:handle};",
       "$0"
     ],
-    "description": "Schedule a named synchronous function or async timer worker and await its result"
+    "description": "Schedule a named function or async timer, TCP or file worker and await its result"
   },
   "XTS exported function": {
     "scope": "static-ts",

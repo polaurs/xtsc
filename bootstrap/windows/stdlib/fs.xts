@@ -41,6 +41,91 @@ export type FileSizeResult =
 | { readonly ok: true; size: usize; }
 | { readonly ok: false; code: u8; };
 
+// The native entry owns these streams. A writer publishes only on commit.
+// Errors 15 and 16 mean closed/wrong mode and transfer in progress.
+export type FileStream = { readonly handle: usize; };
+export type OpenResult =
+| { readonly ok: true; readonly stream: FileStream; }
+| { readonly ok: false; readonly code: u8; };
+
+export type ChunkResult =
+| { readonly ok: true; readonly bytesRead: usize; }
+| { readonly ok: false; readonly code: u8; };
+
+declare fn streamOpen(path: string, writing: boolean, handle: Ptr<usize>): u8 from "xts_file_open";
+declare fn streamRead(handle: usize, destination: Ptr<u8>, capacity: usize, count: Ptr<usize>): u8 from "xts_file_read";
+declare fn streamWrite(handle: usize, data: Slice<u8>, length: usize): u8 from "xts_file_write";
+declare fn streamClose(handle: usize, publish: boolean): u8 from "xts_file_close";
+
+export declare fn readAsync(stream: FileStream, destination: MutSlice<u8>): ChunkResult;
+export declare fn writeAsync(stream: FileStream, data: Slice<u8>): FileWriteResult;
+export declare fn writeAsync(stream: FileStream, data: Slice<u8>, length: usize): FileWriteResult;
+
+fn openStream(path: string, writing: boolean): OpenResult {
+  unsafe(() => {
+    let handle: usize = 0;
+    const code = streamOpen(path, writing, addressOf(handle));
+    if (code != 0) { return { ok: false, code: code }; }
+    return { ok: true, stream: { handle: handle } };
+  });
+}
+
+export fn openRead(path: string): OpenResult { return openStream(path, false); }
+export fn openWrite(path: string): OpenResult { return openStream(path, true); }
+
+// A successful read of zero bytes means EOF. Empty destinations are invalid.
+export fn readInto(stream: FileStream, destination: MutSlice<u8>): ChunkResult {
+  if (destination.length == 0) { return { ok: false, code: 1 }; }
+  unsafe(() => {
+    let count: usize = 0;
+    const code = streamRead(stream.handle, addressOf(destination[0]), destination.length, addressOf(count));
+    if (code != 0) { return { ok: false, code: code }; }
+    return { ok: true, bytesRead: count };
+  });
+}
+
+export fn write(stream: FileStream, data: Slice<u8>): FileWriteResult {
+  return write(stream, data, data.length);
+}
+
+export fn write(stream: FileStream, data: Slice<u8>, length: usize): FileWriteResult {
+  unsafe(() => {
+    const code = streamWrite(stream.handle, data, length);
+    if (code != 0) { return { ok: false, code: code }; }
+    return { ok: true, bytesWritten: length };
+  });
+}
+
+fn finishStream(stream: FileStream, publish: boolean): FsResult {
+  unsafe(() => {
+    const code = streamClose(stream.handle, publish);
+    if (code != 0) { return { ok: false, code: code }; }
+    return { ok: true };
+  });
+}
+
+export fn commit(stream: FileStream): FsResult { return finishStream(stream, true); }
+export fn close(stream: FileStream): FsResult { return finishStream(stream, false); }
+
+declare fn nativeStat(path: string, kind: Ptr<u8>, size: Ptr<usize>, modifiedMs: Ptr<number>): u8 from "xts_windows_stat";
+
+export type StatResult =
+| { readonly ok: true; readonly isFile: boolean; readonly isDirectory: boolean; readonly isLink: boolean; readonly size: usize; readonly modifiedMs: number; }
+| { readonly ok: false; readonly code: u8; };
+
+// Inspect the final entry without following links. Only files report a size.
+// modifiedMs counts whole milliseconds since the Unix epoch.
+export fn stat(path: string): StatResult {
+  unsafe(() => {
+    let tag: u8 = 0;
+    let size: usize = 0;
+    let modifiedMs: number = 0;
+    const code = nativeStat(path, addressOf(tag), addressOf(size), addressOf(modifiedMs));
+    if (code != 0) { return { ok: false, code: code }; }
+    return { ok: true, isFile: tag == 1, isDirectory: tag == 2, isLink: tag == 3, size: size, modifiedMs: modifiedMs };
+  });
+}
+
 export type DirectoryResult =
 | { readonly ok: true; readonly names: Set<string>; }
 | { readonly ok: false; code: u8; };

@@ -1,0 +1,225 @@
+{
+  "date": "2026-12-14",
+  "scope": "macOS arm64 self-hosting",
+  "versions": {
+    "v78": {
+      "previous": "v77",
+      "seed": {
+        "name": "seed-v3-switch",
+        "sha256": "f82bfdccbbd5b0cf3a7d0d5abe7243cb8e76986cc3e8d82bbf26ec8e7f7c07ae",
+        "sourceSha256": "46188bfa45fa8d02f3eb9d4892e911919dd2bcc2d796c5e2aa0da7f89d6a3445"
+      },
+      "toolchain": {
+        "architecture": "arm64",
+        "clang": "Homebrew clang version 22.1.6\nTarget: arm64-apple-darwin27.2.0\nThread model: posix\nInstalledDir: /opt/homebrew/Cellar/llvm/22.1.6/bin\nConfiguration file: /opt/homebrew/Cellar/llvm/22.1.6/etc/clang/arm64-apple-darwin.cfg",
+        "clangSha256": "9a3ebf66e99cded4cee3f6efe79103994ed155694be5abcfdbb0bdf1910007cf",
+        "developerDir": null,
+        "linkerVersion": "27106.1",
+        "os": "Darwin",
+        "sdkBuild": "26B118",
+        "target": "arm64-apple-darwin27.2.0"
+      },
+      "sourceFiles": 151,
+      "sourceTreeSha256": "4ac1fd12eac0243e89fcec4b219962e6618e9a0feaa99b7d4ae93f98828b5ff3",
+      "runtimeSha256": "484fc71daf25f6d56ec0cc17ba174fea8472346457d19d22acee07160b922893",
+      "identicalStage2AndStage3": {
+        "check.json": "f2a641fc2dcad90535c14f92ead229078d2912da3d9fd5d34ee26afc16d83bb6",
+        "driver.c": "7a93640a3f975258cd3b105ac80d52737e4864fdf3c93a3d3178b9e3ebc93053",
+        "driver.h": "fbed2b6b1aad79f22f34e6d0696a98fab1d3cafbab406fd23cf2ded75e27e025",
+        "invalid.check.json": "3e50c02ed971ca119fb30099238078b58300f5d794525339506cf7a4eed19e56",
+        "xtsc": "b68fa7cba8eed40478212b4a71dc5c70bc0a6765795a34e35b46910707d5c617",
+        "xtsc.h": "fbed2b6b1aad79f22f34e6d0696a98fab1d3cafbab406fd23cf2ded75e27e025"
+      },
+      "bundleReportSha256": {
+        "candidate": "41e989bf15ec5e571687a74ddc1f56221ca00c5f320ec86d657575af75bfbceb",
+        "previous": "b4b82ba1c29898c50789b4a4ad695c276ca838a2aedfd59a73e8f06e6a88ff03",
+        "recovery": "f686cb512e9f7fd68b24f1b34756da9a8d73ed7872dae18a29c7851d507e170a"
+      },
+      "verificationScriptSha256": "b2c31b79ac2fec41291460a2019c60adc3e75f808b2394b9c42a1a5cd1974368",
+      "referenceSha256": "e0dfccff0f1b46a34eb47cce2803a95afe89382cd477209f2835999a2c58fb8b",
+      "gate": {
+        "passed": 66,
+        "jobs": 6,
+        "wallSeconds": 206.833
+      },
+      "editor": {
+        "nodeTests": {
+          "tests": 81,
+          "pass": 81,
+          "fail": 0,
+          "cancelled": 0,
+          "skipped": 0,
+          "todo": 0
+        },
+        "vscode": "1.150.0",
+        "extension": "0.1.64"
+      }
+    },
+    "v79": {
+      "previous": "v78",
+      "seed": {
+        "name": "seed-v3-switch",
+        "sha256": "f82bfdccbbd5b0cf3a7d0d5abe7243cb8e76986cc3e8d82bbf26ec8e7f7c07ae",
+        "sourceSha256": "46188bfa45fa8d02f3eb9d4892e911919dd2bcc2d796c5e2aa0da7f89d6a3445"
+      },
+      "toolchain": {
+        "architecture": "arm64",
+        "clang": "Homebrew clang version 22.1.6\nTarget: arm64-apple-darwin27.2.0\nThread model: posix\nInstalledDir: /opt/homebrew/Cellar/llvm/22.1.6/bin\nConfiguration file: /opt/homebrew/Cellar/llvm/22.1.6/etc/clang/arm64-apple-darwin.cfg",
+        "clangSha256": "9a3ebf66e99cded4cee3f6efe79103994ed155694be5abcfdbb0bdf1910007cf",
+        "developerDir": null,
+        "linkerVersion": "27106.1",
+        "os": "Darwin",
+        "sdkBuild": "26B118",
+        "target": "arm64-apple-darwin27.2.0"
+      },
+      "sourceFiles": 152,
+      "sourceTreeSha256": "12b612e8697cc3201a3f09681aecf6c3b01a809069c3a5b5580eb0ad51b6cf00",
+      "runtimeSha256": "802346e515fba1123e187b35e0ebac20d5d8738210e17fe5d230a7273176994d",
+      "identicalStage2AndStage3": {
+        "check.json": "7a205bb223d604b1bf78ce79beb2abcee51edfb14c2332db57d81d3fb8075de7",
+        "driver.c": "416c833adc3ab65341a349f770f40cb40a4fa41bf3ce91c87cf4d76463701512",
+        "driver.h": "fbed2b6b1aad79f22f34e6d0696a98fab1d3cafbab406fd23cf2ded75e27e025",
+        "invalid.check.json": "3e50c02ed971ca119fb30099238078b58300f5d794525339506cf7a4eed19e56",
+        "xtsc": "2ccfa861eb152a3e610a28f9f900b59276186983c732f9060e115e9f0b2698d6",
+        "xtsc.h": "fbed2b6b1aad79f22f34e6d0696a98fab1d3cafbab406fd23cf2ded75e27e025"
+      },
+      "bundleReportSha256": {
+        "candidate": "96ff94d83729fbd6469d7c8dd74c705c40d6f9a726a479036bbafe706c0d0a6c",
+        "previous": "41e989bf15ec5e571687a74ddc1f56221ca00c5f320ec86d657575af75bfbceb",
+        "recovery": "e169292f2d222f970aab2e522a83ce6e39f1709e6bbcb433ed4e14d05d6631b1"
+      },
+      "verificationScriptSha256": "e49b3a1a5e10b00f22ccd720e891957af438485edd1aaa8121af8cff45335c08",
+      "referenceSha256": "e0dfccff0f1b46a34eb47cce2803a95afe89382cd477209f2835999a2c58fb8b",
+      "gate": {
+        "passed": 68,
+        "jobs": 4,
+        "wallSeconds": 338.849
+      },
+      "editor": {
+        "nodeTests": {
+          "tests": 81,
+          "pass": 81,
+          "fail": 0,
+          "cancelled": 0,
+          "skipped": 0,
+          "todo": 0
+        },
+        "vscode": "1.150.0",
+        "extension": "0.1.65",
+        "stat": "stat(path: string): StatResult",
+        "vsixSha256": "8547dcc71b0eea997054e656d5e429f6364e0d03493a8b8f326b5f58b2c30916",
+        "hostExit": "Extension tests passed. The isolated application was stopped after the test host exited with code 0."
+      },
+      "examples": {
+        "stage2": {
+          "total": 69,
+          "rejected": {
+            "bounds.xts": [
+              "invalid_index"
+            ]
+          }
+        },
+        "stage3": {
+          "total": 69,
+          "rejected": {
+            "bounds.xts": [
+              "invalid_index"
+            ]
+          }
+        }
+      },
+      "passedSuites": [
+        "bundle_resources",
+        "abi",
+        "classes",
+        "collect",
+        "determinism",
+        "driver",
+        "format",
+        "fs",
+        "functions",
+        "interface",
+        "io",
+        "ipv6",
+        "json",
+        "net",
+        "nullable",
+        "process",
+        "std",
+        "switch",
+        "time",
+        "udp",
+        "udp_ipv6",
+        "borrowed_records",
+        "callable_records",
+        "generics",
+        "generic_functions",
+        "http_request_pipeline",
+        "if_initializer",
+        "async",
+        "async_tcp",
+        "async_connect",
+        "async_server",
+        "http_health",
+        "http_kv",
+        "http_kv_snapshot",
+        "http_router",
+        "jwt",
+        "http_fetch",
+        "strings",
+        "gc",
+        "task_scheduler",
+        "task_spawn",
+        "v_object",
+        "http_soak",
+        "bytes",
+        "path",
+        "collection_order",
+        "check_server",
+        "standard_registry",
+        "os_context",
+        "fs_paths",
+        "fs_directory",
+        "fs_text",
+        "fs_bytes",
+        "fs_stat",
+        "standard_library",
+        "stage2_binder",
+        "stage2_codegen",
+        "stage2_lexer",
+        "stage2_loader",
+        "stage2_parser",
+        "stage2_typecheck",
+        "stage3_binder",
+        "stage3_codegen",
+        "stage3_lexer",
+        "stage3_loader",
+        "stage3_parser",
+        "stage3_typecheck",
+        "editor"
+      ],
+      "installedSmoke": {
+        "fromOutsideCheckout": true,
+        "identicalOutput": true,
+        "compiledCold": 7,
+        "compiledWarm": 0,
+        "warmHits": 7
+      },
+      "firstRun": {
+        "jobs": 6,
+        "passed": 67,
+        "total": 68,
+        "failure": "stage2_loader timeout at 15 s for 256 modules",
+        "rerun": "All 26 loader cases passed separately. The complete gate passed at four jobs with unchanged inputs and timeouts."
+      }
+    }
+  },
+  "windows": {
+    "scope": "API comparison and x64 COFF cross-compilation only",
+    "nativeExecution": false,
+    "overlaySha256": {
+      "bootstrap/windows/stdlib/fs.xts": "ca79fe31959f0712af52c4f58786bfd5bd516f15bfac567eabf412d813c7a6ff",
+      "bootstrap/windows/stdlib/os.xts": "c838d17f2639499919f2d458e5d0d29d420bcb6b68d9b2405b1efa94b8b77aa3"
+    }
+  }
+}

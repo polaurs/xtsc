@@ -21,6 +21,15 @@ struct xts_parallel_scope {
   xts_task_pool *pool;
   xts_parallel_task *handles, *waiting;
   size_t workers;
+#ifdef XTS_PARALLEL_IO
+  xts_parallel_io *incoming, *tail, *active;
+  atomic_size_t running;
+  atomic_bool failed;
+#endif
+#ifdef XTS_TASK_FILES
+  xts_task_pool *files;
+  xts_async_file_request *transfers;
+#endif
 #ifndef _WIN32
   int signals[2];
 #endif
@@ -56,24 +65,30 @@ static void parallel_drop(xts_parallel_task *task) {
   if (atomic_fetch_sub_explicit(&task->owners, 1, memory_order_acq_rel) == 1) free(task);
 }
 
+static void parallel_signal(xts_parallel_scope *scope) {
+#ifdef _WIN32
+  (void)scope;
+#else
+  const char byte = 0;
+  ssize_t written;
+  do {
+    written = write(scope->signals[1], &byte, 1);
+  } while (written < 0 && errno == EINTR);
+  // A full pipe already holds a pending wakeup.
+  if (written != 1 && !(written < 0 && (errno == EAGAIN || errno == EWOULDBLOCK))) abort();
+#endif
+}
+
 static void parallel_notify(xts_task_frame *frame, bool success) {
   xts_parallel_task *task = (xts_parallel_task *)frame;
   const unsigned state = atomic_exchange_explicit(&task->state,
     success ? XTS_PARALLEL_DONE : XTS_PARALLEL_FAILED, memory_order_release);
-#ifdef _WIN32
-  (void)state;
-#else
-  if (state == XTS_PARALLEL_WAITING) {
-    const char byte = 0;
-    ssize_t written;
-    do {
-      written = write(task->scope->signals[1], &byte, 1);
-    } while (written == -1 && errno == EINTR);
-    // A full pipe already has a wakeup pending. Both endpoints remain open
-    // until the owning loop has joined every worker.
-    if (written != 1 && !(written == -1 && (errno == EAGAIN || errno == EWOULDBLOCK))) abort();
-  }
+  bool signal = state == XTS_PARALLEL_WAITING;
+#ifdef XTS_PARALLEL_IO
+  if (!success) atomic_store(&task->scope->failed, true);
+  if (atomic_fetch_sub(&task->scope->running, 1) == 1 || !success) signal = true;
 #endif
+  if (signal) parallel_signal(task->scope);
   parallel_drop(task);
 }
 
@@ -86,6 +101,10 @@ static bool parallel_arm(xts_async_loop *loop, xts_parallel_scope *scope) {
     xts_async_watch(loop, &scope->completion, scope->signals[0], false);
 #endif
 }
+
+#ifdef XTS_PARALLEL_IO
+#include "parallel_io.c"
+#endif
 
 static void parallel_resume_waiters(xts_async_loop *loop, xts_async_job *job) {
   xts_parallel_scope *scope = (xts_parallel_scope *)job;
@@ -100,6 +119,10 @@ static void parallel_resume_waiters(xts_async_loop *loop, xts_async_job *job) {
     return;
   }
 
+#endif
+#ifdef XTS_PARALLEL_IO
+  parallel_process_io(loop, scope);
+  if (loop->failure) return;
 #endif
   xts_parallel_task **link = &scope->waiting;
   while (*link != NULL) {
@@ -118,7 +141,14 @@ static void parallel_resume_waiters(xts_async_loop *loop, xts_async_job *job) {
       return;
     }
   }
-  if (scope->waiting != NULL && !parallel_arm(loop, scope)) {
+  bool pending = scope->waiting != NULL;
+#ifdef XTS_PARALLEL_IO
+  pending = pending || atomic_load(&scope->running) != 0;
+#endif
+#ifdef XTS_TASK_FILES
+  pending = pending || scope->transfers != NULL;
+#endif
+  if (pending && !parallel_arm(loop, scope)) {
     loop->failure = "could not watch task completion";
   }
 }
@@ -140,6 +170,10 @@ XTS_PARALLEL_INTERNAL bool xts_parallel_open(xts_async_loop *loop) {
     free(scope);
     return false;
   }
+#endif
+#ifdef XTS_PARALLEL_IO
+  atomic_init(&scope->running, 0);
+  atomic_init(&scope->failed, false);
 #endif
   scope->workers = workers;
   scope->completion.resume = parallel_resume_waiters;
@@ -167,11 +201,24 @@ XTS_PARALLEL_INTERNAL bool xts_parallel_submit(xts_async_loop *loop, xts_paralle
   xts_parallel_scope *scope = loop == NULL ? NULL : loop->parallel;
   if (scope == NULL || task == NULL || task->scope != scope || task->frame.resume == NULL ||
       atomic_load_explicit(&task->state, memory_order_relaxed) != XTS_PARALLEL_UNSUBMITTED) return false;
-  if (scope->pool == NULL) scope->pool = xts_task_pool_open(scope->workers);
+  if (scope->pool == NULL) {
+    scope->pool = xts_task_pool_open(scope->workers);
+#ifdef XTS_PARALLEL_IO
+    if (scope->pool) scope->pool->scheduler.park_io = parallel_park_io;
+#endif
+  }
   if (scope->pool == NULL) return false;
+#ifdef XTS_PARALLEL_IO
+  // Detached workers may still post I/O after the last XTS handle is dropped.
+  if (!parallel_arm(loop, scope)) return false;
+  atomic_fetch_add(&scope->running, 1);
+#endif
   atomic_store_explicit(&task->owners, 2, memory_order_relaxed);
   atomic_store_explicit(&task->state, XTS_PARALLEL_RUNNING, memory_order_relaxed);
   if (xts_task_pool_submit(scope->pool, &task->frame, parallel_notify)) return true;
+#ifdef XTS_PARALLEL_IO
+  atomic_fetch_sub(&scope->running, 1);
+#endif
   atomic_store_explicit(&task->state, XTS_PARALLEL_UNSUBMITTED, memory_order_relaxed);
   parallel_drop(task);
   return false;
@@ -207,6 +254,9 @@ XTS_PARALLEL_INTERNAL void xts_parallel_close(xts_async_loop *loop) {
   if (loop == NULL || loop->parallel == NULL) return;
   xts_parallel_scope *scope = loop->parallel;
   xts_async_cancel(loop, &scope->completion);
+#ifdef XTS_PARALLEL_IO
+  parallel_close_io(loop, scope);
+#endif
   if (!xts_task_pool_close(scope->pool) && loop->failure == NULL) {
     loop->failure = "task scheduler failed";
   }

@@ -480,8 +480,6 @@ TIMER_NEGATIVES = (
      + async_main("spawn(worker);"), "invalid_task_worker_body"),
     ('fn sync(): void {} async fn worker(): Promise<void> { spawn(sync); } '
      + async_main("spawn(worker);"), "invalid_task_worker_body"),
-    ('async fn worker(): Promise<void> { const bytes: Array<u8, 1> = [0]; } '
-     + async_main("spawn(worker);"), "invalid_task_worker_body"),
     (async_main("spawn(main);"), "invalid_task_spawn_target"),
 )
 
@@ -613,6 +611,9 @@ def verify(compiler, source_root, work, bundled, compare_retained):
     negatives = NEGATIVES + (TIMER_NEGATIVES if timer_example.is_file() else (
         ("async fn compute(): Promise<void> {} " + async_main("spawn(compute);"), "invalid_task_spawn_target"),
     ))
+    if timer_example.is_file() and not (source_root / "examples/task-io.xts").is_file():
+        negatives += (('async fn worker(): Promise<void> { const bytes: Array<u8, 1> = [0]; } '
+                       + async_main("spawn(worker);"), "invalid_task_worker_body"),)
     for source, code in negatives:
         entry.write_text(TASK + source + "\n", encoding="utf-8")
         result = json.loads(invoke(entry, "--check", "--json", status=1).stdout)

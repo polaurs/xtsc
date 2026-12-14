@@ -197,3 +197,36 @@ export fn runCommandCapture(tokens: Slice<u8>, output: Ptr<u8>, capacity: usize)
     return { ok: true, status: status, bytesRead: total, truncated: truncated };
   });
 }
+
+// Self-hosted XTS extensions
+declare fn nativeArg(data: Ptr<u8>, result: Ptr<string>): void from "xts_darwin_context_arg";
+declare fn nativeEnv(name: string, result: Ptr<string>): boolean from "xts_darwin_context_env";
+declare fn nativeCwd(result: Ptr<string>): void from "xts_darwin_context_cwd";
+
+export fn platform(): string { return "darwin"; }
+
+// Match argumentCount() and argument(): index zero is the executable.
+export fn argCount(): usize { return argumentCount(); }
+
+export fn arg(index: usize): string | null {
+  if (index >= argumentCount()) { return null; }
+  let value: string = "";
+  unsafe(() => { nativeArg(argument(index), addressOf(value)); });
+  return value;
+}
+
+// Preserve empty values. Unknown or invalid names return null.
+export fn env(name: string): string | null {
+  let value: string = "";
+  unsafe(() => {
+    if (!nativeEnv(name, addressOf(value))) { return null; }
+    return value;
+  });
+}
+
+export fn cwd(): string {
+  let value: string = "";
+  unsafe(() => { nativeCwd(addressOf(value)); });
+  return value;
+}
+// End self-hosted extensions

@@ -1,0 +1,31 @@
+import { fs, os, path } from "std";
+
+fn main(): i32 {
+  const directory = os.arg(1);
+  if (directory == null) {
+    std.println("Usage: fs-stat directory");
+    return 1;
+  }
+  return list(directory);
+}
+
+fn list(directory: string): i32 {
+  const listing = fs.listDirectory(directory);
+  if (!listing.ok) {
+    std.println(`Cannot list directory (code ${listing.code})`);
+    return 2;
+  }
+  listing.names.forEach((name) => {
+    const entry = fs.stat(path.join(directory, name));
+    if (entry.ok) {
+      let kind = "other";
+      if (entry.isFile) { kind = "file"; }
+      if (entry.isDirectory) { kind = "directory"; }
+      if (entry.isLink) { kind = "link"; }
+      std.println(`${kind} ${entry.size} ${entry.modifiedMs} ${name}`);
+    } else {
+      std.println(`error ${entry.code} ${name}`);
+    }
+  });
+  return 0;
+}

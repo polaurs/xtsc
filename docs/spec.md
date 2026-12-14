@@ -55,7 +55,7 @@ NodeNext 的 ESM → CommonJS 具名与 namespace 导入保留合成命名空间
 - `std` 还导出 `abs`、`min`、`max`、`floor`、`ceil`、`round`、`trunc`、`sqrt`、`cbrt`、`pow`、`exp`、`log`、`log2`、`log10`、`sin`、`cos`、`tan`、`asin`、`acos`、`atan`、`atan2`、`hypot` 和 `fmod`，浮点函数沿用宿主 C 数学库的非有限值、定义域和舍入行为。`abs` 有 `number` 与 `i32` 重载，`i32` 的最小值 `-2147483648` 触发语言级整数溢出 trap，不调用 C 的未定义行为。相对模块也支持命名空间导入。可通过 `alias.function(...)` 调用导出的函数，通过 `alias.Type` 引用导出的类型，也可直接具名导入。标准库导入进入静态依赖图。基础运算、模板插值和基本类型的 `.toString()` 属于语言语义。
 - `time` 提供 `unixMillis`、`monotonicNanos`、`utcFromUnixSeconds`、`utcFromUnixMillis`、`unixSecondsFromUtc`、`utcIso` 和 `formatUtc`。`unixSecondsFromUtc` 用 `UnixSecondsResult` 返回成功秒值或 1 到 5 的稳定字段错误码，多个字段同时非法时按 `1 > 5 > 2 > 3 > 4` 选择代码。`utcIso` 对 9999 年以后的扩展年份添加 ISO 8601 正号。格式化函数信任调用方提供的 `DateTime` 字段。`DateTime` 是用于注解和记录字段的类型，通过 UTC 工厂构造，不能作为函数直接调用。`std`、`time`、`os`、`fs` 的函数只在当前 XTS 编译单元内使用。
 - 通过 `import * as fs from "fs"` 或具名导入使用文件和目录接口。`readFileInto(path: Slice<u8>, destination: MutSlice<u8>): FileReadResult` 最多写入目标长度字节，并在目标已满且文件仍有剩余内容时返回 `truncated: true`。`writeFile(path: Slice<u8>, data: Slice<u8>): FileWriteResult` 在目标父目录内创建 `0700` 的 `.xts-io.*` 暂存目录和 `publish.*` 文件，完成写入、刷新、权限恢复和文件同步后，以 `(st_dev, st_ino, 类型)` 核对暂存目录与文件，再用 `renameat` 原子发布。既有普通文件只复制完整权限位，发布后的 owner 和 group 是调用进程的 effective uid 和 gid，ACL、扩展属性与时间戳不保留。guard 描述符保持暂存 inode 到最终检查结束，暂存项缺失、变为符号链接或换成不同 inode 时返回码 12 并保留旧目标。成功后按名字清理自有暂存项只在父目录无 group/other 写权限或带 sticky 位时执行，其他可写父目录允许遗留空暂存目录，unowned 条目不会被删除。目标路径是有效符号链接且链接目标为普通文件，或是悬空符号链接时，替换链接本身而保留目标内容；链接目标为目录等非普通节点时返回码 4。`fileSize(path: Slice<u8>): FileSizeResult` 返回普通文件字节数。读取和大小查询以 `O_NONBLOCK|O_CLOEXEC` 打开路径一次，再对同一描述符执行 `fstat` 并核对普通文件类型，因此并发替换为 FIFO、设备或目录时返回码 4，不会阻塞等待或读取未验证的目标。路径是长度小于 1,024 字节的 UTF-8 字节切片，最大可接受 1,023 字节，拒绝空路径和嵌入 NUL，最终组件另受宿主文件系统名称上限约束。稳定错误码 1 到 8 分别表示无效路径、不存在、权限、普通文件检查拒绝的 FIFO、设备或目录、路径过长、空间不足、其他 I/O 失败和关闭失败，文件发布以 12 表示暂存身份变化。Unix socket 当前可能先在 `open` 返回 `ENXIO` 并映射为通用 I/O 错误 7，尚未纳入码 4 的非普通文件保证，后续需要明确契约。`0700` 暂存目录在完成打开后阻止其他 UID 替换 `publish.*`，但 group/other 可写且无 sticky 位的父目录不提供无条件跨 UID 隔离。同 euid 进程、root 和可获得暂存目录 ACL 权限的主体可以在最终检查与 `renameat` 之间替换源项，也可以竞争最终目标名。Darwin 没有 rename-from-fd，该窗口不能消除，`writeFile` 不提供最终名字独占所有权或 writer 串行化。
-- 目录与文件系统变更沿用同一错误表，并新增 9 已存在、10 目录非空、11 跨设备重命名。`listDirectory(path: Slice<u8>, destination: Ptr<u8>, capacity: usize): DirEntryListResult` 以单个 `0x00` 分隔完整条目名，跳过 `.` 和 `..`，顺序为宿主目录顺序且不排序。POSIX 文件名不能包含 NUL，因此含换行或任意其他非 NUL 字节的名称都能无歧义恢复。条目要么完整写入，要么不写，`truncated` 表示至少还有一个条目放不下，成功结果同时返回 `bytesWritten` 与 `entryCount`。目标参数使用指针加容量，调用方必须在 `unsafe` 中承担可写存储与生存期责任；这是固定数组到 `MutSlice<T>` 的安全构造落实前的显式边界。`makeDirectory` 只创建一级目录，权限为 `0777` 经进程 umask 过滤；`removeFile` 先以 `O_DIRECTORY|O_CLOEXEC` 固定父目录，再对最终组件执行 `fstatat(AT_SYMLINK_NOFOLLOW)` 和 `unlinkat`，因此父路径符号链接在操作期间改向不会把删除重定向到另一个目录。它接受普通文件和任意目标的符号链接，目录及以 `/` 结尾的路径返回 4；最终名字仍受同目录内名字替换竞态影响，因为 Darwin 没有按 descriptor 删除名字的操作。`removeDirectory` 只删除空目录，否则返回 10；`renamePath` 在同一文件系统内原子替换目标，跨设备返回 11。当前实现仅在 macOS arm64 验收，目录项布局只按 Darwin arm64 读取名称长度与名称偏移。不提供追加、流式或偏移读写、递归删除、元数据、符号链接创建或父目录同步；目标写入会改变 inode，不保留所有者、ACL、扩展属性或时间戳。
+- 目录与文件系统变更沿用同一错误表，并新增 9 已存在、10 目录非空、11 跨设备重命名。`listDirectory(path: Slice<u8>, destination: Ptr<u8>, capacity: usize): DirEntryListResult` 以单个 `0x00` 分隔完整条目名，跳过 `.` 和 `..`，顺序为宿主目录顺序且不排序。POSIX 文件名不能包含 NUL，因此含换行或任意其他非 NUL 字节的名称都能无歧义恢复。条目要么完整写入，要么不写，`truncated` 表示至少还有一个条目放不下，成功结果同时返回 `bytesWritten` 与 `entryCount`。目标参数使用指针加容量，调用方必须在 `unsafe` 中承担可写存储与生存期责任；这是固定数组到 `MutSlice<T>` 的安全构造落实前的显式边界。`makeDirectory` 只创建一级目录，权限为 `0777` 经进程 umask 过滤；`removeFile` 先以 `O_DIRECTORY|O_CLOEXEC` 固定父目录，再对最终组件执行 `fstatat(AT_SYMLINK_NOFOLLOW)` 和 `unlinkat`，因此父路径符号链接在操作期间改向不会把删除重定向到另一个目录。它接受普通文件和任意目标的符号链接，目录及以 `/` 结尾的路径返回 4；最终名字仍受同目录内名字替换竞态影响，因为 Darwin 没有按 descriptor 删除名字的操作。`removeDirectory` 只删除空目录，否则返回 10；`renamePath` 在同一文件系统内原子替换目标，跨设备返回 11。Darwin arm64 按原生目录项布局读取名称长度与偏移，Windows 使用独立的 Win32 实现。查询条目属性见[文件元数据](#文件元数据)。不提供追加、流式或偏移读写、递归删除、元数据修改、符号链接创建或父目录同步；目标写入会改变 inode，不保留所有者、ACL、扩展属性或时间戳。
 - `fs.readFileInto(path, destination: Ptr<u8>, capacity: usize)` 在 `unsafe` 中读取到调用方保证有效的存储。空指针仅与零容量组合，违规时返回码 1。`fs.writeFile(path, data, length)` 原子发布 `data` 的前 `length` 字节。`length` 大于切片长度时返回码 1，磁盘文件保持原样。零长度写入发布一个空文件。
 - 进程执行接口属于 `os`。`runCommand(tokens: Slice<u8>): ProcessResult` 和 `runCommandCapture(tokens: Slice<u8>, output: Ptr<u8>, capacity: usize): ProcessCaptureResult` 接受以 NUL 分隔的 UTF-8 argv 字节切片，空段被忽略，不经过 shell 解析。参数在调用期间复制到固定栈存储，最多 16 个非空参数，复制内容与各自终止符合计最多 512 字节。超限返回码 6，空参数列表返回码 1，程序不存在返回码 2，权限拒绝返回码 3，其余启动、管道、读取或等待失败返回码 7。普通退出返回 0 到 255，信号退出返回 `128 + signal`。两个调用都阻塞到子进程结束，子进程继承标准输入、标准输出、标准错误、环境变量和当前工作目录。`runCommandCapture` 只把标准输出重定向到管道，调用方存储由指针和容量描述，NULL 只允许与零容量组合。达到容量后实现仍继续排空管道，`truncated` 表示丢弃过输出。当前实现只在 macOS arm64 验收，使用 `posix_spawnp`、`pipe`、`read` 和 `waitpid`，不提供 shell 展开、超时、进程组、信号转发、异步等待、独立标准错误捕获或显式环境覆盖。
 - XTS 的静态导入图必须是有向无环图。函数和类型导入都计入该图，直接自导入和间接循环均在模块加载时报告编译错误。包系统实现后，XTS 包依赖图遵循同一规则。同一模块内的函数可以递归或相互递归。
@@ -184,9 +184,9 @@ fn main(): void {
 
 [组合导入示例](../examples/standard-library.xts) · [标准库命名和用例检查](../bootstrap/test_standard_library.py)
 
-#### 路径与 Windows 进程信息
+#### 路径与进程信息
 
-`path` 只处理字符串，不访问文件系统、展开环境变量或查询当前目录。两种 `join` 重载分别接受两个或三个字符串。下列路径规则适用于 Windows x64 自举版。
+`path` 只处理字符串，不访问文件系统、展开环境变量或查询当前目录。两种 `join` 重载分别接受两个或三个字符串。macOS 使用斜杠分隔路径，反斜杠是普通字符。以斜杠开头的路径是绝对路径。下表中的盘符、反斜杠和 UNC 规则只适用于 Windows x64。
 
 | 调用 | 行为 |
 | --- | --- |
@@ -196,20 +196,20 @@ fn main(): void {
 | `path.extname(input)` | 取末段最后一个扩展名，含前导点。`.env` 返回空串，`.env.local` 返回 `.local`。 |
 | `path.isAbsolute(input)` | 返回布尔值。`C:\data`、`\data` 和 `\\host\share` 为真，`C:data` 和空串为假。 |
 
-Windows 进程信息可以通过 `import { os, path } from "std";` 或 `std.os`、`std.path` 使用。
+macOS 和 Windows 上的进程信息可以通过 `import { os, path } from "std";` 或 `std.os`、`std.path` 使用。
 
 | 调用 | 返回值 |
 | --- | --- |
-| `os.platform()` | Windows 版返回字符串 `"windows"`。 |
+| `os.platform()` | macOS 返回 `"darwin"`，Windows 返回 `"windows"`。 |
 | `os.argCount()`、`os.arg(index)` | 数量是 `usize`，包含索引 0 的程序名。索引类型为 `usize`，结果为 `string \| null`。越界返回 `null`，显式空参数保留为空串。 |
-| `os.env(name)` | 以 Windows 的大小写规则读取环境变量，结果为 `string \| null`。空值保留为空串。缺失、读取失败、空名称或名称含 `NUL`、`=` 时返回 `null`。 |
+| `os.env(name)` | 按宿主的大小写规则读取环境变量。macOS 区分大小写，Windows 不区分，结果为 `string \| null`。空值保留为空串。缺失、读取失败、空名称或名称含 `NUL`、`=` 时返回 `null`。 |
 | `os.cwd()` | 读出当前工作目录字符串。系统调用失败时触发运行时错误。 |
 
 [配置路径示例](../examples/windows/config-path.xts) 优先使用显式输入路径，其次是 `XTS_CONFIG`，最后是工作目录下的 `config.json`。示例拒绝空串和 `C:file` 这类依赖每个盘符当前目录的输入。默认只打印路径，`--check` 读取并校验 JSON，`--copy 目标文件` 校验后复制原文并读回核对。
 
-#### Windows 文件与目录的字符串路径
+#### 文件与目录的字符串路径
 
-Windows 自举版为下列 `fs` 操作提供 `string` 路径重载。原有 `Slice<u8>` 路径重载仍可使用。两种写法共用 Win32 操作和错误码。路径不得为空或含 NUL，必须能表示为有效 UTF-8，编码后最多为 1023 字节。路径无效返回 1，过长返回 5。字符串路径的调用无需手工编码或构造字节数组。
+macOS 与 Windows 自举版为下列 `fs` 操作提供 `string` 路径重载。原有 `Slice<u8>` 路径重载仍可使用。同一宿主的两种写法共用底层文件操作和错误码。路径不得为空或含 NUL，必须能表示为有效 UTF-8，编码后最多为 1023 字节。路径无效返回 1，过长返回 5。字符串路径的调用无需手工编码或构造字节数组。
 
 | 调用 | 行为 |
 | --- | --- |
@@ -222,7 +222,29 @@ Windows 自举版为下列 `fs` 操作提供 `string` 路径重载。原有 `Sli
 
 创建、删除和重命名均返回 `FsResult`，失败时读取 `code`。[示例](../examples/windows/file-ops.xts) 只在本次成功创建的目录中操作。[两种路径接口的回归测试](../bootstrap/verify_fs_paths.py)
 
-#### Windows 安全目录枚举
+#### 文件元数据
+
+自举版提供同步的 `fs.stat(path: string): StatResult`，沿用字符串路径的校验规则。结果为只读判别联合。成功后直接用布尔字段分支，失败后可读取 `code: u8`。
+
+```xts
+if const info = std.fs.stat("config.json"); info.ok {
+  if (info.isFile) { std.println(info.size); }
+} else {
+  std.println(info.code);
+}
+```
+
+| 成功字段 | 含义 |
+| --- | --- |
+| `isFile`、`isDirectory`、`isLink` | 三个布尔值至多一个为真，其他类型全部为假。Windows 将所有重解析点归入 `isLink`，包括目录联接。 |
+| `size: usize` | 普通文件的字节数，其他条目为 0。 |
+| `modifiedMs: number` | 条目自身的最后写入时间，按 Unix 毫秒向下取整。早于 1970 年的值可为负。 |
+
+末段链接不跟随，因而可以查询断链。尾部分隔符不改变目录或链接的分类，普通文件加尾部分隔符返回 4。父路径仍按宿主规则解析。目录枚举与查询是两次独立操作，文件被移走时查询可能返回 2。打开或修改文件时仍须检查相应操作的结果。
+
+[遍历示例](../examples/fs-stat.xts) · [元数据验收](../bootstrap/verify_fs_stat.py)
+
+#### 安全目录枚举
 
 `fs.listDirectory` 同步读取一级目录中的文件和子目录名称，跳过 `.` 和 `..`。名称不带父路径，按系统发现顺序加入集合，不排序。同名条目按集合规则去重，每个读到的条目都计入上限。名称由运行库持有，关闭搜索句柄、重命名或删除文件后仍可使用。枚举期间其他进程的修改可能影响结果。
 
@@ -256,7 +278,7 @@ fn main(): void {
 | `bytes.slice(buffer, start, end)` | 复制字节区间 `[start, end)`，上界最多到缓冲区末尾。起点越界或区间倒置时得到空缓冲区。 |
 | `bytes.concat(left, right)` | 按顺序拼接两个缓冲区。可以先拼接分块的多字节字符，再解码。 |
 
-Windows 自举版提供同步文本文件接口。三个入口共用严格 UTF-8 编解码，保留 BOM、内嵌 NUL 和原换行符，不自动添加 BOM 或末尾换行。
+两个自举宿主都提供同步文本文件接口。三个入口共用严格 UTF-8 编解码，保留 BOM、内嵌 NUL 和原换行符，不自动添加 BOM 或末尾换行。
 
 | 调用 | 行为 |
 | --- | --- |
@@ -283,7 +305,7 @@ fn main(): i32 {
 
 [字节示例](../examples/bytes.xts) · [字节验收](../bootstrap/verify_bytes.py) · [文件验收](../bootstrap/verify_fs_text.py)
 
-#### Windows 二进制文件
+#### 二进制文件
 
 `fs.readBytes(path: string)` 和 `fs.readBytes(path: string, maxBytes: usize)` 返回 `fs.BytesReadResult`。当 `ok` 为真时，`data` 是独立持有的只读 `bytes.Buffer`，`data.length` 为实际文件大小。覆盖源文件不会影响已读出的内容。默认上限 16 MiB，恰好达到上限可以读取。超限返回错误码 14，不返回部分数据。零上限只允许空文件。
 
@@ -303,6 +325,24 @@ fn copy(source: string, destination: string): i32 {
 
 [命令行复制示例](../examples/windows/copy-bytes.xts) · [二进制读写验收](../bootstrap/verify_fs_bytes.py)
 
+#### 文件流
+
+从 v80 起，顺序读写普通文件可复用固定大小的缓冲区，文件总长度不受整文件读取的 16 MiB 默认上限约束。macOS arm64 已运行下列接口，Windows 版本待原生复验。
+
+| 调用 | 成功结果 | 约束 |
+| --- | --- | --- |
+| `fs.openRead(path)`、`fs.openWrite(path)` | `OpenResult.stream` 为 `FileStream` | 路径为 `string`。写入使用目标同目录的暂存文件，不截断原文件。 |
+| `fs.readInto(stream, buffer)`、`await fs.readAsync(stream, buffer)` | `ChunkResult.bytesRead` | 短读合法，仅前 `bytesRead` 个字节有效。成功读到 0 表示 EOF。目标不能为空。 |
+| `fs.write(stream, data)`、`await fs.writeAsync(stream, data)` | `FileWriteResult.bytesWritten` | 默认写入全部字节。可传第三个 `usize` 参数指定从开头写出的长度，允许 0，不能超过容量。 |
+| `fs.commit(stream)` | `FsResult` | 仅写流。刷新数据并原子替换目标，随后句柄失效。 |
+| `fs.close(stream)` | `FsResult` | 释放读流或丢弃写流，随后句柄失效。入口正常退出时自动清理未关闭的流。 |
+
+所有结果均先检查 `ok`，失败时读取 `code`。错误码 15 表示句柄失效或模式错误。每条流只允许一项在途传输，冲突的读写、关闭或提交返回 16，原操作继续，完成后可重试。复制流值只复制句柄。写入超长或底层写入失败后，后续提交会丢弃暂存内容并失败。提交前的错误保留原目标。原子替换不保证断电后目录项已持久化。
+
+同步读取接受 `MutSlice<u8>` 或局部 `let` 字节数组，同步写入接受 `Slice<u8>` 或定长字节数组。异步传输要求当前函数帧内的具名 `Array<u8, N>`，读目标必须可写。打开、提交、关闭同步执行。macOS 写流拒绝末段非普通文件，也拒绝组或其他用户可写且未启用 sticky bit 的父目录。新文件权限为 `0600`，替换文件保留原有的普通权限位。
+
+[同步分块复制](../examples/fs-stream.xts) · [异步复制](../examples/task-io.xts) · [文件流验收](../bootstrap/verify_fs_stream.py)
+
 ### 2.2 数值和字符串
 
 - `number` 使用 binary64。支持的浮点运算保留 JavaScript 对 NaN、无穷、负零和求值顺序的语义。生成 C 时关闭会改变这些结果的浮点优化和隐式浮点乘加融合。
@@ -317,7 +357,7 @@ fn copy(source: string, destination: string): i32 {
 - 值类型可以位于栈、静态区或调用者提供的存储。编译器维护布局、大小和对齐。热路径通过固定布局和无分配 API 表达。需要承诺无分配的函数由编译器检查可达调用的分配行为。
 - `Slice<T>` 是由编译器或可信运行库构造的只读有界借用，`MutSlice<T>` 是独占写借用。两者的长度在借用期间固定。首版只支持词法作用域内的借用。切片可以传给已验证的原生函数作为参数，返回切片、将其保存到作用域外或从安全代码构造任意地址的切片都会报错。存储在借用结束前保持有效。
 - 具名记录可用 `readonly body: Slice<u8>` 等字段把只读借用与其他参数一起传给同步 XTS 函数。调用端写 `item({ head, body })`，其中 `{ head, body }` 等同于 `{ head: head, body: body }`。简写也适用于普通记录，可与显式字段混用，仍需提供全部必需字段。借用记录可作为形参转交给另一同步函数，在 C 中只复制切片描述符。记录本身限于同步参数，编译器拒绝局部保存、返回、闭包捕获、异步形参、嵌套记录和 C ABI 导出。[示例](../examples/borrowed-request.xts)
-- 当前 `MutSlice<T>` 从原生调用方提供的缓冲区进入 XTS。XTS 自举编译器将局部绑定视为重借用，原绑定在该作用域结束前不可访问。作为函数参数传递时，重借用在进入被调用函数时生效，到返回时结束。同一个切片不能传给同一次调用的多个可写参数。固定数组到切片的隐式转换只支持 `Slice<T>`。
+- 当前 `MutSlice<T>` 从原生调用方提供的缓冲区进入 XTS。XTS 自举编译器将局部绑定视为重借用，原绑定在该作用域结束前不可访问。作为函数参数传递时，重借用在进入被调用函数时生效，到返回时结束。同一个切片不能传给同一次调用的多个可写参数。固定数组到切片的通用隐式转换只支持 `Slice<T>`。标准库 `fs.readInto` 另允许在调用期间独占借用可写的局部定长字节数组。
 - 下标和地址计算必须在有效范围内。后端先完成边界与溢出检查，再计算并解引用地址。只有在证明长度、索引、寿命和别名条件均满足时才能省去对应检查。
 - 所有构建配置共用检查语义及求值顺序。不可恢复的运行时检查失败触发带错误类别和位置的 trap。外部调用失败通过声明的错误结果返回。默认安全保证适用于受检查代码，并以编译器、运行库与可信 `unsafe` 实现正确为前提。
 - C 后端对二元表达式的两个操作数都为普通局部变量或标量字面量时直接生成运算，其余情形用临时变量固定求值顺序。多个函数实参也按从左到右求值。索引目标只求值一次，赋值先取得目标地址，再求右侧值。指针写入先取得指针，再求写入值。运行时检查共用各源文件的路径常量，并保留各自的行号。
@@ -500,16 +540,17 @@ async fn main(): Promise<i32> {
 ```
 
 - `task.spawn(worker, ...args)` 在调用方从左到右求值参数，将值拷贝进任务帧，并把帧提交给线程池。任务可在调用方执行后续语句时运行。`await pending` 等待结果，期间事件循环可处理其他就绪工作。
-- `worker` 须为具名 XTS 函数，签名具体且无重载歧义。参数须为必填标量，返回标量或 `void`。支持 `boolean`、`number`、`u8`、`u32`、`i32` 和 `usize`。同步工作函数在整个调用期间占用一条线程。
-- 具名异步工作函数用 `Promise<T>` 标注返回值，局部变量限标量，挂起点限 `await os.sleep(milliseconds)`。计时等待期间工作线程可以执行其他任务，到期后任何空闲工作线程都可恢复同一帧。工作函数也可在原事件循环中通过普通 `await worker(...)` 调用。调用阻塞函数会占用当前工作线程。
+- `worker` 须为具名 XTS 函数，签名具体且无重载歧义。参数必填，结果为标量或 `void`。支持 `boolean`、`number`、`u8`、`u32`、`i32` 和 `usize`。同步工作函数只接收标量，在整个调用期间占用一条线程。
+- 具名异步工作函数用 `Promise<T>` 标注返回值，还可接收已打开的 `TcpStream` 和 `FileStream`。局部允许标量、定长字节数组、流和传输结果。挂起点包括 `os.sleep`、`net.readAsync`、`net.writeAsync`、`fs.readAsync` 和 `fs.writeAsync`。等待期间线程可运行其他任务，完成后任一空闲线程可恢复同一帧。普通 `await worker(...)` 仍在原事件循环中运行。
+- 入口负责打开和关闭流。请在任务完成后再关闭或提交。TCP 复用事件循环和原有截止时间，关闭会唤醒在途等待。文件读写交给每个入口按需启动的一条专用线程。工作任务不支持直接调用同步 `fs` 和 `net` 操作、连接、接入、提交子任务或外部取消。其他同步阻塞调用仍占用计算线程。
 - 在 `async fn` 中，提交写成独立语句或直接初始化 `const`。编译器推导 `Task<T>`，局部句柄只用于 `await`，同一句柄可在作用域内重复等待并得到同一结果。句柄在离开作用域时释放，独立提交在提交后立即释放句柄。调度器在完成通知后交还任务帧的所有权，两方都释放后回收帧和结果。入口退出时等待已提交任务完成。
 - 第一次提交时启动线程池。默认线程数为在线 CPU 数量，上限为 8。`XTS_TASK_WORKERS` 可设为 1 到 64。无效配置及任务运行时初始化、提交或等待失败会报告错误并以状态 70 退出。
 
-[同步示例](../examples/task-spawn.xts) · [异步定时器示例](../examples/task-async.xts) · [专项](../bootstrap/verify_task_spawn.py)
+[同步示例](../examples/task-spawn.xts) · [异步定时器示例](../examples/task-async.xts) · [TCP 回环](../examples/task-tcp.xts) · [文件复制](../examples/task-io.xts) · [调度专项](../bootstrap/verify_task_spawn.py) · [I/O 专项](../bootstrap/verify_task_io.py)
 
 ### 2.12 异步 TCP 收发
 
-Windows x64 已验证 `const result = await net.connectAsync(endpoint)` 和 `const result = await net.connectAsync(endpoint, timeoutMs)`。两种形式均接受 `Ipv4Endpoint` 或 `Ipv6Endpoint`，复用同步连接的地址校验和错误码。参数从左到右各求值一次。调用方必须绑定 `StreamResult`。成功后通过 `result.stream` 收发并负责关闭。省略 `await` 会报 `async_call_requires_await`，直接丢弃结果会报 `async_connect_requires_binding`。该操作限事件循环，工作池任务目前只允许等待定时器。
+macOS arm64 和 Windows x64 已验证 `const result = await net.connectAsync(endpoint)` 和 `const result = await net.connectAsync(endpoint, timeoutMs)`。两种形式均接受 `Ipv4Endpoint` 或 `Ipv6Endpoint`，复用同步连接的地址校验和错误码。参数从左到右各求值一次。调用方必须绑定 `StreamResult`。成功后通过 `result.stream` 收发并负责关闭。省略 `await` 会报 `async_call_requires_await`，直接丢弃结果会报 `async_connect_requires_binding`。该操作限事件循环，工作池任务目前只允许等待定时器。
 
 `timeoutMs` 是 `u32` 毫秒数。省略时遵循系统连接超时。传入 0 仍会尝试一次非阻塞连接，需要等待时立即返回 7。无效端点返回 1，拒绝连接返回 5。等待期间若截止时间与就绪同时到达，超时优先。失败和超时由运行库关闭套接字，成功后沿用 `TcpStream` 的关闭规则。仅接受数字地址。[回环示例](../examples/net-async-connect.xts) · [验收脚本](../bootstrap/verify_async_connect.py)
 
@@ -682,7 +723,7 @@ xtsc --source=ts app.ts --check --json
 
 服务端按规范化模块路径和精确源码文本复用 lex/parse 结果。缓存 AST 时同时校验模块的 `source_id`，模块顺序变化会使受影响项重新解析。函数级类型检查复用还要求编辑器接口摘要逐字节一致，函数声明范围的源码完全一致，函数声明位置也完全一致。接口摘要覆盖模块导入及绑定、类型声明与布局、导出标志、函数和重载签名、外部符号和符号表；任一接口变化都会使该次请求放弃函数复用。函数正文不变但其前方注释导致声明下移时，也必须重新检查并更新提示坐标。依赖文件内容、导入拓扑、类型布局、签名、导出可见性或函数位移因此不会返回旧诊断。
 
-Rust 检查结果 JSON 的结束位置使用按源文件预计算的行起点，再二分定位并只计算所在行的字符列，不逐条重扫整个文件。该优化必须保持与 `span_end_position` 完全相同的 1-based 行列语义，Unicode、CRLF、空行和文件末尾位置由差分测试覆盖。当前 Rust 工作区构建与 Windows XTS 自举驱动均提供 v2 协议。固定恢复种子和旧自举包缺少协议时，客户端回退到 `--check --json` 或 `lint --json`。
+Rust 检查结果 JSON 的结束位置使用按源文件预计算的行起点，再二分定位并只计算所在行的字符列，不逐条重扫整个文件。该优化必须保持与 `span_end_position` 完全相同的 1-based 行列语义，Unicode、CRLF、空行和文件末尾位置由差分测试覆盖。当前 Rust 工作区构建与两端 XTS 自举驱动均提供 v2 协议。固定恢复种子和旧自举包缺少协议时，客户端回退到 `--check --json` 或 `lint --json`。
 
 XTS 自举驱动每次重新解析导入路径并读取源码。只保留最近一次检查成功的模块图。所有模块路径、内容、顺序、导入边和标准库身份一致时可重发完整 JSON。发生编辑后，只对声明、节点索引及位置稳定、函数源码未变且需要恢复的类型编号为内建类型的普通同步函数复用检查结果。泛型特化、集合和任务等项目采取保守重查。失败检查和 lint 不替换成功缓存。客户端的请求时限覆盖写请求、读取响应头、正文及末尾换行。[Windows 验收](../bootstrap/README.md#windows-常驻检查服务)
 
