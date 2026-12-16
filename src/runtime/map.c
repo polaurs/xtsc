@@ -83,7 +83,7 @@ static void xts_release_scoped_collection(xts_scoped_collection *scope) {
 #ifdef XTS_GC_COLLECTOR
   if (buffer->registration != NULL) xts_release_gc_buffer(buffer->registration);
 #endif
-  free(buffer->data);
+  xts_free_object_buffer(buffer);
 #ifdef XTS_STRING_SCOPE
   xts_free_string_blocks(&scope->strings);
 #endif
@@ -434,7 +434,7 @@ static inline size_t xts_set32_slot(const uint32_t *keys, uint32_t key, size_t i
   return index;
 }
 
-static void xts_set32_grow(xts_map *set, const char *module, size_t line) {
+static void xts_set32_grow(xts_map *set, bool scoped, const char *module, size_t line) {
   size_t capacity = xts_map_next_capacity(set->capacity, module, line);
   // The zero sentinel needs its own link. Round the bucket area for size_t alignment.
   size_t width = sizeof(uint32_t) + XTS_ORDER_WIDTH;
@@ -461,7 +461,7 @@ static void xts_set32_grow(xts_map *set, const char *module, size_t line) {
     }
   }
   xts_order_replace(set, &grown);
-  xts_replace_object_buffer(&set->storage, keys, bytes, false, module, line);
+  xts_replace_object_buffer(&set->storage, keys, bytes, scoped, module, line);
   set->capacity = capacity;
 }
 
@@ -489,14 +489,14 @@ static inline bool xts_set32_has(const xts_map *set, uint32_t key) {
   return keys[xts_set32_slot(keys, key, home, mask)] != 0;
 }
 
-static inline void xts_set32_add(xts_map *set, uint32_t key, const char *module, size_t line) {
-  if (set->capacity == 0) xts_set32_grow(set, module, line);
+static inline void xts_set32_add(xts_map *set, uint32_t key, bool scoped, const char *module, size_t line) {
+  if (set->capacity == 0) xts_set32_grow(set, scoped, module, line);
   uint32_t *keys = set->storage.data;
   size_t capacity = set->capacity;
   size_t index = key == 0 ? capacity : xts_set32_slot(keys, key, xts_set32_home(key, capacity), capacity - 1);
   if (keys[index] != 0) return;
   if (key != 0 && set->size >= capacity - capacity / 4) {
-    xts_set32_grow(set, module, line);
+    xts_set32_grow(set, scoped, module, line);
     capacity = set->capacity;
     keys = set->storage.data;
     index = xts_set32_slot(keys, key, xts_set32_home(key, capacity), capacity - 1);
@@ -533,8 +533,11 @@ typedef xts_map NAME; \
 static inline bool NAME##_has(const NAME *set, KEY key) { \
   return xts_set32_has(set, (uint32_t)key); \
 } \
+static inline void NAME##_add_in(NAME *set, KEY key, xts_scoped_collection *scope, const char *module, size_t line) { \
+  xts_set32_add(set, (uint32_t)key, scope != NULL, module, line); \
+} \
 static inline void NAME##_add(NAME *set, KEY key, const char *module, size_t line) { \
-  xts_set32_add(set, (uint32_t)key, module, line); \
+  NAME##_add_in(set, key, NULL, module, line); \
 } \
 static inline bool NAME##_delete(NAME *set, KEY key) { \
   return xts_set32_delete(set, (uint32_t)key); \

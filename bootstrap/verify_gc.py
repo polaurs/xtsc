@@ -17,15 +17,21 @@ MIB = 1024 * 1024
 STD_IMPORT = 'import * as std from "std";\n'
 MAP_IMPORT = 'import { Map } from "collect";\n'
 
-CROSS_MODULE = '''fn render(index: i32): string {
-  return `request-temporary-allocated-from-helper-${index}`;
+# Store a live result across iterations to exercise the collector even when
+# directly consumed record fields can use caller storage.
+CROSS_MODULE = '''type Held = { value: string; };
+fn render(index: i32): Held {
+  return { value: `request-temporary-allocated-from-helper-${index}` };
 }
 
 export fn work(limit: i32): usize {
   let length: usize = 0;
+  let previous = render(0);
   for (let index: i32 = 0; index < limit; index++) {
-    length = length + render(index).length;
+    if (index > 0) { length = length + previous.value.length; }
+    previous = render(index);
   }
+  if (limit > 0) { length = length + previous.value.length; }
   return length;
 }
 '''

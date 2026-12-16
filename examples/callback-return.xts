@@ -1,0 +1,31 @@
+type Message = { text: string; status: u32; };
+type Reply = { status: u32; body: string; };
+
+fn message(text: string): Message {
+  return { status: 200, text: text };
+}
+
+fn render(i: usize): Message {
+  return message(`item-${i}`);
+}
+
+fn wrap(input: Message): Reply {
+  return { status: input.status, body: input.text };
+}
+
+fn invoke(make: (i: usize) => Message, i: usize): Reply {
+  return wrap(make(i));
+}
+
+fn work(): usize {
+  let total: usize = 0;
+  for (let i: usize = 0; i < 500000; i++) {
+    const reply = invoke(render, i);
+    total = total + reply.body.length;
+  }
+  return total;
+}
+
+fn main(): void {
+  std.println(work());
+}

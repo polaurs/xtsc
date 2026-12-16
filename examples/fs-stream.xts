@@ -17,9 +17,9 @@ fn main(): i32 {
   const source = os.arg(1);
   const target = os.arg(2);
   if (source == null || target == null) { return 1; }
-  const input = fs.openRead(source);
+  const input = fs.createReadableStream(source);
   if (!input.ok) { return 2; }
-  const output = fs.openWrite(target);
+  const output = fs.createWritableStream(target);
   if (!output.ok) {
     fs.close(input.stream);
     return 3;

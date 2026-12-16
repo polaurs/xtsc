@@ -1,0 +1,16 @@
+fn render(i: i32): string {
+  return `request-temporary-allocated-from-helper-${i}`;
+}
+
+fn work(): usize {
+  let total: usize = 0;
+  for (let i: i32 = 0; i < 500000; i++) {
+    total = total + render(i).length;
+  }
+  return total;
+}
+
+fn main(): i32 {
+  std.println(work());
+  return 0;
+}

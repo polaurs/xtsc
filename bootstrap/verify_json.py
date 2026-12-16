@@ -172,10 +172,13 @@ def verify(compiler, sources, directory, cc):
     shadow = fixture("shadow.xts", 'import * as json from "./local/json";\n'
                      'fn main(): i32 { return json.stringify(7).length as i32 - 1; }\n')
     xtsc("run", shadow, "--incremental", "--cc", cc, std=lib / "std.xts")
-    # An ordinary module exporting a managed string result fails native ABI
-    # validation. Cached C from its previous identity must not bypass that.
-    cold = xtsc("run", shadow, "--incremental", "--cc", cc, std=standard, status=1)
-    assert json.loads(cold)["diagnostics"][0]["code"] == "unsupported_c_export", cold
+    # A normal module must return "custom" (6) instead of the intrinsic's "7"
+    # (1). Older compilers rejected internal managed results at the ABI gate.
+    if (sources / "examples/string-return.xts").is_file():
+        xtsc("run", shadow, "--incremental", "--cc", cc, std=standard, status=5)
+    else:
+        cold = xtsc("run", shadow, "--incremental", "--cc", cc, std=standard, status=1)
+        assert json.loads(cold)["diagnostics"][0]["code"] == "unsupported_c_export", cold
     xtsc("run", shadow, "--incremental", "--cc", cc, std=lib / "std.xts")
 
     forged = fixture("forged.xts", 'import { Value, stringify } from "json";\n'

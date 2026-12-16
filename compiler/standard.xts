@@ -15,10 +15,11 @@ fn namespaceName(index: usize): string {
   if (index == 7) { return "net"; }
   if (index == 8) { return "os"; }
   if (index == 9) { return "path"; }
-  if (index == 10) { return "res"; }
-  if (index == 11) { return "strings"; }
-  if (index == 12) { return "task"; }
-  if (index == 13) { return "time"; }
+  if (index == 10) { return "prof"; }
+  if (index == 11) { return "res"; }
+  if (index == 12) { return "strings"; }
+  if (index == 13) { return "task"; }
+  if (index == 14) { return "time"; }
   return "";
 }
 

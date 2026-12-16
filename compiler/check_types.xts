@@ -21,10 +21,13 @@ export type Capture = { declaration: usize; typeId: usize; next: usize; };
 // annotation holds the resolved type or coerced expression type; local is a 1-based declaration node.
 export type NodeFacts = {
   binding: usize; annotation: usize; inferred: usize; target: usize; declaration: usize;
-  guardLocal: usize; guardVariant: usize; local: usize; intrinsic: i32;
+  guardLocal: usize; guardVariant: usize; local: usize; intrinsic: i32; lastRead: u32;
   field: usize; fieldModule: usize; fieldNode: usize; variant: usize;
   tagOperand: boolean; conversion: usize; nullOperand: usize; unwrap: boolean;
-  boxed: boolean; resolvingAlias: boolean; parallelWorker: boolean; captures: usize;
+  boxed: boolean; resolvingAlias: boolean; parallelWorker: boolean; stringResult: boolean;
+  scopedChunk: boolean; borrowsBuffer: boolean; bufferResult: boolean; bufferMode: u8; recordMask: u8; recordSlot: u8;
+  sourceSlot: u8; passesFields: boolean; tailFields: boolean; borrowsText: boolean;
+  stackClosure: boolean; stackCell: boolean; borrowsCallback: boolean; captures: usize;
 };
 type FactPage = { start: usize; end: usize; instance: usize; nodes: Ptr<NodeFacts>; };
 type ModuleFacts = { nodes: Ptr<NodeFacts>; length: usize; pages: Ptr<FactPage>; pageCount: usize; pageCapacity: usize; };
@@ -52,9 +55,12 @@ export fn startTypes(graph: Graph, bindings: BoundProject): TypeContext {
     const modules = calloc(graph.moduleCount, sizeOf(initial)) as Ptr<ModuleFacts>;
     const example: NodeFacts = {
       binding: 0, annotation: 0, inferred: 0, target: 0, declaration: 0,
-      guardLocal: 0, guardVariant: 0, local: 0, intrinsic: 0, field: 0, fieldModule: 0, fieldNode: 0,
+      guardLocal: 0, guardVariant: 0, local: 0, intrinsic: 0, lastRead: 0, field: 0, fieldModule: 0, fieldNode: 0,
       variant: 0, tagOperand: false, conversion: 0, nullOperand: 0, unwrap: false,
-      boxed: false, resolvingAlias: false, parallelWorker: false, captures: 0,
+      boxed: false, resolvingAlias: false, parallelWorker: false, stringResult: false,
+      scopedChunk: false, borrowsBuffer: false, bufferResult: false, bufferMode: 0, recordMask: 0, recordSlot: 0,
+      sourceSlot: 0, passesFields: false, tailFields: false, borrowsText: false,
+      stackClosure: false, stackCell: false, borrowsCallback: false, captures: 0,
     };
     if (ptrIsNull(modules)) { exit(70); }
     for (let index: usize = 0; index < graph.moduleCount; index++) {
@@ -152,6 +158,16 @@ export fn factsAt(ctx: TypeContext, module: usize, node: usize): Ptr<NodeFacts> 
     if (node < facts.length) { return ptrOffset(facts.nodes, node); }
     const page = factPage(facts, node);
     return ptrOffset(page.nodes, node - page.start);
+  });
+}
+
+// Only a checked, direct synchronous XTS call can promise a short borrow.
+export fn synchronousParameters(types: TypeContext, call: NodeFacts): usize {
+  unsafe(() => {
+    if (call.target == 0 || call.intrinsic != 0) { return 0; }
+    const target = nodeAt(moduleAt(types.graph, call.target).file, call.declaration).syntax;
+    if (target.kind != "function" || target.body == 0 || target.asynchronous) { return 0; }
+    return target.parameters;
   });
 }
 

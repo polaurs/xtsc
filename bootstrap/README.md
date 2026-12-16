@@ -54,8 +54,8 @@ npm test --prefix editors/vscode
 
 ```powershell
 # 从含 fs.stat、文件流和工作任务 I/O 的源码构建新包。$archive 是上文 LLVM-MinGW 压缩包的路径。
-py -3 bootstrap/self_host.py --llvm-mingw $archive --output dist/xtsc-windows-x64-v80
-$env:XTSC_TEST_BUNDLE = (Resolve-Path .\dist\xtsc-windows-x64-v80).Path
+py -3 bootstrap/self_host.py --llvm-mingw $archive --output dist/xtsc-windows-x64-v92
+$env:XTSC_TEST_BUNDLE = (Resolve-Path .\dist\xtsc-windows-x64-v92).Path
 py -3 bootstrap/test_standard_library.py -v
 py -3 bootstrap/verify_path.py --bundle $env:XTSC_TEST_BUNDLE
 py -3 bootstrap/verify_os_context.py --bundle $env:XTSC_TEST_BUNDLE
@@ -67,6 +67,15 @@ py -3 bootstrap/verify_fs_paths.py --bundle $env:XTSC_TEST_BUNDLE
 py -3 bootstrap/verify_fs_directory.py --bundle $env:XTSC_TEST_BUNDLE --sanitize
 py -3 bootstrap/verify_fs_stat.py --bundle $env:XTSC_TEST_BUNDLE
 py -3 bootstrap/verify_fs_stream.py --bundle $env:XTSC_TEST_BUNDLE
+py -3 bootstrap/verify_file_lifetime.py --bundle $env:XTSC_TEST_BUNDLE
+py -3 bootstrap/verify_prof.py --bundle $env:XTSC_TEST_BUNDLE
+py -3 bootstrap/verify_string_return.py --bundle $env:XTSC_TEST_BUNDLE
+py -3 bootstrap/verify_scoped_storage.py --bundle $env:XTSC_TEST_BUNDLE
+py -3 bootstrap/verify_buffer_return.py --bundle $env:XTSC_TEST_BUNDLE
+py -3 bootstrap/verify_record_return.py --bundle $env:XTSC_TEST_BUNDLE
+py -3 bootstrap/verify_local_closure.py --bundle $env:XTSC_TEST_BUNDLE
+py -3 bootstrap/verify_callback_borrow.py --bundle $env:XTSC_TEST_BUNDLE
+py -3 bootstrap/verify_callback_return.py --bundle $env:XTSC_TEST_BUNDLE
 py -3 bootstrap/verify_task_io.py --bundle $env:XTSC_TEST_BUNDLE
 py -3 bootstrap/verify_strings.py --bundle $env:XTSC_TEST_BUNDLE
 py -3 bootstrap/verify_async_connect.py --bundle $env:XTSC_TEST_BUNDLE
@@ -84,17 +93,51 @@ py -3 bootstrap/verify_windows.py --bundle $env:XTSC_TEST_BUNDLE --incremental -
 
 [元数据专项](verify_fs_stat.py)检查只读字段、类型收窄、普通文件大小和修改时间、文件移走、带尾部分隔符的条目、非法路径和目录遍历。Windows 用目录联接验证重解析点，macOS 另测断链、FIFO、4 GiB 以上稀疏文件、负时间戳和非特权用户的访问拒绝。macOS v79 完整门禁还固定两份 Windows 覆盖模块并用 `test_standard_library.py` 比较两端的导出类型和重载。Windows 原生验证需使用包含 `fs.stat` 的新包。
 
-v80 增加[流式文件专项](verify_fs_stream.py)和[工作池 I/O 专项](verify_task_io.py)。使用两代编译器对照空文件、短读、整块、超出 16 MiB、旧文件保留和跨线程等待。后者需要本机回环权限。macOS 还通过进程文件大小限制模拟部分写入后失败，并可用以下命令复验 ASan 与 UBSan。Windows 本机回归需用包含这两项功能的新包。
+v89 的[回调返回专项](verify_callback_return.py)覆盖具名函数、捕获箭头、括号嵌套、静态泛型、字段顺序、多个并存结果、重复引用、缓存保留和仅改函数体后的失效。macOS 在空闲机器上用 `python3 -B bench/callback_http.py --previous target/self-host/work-2-v88-r2-candidate --candidate target/self-host/work-2-v89-r2-candidate --output target/self-host/next-http.json` 复测动态正文及跨请求保存路径。
+
+v90 的[异步生命周期专项](verify_async_lifetime.py)核对重复等待、分支、循环、缓冲区初始化、实际存活帧数和文件传输。在空闲的 macOS 机器运行 `python3 -B bench/async_lifetime.py --previous target/self-host/work-2-v89-r2-candidate --candidate target/self-host/work-2-v90-r1-candidate --output target/self-host/next-async.json`。默认单工作线程、96 个任务，每个句柄等待两次。计时进程与帧计数进程分开运行。
+
+v91 的[静态分配专项](verify_explain_alloc.py)核对文本与 JSON、导入和泛型实例的源码范围、拒绝组合、C 返回目标、异步帧复用和实际分配量。对照 128 与 129 字节的局部 Buffer，确认内联和补齐边界。使用 `xtsc examples/explain-alloc.xts --explain-alloc --json` 获取报告。真实宿主的 `allocationCommand` 应为 `string-result -> local`。
+
+v92 的[字符串借用专项](verify_string_borrow.py)核对参数独立性、不可变别名、重载、泛型转发、UTF-16 边界、逃逸和仅改函数体时的缓存失效。在真实宿主输出中核对 `stringBorrow` 为 `string-borrow -> borrowed`。在空闲 macOS 主机执行 `python3 -B bench/string_borrow.py --previous target/self-host/work-2-v91-r3-candidate --candidate target/self-host/work-2-v92-r1-candidate --output target/string-borrow.json`，比较相同输入的直接读取和跨函数调用。运行指标在计时进程外采集。
+
+v88 的[借用与最后使用点专项](verify_callback_borrow.py)验证逐参数借用、静态泛型、间接调用、跨模块缓存失效、嵌套分支和循环、别名、跨挂起读取与异步写入完成后的释放。[基准复现](../docs/performance-v88.md)
+
+v87 的[局部闭包专项](verify_local_closure.py)用两代编译器分别检查普通和分模块构建。验证局部调用、共享写入、泛型实例、循环、跨作用域保存、记录简写字段、取地址、32 和 33 个捕获的边界，以及更改函数体后的缓存失效。使用 `--sanitize` 时还会检测作用域退出和函数返回后的非法访问。
+
+v86 的[返回字段专项](verify_record_return.py)验证普通记录、泛型联合、同一记录中的字符串和 Buffer、部分字段逃逸、64 与 65 个 UTF-16 码元、8 至 12 个字段的回退、间接调用和仅修改函数体时的缓存失效。GC 压力测试在循环间保留记录，避免局部字段优化消除测试负载。
+
+v85 的[Buffer 跨函数专项](verify_buffer_return.py)验证逐参数借用、括号与别名、返回转移、函数值和捕获、内联边界、跨模块增量失效、原生导出拒绝与标准库替换。加 `--sanitize` 后同时验证协程写入尚未完成时的失败清理与回滚。
+
+v84 的[局部存储专项](verify_scoped_storage.py)覆盖多个读取结果、跨挂起别名、放弃结果、覆盖标准库后缓存失效、异步写入未完成时的退出和回滚，以及局部 Map 与整数 Set 的自动清理。
+
+v83 的[返回字符串专项](verify_string_return.py)分别编译同步和异步入口，用 `--metrics` 核对 50 万轮的输出、累计分配和 GC 次数。另测跨模块冷暖缓存及编辑失效、C 导出拒绝、64 与 65 个 UTF-16 码元、长结果释放、函数值、集合、闭包跨挂起与求值顺序。GC 和 prof 压力用例继续通过记录携带字符串，确保仍然发生真实回收。
+
+v82 新增[统计专项](verify_prof.py)。在整程序和增量构建中交替开启和关闭 `--metrics`，验证两种模式独立缓存、返回码、参数及输出流。对照只读采样、跨模块分配、局部集合释放、事件循环收集、文件和回环监听的实际状态。工作池专项另在文件传输阻塞期间验证 `pendingFileTransfers` 从 1 回到 0。ASan 假栈可能禁用保守收集，GC 回收断言在正常 Release 构建运行。
+
+v81 新增[文件生命周期专项](verify_file_lifetime.py)，覆盖 256 次循环、临时和别名清理、返回时的责任转移、原地更新、跨挂起读取、借用任务与静态拒绝。v80 增加[流式文件专项](verify_fs_stream.py)和[工作池 I/O 专项](verify_task_io.py)。使用两代编译器对照空文件、短读、整块、超出 16 MiB、旧文件保留和跨线程等待。后者需要本机回环权限。macOS 还通过进程文件大小限制模拟部分写入后失败，并可用以下命令复验 ASan 与 UBSan。Windows 本机回归需用包含这两项功能的新包。
 
 ```sh
 export XTSC_CC=/opt/homebrew/opt/llvm/bin/clang
-python3 bootstrap/verify_fs_stream.py --bundle target/self-host/work-2-v80-r1-candidate --sanitize
-python3 bootstrap/verify_task_io.py --bundle target/self-host/work-2-v80-r1-candidate --sanitize
+python3 bootstrap/verify_fs_stream.py --bundle target/self-host/work-2-v92-r1-candidate --sanitize
+python3 bootstrap/verify_file_lifetime.py --bundle target/self-host/work-2-v92-r1-candidate --sanitize
+python3 bootstrap/verify_prof.py --bundle target/self-host/work-2-v92-r1-candidate --sanitize
+python3 bootstrap/verify_string_return.py --bundle target/self-host/work-2-v92-r1-candidate --sanitize
+python3 bootstrap/verify_scoped_storage.py --bundle target/self-host/work-2-v92-r1-candidate --sanitize
+python3 bootstrap/verify_buffer_return.py --bundle target/self-host/work-2-v92-r1-candidate --sanitize
+python3 bootstrap/verify_record_return.py --bundle target/self-host/work-2-v92-r1-candidate --sanitize
+python3 bootstrap/verify_local_closure.py --bundle target/self-host/work-2-v92-r1-candidate --sanitize
+python3 bootstrap/verify_callback_borrow.py --bundle target/self-host/work-2-v92-r1-candidate --sanitize
+python3 bootstrap/verify_callback_return.py --bundle target/self-host/work-2-v92-r1-candidate --sanitize
+python3 bootstrap/verify_task_io.py --bundle target/self-host/work-2-v92-r1-candidate --sanitize
+python3 bootstrap/verify_async_lifetime.py --bundle target/self-host/work-2-v92-r1-candidate --sanitize
+python3 bootstrap/verify_explain_alloc.py --bundle target/self-host/work-2-v92-r1-candidate
+python3 bootstrap/verify_string_borrow.py --bundle target/self-host/work-2-v92-r1-candidate --sanitize
 ```
 
 路径和进程信息专项使用两代编译器覆盖整程序与分模块构建。注册表测试在临时目录复制编译器源码并追加 28 个模块，检查别名先于隐式 `std`、组合与直接导入、补全、实际编译对象数和缓存命中。切换 `--std` 后，即使源码路径与依赖边不变，C/ABI 缓存也应区分普通模块与标准模块。临时模块不会写入便携包。
 
-下文的 VS Code 隔离宿主步骤也可用于这个版本。扩展版本使用 `0.1.66`，测试入口改为 `editors/vscode/test/standard-host.js`，在 `workspace/xts-std-*/result.json` 检查子模块补全、导入编辑、类型拼写和真实定义路径。宿主会验证 `bytes`、`fs` 的组合导入，以及 `fromUtf8`、`readText`、`writeText`、两个 `readBytes` 重载、`writeBytes`、`fileSize` 的两种路径重载、`listDirectory` 的两个安全重载以及 `stat`、`FileStream`、`openRead`、`readAsync` 和带长度的 `writeAsync` 的声明跳转位置。
+下文的 VS Code 隔离宿主步骤也可用于这个版本。扩展版本使用 `0.1.78`，测试入口改为 `editors/vscode/test/standard-host.js`，在 `workspace/xts-std-*/result.json` 检查子模块补全、导入编辑、类型拼写和真实定义路径。宿主会验证回调返回记录的字段补全、同步回调的调用跳转、模块函数返回的 Buffer 成员补全、局部闭包的 `: () => usize` 推导提示、普通记录返回函数跳转、`text: string` 字段补全、Buffer 返回值的 `length` 字段提示和函数跳转、集合别名的 `get` 签名、`render(i).length` 到原声明的跳转、`prof` 三个采样函数的补全与定义跳转、文件流 `read` 方法提示、`bytes`、`fs` 的组合导入，以及 `fromUtf8`、`readText`、`writeText`、两个 `readBytes` 重载、`writeBytes`、`fileSize` 的两种路径重载、`listDirectory` 的两个安全重载以及 `stat`、`FileStream`、`createReadableStream`、`readAsync` 和带长度的 `writeAsync` 的声明跳转位置。
 
 ### Windows 离线恢复
 
@@ -358,7 +401,7 @@ XTSC_TEST_BUNDLE=target/self-host/next node --test editors/vscode/test/*.test.js
 已验收的构建包可用 `install.py` 安装到当前用户目录。安装器校验资源标记和 `report.json` 中的 stage2 摘要，复制完整包到 `~/.local/share/xtsc/versions/`，切换 `current`，并建立 `~/.local/bin/xtsc`。随后用安装后的路径执行一次包资源检查。
 
 ```sh
-python3 -B bootstrap/install.py --bundle target/self-host/work-2-v80-r1-candidate
+python3 -B bootstrap/install.py --bundle target/self-host/work-2-v92-r1-candidate
 xtsc --check --json examples/main.xts
 ```
 
@@ -367,18 +410,18 @@ xtsc --check --json examples/main.xts
 将 VS Code 的 `staticTs.compilerPath` 指向包内 `stage2/xtsc` 即可使用诊断、类型提示和命名空间补全。Rust 工作区构建、macOS v78 及以上自举包和[当前 Windows 自举包](#windows-常驻检查服务)提供常驻 `xtsc check-server`，旧版 stage2 不支持时自动回退到单次命令。可用以下命令验收资源的查找、覆盖和回退行为。
 
 ```sh
-python3 bootstrap/verify_bundle_resources.py target/self-host/work-2-v80-r1-candidate
+python3 bootstrap/verify_bundle_resources.py target/self-host/work-2-v92-r1-candidate
 ```
 
 ## 发布候选本机验收
 
-候选验收对照上一版包、由上一版重建的候选包以及由固定 seed 引导的恢复包。主脚本默认并行执行互相独立的套件，保留串行时的套件顺序、断言和报告结构。参考编译器用于词法、类型检查、C 生成、switch 和系统 API 差分。门禁在系统 PATH 中运行，显式选择 Clang 和 Node。[macOS 双路径基线](results/2026-12-14-macos-arm64-v79.json)
+候选验收对照上一版包、由上一版重建的候选包以及由固定 seed 引导的恢复包。主脚本默认并行执行互相独立的套件，保留串行时的套件顺序、断言和报告结构。参考编译器用于词法、类型检查、C 生成、switch 和系统 API 差分。门禁在系统 PATH 中运行，显式选择 Clang 和 Node。[macOS 双路径基线](results/2026-12-16-macos-arm64-v92.json)
 
 ```sh
 XTSC_CC=/opt/homebrew/opt/llvm/bin/clang python3 -B bootstrap/verify_candidate.py \
-  --previous target/self-host/work-2-v79-r2-candidate \
-  --candidate target/self-host/work-2-v80-r1-candidate \
-  --recovery target/self-host/work-2-v80-r1-recovery \
+  --previous target/self-host/work-2-v91-r3-candidate \
+  --candidate target/self-host/work-2-v92-r1-candidate \
+  --recovery target/self-host/work-2-v92-r1-recovery \
   --reference target/work-18-v65-reference/release/xtsc \
   --jobs 4 --output target/self-host/next-acceptance.json
 ```

@@ -238,11 +238,18 @@ or `os.sleep`. A worker uses a local fixed byte array for each transfer. The
 pool can run other work during the wait. Keep the streams open until the
 task completes.
 
-Use `fs-read-stream` inside an async function to read chunks until EOF. Only
-the first `chunk.bytesRead` bytes are valid. For output, call `fs.openWrite`
-and pass that byte count to `fs.writeAsync`. Call `fs.commit` after success
-or `fs.close` to discard the staged output. Open, commit and close run
-synchronously outside spawned workers.
+With v81, use `fs.open(path, "r")` and check `result.ok` before accessing
+`result.file`. Completion follows local aliases and the borrowed `file.stream`
+view. File and stream methods share a cursor. Use `await file.read()` for
+an owned chunk or `await file.readAll()` for up to 16 MiB by default.
+For reusable arrays, `fs-read-stream` inserts a loop with `readInto`.
+Only the first `chunk.bytesRead` bytes are valid.
+
+`fs.createReadableStream`, `fs.createWritableStream` and
+`fs.createReadWriteStream` return a checked result with an owning `.stream`.
+Call `writer.commit()` to publish staged output. Leaving scope automatically
+closes the handle and discards uncommitted output. The `rw` mode updates an
+existing file in place. Open, commit and close remain synchronous.
 
 ## Go to Definition
 
@@ -274,6 +281,55 @@ aliases and direct module imports still work. Module names use lowercase,
 functions and fields use lower camel case, and types use Pascal case.
 For example, `net.ipv6` returns `Ipv6Endpoint`. The Rust bootstrap subset
 exposes only `fs`, `os` and `time` as child modules.
+
+Use `import-prof` to import `prof` or `prof-memory` to print the managed heap
+usage in bytes. Completing `prof.me` inserts the import when needed. The
+`memory()`, `gc()` and `resources()` functions return read-only records.
+Run `xtsc run examples/prof.xts --metrics` for a separate JSON report on stderr.
+
+With v83, `xtsc run examples/string-return.xts --release --metrics` demonstrates
+caller-owned text storage. The result of `render(i)` is still a `string`.
+Go to Definition on that call navigates to the XTS function. The compiler
+selects storage during code generation, without new annotations or settings.
+
+With v90, [async-lifetime.xts](../../examples/async-lifetime.xts) shows two
+waits on the same task. The handle has type `Task<u8>` and both reads infer
+`u8`. Run `xtsc run examples/async-lifetime.xts --release` to see the result
+`42`. Independent byte arrays in different phases can share frame storage.
+The compiler keeps the original task result available through its last wait.
+
+With v89, [callback-return.xts](../../examples/callback-return.xts) passes a
+named function to `invoke` and wraps its result in a different record. Inlay hints
+and completion retain the declared `Reply` and `body: string` types. Run
+`xtsc run examples/callback-return.xts --release --metrics` to inspect the
+500,000 calls. Stored or shared values may require longer-lived storage.
+
+With v88, [borrowed-callback.xts](../../examples/borrowed-callback.xts)
+passes a closure through two functions. Go to Definition on `forward` and
+`twice` follows both declarations. [last-use.xts](../../examples/last-use.xts)
+shows a Buffer alias and the heap counters before and after its final use.
+Both examples use ordinary XTS types and require no lifetime annotations.
+
+With v87, [local-closure.xts](../../examples/local-closure.xts) shows the inferred
+type `: () => usize` for a local arrow. Storage is chosen by the compiler. Run
+`xtsc run examples/local-closure.xts --release --metrics` to see the allocation
+counts for 500,000 direct calls. Returning a closure can keep its captures alive.
+
+With v86, [record-return.xts](../../examples/record-return.xts) uses an ordinary
+record and a `Result<string, u8>` in the same loop. The compiler keeps these
+public types in hints and definitions even when it can use local storage for
+the returned fields. No additional annotation or setting is needed.
+
+With v85, [buffer-return.xts](../../examples/buffer-return.xts) passes
+`bytes.Buffer` through synchronous functions. Type hints and navigation retain
+the original XTS signature. Run `xtsc run examples/buffer-return.xts --release --metrics`
+to check the allocation counters for this example.
+
+With v84, open [scoped-collections.xts](../../examples/scoped-collections.xts)
+to see the inferred type and method completions for a local Map alias.
+[file.xts](../../examples/file.xts) shows a read result passed directly to
+`await writer.writeAll(chunk.data)`. Its backing bytes stay live through
+the write and are released at the end of each loop iteration.
 
 With a self-hosted compiler that ships `bytes.xts`, use `import-bytes` or
 accept a suggestion for `bytes.fr` or a type annotation such as `bytes.Bu`.
@@ -377,6 +433,8 @@ The self-hosted bundle supplies its own standard library and runtime. Checks
 run from the workspace folder.
 
 ## Commands
+
+- `XTS: Explain Allocations` runs `xtsc --explain-alloc` on the saved file and displays source locations, storage choices and release rules in XTS Output. It uses the configured compiler and `--std` path. It runs only on request and never launches the program. Requires v91 or newer. From v92, `string-borrow -> borrowed` means a checked synchronous parameter only reads the string during the call. This site covers argument passing. Check the producer separately (`string-result` or `string-join`) and run with `--metrics` for actual allocations.
 
 - `XTS: Check Current File` runs an immediate JSON check.
 - `XTS: Format Current File` runs VS Code's document formatting through `xtsc fmt --stdin`.

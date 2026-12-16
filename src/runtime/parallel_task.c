@@ -29,6 +29,9 @@ struct xts_parallel_scope {
 #ifdef XTS_TASK_FILES
   xts_task_pool *files;
   xts_async_file_request *transfers;
+#ifdef XTS_FILE_BUFFER
+  xts_owned_chunk *chunks;
+#endif
 #endif
 #ifndef _WIN32
   int signals[2];

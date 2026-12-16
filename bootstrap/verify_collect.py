@@ -664,7 +664,9 @@ fn main(): i32 {
     for flags in (("--release",), split):
         assert xtsc("run", source, "--cc", cc, *flags).stdout == ""
     xtsc(source, "--emit=c", "-o", generated)
-    assert "cleanup(xts_release_scoped_collection)" not in generated.read_text()
+    # Only the third set is confined to this scope, via an immutable alias.
+    expected_owners = int((sources / "examples/scoped-collections.xts").is_file())
+    assert generated.read_text().count("cleanup(xts_release_scoped_collection)") == expected_owners
 
     invalid = fixture("address-of-set-size.xts", SET_IMPORT + '''fn main(): void {
   const local = new Set<string>();

@@ -58,6 +58,7 @@ struct xts_async_loop {
   size_t watch_count, watch_capacity;
   bool running;
   xts_async_task *children;
+  struct xts_frame_buffer *buffers;
   xts_parallel_scope *parallel;
   void *http_state;
   void (*release_http)(xts_async_loop *);

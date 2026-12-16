@@ -32,6 +32,7 @@ fn startCache(graph: Graph, options: Options, attached: boolean): Ptr<u8> {
       // Use the same bytes as the parser, including all imports and stdlib overrides.
       cacheNumber(cache, options.kind as usize);
       if (attached) { cacheNumber(cache, 1); } else { cacheNumber(cache, 0); }
+      if (options.metrics) { cacheNumber(cache, 1); } else { cacheNumber(cache, 0); }
       cacheNumber(cache, graph.stdModule);
       cacheNumber(cache, graph.libraryCount);
       for (let i: usize = 1; i <= graph.libraryCount; i++) {
@@ -59,14 +60,14 @@ fn startCache(graph: Graph, options: Options, attached: boolean): Ptr<u8> {
 
 fn emitCached(graph: Graph, options: Options, stage: Stage, cache: Ptr<u8>, attached: boolean): Emission {
   unsafe(() => {
-    if (ptrIsNull(cache)) { return generateStaged(graph, stage, attached, options.kind); }
+    if (ptrIsNull(cache)) { return generateStaged(graph, stage, attached, options.kind, options.metrics); }
     const hit = cacheRestore(cache, stage.source.data, stage.header.data);
     if (hit != 0) {
       if (options.verbose) { traceCache("xtsc: C/ABI cache hit\n"); }
       return { status: 0, header: hit == 2 };
     }
     if (options.verbose) { traceCache("xtsc: C/ABI cache miss\n"); }
-    const generated = generateStaged(graph, stage, attached, options.kind);
+    const generated = generateStaged(graph, stage, attached, options.kind, options.metrics);
     if (generated.status == 0) {
       if (generated.header) { cacheStore(cache, stage.source.data, stage.header.data); }
       else { cacheStore(cache, stage.source.data, nullPtr()); }

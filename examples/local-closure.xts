@@ -1,0 +1,13 @@
+fn work(): usize {
+  let total: usize = 0;
+  for (let i: usize = 0; i < 500000; i++) {
+    const value = i;
+    const read = () => value;
+    total = total + read();
+  }
+  return total;
+}
+
+fn main(): void {
+  std.println(work());
+}

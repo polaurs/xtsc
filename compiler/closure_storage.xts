@@ -1,0 +1,123 @@
+// Children precede parents and local bindings precede all of their uses.
+// Walking backwards lets us prove a whole chain of immutable aliases in
+// one pass. Revisit callers only when a new parameter borrow is proven.
+import { ParsedSource, nodeAt, nodeCount, linkAt, hasParameterType } from "./parser.xts";
+import { moduleAt } from "./loader.xts";
+import { TypeContext, NodeFacts, typeAt, factsAt, captureAt, synchronousParameters } from "./check_types.xts";
+import { calloc, free, exit } from "./platform.xts";
+
+type Use = { called: boolean; retained: boolean; pinned: boolean; };
+
+fn markCalled(uses: Ptr<Use>, node: usize): void {
+  unsafe(() => {
+    const slot = ptrOffset(uses, node);
+    let use = ptrRead(slot); use.called = true; ptrWrite(slot, use);
+  });
+}
+
+fn pinCell(uses: Ptr<Use>, declaration: usize): void {
+  unsafe(() => {
+    const slot = ptrOffset(uses, declaration - 1);
+    let use = ptrRead(slot); use.pinned = true; ptrWrite(slot, use);
+  });
+}
+
+// A callback can only cross a call boundary through a proven parameter
+// of a direct synchronous XTS implementation. Neither the function name
+// nor the signature alone guarantees that the callback will not be saved.
+fn borrowArguments(types: TypeContext, file: ParsedSource, uses: Ptr<Use>, call: NodeFacts, args: usize): void {
+  unsafe(() => {
+    let parameter = synchronousParameters(types, call);
+    if (parameter == 0) { return; }
+    const target = moduleAt(types.graph, call.target).file;
+    for (let it = args; it != 0 && parameter != 0; it = linkAt(file, it).next) {
+      const entry = linkAt(target, parameter);
+      if (ptrRead(factsAt(types, call.target, entry.node)).borrowsCallback) {
+        markCalled(uses, linkAt(file, it).node);
+      }
+      parameter = entry.next;
+    }
+  });
+}
+
+fn scanModule(types: TypeContext, module: usize, file: ParsedSource): boolean {
+  unsafe(() => {
+    let changed = false;
+    const count = nodeCount(file);
+    if (count == 0) { return false; }
+    const empty: Use = { called: false, retained: false, pinned: false };
+    const uses = calloc(count, sizeOf(empty)) as Ptr<Use>;
+    if (ptrIsNull(uses)) { exit(70); }
+    for (let cursor = count; cursor != 0; cursor--) {
+      const i = cursor - 1;
+      const expr = nodeAt(file, i).syntax;
+      const slot = factsAt(types, module, i);
+      let fact = ptrRead(slot);
+      const use = ptrRead(ptrOffset(uses, i));
+      if (expr.kind == "call") {
+        if (fact.target == 0 && fact.intrinsic == 0) {
+          markCalled(uses, expr.callee);
+        } else if (fact.target != 0 && fact.intrinsic == 0 && expr.arguments != 0) {
+          borrowArguments(types, file, uses, fact, expr.arguments);
+        } else if (fact.intrinsic == 7) {
+          // addressOf may outlive a local callback. Only primitive cells
+          // are eligible, so we need not follow fields or array elements.
+          const arg = linkAt(file, expr.arguments).node;
+          const local = ptrRead(factsAt(types, module, arg)).local;
+          if (local != 0) { pinCell(uses, local); }
+        }
+      } else if (expr.kind == "identifier" || expr.kind == "group") {
+        // The checker can attach the local to the outermost group.
+        if (use.called && fact.conversion == 0) {
+          if (expr.kind == "group") { markCalled(uses, expr.child); }
+        } else if (fact.local != 0) {
+          const target = ptrOffset(uses, fact.local - 1);
+          let binding = ptrRead(target); binding.retained = true; ptrWrite(target, binding);
+        }
+      } else if (expr.kind == "binding") {
+        if (!expr.mutable && !fact.boxed && !use.retained && expr.initializer != 0) {
+          markCalled(uses, expr.initializer - 1);
+        }
+      } else if (expr.kind == "parameter" && !fact.boxed && !use.retained && !fact.borrowsCallback) {
+        if (hasParameterType(expr.typeNode)) {
+          const id = ptrRead(factsAt(types, module, expr.typeNode)).annotation;
+          if (id >= 9 && typeAt(types, id).kind == 19) {
+            fact.borrowsCallback = true; ptrWrite(slot, fact); changed = true;
+          }
+        }
+      } else if (expr.kind == "arrow" && fact.captures != 0) {
+        // Bound the size of each automatic environment. A retained
+        // environment pins every cell, even if another reader is local.
+        let size: usize = 0;
+        for (let it = fact.captures; it != 0; it = captureAt(types, it).next) { size++; }
+        fact.stackClosure = use.called && fact.conversion == 0 && size <= 32;
+        ptrWrite(slot, fact);
+        if (!fact.stackClosure) {
+          for (let it = fact.captures; it != 0; it = captureAt(types, it).next) {
+            pinCell(uses, captureAt(types, it).declaration);
+          }
+        }
+      }
+      if (fact.boxed) {
+        fact.stackCell = !use.pinned && fact.annotation >= 2 && fact.annotation <= 8;
+        ptrWrite(slot, fact);
+      }
+    }
+    free(uses as Ptr<u8>);
+    return changed;
+  });
+}
+
+// Start with no promises. Cycles and chains beyond the pass budget keep
+// heap storage. Skipping an optimization must never change the call ABI.
+export fn planClosures(types: TypeContext): void {
+  unsafe(() => {
+    for (let pass: usize = 0; pass < 8; pass++) {
+      let changed = false;
+      for (let module = types.graph.moduleCount; module > 0; module--) {
+        if (scanModule(types, module, moduleAt(types.graph, module).file)) { changed = true; }
+      }
+      if (!changed) { return; }
+    }
+  });
+}

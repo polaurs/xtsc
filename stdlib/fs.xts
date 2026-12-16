@@ -669,9 +669,14 @@ export type TextReadResult =
 | { readonly ok: true; text: string; }
 | { readonly ok: false; code: u8; };
 
-// The native entry owns these streams. A writer publishes only on commit.
+// The creating scope owns the handle. Staged writers publish only on commit.
 // Errors 15 and 16 mean closed/wrong mode and transfer in progress.
 export type FileStream = { readonly handle: usize; };
+export type File = { readonly stream: FileStream; };
+export type FileOpenResult =
+| { readonly ok: true; readonly file: File; }
+| { readonly ok: false; readonly code: u8; };
+
 export type OpenResult =
 | { readonly ok: true; readonly stream: FileStream; }
 | { readonly ok: false; readonly code: u8; };
@@ -680,7 +685,7 @@ export type ChunkResult =
 | { readonly ok: true; readonly bytesRead: usize; }
 | { readonly ok: false; readonly code: u8; };
 
-declare fn streamOpen(path: string, writing: boolean, handle: Ptr<usize>): u8 from "xts_file_open";
+declare fn streamOpen(path: string, mode: string, handle: Ptr<usize>): u8 from "xts_file_open";
 declare fn streamRead(handle: usize, destination: Ptr<u8>, capacity: usize, count: Ptr<usize>): u8 from "xts_file_read";
 declare fn streamWrite(handle: usize, data: Slice<u8>, length: usize): u8 from "xts_file_write";
 declare fn streamClose(handle: usize, publish: boolean): u8 from "xts_file_close";
@@ -689,17 +694,25 @@ export declare fn readAsync(stream: FileStream, destination: MutSlice<u8>): Chun
 export declare fn writeAsync(stream: FileStream, data: Slice<u8>): FileWriteResult;
 export declare fn writeAsync(stream: FileStream, data: Slice<u8>, length: usize): FileWriteResult;
 
-fn openStream(path: string, writing: boolean): OpenResult {
+fn openStream(path: string, mode: string): OpenResult {
   unsafe(() => {
     let handle: usize = 0;
-    const code = streamOpen(path, writing, addressOf(handle));
+    const code = streamOpen(path, mode, addressOf(handle));
     if (code != 0) { return { ok: false, code: code }; }
     return { ok: true, stream: { handle: handle } };
   });
 }
 
-export fn openRead(path: string): OpenResult { return openStream(path, false); }
-export fn openWrite(path: string): OpenResult { return openStream(path, true); }
+export fn createReadableStream(path: string): OpenResult { return openStream(path, "r"); }
+export fn createWritableStream(path: string): OpenResult { return openStream(path, "w"); }
+export fn createReadWriteStream(path: string): OpenResult { return openStream(path, "rw"); }
+
+export fn open(path: string, mode: string): FileOpenResult {
+  const opened = openStream(path, mode);
+  if (!opened.ok) { return { ok: false, code: opened.code }; }
+  const file: File = { stream: opened.stream };
+  return { ok: true, file: file };
+}
 
 // A successful read of zero bytes means EOF. Empty destinations are invalid.
 export fn readInto(stream: FileStream, destination: MutSlice<u8>): ChunkResult {

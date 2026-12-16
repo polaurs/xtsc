@@ -1,6 +1,6 @@
 # XTS 项目状态
 
-更新于 2026-12-14。XTS 是面向系统编程的静态 TypeScript 方言。自举宿主包括 macOS arm64 和 Windows x64。两个宿主都可以从固定 Rust seed 离线恢复，也可以从同平台已验证的 stage2 自编。正式发布流程仍待切换。
+更新于 2026-12-16。XTS 是面向系统编程的静态 TypeScript 方言。自举宿主包括 macOS arm64 和 Windows x64。两个宿主都可以从固定 Rust seed 离线恢复，也可以从同平台已验证的 stage2 自编。正式发布流程仍待切换。
 
 [Windows x64 候选包](../bootstrap/README.md#windows-x64) 已验证 stage2 与 stage3 产物一致、诊断及格式化、原生 `.exe`、`.obj`、`.dll` 和 C 头文件导出。文件、进程、时钟、异步任务、TCP、UDP 和 HTTP 的本机示例由 [Windows 验收脚本](../bootstrap/verify_windows.py) 覆盖。下文的 Darwin 缓存、POSIX 接口和 macOS 验收记录仍限于原宿主。
 
@@ -19,18 +19,26 @@
 | 字段简写与借用记录 | `{ head, body }` 用同名变量初始化字段。具名记录的 `readonly Slice<T>` 字段可随同步 XTS 参数传递，记录的生命期受调用约束。 | [示例](../examples/borrowed-request.xts) · [验证](../bootstrap/verify_borrowed_records.py) |
 | 原生动态对象 | `v_object` 支持共享引用、嵌套对象、点号和字符串下标读写。读取得到 `v_value`，提取具体类型时检查标签。`Object.hasOwn` 区分缺失与显式 `undefined`。运行库按需链接。 | [示例](../examples/v-object.xts) · [规格](spec.md#216-原生动态对象) · [验证](../bootstrap/verify_v_object.py) |
 | 原生函数值 | 支持函数值传参、返回和跨 XTS 模块间接调用。函数类型可写为 `(value: i32) => i32` 或具名别名。具名记录的只读函数字段可由闭包初始化，并通过成员调用。 | [回调记录示例](../examples/callable-records.xts) · [函数值规格](spec.md#29-原生函数值) · [专项验收](../bootstrap/verify_callable_records.py) |
-| 原生闭包 | 箭头可读写外层共享绑定并由函数返回。工厂各次调用和每次执行局部声明的存储独立。捕获存储和环境随最外层原生入口正常退出回收。 | [闭包示例](../examples/closures.xts) · [函数值规格](spec.md#29-原生函数值) |
+| 原生闭包 | 箭头可读写外层共享绑定并由函数返回。工厂各次调用和每次执行局部声明的存储独立。局部调用和已证明只借用回调的直接同步调用可用栈环境。共享变量是否放到栈上取决于全部相关闭包和取地址操作。 | [局部闭包](../examples/local-closure.xts) · [逃逸闭包](../examples/closures.xts) · [专项](../bootstrap/verify_local_closure.py) · [函数值规格](spec.md#29-原生函数值) |
 | 类型和组合 | `type` 声明按值复制的记录，以及字符串或布尔标签的判别联合，嵌套记录用字面量初始化。记录、联合和接口字段可标记 `readonly`。纯字段 `interface` 支持多个 `extends` 基接口，以声明顺序投影字段。接口仍能声明和继承方法签名，记录只能提供字段。判别联合支持不可变绑定收窄与穷尽 switch。标准库二态结果用 `.ok` 收窄，可写 `if result.ok { ... }`。原生 `class` 支持字符串、数值与布尔字段、构造器和直接实例方法。v22 支持类内联多层具名记录，叶子可为数值或布尔类型。读取坐标为值副本，对实例别名写入会更新同一玩家。分开构造的实例可独立修改，别名和函数返回值保留共享写入。 | [类内联坐标](../examples/player-position.xts) · [类字符串字段](../examples/Player.xts) · [组合设计](adr/0004-composition.md) · [引用类](../examples/Counter.xts) · [记录组合](../examples/composition.xts) · [接口验收](../bootstrap/verify_interface.py) · [switch 验收](../bootstrap/verify_switch.py) |
 | 空值和可选参数 | `T \| null` 接受显式空值。尾部 `value?: T` 省略时取 `null`。在非空分支可直接使用局部变量；`v!` 在空值处报告文件和行。可空标量传给 `std.println` 会打印其值或一行 `null`。 | [可选参数](../examples/nullable.xts) · [断言与打印](../examples/non-null.xts) · [可空类型专项](../bootstrap/verify_nullable.py) |
-| 标准库入口 | 默认可用 `std.println`、`std.json.parse` 等。支持 `import { collect, json, res, strings } from "std"`。13 个模块名全小写，函数和字段用小驼峰，类型用大驼峰。 | [规则与兼容范围](spec.md#标准库入口与大小写) · [示例](../examples/standard-library.xts) · [注册表扩展测试](../bootstrap/verify_standard_registry.py) |
+| 标准库入口 | 默认可用 `std.println`、`std.json.parse` 等。支持 `import { collect, json, res, strings } from "std"`。14 个模块名全小写，函数和字段用小驼峰，类型用大驼峰。 | [规则与兼容范围](spec.md#标准库入口与大小写) · [示例](../examples/standard-library.xts) · [注册表扩展测试](../bootstrap/verify_standard_registry.py) |
+| 跨函数字符串 | 同步具名函数返回的临时模板、拼接和数字文本可直接写入调用方的局部存储。支持 XTS 跨模块调用及同步函数值转发。可能逃逸的结果保持原寿命。 | [设计](adr/0009-static-ownership-and-string-returns.md) · [示例](../examples/string-return.xts) · [验收](../bootstrap/verify_string_return.py) |
+| 字符串参数借用 | 逐形参判断同步长度读取和不可变别名转发，允许跨模块调用和已实例化泛型。保留行为不明的值沿用原寿命。 | [示例](../examples/string-borrow.xts) · [专项](../bootstrap/verify_string_borrow.py) |
+| 同步回调返回值 | 函数值可将新构造的文本写入调用方存储。通过唯一的包装路径，普通记录之间可以按不同的字段顺序转发。缓存、捕获和写入外部的值保留原寿命。 | [规格](spec.md#同步回调返回值) · [示例](../examples/callback-return.xts) · [专项](../bootstrap/verify_callback_return.py) |
+| 记录与联合的返回字段 | 同步具名函数直接返回记录字面量时，字符串、Buffer 的生命周期可以逐字段分析。已支持单态化泛型、不逃逸的局部别名和 `Result<T, E>` 分支。 | [规格](spec.md#记录和判别联合的返回字段) · [示例](../examples/record-return.xts) · [验收](../bootstrap/verify_record_return.py) |
+| 跨函数 Buffer | 对已证明不会被保留的同步具名函数参数，编译器允许按参数借用。构造、切片和拼接结果可直接写入调用方存储，最多 128 字节内联。不可变别名可跨挂起保留，无法证明时沿用原寿命。 | [设计](adr/0009-static-ownership-and-string-returns.md#v85-跨函数-buffer-借用与返回) · [示例](../examples/buffer-return.xts) · [验收](../bootstrap/verify_buffer_return.py) |
+| 局部存储 | 文件 `read` 和 `readAll` 生成的非逃逸缓冲区由协程帧持有，挂起期间保持有效。同步函数中的局部 Map 和 Set 可通过不可变别名使用，由原绑定统一释放。 | [设计](adr/0009-static-ownership-and-string-returns.md#v84-文件缓冲区与局部集合) · [文件](../examples/file.xts) · [集合](../examples/scoped-collections.xts) · [验收](../bootstrap/verify_scoped_storage.py) |
+| 静态分配说明 | `--explain-alloc` 显示存储、分配条件、释放规则和可定位的未证明引用。可选 `--json`。VS Code 可执行 `XTS: Explain Allocations`。 | [示例](../examples/explain-alloc.xts) · [协议](spec.md#静态分配说明) |
+| 运行时统计 | `prof.memory()` 读取进程 RSS 和本线程托管堆，`prof.gc()` 读取回收与停顿，`prof.resources()` 查询当前入口句柄。`--metrics` 在程序正常返回时向 stderr 写一行 JSON。 | [字段口径](spec.md#运行时统计-prof) · [示例](../examples/prof.xts) · [统计专项](../bootstrap/verify_prof.py) |
 | 原生 Map | 使用 `collect.Map`、`std.collect.Map` 或从 `"collect"` 具名导入。五种键和七种值可组成 35 个具体 Map 类型，`get` 缺键时返回 `null`。字符串键按 UTF-16 内容匹配，赋值和传参共享同一实例。能证明局部使用的实例可在退出作用域时释放桶和键。`forEach` 按插入顺序传入值和键。 | [多类型示例](../examples/typed-map.xts) · [标准库实现](../stdlib/collect.xts) · [集合专项](../bootstrap/verify_collect.py) |
-| 原生 Set | 使用 `collect.Set`、`std.collect.Set` 或从 `"collect"` 具名导入，支持 Map 的五种键类型。重复加入只保留一个元素。`forEach` 按插入顺序访问元素，遍历期间增删会在回调返回时报错。引用别名共享修改，字符串按 UTF-16 内容比较。编译器可提前释放能证明局部使用的字符串 Set。 | [示例](../examples/set.xts) · [集合专项](../bootstrap/verify_collect.py) |
+| 原生 Set | 使用 `collect.Set`、`std.collect.Set` 或从 `"collect"` 具名导入，支持 Map 的五种键类型。重复加入只保留一个元素。`forEach` 按插入顺序访问元素，遍历期间增删会在回调返回时报错。引用别名共享修改，字符串按 UTF-16 内容比较。编译器可提前释放能证明局部使用的字符串和整数 Set。 | [示例](../examples/set.xts) · [集合专项](../bootstrap/verify_collect.py) |
 | 数值与字符串 | 支持 binary64 `number`、`u8`、`u32`、`i32`、`usize`、`boolean` 和 UTF-16 `string`。`as` 提供受检的精确数值转换：`u8`、`u32`、`i32` 可无损转为 `number`，`usize` 仅在不超过 `2^53` 时转为 `number`；整数之间检查符号与范围，`number` 转整数检查有限、整数及目标范围。整数支持位运算与移位，移位量越界时触发 trap。基本类型支持 `.toString()`、字符串 `+` 和模板插值，表达式按源码顺序求值。 | [位运算示例](../examples/bitwise.xts) · [标量生成](../compiler/c_scalar.xts) · [C 生成验收](../bootstrap/verify_codegen.py) |
 | JSON | 原生 `json.stringify` 支持类、记录、标量容器和[字符串键 Map](../examples/map-json.xts)。`parse` 返回判别联合，容器按需访问。 | [JSON 规格](spec.md#25-json-标准模块) · [OC 示例](../examples/json.xts) · [JSON 专项](../bootstrap/verify_json.py) |
 | TCP | `net` 在 macOS arm64 和 Windows x64 提供同步 IPv4 和 IPv6 TCP。支持监听、连接、接受连接、按字节数读写、EOF 和关闭。句柄由同一运行库实例的当前线程入口持有，入口正常返回时清理仍打开的套接字。 | [IPv6 回环](../examples/net-ipv6-loopback.xts) · [IPv4 回环](../examples/net-loopback.xts) · [接口规格](spec.md#28-原生-tcp-标准模块) |
 | UDP | `net` 在 macOS arm64 和 Windows x64 提供同步 IPv4 和 IPv6 UDP。支持绑定、发送和单条接收，返回来源、已写入字节数及截断状态。空报文和零接收容量仍有明确的报文边界。IPv6 来源地址按值返回，可直接用于回包。 | [IPv6 回环](../examples/net-udp-ipv6-loopback.xts) · [IPv4 回环](../examples/net-udp-loopback.xts) · [接口规格](spec.md#210-原生-udp-数据报) |
 | 原生异步 | macOS arm64 和 Windows x64 可执行程序支持具名异步函数、跨 XTS 模块调用、布尔和数值传参与返回、直接 `await os.sleep(ms)`。`await` 支持函数体最外层的语句、绑定初始化和返回。事件循环使用单线程无栈协程。两种构建模式共用异步运行库。 | [示例](../examples/async-functions.xts) · [规格](spec.md#211-原生异步入口与定时器) · [专项](../bootstrap/verify_async.py) |
-| 并行任务 | `task.spawn` 将具名同步或异步函数提交给 pthread 池，在原事件循环中 `await` 标量结果。异步工作任务等待定时器时归还线程，macOS v80 也支持等待 TCP 和文件传输，完成后可换线程恢复同一帧。句柄离开作用域且调度器完成通知后回收帧，入口退出前收尾未等待的任务。 | [同步示例](../examples/task-spawn.xts) · [异步示例](../examples/task-async.xts) · [专项](../bootstrap/verify_task_spawn.py) |
+| 并行任务 | `task.spawn` 将具名同步或异步函数提交给 pthread 池，在原事件循环中 `await` 标量结果。异步工作任务等待定时器时归还线程，macOS v80 也支持等待 TCP 和文件传输，完成后可换线程恢复同一帧。最后一次等待后可释放调用方句柄，调度器也完成通知后回收帧。分阶段使用的同型字节数组可复用帧字段，入口退出前收尾未等待的任务。 | [同步示例](../examples/task-spawn.xts) · [异步示例](../examples/task-async.xts) · [专项](../bootstrap/verify_task_spawn.py) |
 | 异步 TCP 主动连接 | 两端自举驱动支持 `await net.connectAsync(endpoint)` 和带 `u32` 毫秒超时的形式，覆盖 IPv4 和 IPv6。成功后由调用方关闭流。 | [回环示例](../examples/net-async-connect.xts) · [规格](spec.md#212-异步-tcp-收发) · [专项](../bootstrap/verify_async_connect.py) |
 | 异步 TCP | 已建立的 IPv4/IPv6 TCP 流支持 `await net.readAsync` 和 `await net.writeAsync`，以本地固定字节数组为缓冲区。读写均可设截止时间，TCP 就绪和定时器共用单线程事件循环。 | [回环示例](../examples/net-async-loopback.xts) · [规格](spec.md#212-异步-tcp-收发) · [专项](../bootstrap/verify_async_tcp.py) |
 | 异步 TCP 服务端 | 支持 `await net.acceptAsync`、分支和循环体内的 `await`、带截止时间的读取，以及 `os.workers` 的固定连接处理容量。 | [多客户端示例](../examples/net-async-server.xts) · [规格](spec.md#213-异步-tcp-服务端) · [专项](../bootstrap/verify_async_server.py) |
@@ -39,7 +47,7 @@
 | 通用标准库 | `std` 提供 `print`、`println`、取整、幂、对数、三角函数、欧氏距离和浮点余数。`abs` 有 `number` 和 `i32` 重载，`i32` 最小值触发溢出 trap。 | [标准库](../stdlib/std.xts) · [数学示例](../examples/math.xts) · [数学验收](../bootstrap/verify_std.py) |
 | 时间 | `time` 提供 Unix 毫秒、单调纳秒、Gregorian UTC 正向与反向换算、ISO 和可读格式化。`DateTime.year` 覆盖完整 `usize` 秒输入范围，纪元前墙钟触发溢出 trap，UTC 日历计算独立于宿主时区。 | [时间模块](../stdlib/time.xts) · [时间示例](../examples/time.xts) · [时间验收](../bootstrap/verify_time.py) |
 | 操作系统 | `os.sleepMillis` 阻塞当前线程，macOS 在 `EINTR` 后等待剩余时长，Windows 使用系统休眠接口，`await os.sleep` 通过事件循环挂起协程。`os` 提供子进程启动和 stdout 捕获。 | [系统模块](../stdlib/os.xts) · [进程验收](../bootstrap/verify_process.py) |
-| 文件流 | macOS v80 允许同步或异步分块读写。写流显式提交后替换目标，关闭则放弃。计算任务可等待已打开的文件和 TCP 流。Windows 待复验。 | [接口](spec.md#文件流) · [同步复制](../examples/fs-stream.xts) · [异步复制](../examples/task-io.xts) · [TCP 回环](../examples/task-tcp.xts) |
+| 文件流 | v81 通过文件方法和流工厂读写。局部文件在离开作用域时释放。暂存写入显式提交，`rw` 原地更新。计算任务可等待已打开的文件和 TCP 流。Windows 待复验。 | [接口](spec.md#文件流) · [文件方法](../examples/file.xts) · [同步复制](../examples/fs-stream.xts) · [异步复制](../examples/task-io.xts) · [TCP 回环](../examples/task-tcp.xts) |
 | 二进制文件 | `fs.readBytes` 返回独立的 `bytes.Buffer`，`fs.writeBytes` 写出实际字节。默认读取上限 16 MiB，超限返回 14。 | [接口](spec.md#二进制文件) · [复制示例](../examples/windows/copy-bytes.xts) · [验收](../bootstrap/verify_fs_bytes.py) |
 | 字节缓冲区与文本文件 | `bytes.Buffer` 支持复制、UTF-8 编解码、按字节读取、切片和拼接。`fs.readText` 默认上限 16 MiB，`fs.writeText` 使用临时文件原子替换，保留 BOM 和换行。 | [接口](spec.md#字节缓冲区与文本文件) · [示例](../examples/bytes.xts) · [文件验收](../bootstrap/verify_fs_text.py) |
 | 路径与进程信息 | `path` 提供 `join`、`normalize`、`dirname`、`basename`、`extname` 和 `isAbsolute`。两个平台的 `os` 提供 `argCount`、`arg`、`env`、`cwd`、`platform`。空参数和空环境变量均保留为空串。 | [规格](spec.md#路径与进程信息) · [配置路径](../examples/windows/config-path.xts) · [路径验收](../bootstrap/verify_path.py) · [进程信息验收](../bootstrap/verify_os_context.py) |
@@ -50,7 +58,7 @@
 
 ## 编译和运行
 
-`compiler/driver.xts` 加载静态模块图，完成绑定、类型检查及 C11 生成，再由 Clang 和系统链接器产出机器码。纯原生程序使用随产物按需生成的 C 运行库和系统库，直接遵循 C ABI 和宿主系统调用约定。能证明局部使用的小对象和临时字符串可在退出作用域时回收。跨作用域的对象和文本由最外层原生入口的线程局部分配区持有。事件循环入口在分配超过阈值时从栈、寄存器和活动协程帧出发做保守标记，回收不可达的分配，批处理编译路径保持原有分配区语义。 [XTS C 后端](../compiler/codegen.xts) · [局部存储示例](../examples/local-storage.xts) · [运行库](../src/runtime)
+`compiler/driver.xts` 加载静态模块图，完成绑定、类型检查及 C11 生成，再由 Clang 和系统链接器产出机器码。纯原生程序使用随产物按需生成的 C 运行库和系统库，直接遵循 C ABI 和宿主系统调用约定。能证明局部使用的小对象和临时字符串可在退出作用域时回收。部分同步字符串返回值可直接写入调用方存储，可能逃逸的对象和文本由最外层原生入口的线程局部分配区持有。事件循环入口在分配超过阈值时从栈、寄存器和活动协程帧出发做保守标记，回收不可达的分配，批处理编译路径保持原有分配区语义。 [XTS C 后端](../compiler/codegen.xts) · [局部存储示例](../examples/local-storage.xts) · [运行库](../src/runtime)
 
 - `xtsc run` 构建并执行临时程序，可转发参数及退出码。macOS 输出可执行文件、`.o` 和 `.dylib`，Windows 输出 `.exe`、`.obj` 和 `.dll`，两个平台都能输出 C 源和 `.h`。`--emit=decl` 默认生成 `.d.xts`，调用方导入声明并链接对应原生产物。C 测试客户端已经验证动态库加载。 [驱动与 ABI 验收](../bootstrap/README.md#xts-驱动构建原生产物)
 - `--check` 也能把内嵌标准库源文件作为根模块检查。标准库输出内建函数按 `std` 身份解析，编辑器打开 `stdlib/std.xts` 时不再产生 `writeStdout` 缺失诊断。类型被当函数调用会使用稳定的 `type_not_callable` 诊断。 [类型检查验收](../bootstrap/verify_typecheck.py)
@@ -82,7 +90,53 @@ Windows x64 最近通过原生验收的候选包为 `dist/xtsc-windows-x64-fs-di
 
 P0 包在 10,104 行样本上分别运行 21 次，关闭缓存与热构建 p95 为 985 和 528 毫秒。热构建的 C/ABI 和目标文件均命中 21 次。旧版 `dist/xtsc-windows-x64` 及其无缓存基线保留作对照。[候选包与命中数据](../bootstrap/README.md#windows-整程序缓存) · [首版基线](../bootstrap/README.md#windows-x64-构建基线)
 
-macOS arm64 当前全局版本为 **v80-r1**，后续从 `work-2-v80-r1-candidate` 引导。v79-r2 与固定 seed 两条路径的 158 个输入一致，四份 stage2/stage3 编译器 SHA-256 均以 `129ec905c79f` 开头。完整门禁 70/70，编辑器 82/82，VS Code 0.1.66 已安装并在真实隔离宿主验证补全与跳转。仓库外运行文件复制示例冷编译 6 个模块，第二次全部命中。单计算线程 TCP 回环输出 `pong`。文件流与工作池 I/O 已通过两代编译器专项和 ASan、UBSan。Windows 仅做 API 对照与 8 个示例的 x64 COFF 交叉编译，原生验证待完成。[v80 基线](../bootstrap/results/2026-12-14-macos-arm64-v80.json) · [设计](adr/0006-native-async-runtime.md) · [文件流](spec.md#文件流)
+macOS arm64 当前全局版本为 **v92-r1**，后续从 `work-2-v92-r1-candidate` 引导。v91-r3 和固定 `seed-v3-switch` 的 182 项输入一致，四份 stage2/stage3 编译器 SHA-256 均以 `6bedcd25ed21` 开头。完整门禁 82/82，耗时 388.152 秒。编辑器 94/94，Rust 135/135。已安装扩展 0.1.78，真实隔离宿主核对局部返回与借用传参的分配说明。仓库外已验证冷热增量构建。Windows 驱动及 21 个示例通过 x64 COFF 交叉编译，原生复验待完成。[验收记录](../bootstrap/results/2026-12-16-macos-arm64-v92.json)
+
+将 [measure(text)](../examples/string-borrow.xts) 放大到 100 万次，v91 → v92 的 CPU 时间中位数为 12.84 → 8.37 ms，进程总耗时 16.51 → 14.51 ms，峰值 RSS 为 29.50 → 1.66 MiB。独立运行时统计显示累计托管分配为 21,777,780 → 0 字节。在 macOS arm64 上使用 Release 程序，预热一对后交替运行 9 对，包含启动和退出。计时关闭统计，另行使用 `--metrics` 测分配量。只代表这组短字符串。 [测量脚本](../bench/string_borrow.py) · [借用范围](adr/0009-static-ownership-and-string-returns.md#v92-跨函数字符串借用)
+
+macOS arm64 v91-r3 是 v92 的上一版。v90-r1 和固定 `seed-v3-switch` 两条路径的 180 项输入一致，四份 stage2/stage3 编译器 SHA-256 均以 `749dc398b288` 开头。完整门禁 81/81，耗时 322.785 秒。编辑器 93/93，Rust 135/135。已安装扩展 0.1.77，真实隔离宿主验证了 `XTS: Explain Allocations` 命令。仓库外验证文本、JSON 和冷热增量构建。Windows 驱动和 20 个示例通过 x64 COFF 交叉编译，原生复验待完成。[验收记录](../bootstrap/results/2026-12-16-macos-arm64-v91.json)
+
+[分配说明示例](../examples/explain-alloc.xts)的 JSON 查询耗时中位数为 6.32 ms，编译器入口为 188.84 ms，包含启动、分析、生成与读取输出。两代及消毒器构建对全部 84 个示例和编译器入口返回一致的报告或诊断。固定源码和标准库后，84 份有效输入的 C 输出与 v90 逐字节一致。仅 `bounds.xts` 按预期报告越界。[分析边界](adr/0009-static-ownership-and-string-returns.md#v91-解释编译器的存储选择)
+
+macOS arm64 v90-r1 是 v91 的上一版。v89-r2 和固定 `seed-v3-switch` 两条路径的 178 项输入一致，四份 stage2/stage3 编译器 SHA-256 均以 `d4b122250981` 开头。完整门禁 80/80，耗时 368.74 秒。编辑器 91/91，Rust 135/135。已安装扩展 0.1.76，真实隔离宿主验证了任务句柄及两次等待的类型提示。仓库外运行[示例](../examples/async-lifetime.xts)输出 `42`，热构建命中全部 4 个模块，复制 16,777,475 字节后哈希一致。Windows 驱动和 19 个示例完成 x64 COFF 交叉编译，原生复验待完成。[验收记录](../bootstrap/results/2026-12-16-macos-arm64-v90.json)
+
+单工作线程运行 96 个分阶段使用字节数组的任务，每个句柄等待两次。逐个等待时，v89 到 v90 峰值 RSS 中位数为 15.27 → 1.89 MiB，进程 CPU 为 6.66 → 4.82 ms。全部提交后再等待时，峰值 RSS 为 15.25 → 9.22 MiB，仍保留全部 96 帧。批量耗时的波动范围重叠。[测量方法及限制](adr/0009-static-ownership-and-string-returns.md#v90-实测)
+
+macOS arm64 v89-r2 是 v90 的上一版。v88-r2 和固定 `seed-v3-switch` 两条路径的 176 项输入一致，四份 stage2/stage3 编译器 SHA-256 均以 `f366b637cf49` 开头。完整门禁 79/79，耗时 362.99 秒。编辑器 90/90，Rust 135/135。已安装扩展 0.1.75，真实隔离宿主验证了回调返回记录的字段补全和跳转。仓库外热构建命中 2 个模块，复制 16,777,475 字节后哈希一致。Windows 驱动和 18 个示例完成 x64 COFF 交叉编译，原生复验待完成。[验收记录](../bootstrap/results/2026-12-16-macos-arm64-v89.json)
+
+[同步回调返回](../examples/callback-return.xts)运行 50 万轮，v88 到 v89 的进程 CPU 中位数为 9.56 → 7.98 ms，峰值 RSS 为 15.44 → 1.63 MiB。HTTP 动态响应峰值 RSS 从 7.20 降到 1.78 MiB，两版累计分配相同。保存第一份响应的对照组经过 4 次 GC 后仍可读回正确正文。[实现边界与实测](adr/0009-static-ownership-and-string-returns.md#v89-跨同步调用的返回值存储)
+
+macOS arm64 v88-r2 是 v89 的上一版。v87-r1 和固定 `seed-v3-switch` 两条路径的 174 项输入一致，四份 stage2/stage3 编译器 SHA-256 均以 `bbb16ae4ede8` 开头。完整门禁 78/78，耗时 383.548 秒。编辑器 89/89，Rust 135/135。已安装扩展 0.1.74，真实隔离宿主验证回调跳转及模块函数返回记录的字段补全。仓库外热构建命中 2 个模块，复制 16,777,475 字节后哈希一致。Windows 驱动和 17 个示例完成 x64 COFF 交叉编译，原生复验待完成。[验收记录](../bootstrap/results/2026-12-16-macos-arm64-v88.json)
+
+[跨函数回调](../examples/borrowed-callback.xts)运行 50 万轮，v87 到 v88 的进程 CPU 中位数 7.42 → 2.61 ms，峰值 RSS 11.45 → 1.64 MiB。[最后使用点](../examples/last-use.xts)允许在使用完局部缓冲区后提前释放。纯计算、HTTP 与编译开销仍需单独观察。[四版综合测试](performance-v88.md)
+
+macOS arm64 v87-r1 是 v88 的上一版。v86-r2 和固定 `seed-v3-switch` 两条路径的 171 项输入一致，四份 stage2/stage3 编译器 SHA-256 均以 `3149636d5368` 开头。完整门禁 77/77，耗时 343.036 秒。编辑器 88/88，Rust 135/135。已安装扩展 0.1.73，真实隔离宿主验证了闭包推导提示和具名函数跳转。仓库外冷编译 2 个模块，热构建全部命中，复制 16,777,475 字节后哈希一致。Windows x64 驱动和 15 个示例完成 COFF 交叉编译，待原生复验。[验收记录](../bootstrap/results/2026-12-16-macos-arm64-v87.json)
+
+[局部闭包](../examples/local-closure.xts)每版各运行 7 次，每次循环 50 万轮。同步峰值 RSS 中位数 11.45 → 1.64 MiB，托管对象分配 100 万次 → 0 次。返回闭包的对照组保持 100 万次分配。异步入口调用同一同步循环时，GC 1 → 0 次。[测量与边界](adr/0009-static-ownership-and-string-returns.md#v87-实测)
+
+macOS arm64 v86-r2 是 v87 的上一版。v85-r4 和固定 `seed-v3-switch` 两条路径的 169 项输入一致，四份 stage2/stage3 编译器 SHA-256 均以 `d22b104676e1` 开头。完整门禁 76/76，耗时 375.109 秒。编辑器 87/87，Rust 135/135。已安装扩展 0.1.72，真实隔离宿主验证了记录字段补全和函数跳转。仓库外冷编译 3 个模块，热构建全部命中，复制 16,777,475 字节后哈希一致。Windows x64 驱动和 14 个示例完成 COFF 交叉编译，待原生复验。[验收记录](../bootstrap/results/2026-12-16-macos-arm64-v86.json)
+
+[记录和联合字段](../examples/record-return.xts)的内存对照使用与直接返回相同的字符串。每版各运行 7 次，每次循环 50 万轮。同步入口中普通记录和 Result 的峰值 RSS 中位数均为 61.08 → 1.66 MiB。异步入口调用同一个同步函数时 GC 次数均为 11 → 0。[测量与边界](adr/0009-static-ownership-and-string-returns.md#v86-实测)
+
+macOS arm64 v85-r4 是 v86 的上一版。v84-r1 和固定 `seed-v3-switch` 两条路径的 167 项输入一致，四份 stage2/stage3 编译器 SHA-256 均以 `6e8573a7c0a2` 开头。完整门禁 75/75，耗时 394.887 秒。编辑器 86/86，Rust 135/135。已安装扩展 0.1.71，真实隔离宿主验证 Buffer 的字段补全和函数跳转。仓库外冷编译 3 个模块，热构建全部命中，复制 16,777,475 字节后哈希一致。Windows x64 驱动和 13 个示例完成 COFF 交叉编译，原生复验待完成。[验收记录](../bootstrap/results/2026-12-16-macos-arm64-v85.json)
+
+[Buffer 示例](../examples/buffer-return.xts)每版各运行 7 次。50 万轮短 Buffer 的同步入口峰值 RSS 中位数从 8.05 MiB 降至 1.64 MiB，异步入口从 7.11 MiB 降至 1.66 MiB。5 万轮长 Buffer 的同步入口从 27.81 MiB 降至 1.66 MiB，累计堆分配仍为 19,700,000 字节，退出时的占用降为 0。[统计口径和适用范围](adr/0009-static-ownership-and-string-returns.md#v85-实测)
+
+macOS arm64 v84-r1 是 v85 的上一版。v83-r2 和固定 `seed-v3-switch` 两条路径的 165 项输入一致，四份 stage2/stage3 编译器 SHA-256 均以 `b087c476ea13` 开头。完整门禁 74/74，耗时 322.902 秒。编辑器 85/85，Rust 135/135。已安装扩展 0.1.70，真实隔离宿主验证集合别名补全和调用跳转。仓库外冷编译 3 个模块，热构建全部命中，复制 16,777,475 字节后哈希一致。Windows x64 驱动与 12 个示例完成 COFF 交叉编译，原生复验待完成。[验收记录](../bootstrap/results/2026-12-15-macos-arm64-v84.json)
+
+[文件复制](../examples/file.xts)每版单次复制 256 MiB 加 17 字节，外部峰值 RSS 从 12.66 MiB 降至 1.92 MiB，GC 从 64 次降至 0 次。[集合示例](../examples/scoped-collections.xts)每版运行 7 次，同步入口峰值 RSS 中位数从 37.62 MiB 降至 1.98 MiB，异步入口从 5.78 MiB 降至 1.98 MiB。两种入口都调用同步函数。存在逃逸或无法证明生命周期时沿用原分配策略。[测量口径](adr/0009-static-ownership-and-string-returns.md#v84-文件缓冲区与局部集合)
+
+macOS arm64 v83-r2 是 v84 的上一版。v82-r1 和固定 seed 两条路径的 164 项输入一致，四份 stage2/stage3 编译器 SHA-256 均以 `2131f10c80e4` 开头。完整门禁 73/73，编辑器 84/84，Rust 135/135。VS Code 0.1.69 已安装，隔离宿主验证 `render(i).length` 定义跳转。仓库外冷编译 2 个模块，热构建全部命中。Windows x64 驱动和 11 个示例完成 COFF 交叉编译，原生复验待完成。[验收记录](../bootstrap/results/2026-12-15-macos-arm64-v83.json)
+
+[字符串返回示例](../examples/string-return.xts)在 Release 下运行 50 万次。两版各测 7 次，外部峰值 RSS 中位数从同步 61.06 MiB 降至 1.66 MiB，异步 7.14 MiB 降至 1.64 MiB。异步入口收集次数从 11 降至 0。两种入口都调用同步辅助函数。超长字符串仍需分配，能证明短期使用时会在作用域结束时释放。详见 [ADR 0009](adr/0009-static-ownership-and-string-returns.md)。
+
+macOS arm64 v82-r1 是 v83 的上一版。v81-r1 和固定 seed 路径的 163 项输入一致，四份 stage2/stage3 编译器 SHA-256 均以 `75aca9b3164b` 开头。完整门禁 72/72，编辑器 83/83，VS Code 0.1.68 已安装并通过隔离宿主自动导入、补全和跳转验收。仓库外冷构建编译 5 个模块，热构建全部命中。Windows x64 驱动与 9 个示例完成 COFF 交叉编译，待原生复验。[验收记录](../bootstrap/results/2026-12-15-macos-arm64-v82.json)
+
+同一份 256 MiB 加 17 字节的文件，单工作线程下用 `file` 复制时，进程峰值 14.80 MiB，收集 64 次。用 `task-io` 复用固定数组时，峰值 1.78 MiB，收集 0 次。两种方式分别测试 1 MiB 和 256 MiB 加 17 字节，四次 `peakRss` 均与外部 `wait4` 读数一致。每组单次运行，仅用于验证统计口径。
+
+macOS arm64 v81-r1 是 v82 的上一版。v80-r1 和固定 seed 的 159 项输入相同，四份 stage2/stage3 编译器 SHA-256 均以 `a165ed77974f` 开头。完整门禁 71/71，编辑器 83/83，VS Code 0.1.67 已安装并在隔离宿主验证。文件方法、固定数组和工作任务三种复制示例均通过仓库外冷、热增量运行。Windows x64 完成 API 对照和 9 个示例的 COFF 交叉编译，尚待原生复验。[验收摘要](../bootstrap/results/2026-12-15-macos-arm64-v81.json)
+
+macOS arm64 v80-r1 是 v81 的上一版。v79-r2 与固定 seed 两条路径的 158 个输入一致，四份 stage2/stage3 编译器 SHA-256 均以 `129ec905c79f` 开头。完整门禁 70/70，编辑器 82/82，VS Code 0.1.66 已安装并在真实隔离宿主验证补全与跳转。仓库外运行文件复制示例冷编译 6 个模块，第二次全部命中。单计算线程 TCP 回环输出 `pong`。文件流与工作池 I/O 已通过两代编译器专项和 ASan、UBSan。Windows 仅做 API 对照与 8 个示例的 x64 COFF 交叉编译，原生验证待完成。[v80 基线](../bootstrap/results/2026-12-14-macos-arm64-v80.json) · [设计](adr/0006-native-async-runtime.md) · [文件流](spec.md#文件流)
 
 macOS arm64 v79-r2 是 v80 的上一版。完整门禁 68/68，编辑器 81/81，VS Code 0.1.65 已安装。仓库外增量构建冷编译 7 个模块，热构建全部命中。v79 在 v78 上加入 [`fs.stat(path)`](spec.md#文件元数据)。两条路径的 152 项输入和四份编译器一致，stage2 的 SHA-256 以 `2ccfa861eb15` 开头。Windows 覆盖模块已参加公开 API 对照。在 macOS 上选择 Win32 发射分支后，四个文件示例、元数据示例和专项探针均交叉编译为 x64 COFF。Windows 原生自举、链接、目录联接和执行尚待复验，现有 Windows 目录枚举包没有 `fs.stat`。[自举记录](../bootstrap/results/2026-12-14-macos-arm64-v79.json) · [使用示例](../examples/fs-stat.xts)
 
@@ -179,11 +233,11 @@ v32 交付的字符串 Set 支持临时数字键借用及可证明局部使用�
 构造检查采用按 AST 节点压位的内部标记。在 80,042 节点、4 字段的对照模块，标记分配从 80,042 字节降至 10,006 字节。两轮测量均未建立稳定的全进程耗时或峰值 RSS 改善。冻结检查器经过 112 个 ASan/UBSan 正反例。[计时与内存对照](../bootstrap/README.md#构造字段标记) · [跨版本诊断](../target/self-host/work-1-v23-field-marks-independent.json) · [检查器消毒器报告](../target/self-host/work-1-v23-field-marks-sanitized.json)
 
 
-以下是 macOS arm64 的复现命令，需有相应的本地 v80-r1 包和匹配工具链。从仓库根目录执行，使用新的输出目录。Windows 请使用[便携包命令](../bootstrap/README.md#windows-x64)。
+以下是 macOS arm64 的复现命令，需有相应的本地 v92-r1 包和匹配工具链。从仓库根目录执行，使用新的输出目录。Windows 请使用[便携包命令](../bootstrap/README.md#windows-x64)。
 
 ```sh
-python3 bootstrap/self_host.py --from-stage target/self-host/work-2-v80-r1-candidate \
-  --source-root target/self-host/work-2-v80-r1-candidate/sources --output target/self-host/next
+python3 bootstrap/self_host.py --from-stage target/self-host/work-2-v92-r1-candidate \
+  --source-root target/self-host/work-2-v92-r1-candidate/sources --output target/self-host/next
 python3 bootstrap/verify_bundle_resources.py target/self-host/next
 XTSC_TEST_BUNDLE=target/self-host/next python3 bootstrap/test_standard_library.py
 python3 bootstrap/verify_os_context.py --bundle target/self-host/next
@@ -193,7 +247,19 @@ python3 bootstrap/verify_fs_text.py --bundle target/self-host/next
 python3 bootstrap/verify_fs_bytes.py --bundle target/self-host/next
 python3 bootstrap/verify_fs_stat.py --bundle target/self-host/next
 python3 bootstrap/verify_fs_stream.py --bundle target/self-host/next --sanitize
+python3 bootstrap/verify_file_lifetime.py --bundle target/self-host/next --sanitize
+python3 bootstrap/verify_prof.py --bundle target/self-host/next --sanitize
+python3 bootstrap/verify_string_return.py --bundle target/self-host/next --sanitize
+python3 bootstrap/verify_scoped_storage.py --bundle target/self-host/next --sanitize
+python3 bootstrap/verify_buffer_return.py --bundle target/self-host/next --sanitize
+python3 bootstrap/verify_record_return.py --bundle target/self-host/next --sanitize
+python3 bootstrap/verify_local_closure.py --bundle target/self-host/next --sanitize
+python3 bootstrap/verify_callback_borrow.py --bundle target/self-host/next --sanitize
+python3 bootstrap/verify_callback_return.py --bundle target/self-host/next --sanitize
 python3 bootstrap/verify_task_io.py --bundle target/self-host/next --sanitize
+python3 bootstrap/verify_async_lifetime.py --bundle target/self-host/next --sanitize
+python3 bootstrap/verify_explain_alloc.py --bundle target/self-host/next
+python3 bootstrap/verify_string_borrow.py --bundle target/self-host/next --sanitize
 python3 bootstrap/verify_async.py --bundle target/self-host/next
 python3 bootstrap/verify_async_tcp.py --bundle target/self-host/next
 python3 bootstrap/verify_async_server.py --bundle target/self-host/next
@@ -235,8 +301,9 @@ macOS 首次引导可使用 `python3 bootstrap/self_host.py --seed seed-v3-switc
 
 近期建议在独立 Windows 宿主和隔离 CI 上复验恢复流程，继续跟踪增量构建的前端、校验和发布耗时。具体依赖和验收见[下一批工作建议](roadmap.md#下一批工作建议)。
 
+- **内存与所有权。** 下一步验证 HTTP 请求级回收、断连和持久连接。可消费资源的跨函数转移及消费后别名诊断仍待完善。尚未提供无追踪 GC 的构建保证。
 - **构建速度与发布。** 52 模块真实构建使用等效参数比较 Apple Clang 系统入口和直连入口。直连使两轮私有编辑 p95 下降，无改动 p95 的变化方向随轮次翻转。直连结果仍高于无改动 100 ms 和私有编辑 300 ms 的目标。Windows 自举驱动的编辑器检查已支持常驻服务，检查缓存只在当前会话内有效。正式发布还需独立宿主与 CI 验收、完整性能记录、更广的固定 seed 诊断语料和连续发布验证。 [Clang 对照](../work/work-1.md#同一-apple-clang-的两种入口) · [发布门禁](adr/0001-self-hosting.md#发布门禁)
-- **类型与工具链。** 当前接口值支持只读字段访问，以及单基和多基 `extends`。类到接口的转换、动态方法分派、泛型约束和闭包细粒度回收待推进。HTTP 请求头、查询参数和守卫已落地。解密用例、装饰器与通用泛型约束见[语言与 HTTP 待办](roadmap.md#语言与-http-待办)。派生暂缓。ECS 反射与存储策略见[讨论提案](roadmap.md#ecs-装饰器提案讨论中)。Formatter 和 lint 已覆盖花括号缩进、行尾空白、行内运算符间距和行尾规则，自动折行与更复杂的续行排版待推进。 [接口协作记录](../work/work-3.md) · [接口验收](../bootstrap/verify_interface.py)
+- **类型与工具链。** 当前接口值支持只读字段访问，以及单基和多基 `extends`。类到接口的转换、动态方法分派、泛型约束和逃逸闭包的细粒度回收待推进。HTTP 请求头、查询参数和守卫已落地。解密用例、装饰器与通用泛型约束见[语言与 HTTP 待办](roadmap.md#语言与-http-待办)。派生暂缓。ECS 反射与存储策略见[讨论提案](roadmap.md#ecs-装饰器提案讨论中)。Formatter 和 lint 已覆盖花括号缩进、行尾空白、行内运算符间距和行尾规则，自动折行与更复杂的续行排版待推进。 [接口协作记录](../work/work-3.md) · [接口验收](../bootstrap/verify_interface.py)
 - **标准库。** 下一步在 Windows x64 原生复验 `fs.stat`、目录联接、文件流和工作池 I/O。本地时区、时区数据库、日期解析与本地化格式、数学常量、随机数、追加写和按偏移读写、递归删除等功能待实现。
 - **原生和 npm 兼容。** 包清单、带操作数和寄存器约束的内联汇编、从 XTS 主动加载动态库、静态库专门验收及 Node.js 兼容进程待推进。Linux `.so`、Windows `.lib`、Node-API `.node` 分别需要目标平台或宿主 ABI 验收。 [原生加载与 npm 规格](spec.md#4-原生调用与加载)
 - **网络、异步与部署。** `net` 支持同步 IPv4/IPv6 TCP 和 UDP，两端自举包都支持异步 TCP 主动连接、接入、收发和连接与读写超时。HTTP 提供回调路由、固定长度与分块请求正文、持久连接和异步 GET。工作任务外部取消、独立 DNS 和 TLS 仍在路线图上。FaaS ADR 已挂起，保留无栈协程、共享线程池和调用级资源隔离的设计。裸机、MMIO 与 QEMU 后续走单独的实验轨道。 [项目路线图](roadmap.md) · [FaaS ADR](adr/0002-faas-runtime-isolation.md)

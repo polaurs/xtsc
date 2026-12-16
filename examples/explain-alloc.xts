@@ -1,0 +1,13 @@
+import { bytes, println } from "std";
+
+fn label(id: i32): string {
+  return `item-${id}`;
+}
+
+fn main(): void {
+  const name = label(42);
+  const encoded = bytes.fromUtf8(name);
+  if (encoded.ok) {
+    println(encoded.value.length);
+  }
+}

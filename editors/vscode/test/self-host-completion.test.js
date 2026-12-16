@@ -26,6 +26,7 @@ const hasWriteTimeout = hasAsyncTcp && /writeAsync\([^\n]*timeoutMs: u32/.test(f
 const hasStdRoot = bundle && fs.existsSync(path.resolve(bundle, "sources/compiler/standard.xts"));
 const hasQualifiedTypes = bundle && fs.existsSync(path.resolve(bundle, "sources/stdlib/res.xts"));
 const hasTime = bundle && fs.existsSync(path.resolve(bundle, "sources/stdlib/time.xts"));
+const hasProf = bundle && fs.existsSync(path.resolve(bundle, "sources/stdlib/prof.xts"));
 const hasPath = bundle && fs.existsSync(path.resolve(bundle, "sources/stdlib/path.xts"));
 const hasBytes = bundle && fs.existsSync(path.resolve(bundle, "sources/stdlib/bytes.xts"));
 const hasTextFiles = hasBytes && fs.readFileSync(path.resolve(bundle, "sources/stdlib/fs.xts"), "utf8").includes("export fn readText(");
@@ -38,9 +39,199 @@ const hasDirectoryNames = hasFilePaths &&
 const hasStat = hasFilePaths &&
   fs.readFileSync(path.resolve(bundle, "sources/stdlib/fs.xts"), "utf8").includes("export fn stat(");
 const hasStreams = hasFilePaths &&
-  fs.readFileSync(path.resolve(bundle, "sources/stdlib/fs.xts"), "utf8").includes("export fn openRead(");
+  fs.readFileSync(path.resolve(bundle, "sources/stdlib/fs.xts"), "utf8").includes("export fn createReadableStream(");
 const hasOsContext = hasPath && (process.platform === "win32" ||
   fs.readFileSync(path.resolve(bundle, "sources/stdlib/os.xts"), "utf8").includes("export fn argCount("));
+
+if (bundle && fs.existsSync(path.resolve(bundle, "sources/examples/async-lifetime.xts"))) {
+  test("async storage keeps task results and repeated waits typed", () => {
+    const entry = fs.realpathSync(path.resolve(bundle, "sources/examples/async-lifetime.xts"));
+    const source = fs.readFileSync(entry, "utf8").replaceAll("\r\n", "\n");
+    for (const stage of ["stage2", "stage3"]) {
+      const compiler = path.resolve(bundle, stage, "xtsc");
+      const run = (args, input) => {
+        const proc = spawnSync(compiler, args, { input, encoding: "utf8", timeout: 10000 });
+        assert.ifError(proc.error);
+        assert.equal(proc.status, 0, proc.stderr || proc.stdout);
+        return proc.stdout;
+      };
+      assert.equal(run(["fmt", "--stdin"], source), source);
+      const check = JSON.parse(run(["--check", "--json", entry]));
+      assert.deepEqual(check.diagnostics, []);
+      assert.deepEqual(check.hints.filter(h => fs.realpathSync(h.path) === entry).map(h => h.label),
+        [": u8", ": Task<u8>", ": u8", ": u8", ": Task<u8>", ": u8"]);
+      const calls = check.calls.filter(c => fs.realpathSync(c.path) === entry &&
+        source.slice(c.start, c.end).startsWith("task.spawn("));
+      assert.equal(calls.length, 2);
+      assert.ok(calls.every(c => fs.realpathSync(c.targetPath) === entry &&
+        source.split("\n")[c.targetLine - 1].startsWith("async fn phases(") && c.returnType === "Task<u8>"));
+    }
+  });
+}
+
+if (bundle && fs.existsSync(path.resolve(bundle, "sources/examples/callback-return.xts"))) {
+  test("indirect returns keep record fields, call targets and inferred types", () => {
+    const entry = fs.realpathSync(path.resolve(bundle, "sources/examples/callback-return.xts"));
+    const source = fs.readFileSync(entry, "utf8").replaceAll("\r\n", "\n");
+    for (const stage of ["stage2", "stage3"]) {
+      const compiler = path.resolve(bundle, stage, "xtsc");
+      const invoke = (args, input) => {
+        const run = spawnSync(compiler, args, { input, encoding: "utf8", timeout: 10000 });
+        assert.ifError(run.error);
+        assert.equal(run.status, 0, run.stderr || run.stdout);
+        return run.stdout;
+      };
+      assert.equal(invoke(["fmt", "--stdin"], source), source);
+      const check = JSON.parse(invoke(["--check", "--json", entry]));
+      assert.deepEqual(check.diagnostics, []);
+      assert.deepEqual(check.hints.map(h => h.label), [": Reply"]);
+      const offset = Buffer.byteLength(source.slice(0, source.indexOf("reply.body") + 6));
+      const items = parseCompletionItems(invoke(buildCompletionArguments(entry, offset), source));
+      assert.deepEqual(items.find(item => item.name === "body").signatures, ["body: string"]);
+      for (const name of ["wrap", "invoke", "message"]) {
+        assert.ok(check.calls.some(call => source.slice(call.start, call.end).startsWith(name + "(")), name);
+      }
+    }
+  });
+}
+
+if (bundle && fs.existsSync(path.resolve(bundle, "sources/examples/borrowed-callback.xts"))) {
+  test("cross-function borrowing and early release preserve XTS hints, formatting and definitions", () => {
+    for (const [example, labels, calls] of [
+      ["borrowed-callback", [": () => usize", ": usize", ": () => usize"], ["twice", "forward"]],
+      ["last-use", [": Buffer", ": Buffer"], ["measure"]],
+    ]) {
+      const entry = fs.realpathSync(path.resolve(bundle, "sources/examples", example + ".xts"));
+      const source = fs.readFileSync(entry, "utf8").replaceAll("\r\n", "\n");
+      for (const stage of ["stage2", "stage3"]) {
+        const compiler = path.resolve(bundle, stage, "xtsc");
+        const invoke = (args, input) => {
+          const run = spawnSync(compiler, args, { input, encoding: "utf8", timeout: 10000 });
+          assert.ifError(run.error);
+          assert.equal(run.status, 0, run.stderr || run.stdout);
+          return run.stdout;
+        };
+        assert.equal(invoke(["fmt", "--stdin"], source), source);
+        const check = JSON.parse(invoke(["--check", "--json", entry]));
+        assert.deepEqual(check.diagnostics, []);
+        assert.deepEqual(check.hints.filter(h => fs.realpathSync(h.path) === entry).map(h => h.label), labels);
+        if (example === "last-use") {
+          for (const prefix of ["bytes", "std.bytes"]) {
+            const code = source.replace("const data = bytes.from", "const data = " + prefix + ".from")
+              .replace("println(measure(view));", "println(view.length);");
+            const offset = Buffer.byteLength(code.slice(0, code.indexOf("view.length") + 5));
+            const members = parseCompletionItems(invoke(buildCompletionArguments(entry, offset), code));
+            assert.deepEqual(members.find(item => item.name === "length").signatures, ["length: usize"]);
+          }
+        }
+        for (const name of calls) {
+          const target = check.calls.find(c => c.start === source.lastIndexOf(name + "("));
+          assert.equal(fs.realpathSync(target.targetPath), entry);
+          assert.ok(source.split("\n")[target.targetLine - 1].startsWith("fn " + name + "("));
+        }
+      }
+    }
+  });
+}
+
+if (bundle && fs.existsSync(path.resolve(bundle, "sources/examples/local-closure.xts"))) {
+  test("local closures preserve inferred callable types and enclosing function targets", () => {
+    const entry = fs.realpathSync(path.resolve(bundle, "sources/examples/local-closure.xts"));
+    const source = fs.readFileSync(entry, "utf8").replaceAll("\r\n", "\n");
+    for (const stage of ["stage2", "stage3"]) {
+      const compiler = path.resolve(bundle, stage, "xtsc");
+      function invoke(args, input) {
+        const result = spawnSync(compiler, args, { input, cwd: path.dirname(entry), encoding: "utf8", timeout: 10000 });
+        assert.ifError(result.error);
+        assert.equal(result.status, 0, result.stderr || result.stdout);
+        return result.stdout;
+      }
+      assert.equal(invoke(["fmt", "--stdin"], source), source);
+      const check = JSON.parse(invoke(["--check", "--json", entry]));
+      assert.deepEqual(check.diagnostics, []);
+      const labels = check.hints.filter(h => fs.realpathSync(h.path) === entry).map(h => h.label);
+      assert.deepEqual(labels, [": usize", ": () => usize"]);
+      const work = check.calls.find(c => c.start === source.lastIndexOf("work()"));
+      assert.equal(fs.realpathSync(work.targetPath), entry);
+      assert.match(source.split("\n")[work.targetLine - 1], /^fn work\(/);
+    }
+  });
+}
+
+if (bundle && fs.existsSync(path.resolve(bundle, "sources/examples/record-return.xts"))) {
+  test("record result storage preserves Result hints, call targets and field completions", () => {
+    const entry = fs.realpathSync(path.resolve(bundle, "sources/examples/record-return.xts"));
+    const source = fs.readFileSync(entry, "utf8").replaceAll("\r\n", "\n");
+    for (const stage of ["stage2", "stage3"]) {
+      const compiler = path.resolve(bundle, stage, "xtsc");
+      function invoke(args, input) {
+        const result = spawnSync(compiler, args, { input, cwd: path.dirname(entry), encoding: "utf8", timeout: 10000 });
+        assert.ifError(result.error);
+        assert.equal(result.status, 0, result.stderr || result.stdout);
+        return result.stdout;
+      }
+      assert.equal(invoke(["fmt", "--stdin"], source), source);
+      const check = JSON.parse(invoke(["--check", "--json", entry]));
+      assert.equal(check.success, true);
+      assert.deepEqual(check.hints.filter(h => fs.realpathSync(h.path) === entry).map(h => h.label), [": Result<string, u8>"]);
+      const call = check.calls.find(c => c.start === source.indexOf("checkedLabel(i)"));
+      assert.equal(fs.realpathSync(call.targetPath), entry);
+      assert.match(source.split("\n")[call.targetLine - 1], /^fn checkedLabel\(/);
+      const local = source.replace("const result =", "const row = label(i);\n    const result =")
+        .replace("label(i).text", "row.text");
+      const offset = Buffer.byteLength(local.slice(0, local.indexOf("row.text") + "row.".length));
+      const items = parseCompletionItems(invoke(buildCompletionArguments(entry, offset), local));
+      assert.deepEqual(items.find(item => item.name === "text").signatures, ["text: string"]);
+    }
+  });
+}
+
+if (bundle && fs.existsSync(path.resolve(bundle, "sources/examples/buffer-return.xts"))) {
+  test("returned byte buffers preserve their inferred public type and field completions", () => {
+    const entry = fs.realpathSync(path.resolve(bundle, "sources/examples/buffer-return.xts"));
+    const source = fs.readFileSync(entry, "utf8").replaceAll("\r\n", "\n");
+    for (const stage of ["stage2", "stage3"]) {
+      const compiler = path.resolve(bundle, stage, "xtsc");
+      function invoke(args, input) {
+        const result = spawnSync(compiler, args, { input, cwd: path.dirname(entry), encoding: "utf8", timeout: 10000 });
+        assert.ifError(result.error);
+        assert.equal(result.status, 0, result.stderr || result.stdout);
+        return result.stdout;
+      }
+      assert.equal(invoke(["fmt", "--stdin"], source), source);
+      const check = JSON.parse(invoke(["--check", "--json", entry]));
+      assert.ok(check.success);
+      const local = check.hints.filter(h => fs.realpathSync(h.path) === entry);
+      assert.deepEqual(local.map(h => h.label), Array(4).fill(": Buffer"));
+      const offset = Buffer.byteLength(source.slice(0, source.indexOf("view.length") + "view.".length));
+      const items = parseCompletionItems(invoke(buildCompletionArguments(entry, offset), source));
+      assert.ok(items.some(item => item.name === "length"));
+    }
+  });
+}
+
+if (bundle && fs.existsSync(path.resolve(bundle, "sources/examples/scoped-collections.xts"))) {
+  test("local collection owners and aliases preserve their specialized types and completions", () => {
+    const entry = fs.realpathSync(path.resolve(bundle, "sources/examples/scoped-collections.xts"));
+    const source = fs.readFileSync(entry, "utf8").replaceAll("\r\n", "\n");
+    for (const stage of ["stage2", "stage3"]) {
+      const compiler = path.resolve(bundle, stage, "xtsc");
+      function invoke(args, input) {
+        const result = spawnSync(compiler, args, { input, cwd: path.dirname(entry), encoding: "utf8", timeout: 10000 });
+        assert.ifError(result.error);
+        assert.equal(result.status, 0, result.stderr || result.stdout);
+        return result.stdout;
+      }
+      assert.equal(invoke(["fmt", "--stdin"], source), source);
+      const check = JSON.parse(invoke(["--check", "--json", entry]));
+      assert.ok(check.success);
+      assert.deepEqual(check.hints.map(h => h.label), [": Set<i32>", ": Map<i32, i32>", ": Map<i32, i32>"]);
+      const offset = Buffer.byteLength(source.slice(0, source.indexOf("alias.set(") + "alias.".length));
+      const items = parseCompletionItems(invoke(buildCompletionArguments(entry, offset), source));
+      assert.deepEqual(items.find(item => item.name === "get").signatures, ["get(key: i32): i32 | null"]);
+    }
+  });
+}
 
 if (bundle && fs.existsSync(path.resolve(bundle, "sources/src/runtime/http_fetch.c"))) {
   test("native HTTP completes the server and fetch APIs for namespace aliases", (t) => {
@@ -214,8 +405,9 @@ test("native time, OS, path, bytes and filesystem namespaces complete their publ
       assert.deepEqual(disk.get("stat"), ["stat(path: string): StatResult"]);
     }
     if (hasStreams) {
-      names.push("openRead", "openWrite", "close", "commit", "readInto", "write", "readAsync", "writeAsync");
-      for (const name of ["openRead", "openWrite"]) {
+      names.push("open", "createReadWriteStream", "createReadableStream", "createWritableStream", "close", "commit", "readInto", "write", "readAsync", "writeAsync");
+      assert.deepEqual(disk.get("open"), ["open(path: string, mode: string): FileOpenResult"]);
+      for (const name of ["createReadableStream", "createWritableStream", "createReadWriteStream"]) {
         assert.deepEqual(disk.get(name), [name + "(path: string): OpenResult"]);
       }
       for (const name of ["commit", "close"]) {
@@ -423,6 +615,16 @@ test("self-hosted namespace completion preserves the Rust seed protocol", { skip
         .map((match) => match[1]),
     )].sort();
     const namespaces = ["fs", "http", "json", "jwt", "net", "os", "strings", "task", "time"];
+    if (hasProf) {
+      namespaces.push("prof");
+      const stats = complete("std.prof.§", input, false);
+      for (const [name, type] of [["memory", "MemoryStats"], ["resources", "ResourceStats"], ["gc", "GcStats"]]) {
+        assert.deepEqual(stats.find(item => item.name === name).signatures, [name + "(): " + type]);
+        assert.deepEqual(complete("fn f(): std.prof." + type + "§", input, false),
+          [{ name: type, kind: "type", signatures: [type] }]);
+      }
+      assert.deepEqual(complete("fn f(prof: string) { prof.me§ }", input, false), []);
+    }
     if (hasBytes) {
       namespaces.push("bytes");
       const types = ["Buffer", "EncodeResult", "DecodeResult"].map(name => ({ name, kind: "type", signatures: [name] }));
@@ -570,3 +772,29 @@ test("self-hosted namespace completion preserves the Rust seed protocol", { skip
     fs.rmSync(directory, { recursive: true, force: true });
   }
 });
+
+if (hasStreams) {
+  test("file methods respect access mode, borrowing, inferred aliases and prefixes", t => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "xts-file-methods-"));
+    t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+    const sourcePath = path.join(dir, "example.xts");
+    fs.writeFileSync(sourcePath, "fn main(): void {}\n");
+    for (const stage of ["stage2", "stage3"]) {
+      const compiler = path.resolve(bundle, stage, "xtsc");
+      function methods(body) {
+        const source = 'import { fs } from "std"; async fn main(): Promise<void> { ' + body;
+        const response = spawnSync(compiler, buildCompletionArguments(sourcePath, Buffer.byteLength(source)),
+          { cwd: dir, input: source, encoding: "utf8", timeout: 10000 });
+        assert.equal(response.status, 0, response.stderr);
+        return parseCompletionItems(response.stdout).map(item => item.name);
+      }
+      assert.deepEqual(methods('const r = fs.open("a", "r"); if (r.ok) { const file = r.file; file.'),
+        ["close", "read", "readAll", "readInto", "stream"]);
+      assert.deepEqual(methods('const r = fs.open("a", "rw"); if (r.ok) { r.file.stream.'),
+        ["read", "readAll", "readInto", "write", "writeAll"]);
+      assert.deepEqual(methods('const r = fs.createWritableStream("a"); if (r.ok) { r.stream.'),
+        ["close", "commit", "write", "writeAll"]);
+      assert.deepEqual(methods('const r = fs.createReadableStream("a"); if (r.ok) { r.stream.readA'), ["readAll"]);
+    }
+  });
+}

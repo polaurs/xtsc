@@ -38,6 +38,10 @@ def verify(bundle, incremental=False, compare_cache=False):
             return result.stdout
 
         for stage in (stage2, stage3):
+            if (examples / "explain-alloc.xts").is_file():
+                report = json.loads(run(stage, "--explain-alloc", "--json", examples / "explain-alloc.xts"))
+                require(report["success"] and any(site["kind"] == "buffer-result" and site["storage"] == "local"
+                                                  for site in report["sites"]), "allocation report")
             valid = json.loads(run(stage, "--check", "--json", examples / "main.xts"))
             invalid = json.loads(run(stage, "--check", "--json", examples / "bounds.xts", code=1))
             require(valid["success"] and invalid["diagnostics"][0]["code"] == "invalid_index", "check diagnostics")
@@ -124,6 +128,27 @@ fn main(): i32 {
             expected["net-async-connect"] = b"IPv4 connected\nIPv6 connected\n"
         if (examples / "task-tcp.xts").is_file():
             expected["task-tcp"] = b"pong\n"
+        if (examples / "string-return.xts").is_file():
+            expected["string-return"] = b"22888890\n"
+        if (examples / "scoped-collections.xts").is_file():
+            expected["scoped-collections"] = b"2048000\n"
+        if (examples / "record-return.xts").is_file():
+            expected["record-return"] = b"10777780\n"
+        if (examples / "explain-alloc.xts").is_file():
+            expected["explain-alloc"] = b"7\n"
+        if (examples / "string-borrow.xts").is_file():
+            expected["string-borrow"] = b"488890\n"
+        if (examples / "async-lifetime.xts").is_file():
+            expected["async-lifetime"] = b"42\n"
+        if (examples / "callback-return.xts").is_file():
+            expected["callback-return"] = b"5388890\n"
+        if (examples / "borrowed-callback.xts").is_file():
+            expected["borrowed-callback"] = b"249999500000\n"
+            expected["last-use"] = b"4096\n4096\n0\n"
+        if (examples / "local-closure.xts").is_file():
+            expected["local-closure"] = b"124999750000\n"
+        if (examples / "buffer-return.xts").is_file():
+            expected["buffer-return"] = b"6500000\n"
         if (examples / "collection-order.xts").is_file():
             expected["collection-order"] = b"blue=4\nred=3\ntotal=7\n3\n0\n"
         if (examples / "map-json.xts").is_file():
@@ -166,11 +191,16 @@ fn main(): i32 {
             if path.stem in expected:
                 run(executable, expect=expected.pop(path.stem))
                 ran += 1
+            elif path.stem == "prof":
+                allocated = 0 if (examples / "buffer-return.xts").is_file() else 4
+                sample = rf"buffer bytes = 3\nallocated bytes = {allocated}\nrss = [1-9]\d*\ngc cycles = 0\nopen files = 0\n"
+                require(re.fullmatch(sample.encode(), run(executable)), "incorrect prof sample")
+                ran += 1
             elif path.stem == "time":
                 clock = run(executable)
                 require(b"elapsed>=5ms: true" in clock and b"wall-clock-ready: true" in clock, "clock failed")
                 ran += 1
-            elif path.stem in ("fs-stream", "task-io"):
+            elif path.stem in ("fs-stream", "task-io", "file"):
                 src, dst = work / "输入 🌈.bin", work / "输出 🌈.bin"
                 for data in (b"", bytes(range(256)) * 65537 + b"tail"):
                     src.write_bytes(data)

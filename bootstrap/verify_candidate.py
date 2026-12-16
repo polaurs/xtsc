@@ -114,6 +114,30 @@ def bundle_suites(bundle):
         suites = (*suites, "fs_stat")
     if (bundle / "sources/examples/task-io.xts").is_file():
         suites = (*suites, "fs_stream", "task_io")
+    if (bundle / "sources/examples/file.xts").is_file():
+        suites = (*suites, "file_lifetime")
+    if (bundle / "sources/stdlib/prof.xts").is_file():
+        suites = (*suites, "prof")
+    if (bundle / "sources/examples/string-return.xts").is_file():
+        suites = (*suites, "string_return")
+    if (bundle / "sources/examples/scoped-collections.xts").is_file():
+        suites = (*suites, "scoped_storage")
+    if (bundle / "sources/examples/buffer-return.xts").is_file():
+        suites = (*suites, "buffer_return")
+    if (bundle / "sources/examples/record-return.xts").is_file():
+        suites = (*suites, "record_return")
+    if (bundle / "sources/examples/local-closure.xts").is_file():
+        suites = (*suites, "local_closure")
+    if (bundle / "sources/examples/borrowed-callback.xts").is_file():
+        suites = (*suites, "callback_borrow")
+    if (bundle / "sources/examples/callback-return.xts").is_file():
+        suites = (*suites, "callback_return")
+    if (bundle / "sources/examples/async-lifetime.xts").is_file():
+        suites = (*suites, "async_lifetime")
+    if (bundle / "sources/examples/explain-alloc.xts").is_file():
+        suites = (*suites, "explain_alloc")
+    if (bundle / "sources/examples/string-borrow.xts").is_file():
+        suites = (*suites, "string_borrow")
     return suites
 
 

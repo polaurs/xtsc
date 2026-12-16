@@ -5,7 +5,7 @@ export declare fn executableLocation(path: Ptr<u8>, size: Ptr<u32>): i32 from "_
 export declare fn fpurge(file: Ptr<u8>): i32;
 export declare fn realpath(path: Ptr<u8>, resolved: Ptr<u8>): Ptr<u8>;
 declare fn tmpfile(): Ptr<u8>;
-declare fn fileno(stream: Ptr<u8>): i32;
+export declare fn fileno(stream: Ptr<u8>): i32;
 export declare fn seekResponse(fd: i32, offset: usize, origin: i32): usize from "lseek";
 
 export fn responseFile(): i32 {

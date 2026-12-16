@@ -29,16 +29,47 @@ static void xts_enter_string_scope(xts_string_scope *scope) {
   if (xts_active_string_scope == NULL) xts_active_string_scope = scope;
 }
 
+static inline __attribute__((always_inline)) void xts_free_string_block(xts_string_block *block) {
+#ifdef XTS_PROF_H
+  xts_prof_release(block->used * sizeof(uint16_t), block->capacity * sizeof(uint16_t));
+#endif
+  free(block);
+}
+
 static void xts_free_string_blocks(xts_string_scope *scope) {
   while (scope->block != NULL) {
     xts_string_block *block = scope->block;
     scope->block = block->previous;
-    free(block);
+    xts_free_string_block(block);
   }
 }
 
 static void xts_release_local_string(xts_local_string *local) {
   xts_free_string_blocks(&local->scope);
+}
+
+// A scope can span several resumes. The loop also owns a list of active
+// slots so a failed wait can release them after I/O stops, before frames drop.
+typedef struct xts_frame_buffer {
+  xts_local_string local;
+  struct xts_frame_buffer *next, **link;
+} xts_frame_buffer;
+
+static xts_local_string *xts_open_frame_buffer(xts_frame_buffer **head, xts_frame_buffer *slot) {
+  slot->link = head;
+  slot->next = *head;
+  if (*head) (*head)->link = &slot->next;
+  *head = slot;
+  return &slot->local;
+}
+
+static void xts_drop_frame_buffer(xts_frame_buffer *slot) {
+  if (!slot->link) return;
+  *slot->link = slot->next;
+  if (slot->next) slot->next->link = slot->link;
+  slot->link = NULL;
+  slot->next = NULL;
+  xts_release_local_string(&slot->local);
 }
 
 static void xts_leave_string_scope(xts_string_scope *scope) {
@@ -62,10 +93,17 @@ static uint16_t *xts_alloc_string_in(xts_string_scope *scope, size_t length, con
     block->capacity = capacity;
     block->mark = 0;
     scope->block = block;
+#ifdef XTS_PROF_H
+    xts_prof.capacity += capacity * sizeof(uint16_t);
+#endif
     if (scope == xts_active_string_scope) xts_gc_note_alloc(sizeof(*block) + capacity * sizeof(uint16_t));
   }
   uint16_t *result = block->data + block->used;
   block->used += length;
+#ifdef XTS_PROF_H
+  xts_prof.used += length * sizeof(uint16_t);
+  xts_prof.allocated += length * sizeof(uint16_t);
+#endif
   return result;
 }
 

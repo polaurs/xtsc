@@ -11,6 +11,18 @@
     "body": ["import * as ${1:std} from \"std\";", "$0"],
     "description": "Import the XTS standard library namespace"
   },
+  "XTS runtime metrics import": {
+    "scope": "static-ts",
+    "prefix": "import-prof",
+    "body": ["import { prof } from \"std\";", "$0"],
+    "description": "Import runtime counters from std"
+  },
+  "XTS managed memory sample": {
+    "scope": "static-ts",
+    "prefix": "prof-memory",
+    "body": ["const ${1:memory} = std.prof.memory();", "std.println($1.heapUsed);", "$0"],
+    "description": "Read managed heap usage in bytes on the current thread"
+  },
   "XTS bytes import": {
     "scope": "static-ts",
     "prefix": "import-bytes",
@@ -95,16 +107,15 @@
     "scope": "static-ts",
     "prefix": "fs-read-stream",
     "body": [
-      "const ${1:input} = std.fs.openRead(\"${2:input.bin}\");",
+      "const ${1:input} = std.fs.createReadableStream(\"${2:input.bin}\");",
       "if ($1.ok) {",
       "  let ${3:buffer}: Array<u8, ${4:65536}>;",
       "  while (true) {",
-      "    const ${5:chunk} = await std.fs.readAsync($1.stream, $3);",
+      "    const ${5:chunk} = await $1.stream.readInto($3);",
       "    if (!$5.ok) { std.println($5.code); break; }",
       "    if ($5.bytesRead == 0) { break; }",
       "    ${0:std.println($5.bytesRead);}",
       "  }",
-      "  std.fs.close($1.stream);",
       "} else {",
       "  std.println($1.code);",
       "}"

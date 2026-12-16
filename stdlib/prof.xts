@@ -1,0 +1,53 @@
+// RSS covers the process. Managed heap and collection counters belong to this thread.
+export type MemoryStats = {
+  readonly rss: usize; readonly peakRss: usize;
+  readonly heapUsed: usize; readonly heapCapacity: usize;
+  readonly allocatedBytes: usize; readonly objectAllocations: usize;
+};
+
+export type GcStats = {
+  readonly cycles: usize; readonly reclaimedBytes: usize; readonly pauseNanos: usize;
+};
+
+export type ResourceStats = {
+  readonly openFiles: usize; readonly openSockets: usize; readonly pendingFileTransfers: usize;
+};
+
+declare fn nativeMemory(rss: Ptr<usize>, peak: Ptr<usize>, used: Ptr<usize>, capacity: Ptr<usize>, allocated: Ptr<usize>, objects: Ptr<usize>): void from "xts_prof_memory";
+declare fn nativeGc(cycles: Ptr<usize>, reclaimed: Ptr<usize>, nanos: Ptr<usize>): void from "xts_prof_gc";
+declare fn nativeResources(files: Ptr<usize>, sockets: Ptr<usize>, transfers: Ptr<usize>): void from "xts_prof_resources";
+
+// Bytes, except for the cumulative count of heap object allocations.
+export fn memory(): MemoryStats {
+  let rss: usize = 0;
+  let peak: usize = 0;
+  let used: usize = 0;
+  let capacity: usize = 0;
+  let allocated: usize = 0;
+  let objects: usize = 0;
+  unsafe(() => {
+    nativeMemory(addressOf(rss), addressOf(peak), addressOf(used), addressOf(capacity), addressOf(allocated), addressOf(objects));
+  });
+  return {
+    rss: rss, peakRss: peak, heapUsed: used, heapCapacity: capacity,
+    allocatedBytes: allocated, objectAllocations: objects,
+  };
+}
+
+// Completed collections only. Reading this record never starts a collection.
+export fn gc(): GcStats {
+  let cycles: usize = 0;
+  let reclaimed: usize = 0;
+  let nanos: usize = 0;
+  unsafe(() => { nativeGc(addressOf(cycles), addressOf(reclaimed), addressOf(nanos)); });
+  return { cycles: cycles, reclaimedBytes: reclaimed, pauseNanos: nanos };
+}
+
+// Count registered handles, including file transfers that still own a borrow.
+export fn resources(): ResourceStats {
+  let files: usize = 0;
+  let sockets: usize = 0;
+  let transfers: usize = 0;
+  unsafe(() => { nativeResources(addressOf(files), addressOf(sockets), addressOf(transfers)); });
+  return { openFiles: files, openSockets: sockets, pendingFileTransfers: transfers };
+}

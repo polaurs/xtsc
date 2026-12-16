@@ -5,7 +5,11 @@ function buildCompletionArguments(filePath, byteOffset, extraArgs = []) {
 }
 
 function buildEditorQueryArguments(query, filePath, byteOffset, extraArgs) {
-  const args = [query, String(byteOffset), "--json", filePath];
+  return [query, String(byteOffset), "--json", filePath, ...standardLibraryArguments(extraArgs)];
+}
+
+function standardLibraryArguments(extraArgs) {
+  const args = [];
   if (Array.isArray(extraArgs)) {
     const stdIndex = extraArgs.lastIndexOf("--std");
     if (stdIndex >= 0 && typeof extraArgs[stdIndex + 1] === "string") {
@@ -31,7 +35,7 @@ function memberRange(line, character) {
 // Try an import in the unsaved buffer only after ordinary completion found
 // no members. The compiler still decides whether this is a namespace access.
 function standardImportEdit(source, offset) {
-  const root = /(?:^|[^\w$.])(bytes|collect|fs|http|json|jwt|net|os|path|res|strings|task|time)[ \t]*\.[ \t]*(?:[A-Za-z_$][\w$]*)?$/
+  const root = /(?:^|[^\w$.])(bytes|collect|fs|http|json|jwt|net|os|path|prof|res|strings|task|time)[ \t]*\.[ \t]*(?:[A-Za-z_$][\w$]*)?$/
     .exec(source.slice(0, offset));
   if (!root) return undefined;
   const name = root[1];
@@ -71,4 +75,4 @@ function parseCompletionItems(output) {
   return response.items;
 }
 
-module.exports = { buildCompletionArguments, buildEditorQueryArguments, memberRange, parseCompletionItems, standardImportEdit };
+module.exports = { standardLibraryArguments, buildCompletionArguments, buildEditorQueryArguments, memberRange, parseCompletionItems, standardImportEdit };

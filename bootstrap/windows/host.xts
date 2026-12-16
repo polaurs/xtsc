@@ -8,3 +8,4 @@ export declare fn stdoutStream(): Ptr<u8> from "xtsc_stdout";
 export declare fn fpurge(stream: Ptr<u8>): i32 from "xtsc_discard_output";
 export declare fn responseFile(): i32 from "xtsc_response_file";
 export declare fn seekResponse(fd: i32, offset: usize, origin: i32): usize from "_lseeki64";
+export declare fn fileno(stream: Ptr<u8>): i32 from "_fileno";

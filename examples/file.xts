@@ -1,0 +1,26 @@
+import { fs, os } from "std";
+
+fn argument(index: usize): string {
+  const path = os.arg(index);
+  if (path == null) { return ""; }
+  return path;
+}
+
+// Copy independent chunks. Returning early discards the staged output.
+async fn main(): Promise<i32> {
+  const input = fs.open(argument(1), "r");
+  if (!input.ok) { return 1; }
+  const file = input.file;
+  const output = fs.createWritableStream(argument(2));
+  if (!output.ok) { return 2; }
+  const writer = output.stream;
+  while (true) {
+    const chunk = await file.read();
+    if (!chunk.ok) { return 3; }
+    if (chunk.data.length == 0) { break; }
+    const saved = await writer.writeAll(chunk.data);
+    if (!saved.ok) { return 4; }
+  }
+  if (!writer.commit().ok) { return 5; }
+  return 0;
+}

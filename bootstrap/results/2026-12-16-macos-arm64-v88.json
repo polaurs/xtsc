@@ -1,0 +1,449 @@
+{
+  "date": "2026-12-16",
+  "scope": "local macOS arm64 candidate validation",
+  "versions": {
+    "v88": {
+      "previous": "v87-r1",
+      "seed": {
+        "name": "seed-v3-switch",
+        "sha256": "f82bfdccbbd5b0cf3a7d0d5abe7243cb8e76986cc3e8d82bbf26ec8e7f7c07ae",
+        "sourceSha256": "46188bfa45fa8d02f3eb9d4892e911919dd2bcc2d796c5e2aa0da7f89d6a3445"
+      },
+      "toolchain": {
+        "architecture": "arm64",
+        "clang": "Homebrew clang version 22.1.6\nTarget: arm64-apple-darwin27.2.0\nThread model: posix\nInstalledDir: /opt/homebrew/Cellar/llvm/22.1.6/bin\nConfiguration file: /opt/homebrew/Cellar/llvm/22.1.6/etc/clang/arm64-apple-darwin.cfg",
+        "clangSha256": "9a3ebf66e99cded4cee3f6efe79103994ed155694be5abcfdbb0bdf1910007cf",
+        "developerDir": null,
+        "linkerVersion": "27106.1",
+        "os": "Darwin",
+        "sdkBuild": "26B118",
+        "target": "arm64-apple-darwin27.2.0"
+      },
+      "sourceFiles": 174,
+      "sourceTreeSha256": "46fb0ff839c98efde50abeb4d6253c9f8b6e805a4ac0a7d3d6eb75d3d29006b5",
+      "runtimeSha256": "e806bfaef535730cff3bba7d6f119756ae4aa2816d99304a9190d8a7d67ca8d9",
+      "identicalStage2AndStage3": {
+        "check.json": "60685b997d269ca5a6ff421b022bdb57b1543cb2a957ec4fd82e38a2cee158b8",
+        "driver.c": "b3352c8cbb813f13ca718944ba4760a8303d322095cc6a70e55d6491c694a1df",
+        "driver.h": "fbed2b6b1aad79f22f34e6d0696a98fab1d3cafbab406fd23cf2ded75e27e025",
+        "invalid.check.json": "3e50c02ed971ca119fb30099238078b58300f5d794525339506cf7a4eed19e56",
+        "xtsc": "bbb16ae4ede83af731cbb523f11cab25382269622e04177952e445c4c215b9bc",
+        "xtsc.h": "fbed2b6b1aad79f22f34e6d0696a98fab1d3cafbab406fd23cf2ded75e27e025"
+      },
+      "bundleReportSha256": {
+        "candidate": "4dc4a3fff9716e0e7bcab73a5d49692e8e305dbed9df2d0801ca656e8e8460f9",
+        "previous": "f85a89c3e0dd9d022b5796d9eab8775343beb90d6ab0a3854ac35799814145a2",
+        "recovery": "360084f3bb206178c3723b5d290ea07509097ea834471dec80152e11dc812e2a"
+      },
+      "verificationScriptSha256": "570feb01de76f4840e7a8266cc3683c9e5ec22cc9fe93c065fc1f7b8ec4bfa60",
+      "referenceSha256": "e0dfccff0f1b46a34eb47cce2803a95afe89382cd477209f2835999a2c58fb8b",
+      "gate": {
+        "passed": 78,
+        "jobs": 4,
+        "wallSeconds": 383.548
+      },
+      "editor": {
+        "nodeTests": {
+          "tests": 89,
+          "pass": 89,
+          "fail": 0,
+          "cancelled": 0,
+          "skipped": 0,
+          "todo": 0
+        },
+        "vscode": "1.150.0",
+        "extension": "0.1.74",
+        "profImport": ", prof",
+        "memory": "memory(): MemoryStats",
+        "gc": "gc(): GcStats",
+        "resources": "resources(): ResourceStats",
+        "borrowTarget": "readTwice",
+        "lastUse": "length: usize",
+        "closureFunction": "localRead",
+        "closureHint": ": () => usize",
+        "stringReturn": "render",
+        "alias": "get(key: i32): i32 | null",
+        "recordReturn": "makeLabel",
+        "recordField": "text: string",
+        "bufferReturn": "takeBuffer",
+        "bufferLength": "length: usize",
+        "vsixSha256": "2833ff4bf9502312f21a3b89b6045b43ee0188d2dfa66bf342d9500f55a6ffea",
+        "hostExit": 0,
+        "launcherExitAfterHostCompleted": 143
+      },
+      "examples": {
+        "stage2": {
+          "total": 81,
+          "rejected": {
+            "bounds.xts": [
+              "invalid_index"
+            ]
+          }
+        },
+        "stage3": {
+          "total": 81,
+          "rejected": {
+            "bounds.xts": [
+              "invalid_index"
+            ]
+          }
+        }
+      },
+      "sourceStyle": {
+        "scope": "Compare formatter output and lint warnings to the v87-r1 source snapshot using v88 stage2. Existing warnings remain in two files. No added warnings or differences.",
+        "files": {
+          "examples/last-use.xts": {
+            "v88": {
+              "issues": 0,
+              "formatDiffLines": 0
+            }
+          },
+          "compiler/last_use.xts": {
+            "v88": {
+              "issues": 0,
+              "formatDiffLines": 0
+            }
+          },
+          "compiler/record_storage.xts": {
+            "v87": {
+              "issues": 0,
+              "formatDiffLines": 0
+            },
+            "v88": {
+              "issues": 0,
+              "formatDiffLines": 0
+            }
+          },
+          "compiler/buffer_storage.xts": {
+            "v87": {
+              "issues": 0,
+              "formatDiffLines": 0
+            },
+            "v88": {
+              "issues": 0,
+              "formatDiffLines": 0
+            }
+          },
+          "compiler/completion.xts": {
+            "v87": {
+              "issues": 7,
+              "formatDiffLines": 14
+            },
+            "v88": {
+              "issues": 7,
+              "formatDiffLines": 14
+            }
+          },
+          "compiler/closure_storage.xts": {
+            "v87": {
+              "issues": 0,
+              "formatDiffLines": 0
+            },
+            "v88": {
+              "issues": 0,
+              "formatDiffLines": 0
+            }
+          },
+          "examples/borrowed-callback.xts": {
+            "v88": {
+              "issues": 0,
+              "formatDiffLines": 0
+            }
+          },
+          "compiler/check_types.xts": {
+            "v87": {
+              "issues": 7,
+              "formatDiffLines": 14
+            },
+            "v88": {
+              "issues": 7,
+              "formatDiffLines": 14
+            }
+          },
+          "compiler/codegen.xts": {
+            "v87": {
+              "issues": 51,
+              "formatDiffLines": 102
+            },
+            "v88": {
+              "issues": 51,
+              "formatDiffLines": 102
+            }
+          }
+        }
+      },
+      "passedSuites": [
+        "bundle_resources",
+        "abi",
+        "classes",
+        "collect",
+        "determinism",
+        "driver",
+        "format",
+        "fs",
+        "functions",
+        "interface",
+        "io",
+        "ipv6",
+        "json",
+        "net",
+        "nullable",
+        "process",
+        "std",
+        "switch",
+        "time",
+        "udp",
+        "udp_ipv6",
+        "borrowed_records",
+        "callable_records",
+        "generics",
+        "generic_functions",
+        "http_request_pipeline",
+        "if_initializer",
+        "async",
+        "async_tcp",
+        "async_connect",
+        "async_server",
+        "http_health",
+        "http_kv",
+        "http_kv_snapshot",
+        "http_router",
+        "jwt",
+        "http_fetch",
+        "strings",
+        "gc",
+        "task_scheduler",
+        "task_spawn",
+        "v_object",
+        "http_soak",
+        "bytes",
+        "path",
+        "collection_order",
+        "check_server",
+        "standard_registry",
+        "os_context",
+        "fs_paths",
+        "fs_directory",
+        "fs_text",
+        "fs_bytes",
+        "fs_stat",
+        "fs_stream",
+        "task_io",
+        "file_lifetime",
+        "prof",
+        "string_return",
+        "scoped_storage",
+        "buffer_return",
+        "record_return",
+        "local_closure",
+        "callback_borrow",
+        "standard_library",
+        "stage2_binder",
+        "stage2_codegen",
+        "stage2_lexer",
+        "stage2_loader",
+        "stage2_parser",
+        "stage2_typecheck",
+        "stage3_binder",
+        "stage3_codegen",
+        "stage3_lexer",
+        "stage3_loader",
+        "stage3_parser",
+        "stage3_typecheck",
+        "editor"
+      ],
+      "installedSmoke": {
+        "compiler": "bbb16ae4ede83af731cbb523f11cab25382269622e04177952e445c4c215b9bc",
+        "sourceFilesVerified": 174,
+        "extension": "0.1.74",
+        "cold": {
+          "log": [
+            "xtsc: C/ABI cache miss",
+            "xtsc: module objects: 0 hit, 2 compiled"
+          ],
+          "metrics": {
+            "memory": {
+              "rss": 1736704,
+              "peakRss": 1736704,
+              "heapUsed": 0,
+              "heapCapacity": 0,
+              "allocatedBytes": 0,
+              "objectAllocations": 0
+            },
+            "gc": {
+              "cycles": 0,
+              "reclaimedBytes": 0,
+              "pauseNanos": 0
+            },
+            "resources": {
+              "openFiles": 0,
+              "openSockets": 0,
+              "pendingFileTransfers": 0
+            }
+          },
+          "result": 249999500000
+        },
+        "warm": {
+          "log": [
+            "xtsc: C/ABI cache hit",
+            "xtsc: module objects: 2 hit, 0 compiled"
+          ],
+          "metrics": {
+            "memory": {
+              "rss": 1720320,
+              "peakRss": 1720320,
+              "heapUsed": 0,
+              "heapCapacity": 0,
+              "allocatedBytes": 0,
+              "objectAllocations": 0
+            },
+            "gc": {
+              "cycles": 0,
+              "reclaimedBytes": 0,
+              "pauseNanos": 0
+            },
+            "resources": {
+              "openFiles": 0,
+              "openSockets": 0,
+              "pendingFileTransfers": 0
+            }
+          },
+          "result": 249999500000
+        },
+        "quietAfterToggle": true,
+        "copy": {
+          "bytes": 16777475,
+          "sha256": "b7c44248ad7090db8833c607861b257239a2795e069f8fc3587a455d49b26576",
+          "metrics": {
+            "memory": {
+              "rss": 1982464,
+              "peakRss": 2015232,
+              "heapUsed": 152,
+              "heapCapacity": 2048,
+              "allocatedBytes": 16777628,
+              "objectAllocations": 0
+            },
+            "gc": {
+              "cycles": 0,
+              "reclaimedBytes": 0,
+              "pauseNanos": 0
+            },
+            "resources": {
+              "openFiles": 0,
+              "openSockets": 0,
+              "pendingFileTransfers": 0
+            }
+          }
+        }
+      },
+      "benchmarks": {
+        "path": "2026-12-16-macos-arm64-v88-bench.json",
+        "sha256": "066f2d1b0c2e453246528ef72ae6329dbc3549dd52a820ff0eec6ef08621b549",
+        "scriptSha256": "704048d0e6bf7b3077fdc4c329f602c87d5d7c2274dae1b01990a26501ddc0e3"
+      },
+      "compilerCost": {
+        "scope": "One warm-up pair then 11 alternating pairs using the same v88 compiler/driver.xts input. Measure --release --emit=c --no-cache including process startup and writing C, excluding Clang and linking.",
+        "v87": {
+          "compilerBytes": 1279480,
+          "emitMs": [
+            245.378,
+            211.001,
+            211.311,
+            210.822,
+            214.636,
+            219.004,
+            199.264,
+            251.165,
+            211.202,
+            199.019,
+            203.557
+          ],
+          "medianEmitMs": 211.202,
+          "driverCBytes": 4614429
+        },
+        "v88": {
+          "compilerBytes": 1279800,
+          "emitMs": [
+            221.804,
+            223.591,
+            225.639,
+            285.604,
+            228.57,
+            226.057,
+            203.126,
+            210.606,
+            209.117,
+            200.878,
+            206.364
+          ],
+          "medianEmitMs": 221.804,
+          "driverCBytes": 4614429
+        }
+      },
+      "selfBuildSeconds": {
+        "fromPrevious": {
+          "stage2": 11.203,
+          "stage3": 10.855
+        },
+        "fromSeed": {
+          "stage2": 11.603,
+          "stage3": 10.918
+        }
+      },
+      "sanitizers": {
+        "callback_borrow": [
+          "stage2",
+          "stage3"
+        ],
+        "buffer_return": [
+          "stage2",
+          "stage3"
+        ],
+        "scoped_storage": [
+          "stage2",
+          "stage3"
+        ],
+        "local_closure": [
+          "stage2",
+          "stage3"
+        ],
+        "gc": [
+          "stage2"
+        ]
+      },
+      "rustTests": 135
+    }
+  },
+  "windows": {
+    "scope": "Windows driver overlay check and x64 COFF cross-compilation with --metrics only",
+    "nativeExecution": false,
+    "inputs": [
+      "borrowed-callback.xts",
+      "last-use.xts",
+      "local-closure.xts",
+      "record-return.xts",
+      "buffer-return.xts",
+      "scoped-collections.xts",
+      "string-return.xts",
+      "prof.xts",
+      "file.xts",
+      "task-tcp.xts",
+      "fs-stream.xts",
+      "task-io.xts",
+      "fs-stat.xts",
+      "config-path.xts",
+      "copy-bytes.xts",
+      "file-ops.xts",
+      "list-directory.xts",
+      "driver.xts"
+    ],
+    "overlaySha256": {
+      "bootstrap/windows/driver_build.xts": "d02a48cca3e3d3c9326add5cc2e0545b21029729ab7b0acb6f8d695c0cefd990",
+      "bootstrap/windows/driver_posix.xts": "d71a5e97992fc3a0db4794cc82c42b85639acc321058cc5ce47306bf7c6d39b5",
+      "bootstrap/windows/format_io.xts": "a7f801cf48f38301de1e5d7386146f932132f8770b80e0d162aec4118140e022",
+      "bootstrap/windows/host.xts": "e22cb46bd99c8ace5bf7c96eac2adaff9658ee14775ee4b48efec54ce92f3379",
+      "bootstrap/windows/stdlib/fs.xts": "ce37b9da7dc3eb5482fa7f7702be62166a6f403c307d4f0e10af65095a4564d3",
+      "bootstrap/windows/stdlib/os.xts": "c838d17f2639499919f2d458e5d0d29d420bcb6b68d9b2405b1efa94b8b77aa3"
+    }
+  }
+}

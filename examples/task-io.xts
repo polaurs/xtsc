@@ -20,9 +20,9 @@ fn argumentPath(index: usize): string {
 }
 
 async fn main(): Promise<i32> {
-  const input = fs.openRead(argumentPath(1));
+  const input = fs.createReadableStream(argumentPath(1));
   if (!input.ok) { return 1; }
-  const output = fs.openWrite(argumentPath(2));
+  const output = fs.createWritableStream(argumentPath(2));
   if (!output.ok) {
     fs.close(input.stream);
     return 2;

@@ -1,0 +1,27 @@
+import { os, task } from "std";
+
+async fn phases(seed: u8): Promise<u8> {
+  let first: Array<u8, 65536>;
+  first[0] = seed;
+  await os.sleep(1);
+  const saved = first[0];
+
+  let second: Array<u8, 65536>;
+  if (second[0] != 0) { return 0; }
+  second[0] = saved + 1;
+  await os.sleep(1);
+  return second[0];
+}
+
+async fn main(): Promise<i32> {
+  const job = task.spawn(phases, 40);
+  const first = await job;
+  const repeated = await job;
+  if (first != repeated) { return 1; }
+
+  const next = task.spawn(phases, first);
+  const answer = await next;
+  std.println(answer);
+  if (answer != 42) { return 2; }
+  return 0;
+}

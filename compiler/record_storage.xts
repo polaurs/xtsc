@@ -1,0 +1,269 @@
+// Only fresh values can write a destination. Each field is independently
+// revoked when a use of the returned reference may outlive the caller.
+import { position, callbackMask, planTextBorrow, forwardingParameter } from "./return_storage.xts";
+import { matches } from "./buffer.xts";
+import { ParsedSource, nodeAt, linkAt, firstModuleItem, ungroup } from "./parser.xts";
+import { nameBytes } from "./binder.xts";
+import { moduleAt } from "./loader.xts";
+import { TypeContext, synchronousParameters, NodeFacts, typeAt, factsAt, functionInstanceAt } from "./check_types.xts";
+import { bufferCarrier } from "./buffer_storage.xts";
+import { calloc, free, exit } from "./platform.xts";
+
+type Scan = { types: TypeContext; module: usize; file: ParsedSource; };
+type Use = { owner: usize; field: u8; consumed: boolean; mask: u8; };
+
+fn known(s: Scan, i: usize): NodeFacts {
+  unsafe(() => { return ptrRead(factsAt(s.types, s.module, i)); });
+}
+
+fn bit(slot: u8): u8 { return (1 as u8) << (slot - 1); }
+
+fn calleeMask(s: Scan, i: usize): u8 {
+  unsafe(() => {
+    const call = known(s, i);
+    if (call.intrinsic != 0 || call.conversion != 0) { return 0; }
+    if (call.target == 0) {
+      const expr = nodeAt(s.file, i).syntax;
+      if (expr.kind != "call") { return 0; }
+      return callbackMask(s.types, typeAt(s.types, known(s, expr.callee).annotation).element);
+    }
+    return ptrRead(factsAt(s.types, call.target, call.declaration)).recordMask;
+  });
+}
+
+fn freshField(s: Scan, value: usize): boolean {
+  unsafe(() => {
+    const result = known(s, value);
+    if (result.conversion != 0) { return false; }
+    const inner = ungroup(s.file, value);
+    const expr = nodeAt(s.file, inner).syntax;
+    if (result.annotation == 4 && (expr.kind == "binary" || (expr.kind == "template" && expr.parts != 0))) { return true; }
+    if (expr.kind != "call") { return false; }
+    const call = known(s, inner);
+    if (call.intrinsic == 14 && result.annotation == 4) { return true; }
+    if (call.intrinsic != 0) { return false; }
+    if (call.target == 0) { return result.annotation == 4; }
+    const producer = ptrRead(factsAt(s.types, call.target, call.declaration));
+    return producer.stringResult || producer.bufferResult;
+  });
+}
+
+fn planReturn(s: Scan, first: usize, body: usize, params: usize, value: usize, result: usize): u8 {
+  unsafe(() => {
+    if (known(s, value).conversion != 0 || known(s, value).annotation != result) { return 0; }
+    const inner = ungroup(s.file, value);
+    const literal = nodeAt(s.file, inner).syntax;
+    if (literal.kind == "call") {
+      const target = factsAt(s.types, s.module, inner);
+      let call = ptrRead(target);
+      if (call.intrinsic != 0 || call.conversion != 0) { return 0; }
+      if (call.target != 0) {
+        const function = nodeAt(moduleAt(s.types.graph, call.target).file, call.declaration).syntax;
+        if (function.kind != "function" || function.asynchronous || function.body == 0) { return 0; }
+      }
+      const mask = callbackMask(s.types, result);
+      if (mask != 0) { call.tailFields = true; ptrWrite(target, call); }
+      return mask;
+    }
+    if (literal.kind != "record") { return 0; }
+    let mask: u8 = 0;
+    for (let it = literal.fields; it != 0; it = linkAt(s.file, it).next) {
+      const node = linkAt(s.file, it).node;
+      const field = nodeAt(s.file, node).syntax;
+      if (field.kind != "field") { continue; }
+      const target = factsAt(s.types, s.module, node);
+      let f = ptrRead(target);
+      const slot = position(s.types, result, f.field);
+      if (slot == 0 || slot > 8) { continue; }
+      if (freshField(s, field.value)) {
+        f.recordSlot = slot;
+        ptrWrite(target, f);
+      } else if (params == 0 || !forwardingParameter(s.types, s.module, params, first, body, field.value, slot)) { continue; }
+      mask = mask | bit(slot);
+    }
+    return mask;
+  });
+}
+
+fn producer(s: Scan, declaration: usize, first: usize, body: usize, result: usize, params: usize, expression: boolean): void {
+  unsafe(() => {
+    if (result < 9 || bufferCarrier(s.types, result)) { return; }
+    const layout = typeAt(s.types, result);
+    if (layout.kind != 13 && layout.kind != 14) { return; }
+    // Nested returns belong to the closure, not to this function. Forward
+    // arguments only for a unique return, to avoid sharing a slot between arms.
+    let returns: usize = 0;
+    let inputs = params;
+    for (let i = first; i < body; i++) {
+      const syntax = nodeAt(s.file, i).syntax;
+      if (syntax.kind == "arrow") { return; }
+      if (syntax.kind == "return") { returns++; }
+    }
+    if (returns != 1 || layout.kind != 13) { inputs = 0; }
+    let mask: u8 = 0;
+    if (expression) { mask = planReturn(s, first, body, 0, body, result); }
+    else {
+      for (let i = first; i < body; i++) {
+        const statement = nodeAt(s.file, i).syntax;
+        if (statement.kind != "return" || statement.value == 0) { continue; }
+        mask = mask | planReturn(s, first, body, inputs, statement.value - 1, result);
+      }
+    }
+    if (mask != 0) {
+      const dest = factsAt(s.types, s.module, declaration);
+      let f = ptrRead(dest);
+      f.recordMask = mask;
+      for (let it = inputs; it != 0; it = linkAt(s.file, it).next) {
+        if (known(s, linkAt(s.file, it).node).recordSlot != 0) { f.passesFields = true; }
+      }
+      ptrWrite(dest, f);
+    }
+  });
+}
+
+fn consume(uses: Ptr<Use>, first: usize, i: usize): void {
+  unsafe(() => {
+    const p = ptrOffset(uses, i - first);
+    let u = ptrRead(p); u.consumed = true; ptrWrite(p, u);
+  });
+}
+
+// AST children precede their parent. Track the call which owns each
+// expression, and whether it denotes the complete record or a single field.
+// Unknown consumers revoke only the fields they can reach.
+fn consumers(s: Scan, start: usize, body: usize): void {
+  unsafe(() => {
+    let first = body;
+    for (let i = start; i < body; i++) {
+      const expr = nodeAt(s.file, i).syntax;
+      // A captured binding is boxed and cannot qualify below. The presence
+      // of an unrelated arrow need not disqualify other local results.
+      if (expr.kind == "call" && calleeMask(s, i) != 0) { first = i; break; }
+    }
+    if (first == body) { return; }
+    const empty: Use = { owner: 0, field: 0, consumed: false, mask: 0 };
+    const uses = calloc(body - first, sizeOf(empty)) as Ptr<Use>;
+    if (ptrIsNull(uses)) { exit(70); }
+    for (let i = first; i < body; i++) {
+      const expr = nodeAt(s.file, i).syntax;
+      let u = empty;
+      if (expr.kind == "call") {
+        u.mask = calleeMask(s, i);
+        if (u.mask != 0) { u.owner = i + 1; }
+        const call = known(s, i);
+        let param = synchronousParameters(s.types, call);
+        for (let arg = expr.arguments; arg != 0 && param != 0; arg = linkAt(s.file, arg).next) {
+          const entry = linkAt(moduleAt(s.types.graph, call.target).file, param);
+          const value = linkAt(s.file, arg).node;
+          const info = ptrRead(factsAt(s.types, call.target, entry.node));
+          if (value >= first && (info.borrowsBuffer || (info.borrowsText && known(s, value).annotation == 4))
+          && known(s, value).conversion == 0 && ptrRead(ptrOffset(uses, value - first)).field != 0) {
+            consume(uses, first, value);
+          }
+          param = entry.next;
+        }
+      } else if (expr.kind == "binding" && !expr.mutable && expr.initializer > first && !known(s, i).boxed) {
+        const value = expr.initializer - 1;
+        if (known(s, value).conversion == 0) {
+          u = ptrRead(ptrOffset(uses, value - first));
+          consume(uses, first, value);
+          u.consumed = true;
+        }
+      } else if (expr.kind == "identifier" || expr.kind == "group") {
+        const local = known(s, i).local;
+        if (expr.kind == "group" && expr.child >= first && known(s, expr.child).conversion == 0) {
+          u = ptrRead(ptrOffset(uses, expr.child - first));
+          consume(uses, first, expr.child);
+        }
+        if (u.owner == 0 && local > first && local <= i) { u = ptrRead(ptrOffset(uses, local - 1 - first)); }
+        u.consumed = false;
+      } else if (expr.kind == "member" && expr.base >= first && known(s, expr.base).conversion == 0) {
+        const base = ptrRead(ptrOffset(uses, expr.base - first));
+        if (base.owner == 0) { continue; }
+        const access = known(s, i);
+        if (base.field == 0) {
+          const slot = position(s.types, known(s, expr.base).annotation, access.field);
+          if (slot != 0) {
+            consume(uses, first, expr.base);
+            // Reading an untracked field does not expose its siblings.
+            if (slot <= 8 && (base.mask & bit(slot)) != 0) {
+              u.owner = base.owner; u.field = slot;
+            }
+          } else if (access.field == 0 && (access.guardVariant != 0 || access.tagOperand)) {
+            consume(uses, first, expr.base);
+          }
+        } else if (access.annotation == 8 && matches(nameBytes(s.file, expr.name), "length")) {
+          consume(uses, first, expr.base);
+        }
+      }
+      if (u.owner != 0) { ptrWrite(ptrOffset(uses, i - first), u); }
+    }
+    for (let i = first; i < body; i++) {
+      const u = ptrRead(ptrOffset(uses, i - first));
+      if (u.owner == 0 || u.consumed) { continue; }
+      const dest = ptrOffset(uses, u.owner - 1 - first);
+      let root = ptrRead(dest);
+      if (u.field == 0) { root.mask = 0; }
+      else { root.mask = root.mask - (root.mask & bit(u.field)); }
+      ptrWrite(dest, root);
+    }
+    for (let i = first; i < body; i++) {
+      const u = ptrRead(ptrOffset(uses, i - first));
+      if (u.owner == i + 1 && u.mask != 0) {
+        const dest = factsAt(s.types, s.module, i);
+        let f = ptrRead(dest); f.recordMask = u.mask; ptrWrite(dest, f);
+      }
+    }
+    free(uses as Ptr<u8>);
+  });
+}
+
+fn planFunction(s: Scan, node: usize, outputs: boolean): void {
+  unsafe(() => {
+    const decl = nodeAt(s.file, node).syntax;
+    if (decl.kind != "function" || decl.asynchronous || decl.body == 0 || decl.typeParameters != 0) { return; }
+    if (outputs && s.module != s.types.graph.httpModule && (decl.returnType == 0 || known(s, decl.returnType - 1).annotation < 9)) { return; }
+    const body = decl.body - 1;
+    let first = body;
+    const start = nodeAt(s.file, body).span.start;
+    while (first != 0 && nodeAt(s.file, first - 1).span.start >= start) { first--; }
+    if (outputs) {
+      planTextBorrow(s.types, s.module, decl.parameters, first, body);
+      if (decl.returnType != 0) { producer(s, node, first, body, known(s, decl.returnType - 1).annotation, decl.parameters, false); }
+    }
+    else { consumers(s, first, body); }
+  });
+}
+
+export fn planArrowReturn(types: TypeContext, module: usize, node: usize, first: usize): void {
+  unsafe(() => {
+    const s: Scan = { types: types, module: module, file: moduleAt(types.graph, module).file };
+    const arrow = nodeAt(s.file, node).syntax;
+    if (arrow.kind != "arrow" || known(s, node).annotation < 9) { return; }
+    const result = typeAt(types, known(s, node).annotation).element;
+    if (callbackMask(types, result) != 0) { producer(s, node, first, arrow.body, result, 0, arrow.expressionBody); }
+  });
+}
+
+export fn planRecordFields(types: TypeContext, unused: Ptr<Ptr<u8>>): void {
+  unsafe(() => {
+    for (let pass: usize = 0; pass < 2; pass++) {
+      for (let module: usize = 1; module <= types.graph.moduleCount; module++) {
+        const file = moduleAt(types.graph, module).file;
+        const scan: Scan = { types: types, module: module, file: file };
+        const skip = ptrRead(ptrOffset(unused, module));
+        for (let it = firstModuleItem(file); it != 0; it = linkAt(file, it).next) {
+          const node = linkAt(file, it).node;
+          if (!ptrIsNull(skip) && ptrRead(ptrOffset(skip, node)) != 0) { continue; }
+          planFunction(scan, node, pass == 0);
+        }
+      }
+      for (let i: usize = 0; i < types.instanceCount; i++) {
+        const instance = functionInstanceAt(types, i);
+        if (!instance.active) { continue; }
+        const scan: Scan = { types: types, module: instance.module, file: moduleAt(types.graph, instance.module).file };
+        planFunction(scan, instance.node, pass == 0);
+      }
+    }
+  });
+}

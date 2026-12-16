@@ -1,0 +1,21 @@
+import { Map, Set } from "collect";
+import { println } from "std";
+
+fn work(): usize {
+  let count: usize = 0;
+  for (let i: i32 = 0; i < 1000; i++) {
+    const ids = new Set<i32>();
+    const scores = new Map<i32, i32>();
+    const alias = scores;
+    for (let j: i32 = 0; j < 1024; j++) {
+      ids.add(j);
+      alias.set(j, i);
+    }
+    count = count + ids.size + scores.size;
+  }
+  return count;
+}
+
+fn main(): void {
+  println(work());
+}

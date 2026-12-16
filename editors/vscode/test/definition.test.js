@@ -229,6 +229,31 @@ test("native definitions select resolved function calls and values from an unsav
   }
 });
 
+if (bundle && fs.existsSync(path.resolve(bundle, "sources/examples/string-return.xts"))) {
+  test("caller-owned string results keep their XTS type, source and definition", () => {
+    const entry = fs.realpathSync(path.resolve(bundle, "sources/examples/string-return.xts"));
+    const source = fs.readFileSync(entry, "utf8").replaceAll("\r\n", "\n");
+    const start = source.indexOf("fn render(") + 3;
+    const reference = source.indexOf("render(i).length");
+    assert.ok(reference > start && start >= 3);
+    for (const stage of ["stage2", "stage3"]) {
+      const compiler = path.resolve(bundle, stage, "xtsc");
+      function invoke(args, input) {
+        const run = spawnSync(compiler, args, { cwd: path.dirname(entry), input, encoding: "utf8", timeout: 10000 });
+        assert.ifError(run.error);
+        assert.equal(run.status, 0, run.stderr || run.stdout);
+        return run.stdout;
+      }
+      const check = JSON.parse(invoke(["--check", "--json", entry]));
+      assert.ok(check.success);
+      assert.ok(check.calls.some(c => c.targetLine === 1 && c.returnType === "string"));
+      const args = buildEditorQueryArguments("--definition", entry, reference + 1);
+      assert.deepEqual(parseDefinitionTargets(invoke(args, source)), [{ path: entry, start, end: start + 6 }]);
+      assert.equal(invoke(["fmt", "--stdin"], source), source);
+    }
+  });
+}
+
 if (bundle && fs.existsSync(path.resolve(bundle, "sources/examples/http-router-server.xts"))) {
   test("the HTTP route callback navigates to the handler in the entry file", () => {
     const entry = fs.realpathSync(path.resolve(bundle, "sources/examples/http-router-server.xts"));

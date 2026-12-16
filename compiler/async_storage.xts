@@ -1,0 +1,107 @@
+// Async locals are typed and cannot escape by reference. The frame plan
+// still pins operands of in-flight transfers until the operation resumes.
+import { ParsedSource, nodeAt } from "./parser.xts";
+import { TypeContext, typeAt, factsAt } from "./check_types.xts";
+import { calloc, free, exit } from "./platform.xts";
+
+type Lifetime = { end: usize; crosses: boolean; };
+type Available = { owner: usize; end: usize; };
+
+fn extend(lives: Ptr<Lifetime>, first: usize, local: usize, end: usize, boundary: usize): void {
+  unsafe(() => {
+    if (local <= first || local > end) { return; }
+    const dest = ptrOffset(lives, local - 1 - first);
+    let life = ptrRead(dest);
+    life.end = end;
+    if (local <= boundary) { life.crosses = true; }
+    ptrWrite(dest, life);
+  });
+}
+
+// Loops can read a binding again through the condition, increment or a
+// continue edge. Extend outer bindings and the for initializer, but not
+// bindings recreated inside the body. Children precede parents in the AST.
+fn loopUses(types: TypeContext, module: usize, file: ParsedSource, lives: Ptr<Lifetime>,
+first: usize, loop: usize, initializer: usize, boundary: usize): void {
+  unsafe(() => {
+    const start = nodeAt(file, loop).span.start;
+    let begin = loop;
+    while (begin > first && nodeAt(file, begin - 1).span.start >= start) { begin--; }
+    for (let i = begin; i < loop; i++) {
+      const local = ptrRead(factsAt(types, module, i)).local;
+      if (local <= begin || local == initializer) { extend(lives, first, local, loop, boundary); }
+    }
+  });
+}
+
+// Task handles have no aliases. Only an await operand can refer to one.
+// The release planner waits for the entire enclosing statement, including
+// repeated waits, loop exits and the copy of the final result.
+fn markTask(types: TypeContext, module: usize, node: usize, end: usize): void {
+  unsafe(() => {
+    if (end >= 4294967295) { return; }
+    const dest = factsAt(types, module, node);
+    let info = ptrRead(dest);
+    info.lastRead = (end + 1) as u32;
+    ptrWrite(dest, info);
+  });
+}
+
+// Slot codes 0 and 1 are stack locals, 2 owns a frame field. A larger code
+// selects the existing field with the one-based declaration (code - 2).
+// Each type retains the earliest finishing candidate. Missing opportunities
+// among overlapping lifetimes is safe and keeps the sweep linear.
+export fn refineAsyncSlots(types: TypeContext, module: usize, file: ParsedSource, slots: Ptr<usize>,
+first: usize, body: usize, labels: boolean): void {
+  unsafe(() => {
+    if (first == body) { return; }
+    const empty: Lifetime = { end: 0, crosses: false };
+    const lives = calloc(body - first, sizeOf(empty)) as Ptr<Lifetime>;
+    if (ptrIsNull(lives)) { exit(70); }
+    let boundary: usize = 0;
+    for (let i = first; i < body; i++) {
+      const expr = nodeAt(file, i).syntax;
+      const fact = ptrRead(factsAt(types, module, i));
+      if (expr.kind == "await") { boundary = i + 1; }
+      if (expr.kind == "binding" && fact.inferred >= 9 && typeAt(types, fact.inferred).kind == 22) {
+        markTask(types, module, i, i);
+      }
+      if (fact.intrinsic == 49 && fact.local > first) { markTask(types, module, fact.local - 1, i); }
+      if (fact.local != 0) { extend(lives, first, fact.local, i, boundary); }
+      if (expr.kind == "while") { loopUses(types, module, file, lives, first, i, 0, boundary); }
+      if (expr.kind == "for") { loopUses(types, module, file, lives, first, i, expr.initializer, boundary); }
+    }
+    const vacant: Available = { owner: 0, end: 0 };
+    let pool = nullPtr() as Ptr<Available>;
+    for (let i = first; i < body; i++) {
+      const place = ptrOffset(slots, i);
+      if (ptrRead(place) != 2) { continue; }
+      const binding = nodeAt(file, i).syntax;
+      if (binding.kind != "binding") { continue; }
+      const life = ptrRead(ptrOffset(lives, i - first));
+      let id = ptrRead(factsAt(types, module, i)).inferred;
+      if (binding.typeNode != 0) { id = ptrRead(factsAt(types, module, binding.typeNode - 1)).annotation; }
+      if (id < 9) {
+        if (labels && id >= 2 && id != 4 && !life.crosses) { ptrWrite(place, 1); }
+        continue;
+      }
+      const layout = typeAt(types, id);
+      if (layout.kind != 12 || layout.element != 5) { continue; }
+      if (ptrIsNull(pool)) {
+        pool = calloc(types.count + 9, sizeOf(vacant)) as Ptr<Available>;
+        if (ptrIsNull(pool)) { exit(70); }
+      }
+      const cell = ptrOffset(pool, id);
+      let item = ptrRead(cell);
+      if (item.owner != 0 && item.end < i) {
+        ptrWrite(place, item.owner + 2);
+      } else if (item.owner == 0 || item.end > life.end) {
+        item.owner = i + 1;
+      } else { continue; }
+      item.end = life.end;
+      ptrWrite(cell, item);
+    }
+    free(pool as Ptr<u8>);
+    free(lives as Ptr<u8>);
+  });
+}

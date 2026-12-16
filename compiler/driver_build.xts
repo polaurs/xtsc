@@ -112,9 +112,9 @@ fn generateOrRestore(graph: Graph, options: Options, stage: Stage, kind: i32): P
   unsafe(() => {
     const wantHeader = !options.launch && options.kind <= 3;
     if (options.noCache || options.cacheDir.length == 0) {
-      return { output: generateStaged(graph, stage, wantHeader, kind), cache: openCache(emptyBytes(), emptyBytes()), store: false };
+      return { output: generateStaged(graph, stage, wantHeader, kind, options.metrics), cache: openCache(emptyBytes(), emptyBytes()), store: false };
     }
-    const cache = startEmissionCache(options.cacheDir, graph, kind, wantHeader);
+    const cache = startEmissionCache(options.cacheDir, graph, kind, wantHeader, options.metrics);
     const restored = restoreEmission(cache, stage.source, stage.header, 384);
     let generated: Emission = { status: 0, header: restored == 1 };
     if (restored < 0) {
@@ -122,7 +122,7 @@ fn generateOrRestore(graph: Graph, options: Options, stage: Stage, kind: i32): P
         if (cache.directory < 0) { traceCache("xtsc: C/ABI cache unavailable\n"); }
         else { traceCache("xtsc: C/ABI cache miss\n"); }
       }
-      generated = generateStaged(graph, stage, wantHeader, kind);
+      generated = generateStaged(graph, stage, wantHeader, kind, options.metrics);
     } else if (options.verbose) { traceCache("xtsc: C/ABI cache hit\n"); }
     return { output: generated, cache: cache, store: restored < 0 && generated.status == 0 && cache.directory >= 0 };
   });

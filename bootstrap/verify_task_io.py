@@ -58,7 +58,7 @@ async fn transfer(s: FileStream): Promise<boolean> {
 fn unblock(): void { unsafe(() => { releaseFile(); }); }
 fn ready(): boolean { unsafe(() => { return started(); }); }
 async fn main(): Promise<i32> {
-  const f = fs.openRead("source");
+  const f = fs.createReadableStream("source");
   if (!f.ok) { return 1; }
   const copy = task.spawn(transfer, f.stream);
   while (!ready()) { await os.sleep(1); }
@@ -72,7 +72,7 @@ async fn main(): Promise<i32> {
   if (!fs.close(f.stream).ok) { return 3; }
   const stale = await fs.readAsync(f.stream, other);
   if (stale.ok || stale.code != 15) { return 4; }
-  const w = fs.openWrite("existing");
+  const w = fs.createWritableStream("existing");
   if (!w.ok) { return 5; }
   const written = await fs.writeAsync(w.stream, other);
   if (!written.ok || written.bytesWritten != 1) { return 6; }
@@ -129,15 +129,15 @@ def verify(compiler, bundle, root, sanitize):
     for name in ("task-io", "task-tcp"):
         check_format(compiler, examples / f"{name}.xts", root)
     for code, diagnostic in [
-        ('fn main(): void { const f = std.fs.openRead("a"); if (f.ok) { let x: Array<u8, 1>; '
+        ('fn main(): void { const f = std.fs.createReadableStream("a"); if (f.ok) { let x: Array<u8, 1>; '
          'std.fs.readAsync(f.stream, x); } }', 'async_call_requires_await'),
-        ('async fn main(): Promise<void> { const f = std.fs.openRead("a"); if (f.ok) { '
+        ('async fn main(): Promise<void> { const f = std.fs.createReadableStream("a"); if (f.ok) { '
          'const x: Array<u8, 1> = [1]; const r = await std.fs.readAsync(f.stream, x); } }', 'invalid_async_file_buffer'),
         ('import { FileStream } from "fs"; fn work(f: FileStream): void {} async fn main(): Promise<void> { '
-         'const f = std.fs.openRead("a"); if (f.ok) { std.task.spawn(work, f.stream); } }', 'invalid_task_spawn_target'),
-        ('import { FileStream } from "fs"; async fn work(f: FileStream): Promise<void> { std.fs.close(f); } '
-         'async fn main(): Promise<void> { const f = std.fs.openRead("a"); '
-         'if (f.ok) { std.task.spawn(work, f.stream); } }', 'invalid_task_worker_body'),
+         'const f = std.fs.createReadableStream("a"); if (f.ok) { std.task.spawn(work, f.stream); } }', 'invalid_task_spawn_target'),
+        ('import { FileStream } from "fs"; async fn work(f: FileStream): Promise<void> { let x: Array<u8, 1>; std.fs.readInto(f, x); } '
+         'async fn main(): Promise<void> { const f = std.fs.createReadableStream("a"); '
+         'if (f.ok) { const job = std.task.spawn(work, f.stream); await job; } }', 'invalid_task_worker_body'),
     ]:
         temp.write_bytes(code.encode())
         checked = json.loads(run(compiler, temp, "--check", "--json", status=1).stdout)
@@ -188,7 +188,11 @@ def verify(compiler, bundle, root, sanitize):
     build(examples / "task-tcp.xts", [], True)
     assert b"probe shutdown" in run(program, status=70).stderr
     bridge.write_text(BARRIER + original.replace("req->code = stream_transfer", "probe_block(); req->code = stream_transfer"))
-    temp.write_bytes(FILE.encode())
+    probe = FILE
+    if (bundle / "sources/stdlib/prof.xts").is_file():
+        probe = probe.replace("const busy =", "const pending = std.prof.resources(); const busy =").replace(
+            "if (!copied", "if (pending.pendingFileTransfers != 1 || std.prof.resources().pendingFileTransfers != 0) { return 8; }\n  if (!copied")
+    temp.write_bytes(probe.encode())
     build(temp, [], True)
     run(program)
     assert (root / "existing").read_bytes() == b"old"

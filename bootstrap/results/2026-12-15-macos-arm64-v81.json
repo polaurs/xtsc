@@ -1,0 +1,234 @@
+{
+  "date": "2026-12-15",
+  "scope": "local macOS arm64 candidate validation",
+  "versions": {
+    "v81": {
+      "previous": "v80-r1",
+      "seed": {
+        "name": "seed-v3-switch",
+        "sha256": "f82bfdccbbd5b0cf3a7d0d5abe7243cb8e76986cc3e8d82bbf26ec8e7f7c07ae",
+        "sourceSha256": "46188bfa45fa8d02f3eb9d4892e911919dd2bcc2d796c5e2aa0da7f89d6a3445"
+      },
+      "toolchain": {
+        "architecture": "arm64",
+        "clang": "Homebrew clang version 22.1.6\nTarget: arm64-apple-darwin27.2.0\nThread model: posix\nInstalledDir: /opt/homebrew/Cellar/llvm/22.1.6/bin\nConfiguration file: /opt/homebrew/Cellar/llvm/22.1.6/etc/clang/arm64-apple-darwin.cfg",
+        "clangSha256": "9a3ebf66e99cded4cee3f6efe79103994ed155694be5abcfdbb0bdf1910007cf",
+        "developerDir": null,
+        "linkerVersion": "27106.1",
+        "os": "Darwin",
+        "sdkBuild": "26B118",
+        "target": "arm64-apple-darwin27.2.0"
+      },
+      "sourceFiles": 159,
+      "sourceTreeSha256": "96951b8386cec4ace675fe62a811e666dc87f72ac140c0fcacebeee2e063960a",
+      "runtimeSha256": "c444c095a6ae9c9d8b7d936fb83980b8a3447c415096043c45251fd2ebc2f7fa",
+      "identicalStage2AndStage3": {
+        "check.json": "24a7b67f0140f5ee85afc19a67705eb76f38c0bc86c88892326c7ced554035c1",
+        "driver.c": "8517588c352a00ab4c6154c1bb72c32189952f773645a479b7bb8bbe89bfc6e3",
+        "driver.h": "fbed2b6b1aad79f22f34e6d0696a98fab1d3cafbab406fd23cf2ded75e27e025",
+        "invalid.check.json": "3e50c02ed971ca119fb30099238078b58300f5d794525339506cf7a4eed19e56",
+        "xtsc": "a165ed77974f5fe58df164be2fe9475d2df96ac21547d7e84ca746ad245eea02",
+        "xtsc.h": "fbed2b6b1aad79f22f34e6d0696a98fab1d3cafbab406fd23cf2ded75e27e025"
+      },
+      "bundleReportSha256": {
+        "candidate": "b7955db6c7c511d7aaa19b47d0e5d5a08012517ecaff853698b9fd64fb0ccf11",
+        "previous": "967f14deeba0db830e812f3ba8f2ba1e151443b28bf2ef5eb3d290be8bcbbce6",
+        "recovery": "a5383728ecf9867fd8b89de13158d812ee1ff356c93a6c0a184451be0e0e8c1b"
+      },
+      "verificationScriptSha256": "af0141177df6bc21314bb55c3867b79746b679cf564498e4e79b8f7d4c5b7c2c",
+      "referenceSha256": "e0dfccff0f1b46a34eb47cce2803a95afe89382cd477209f2835999a2c58fb8b",
+      "gate": {
+        "passed": 71,
+        "jobs": 4,
+        "wallSeconds": 372.373
+      },
+      "editor": {
+        "nodeTests": {
+          "tests": 83,
+          "pass": 83,
+          "fail": 0,
+          "cancelled": 0,
+          "skipped": 0,
+          "todo": 0
+        },
+        "vscode": "1.150.0",
+        "extension": "0.1.67",
+        "createReadableStream": "createReadableStream(path: string): OpenResult",
+        "readPiece": "read(maxBytes?: usize): Promise<BytesReadResult>",
+        "readAsync": "readAsync(stream: FileStream, destination: Array<u8, N>): Promise<ChunkResult>",
+        "writeAsync": "writeAsync(stream: FileStream, data: Array<u8, N>): Promise<FileWriteResult> (+1 overload)",
+        "vsixSha256": "3a7f15ab10fc53947cd36730acd7ab04f5417abba53d37b6e3b423230d508020",
+        "hostExit": 0
+      },
+      "examples": {
+        "stage2": {
+          "total": 73,
+          "rejected": {
+            "bounds.xts": [
+              "invalid_index"
+            ]
+          }
+        },
+        "stage3": {
+          "total": 73,
+          "rejected": {
+            "bounds.xts": [
+              "invalid_index"
+            ]
+          }
+        }
+      },
+      "passedSuites": [
+        "bundle_resources",
+        "abi",
+        "classes",
+        "collect",
+        "determinism",
+        "driver",
+        "format",
+        "fs",
+        "functions",
+        "interface",
+        "io",
+        "ipv6",
+        "json",
+        "net",
+        "nullable",
+        "process",
+        "std",
+        "switch",
+        "time",
+        "udp",
+        "udp_ipv6",
+        "borrowed_records",
+        "callable_records",
+        "generics",
+        "generic_functions",
+        "http_request_pipeline",
+        "if_initializer",
+        "async",
+        "async_tcp",
+        "async_connect",
+        "async_server",
+        "http_health",
+        "http_kv",
+        "http_kv_snapshot",
+        "http_router",
+        "jwt",
+        "http_fetch",
+        "strings",
+        "gc",
+        "task_scheduler",
+        "task_spawn",
+        "v_object",
+        "http_soak",
+        "bytes",
+        "path",
+        "collection_order",
+        "check_server",
+        "standard_registry",
+        "os_context",
+        "fs_paths",
+        "fs_directory",
+        "fs_text",
+        "fs_bytes",
+        "fs_stat",
+        "fs_stream",
+        "task_io",
+        "file_lifetime",
+        "standard_library",
+        "stage2_binder",
+        "stage2_codegen",
+        "stage2_lexer",
+        "stage2_loader",
+        "stage2_parser",
+        "stage2_typecheck",
+        "stage3_binder",
+        "stage3_codegen",
+        "stage3_lexer",
+        "stage3_loader",
+        "stage3_parser",
+        "stage3_typecheck",
+        "editor"
+      ],
+      "installedSmoke": {
+        "compiler": "a165ed77974f5fe58df164be2fe9475d2df96ac21547d7e84ca746ad245eea02",
+        "extension": "0.1.67",
+        "inputBytes": 16777476,
+        "digest": "780aebcd96cccf9da169d3d0a70b56f01f2aa72ba3deb5054cace195a681219c",
+        "file0": [
+          "xtsc: module objects: 0 hit, 5 compiled"
+        ],
+        "file1": [
+          "xtsc: module objects: 5 hit, 0 compiled"
+        ],
+        "fs-stream0": [
+          "xtsc: module objects: 0 hit, 5 compiled"
+        ],
+        "fs-stream1": [
+          "xtsc: module objects: 5 hit, 0 compiled"
+        ],
+        "task-io0": [
+          "xtsc: module objects: 0 hit, 6 compiled"
+        ],
+        "task-io1": [
+          "xtsc: module objects: 6 hit, 0 compiled"
+        ]
+      },
+      "memory": {
+        "scope": "One release run per size and implementation, XTS_TASK_WORKERS=1, wait4 ru_maxrss on macOS. Output SHA-256 matched input.",
+        "results": [
+          {
+            "example": "file",
+            "inputBytes": 1048593,
+            "peakRssBytes": 3211264,
+            "sha256": "ddd0f9b1c36f52970d3c2bec187733e5d5fab10fc04a22315ba65bea8c5c4003"
+          },
+          {
+            "example": "task-io",
+            "inputBytes": 1048593,
+            "peakRssBytes": 1867776,
+            "sha256": "ddd0f9b1c36f52970d3c2bec187733e5d5fab10fc04a22315ba65bea8c5c4003"
+          },
+          {
+            "example": "file",
+            "inputBytes": 268435473,
+            "peakRssBytes": 14696448,
+            "sha256": "61f3276ae82ecb17105bdac0eae7d3c341dab50bfb6be38940e81a20f2431213"
+          },
+          {
+            "example": "task-io",
+            "inputBytes": 268435473,
+            "peakRssBytes": 1867776,
+            "sha256": "61f3276ae82ecb17105bdac0eae7d3c341dab50bfb6be38940e81a20f2431213"
+          }
+        ]
+      },
+      "sanitizers": [
+        "fs_stream",
+        "task_io",
+        "file_lifetime"
+      ],
+      "rustTests": 135
+    }
+  },
+  "windows": {
+    "scope": "API comparison and x64 COFF cross-compilation only",
+    "nativeExecution": false,
+    "examples": [
+      "file.xts",
+      "fs-stream.xts",
+      "task-io.xts",
+      "task-tcp.xts",
+      "fs-stat.xts",
+      "config-path.xts",
+      "copy-bytes.xts",
+      "file-ops.xts",
+      "list-directory.xts"
+    ],
+    "overlaySha256": {
+      "bootstrap/windows/stdlib/fs.xts": "ce37b9da7dc3eb5482fa7f7702be62166a6f403c307d4f0e10af65095a4564d3",
+      "bootstrap/windows/stdlib/os.xts": "c838d17f2639499919f2d458e5d0d29d420bcb6b68d9b2405b1efa94b8b77aa3"
+    }
+  }
+}

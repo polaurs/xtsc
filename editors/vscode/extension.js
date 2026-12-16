@@ -6,7 +6,7 @@ const { spawn } = require("node:child_process");
 const { readFile } = require("node:fs/promises");
 const vscode = require("vscode");
 const { CheckClient, CheckServerUnavailable } = require("./check-client");
-const { buildCompletionArguments, buildEditorQueryArguments, memberRange, parseCompletionItems, standardImportEdit } = require("./completions");
+const { standardLibraryArguments, buildCompletionArguments, buildEditorQueryArguments, memberRange, parseCompletionItems, standardImportEdit } = require("./completions");
 const { definitionRange, parseDefinitionTargets } = require("./definitions");
 
 const {
@@ -75,6 +75,7 @@ function activate(context) {
     vscode.commands.registerCommand("staticTs.checkFile", checkActiveFile),
     vscode.commands.registerCommand("staticTs.formatFile", formatActiveFile),
     vscode.commands.registerCommand("staticTs.lintFile", lintActiveFile),
+    vscode.commands.registerCommand("staticTs.explainAllocations", explainAllocations),
     vscode.commands.registerCommand("staticTs.buildFile", buildActiveFile),
     vscode.commands.registerCommand("staticTs.runFile", runActiveFile),
     vscode.workspace.onDidOpenTextDocument((document) => {
@@ -160,6 +161,31 @@ async function lintActiveFile() {
     return;
   }
   await lintDocument(document, "command", true);
+}
+
+async function explainAllocations() {
+  const document = activeStaticTsDocument();
+  if (!document) return;
+  if (document.isDirty || document.uri.scheme !== "file") {
+    void vscode.window.showWarningMessage("Save the XTS file before explaining allocations.");
+    return;
+  }
+
+  const config = getConfiguration(document);
+  const workspace = workspaceForDocument(document);
+  const compiler = resolveCompilerPath(config.compilerPath, workspace.folderPath);
+  const args = ["--explain-alloc", document.uri.fsPath, ...standardLibraryArguments(config.extraArgs)];
+  outputChannel.show(true);
+  outputChannel.appendLine(`[alloc] ${formatCommand(compiler.command, args)}`);
+  try {
+    const result = await runCompiler(compiler.command, args, workspace.cwd);
+    appendCompilerOutput("alloc", result);
+    if (result.code === 0) return result.stdout;
+    void vscode.window.showErrorMessage("XTS allocation analysis failed. See XTS Output for details.");
+  } catch (error) {
+    outputChannel.appendLine(`[alloc] ${error.message}`);
+    void vscode.window.showErrorMessage(`Unable to run XTS allocation analysis: ${error.message}`);
+  }
 }
 
 async function buildActiveFile() {

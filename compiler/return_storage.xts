@@ -1,0 +1,132 @@
+// Optional destinations for internal synchronous callbacks and value wrappers.
+import { matches } from "./buffer.xts";
+import { ParsedSource, nodeAt, linkAt, tokenAt, ungroup } from "./parser.xts";
+import { moduleAt } from "./loader.xts";
+import { TypeContext, typeAt, factsAt, aggregateVariants, recordFields, fieldAnnotation } from "./check_types.xts";
+import { bufferCarrier } from "./buffer_storage.xts";
+
+// Use declaration order, not literal or access order. Distinct union arms
+// have distinct slots. Bound automatic stack growth to eight slots per call.
+// Zero means unknown. Nine means a resolved field outside the slot range.
+export fn position(types: TypeContext, id: usize, field: usize): u8 {
+  unsafe(() => {
+    if (field == 0 || id < 9) { return 0; }
+    const layout = typeAt(types, id);
+    if (layout.kind != 13 && layout.kind != 14) { return 0; }
+    const file = moduleAt(types.graph, layout.module).file;
+    let index: u8 = 0;
+    for (let v = aggregateVariants(types, layout); v != 0; v = linkAt(file, v).next) {
+      for (let it = recordFields(file, v); it != 0; it = linkAt(file, it).next) {
+        if (index == 8) { return 9; }
+        index++;
+        if (it == field) { return index; }
+      }
+    }
+    return 0;
+  });
+}
+
+// A function value must have one calling convention even when the actual
+// target returns an existing reference. Only producers write these slots.
+export fn callbackMask(types: TypeContext, id: usize): u8 {
+  unsafe(() => {
+    if (id < 9) { return 0; }
+    const layout = typeAt(types, id);
+    if (layout.kind != 13 || bufferCarrier(types, id)) { return 0; }
+    const file = moduleAt(types.graph, layout.module).file;
+    let mask: u8 = 0;
+    let index: u8 = 0;
+    const variant = aggregateVariants(types, layout);
+    if (variant == 0) { return 0; }
+    for (let it = recordFields(file, variant); it != 0 && index < 8; it = linkAt(file, it).next) {
+      const field = nodeAt(file, linkAt(file, it).node).syntax;
+      if (field.kind == "field" && fieldAnnotation(types, layout, layout.module, field.value) == 4) {
+        mask = mask | ((1 as u8) << index);
+      }
+      index++;
+    }
+    return mask;
+  });
+}
+
+// A parameter can supply exactly one returned field. A record parameter
+// may also be read through unrelated fields. Any other use, even forwarding
+// the same string twice, prevents exposing the caller's slot to this input.
+export fn forwardingParameter(types: TypeContext, module: usize, params: usize, first: usize,
+body: usize, value: usize, slot: u8): boolean {
+  unsafe(() => {
+    const file = moduleAt(types.graph, module).file;
+    const result = ptrRead(factsAt(types, module, value));
+    if (result.annotation != 4 || result.conversion != 0) { return false; }
+    const inner = ungroup(file, value);
+    const expr = nodeAt(file, inner).syntax;
+    let source: u8 = 0;
+    let base = inner;
+    if (expr.kind == "member") {
+      base = expr.base;
+      const record = ptrRead(factsAt(types, module, base));
+      if (record.annotation < 9 || record.conversion != 0 || typeAt(types, record.annotation).kind != 13) { return false; }
+      source = position(types, record.annotation, ptrRead(factsAt(types, module, inner)).field);
+      if (source == 0 || source > 8) { return false; }
+    }
+    if (nodeAt(file, base).syntax.kind != "identifier") { return false; }
+    const local = ptrRead(factsAt(types, module, base)).local;
+    if (local == 0) { return false; }
+    let param = params;
+    while (param != 0 && linkAt(file, param).node + 1 != local) { param = linkAt(file, param).next; }
+    if (param == 0) { return false; }
+    const dest = factsAt(types, module, local - 1);
+    let info = ptrRead(dest);
+    if (info.boxed) { return false; }
+    let references: usize = 0;
+    let reads: usize = 0;
+    for (let i = first; i < body; i++) {
+      const node = nodeAt(file, i).syntax;
+      if (node.kind == "unsafe" || node.kind == "arrow") { return false; }
+      if (node.kind == "identifier" && ptrRead(factsAt(types, module, i)).local == local) { references++; }
+      if (source == 0 || node.kind != "member" || nodeAt(file, node.base).syntax.kind != "identifier"
+      || ptrRead(factsAt(types, module, node.base)).local != local) { continue; }
+      const field = ptrRead(factsAt(types, module, i)).field;
+      if (i != inner && field == ptrRead(factsAt(types, module, inner)).field) { return false; }
+      if (field != 0) { reads++; }
+    }
+    if ((source == 0 && references != 1) || (source != 0 && reads != references)) { return false; }
+    info.recordSlot = slot;
+    info.sourceSlot = source;
+    ptrWrite(dest, info);
+    return true;
+  });
+}
+
+// Prove a short borrow from the checked body, not a public helper's name.
+// xts_http_text encodes synchronously and never stores its first argument.
+export fn planTextBorrow(types: TypeContext, module: usize, params: usize, first: usize, body: usize): void {
+  unsafe(() => {
+    if (module != types.graph.httpModule || params == 0 || first == body) { return; }
+    const file = moduleAt(types.graph, module).file;
+    const param = linkAt(file, params);
+    if (param.next != 0) { return; }
+    const declaration = nodeAt(file, param.node).syntax;
+    if (declaration.kind != "parameter" || ptrRead(factsAt(types, module, declaration.typeNode)).annotation != 4) { return; }
+    let references: usize = 0;
+    let reads: usize = 0;
+    for (let i = first; i < body; i++) {
+      const expr = nodeAt(file, i).syntax;
+      const fact = ptrRead(factsAt(types, module, i));
+      if (expr.kind == "arrow") { return; }
+      if (expr.kind == "identifier" && fact.local == param.node + 1) { references++; }
+      if (expr.kind != "call" || fact.target != module || fact.intrinsic != 0 || expr.arguments == 0) { continue; }
+      const arg = linkAt(file, expr.arguments).node;
+      if (nodeAt(file, arg).syntax.kind != "identifier" || ptrRead(factsAt(types, module, arg)).local != param.node + 1) { continue; }
+      const native = nodeAt(file, fact.declaration).syntax;
+      if (native.kind != "function" || native.body != 0 || native.linkName == 0) { continue; }
+      const symbol = nodeAt(file, native.linkName - 1).syntax;
+      if (symbol.kind == "string" && matches(tokenAt(file.lexer.tokens, symbol.token).text, "xts_http_text")) { reads++; }
+    }
+    if (reads != 0 && reads == references) {
+      const dest = factsAt(types, module, param.node);
+      let info = ptrRead(dest);
+      if (!info.boxed) { info.borrowsText = true; ptrWrite(dest, info); }
+    }
+  });
+}

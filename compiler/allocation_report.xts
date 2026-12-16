@@ -1,0 +1,183 @@
+// Record the choices made by the C emitter, not a second escape analysis.
+// Labels and reasons are static ASCII literals. Locations belong to the
+// loaded graph and are resolved only once the emitter has restored stdout.
+import * as std from "std";
+import { Graph, moduleAt, writePath, isInternalLibrary } from "./loader.xts";
+import { nodeAt } from "./parser.xts";
+import { printDiagnosticSpan } from "./lexer.xts";
+import { isWindows, fileno } from "./host.xts";
+import { fopen, fclose, dup, realloc, free, exit } from "./platform.xts";
+
+type Site = {
+  module: usize; node: usize; worker: boolean; unprovenUse: usize; kind: string; storage: string;
+  allocation: string; release: string; reason: string;
+};
+export type AllocationReport = { sites: Ptr<u8>; count: usize; capacity: usize; };
+export type Trace = { report: Ptr<AllocationReport>; module: usize; worker: boolean; uses: Ptr<usize>; };
+
+export fn emptyReport(): AllocationReport {
+  unsafe(() => { return { sites: nullPtr(), count: 0, capacity: 0 }; });
+}
+
+export fn traceModule(report: Ptr<AllocationReport>, graph: Graph, module: usize): Trace {
+  unsafe(() => {
+    let trace: Trace = { report: report, module: module, worker: false, uses: nullPtr() as Ptr<usize> };
+    if (!ptrIsNull(report) && isInternalLibrary(graph, module)) {
+      trace.report = nullPtr() as Ptr<AllocationReport>;
+    }
+    return trace;
+  });
+}
+
+// Use the normal output redirection path. Do not stage an artifact or keep
+// the generated translation unit in memory for an allocation query.
+export fn discardOutput(): i32 {
+  unsafe(() => {
+    let name: Array<u8, 10> = [47, 100, 101, 118, 47, 110, 117, 108, 108, 0];
+    if (isWindows()) { name[0] = 78; name[1] = 85; name[2] = 76; name[3] = 0; }
+    let mode: Array<u8, 3> = [119, 98, 0];
+    const stream = fopen(addressOf(name[0]), addressOf(mode[0]));
+    if (ptrIsNull(stream)) { return -1; }
+    const fd = dup(fileno(stream));
+    fclose(stream);
+    return fd;
+  });
+}
+
+export fn note(trace: Trace, node: usize, kind: string, storage: string, allocation: string,
+release: string, reason: string): void {
+  unsafe(() => {
+    if (!ptrIsNull(trace.report)) { recordSite(trace, node, kind, storage, allocation, release, reason, false); }
+  });
+}
+
+export fn noteManaged(trace: Trace, node: usize, kind: string, allocation: string, reason: string): void {
+  unsafe(() => {
+    if (!ptrIsNull(trace.report)) { recordSite(trace, node, kind, "managed", allocation, "managed", reason, true); }
+  });
+}
+
+fn recordSite(trace: Trace, node: usize, kind: string, storage: string, allocation: string,
+release: string, reason: string, managed: boolean): void {
+  unsafe(() => {
+    let use: usize = 0;
+    if (managed && !ptrIsNull(trace.uses)) { use = ptrRead(ptrOffset(trace.uses, node)); }
+    const site: Site = { unprovenUse: use, module: trace.module, node: node, worker: trace.worker, kind: kind,
+      storage: storage, allocation: allocation, release: release, reason: reason };
+    let report = ptrRead(trace.report);
+    if (report.count == report.capacity) {
+      let next: usize = 32;
+      if (report.capacity != 0) { next = report.capacity * 2; }
+      if (next <= report.capacity || next > 4294967295 / sizeOf(site)) { exit(70); }
+      const data = realloc(report.sites, next * sizeOf(site));
+      if (ptrIsNull(data)) { exit(70); }
+      report.sites = data;
+      report.capacity = next;
+    }
+    ptrWrite(ptrOffset(report.sites as Ptr<Site>, report.count), site);
+    report.count++;
+    ptrWrite(trace.report, report);
+  });
+}
+
+// Destination codes come directly from emitDestination. A destination
+// describes result storage only, never the entire body of a called function.
+export fn noteResult(trace: Trace, node: usize, kind: string, storage: i32): void {
+  unsafe(() => {
+    if (ptrIsNull(trace.report)) { return; }
+    if (storage == 0) {
+      noteManaged(trace, node, kind, "conditional",
+      "No local destination was selected. Owned data uses the managed scope.");
+    } else if (storage == 1) {
+      note(trace, node, kind, "local", "conditional", "last-use-or-scope",
+      "Local slot holds up to 64 UTF-16 units or 128 bytes inline. Larger payloads use scoped storage.");
+    } else if (storage == 4) {
+      note(trace, node, kind, "frame", "conditional", "last-use-or-scope",
+      "The result is held across suspension. Large payloads use scoped storage.");
+    } else if (storage == 5) {
+      note(trace, node, kind, "local-fields", "conditional", "scope",
+      "Selected record fields have local result slots. Other fields keep their own lifetime.");
+    } else if (storage >= 6) {
+      note(trace, node, kind, "caller-fields", "conditional", "caller",
+      "Forward available field destinations. Missing slots fall back to managed storage.");
+    } else {
+      note(trace, node, kind, "caller", "conditional", "caller",
+      "Use the caller destination when supplied. Otherwise use managed storage.");
+    }
+  });
+}
+
+export fn noteAsync(trace: Trace, node: usize, op: i32, scoped: boolean, keep: boolean): void {
+  unsafe(() => {
+    if (ptrIsNull(trace.report)) { return; }
+    if (op == 57 || op == 58) {
+      if (!keep) {
+        note(trace, node, "file-read", "temporary", "conditional", "completion",
+        "The read result is discarded after I/O completes.");
+      } else if (scoped) {
+        note(trace, node, "file-read", "frame", "conditional", "last-use-or-scope",
+        "The read buffer transfers to the frame and stays live through outstanding writes.");
+      } else {
+        note(trace, node, "file-read", "managed", "conditional", "managed",
+        "The result may outlive the local binding. Its payload can require a copy.");
+      }
+    } else if (op == 49) {
+      note(trace, node, "task-wait", "borrowed", "none", "task",
+      "Read the existing task result. Repeated waits do not allocate a new task frame.");
+    } else if (op == 23) {
+      note(trace, node, "timer", "runtime", "conditional", "runtime",
+      "A suspended timer may require scheduler storage.");
+    } else if (op != 0 && op != 26 && op != 28) {
+      note(trace, node, "async-io", "runtime", "unknown", "runtime",
+      "Transfer or connection storage depends on the runtime and the I/O operation.");
+    }
+  });
+}
+
+export fn finishReport(graph: Graph, report: AllocationReport, json: boolean, success: boolean): void {
+  unsafe(() => {
+    if (success) {
+      if (json) {
+        std.print("{\"version\":1,\"success\":true,\"scope\":\"user-modules\",\"sites\":[");
+      } else {
+        std.println("Allocation sites in emitted user code (static decisions, not runtime counts)");
+      }
+      for (let i: usize = 0; i < report.count; i++) {
+        const site = ptrRead(ptrOffset(report.sites as Ptr<Site>, i));
+        const source = moduleAt(graph, site.module);
+        const span = nodeAt(source.file, site.node).span;
+        if (json) {
+          if (i != 0) { std.print(","); }
+          std.print("{\"path\":"); writePath(source.path);
+          std.print(","); printDiagnosticSpan(source.file.lexer.source, span);
+          if (site.unprovenUse != 0) {
+            std.print(",\"unprovenUse\":{");
+            printDiagnosticSpan(source.file.lexer.source, nodeAt(source.file, site.unprovenUse - 1).span);
+            std.print("}");
+          }
+          std.print(",\"worker\":"); std.print(site.worker);
+          std.print(",\"kind\":\""); std.print(site.kind);
+          std.print("\",\"storage\":\""); std.print(site.storage);
+          std.print("\",\"allocation\":\""); std.print(site.allocation);
+          std.print("\",\"release\":\""); std.print(site.release);
+          std.print("\",\"reason\":\""); std.print(site.reason); std.print("\"}");
+        } else {
+          writePath(source.path); std.print(":"); std.print(span.line); std.print(":"); std.print(span.column);
+          if (site.worker) { std.print(" [worker]"); }
+          std.print(" "); std.print(site.kind); std.print(" -> "); std.print(site.storage);
+          std.print(" ("); std.print(site.allocation); std.print(", release="); std.print(site.release);
+          std.print(") "); std.print(site.reason);
+          if (site.unprovenUse != 0) {
+            const use = nodeAt(source.file, site.unprovenUse - 1).span;
+            std.print(" Use at "); std.print(use.line); std.print(":"); std.print(use.column);
+            std.print(" was not proven local.");
+          }
+          std.print("\n");
+        }
+      }
+      if (json) { std.print("],\"diagnostics\":[]}\n"); }
+      else if (report.count == 0) { std.println("No tracked sites. This does not prove zero allocations."); }
+    }
+    free(report.sites);
+  });
+}

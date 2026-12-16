@@ -147,7 +147,7 @@ static void task_fail(xts_task_scheduler *scheduler) {
   pthread_cond_broadcast(&scheduler->changed);
 }
 
-static bool task_suspend(xts_task_scheduler *scheduler, xts_task_frame *frame, xts_task_outcome outcome) {
+static bool xts_task_suspend(xts_task_scheduler *scheduler, xts_task_frame *frame, xts_task_outcome outcome) {
   switch (outcome.action) {
     case XTS_TASK_DONE: break;
     case XTS_TASK_YIELD:
@@ -233,7 +233,7 @@ static void *task_dispatch(void *context) {
     pthread_mutex_lock(&scheduler->lock);
     if (outcome.action == XTS_TASK_DONE) {
       if (--scheduler->pending == 0 && scheduler->closing) pthread_cond_broadcast(&scheduler->changed);
-    } else if (scheduler->failed || !task_suspend(scheduler, frame, outcome)) {
+    } else if (scheduler->failed || !xts_task_suspend(scheduler, frame, outcome)) {
       if (!scheduler->failed) task_fail(scheduler);
       if (scheduler->persistent) {
         --scheduler->pending;

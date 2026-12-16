@@ -46,15 +46,22 @@ static uint8_t xts_fs_string_path(xts_string path, wchar_t *name) {
   return 0;
 }
 
-static uint8_t xts_fs_open_name(const wchar_t *name, HANDLE *file) {
-  *file = CreateFileW(name, GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
-                      NULL, OPEN_EXISTING, FILE_FLAG_BACKUP_SEMANTICS, NULL);
+static uint8_t xts_fs_open_access(const wchar_t *name, HANDLE *file, DWORD access) {
+  const bool update = (access & GENERIC_WRITE) != 0;
+  const DWORD flags = FILE_FLAG_BACKUP_SEMANTICS | (update ? FILE_FLAG_OPEN_REPARSE_POINT : 0);
+  *file = CreateFileW(name, access, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
+                      NULL, OPEN_EXISTING, flags, NULL);
   if (*file == INVALID_HANDLE_VALUE) return xts_fs_error(GetLastError());
   BY_HANDLE_FILE_INFORMATION info;
   if (GetFileType(*file) == FILE_TYPE_DISK && GetFileInformationByHandle(*file, &info) &&
-      !(info.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY)) return 0;
+      !(info.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) &&
+      (!update || !(info.dwFileAttributes & FILE_ATTRIBUTE_REPARSE_POINT))) return 0;
   CloseHandle(*file);
   return 4;
+}
+
+static uint8_t xts_fs_open_name(const wchar_t *name, HANDLE *file) {
+  return xts_fs_open_access(name, file, GENERIC_READ);
 }
 
 static uint8_t xts_fs_open(xts_windows_bytes path, HANDLE *file) {

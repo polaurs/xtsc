@@ -1,0 +1,14 @@
+import { bytes, println, prof } from "std";
+
+fn measure(input: bytes.Buffer): usize {
+  return input.length;
+}
+
+fn main(): void {
+  let raw: Array<u8, 4096>;
+  const data = bytes.from(raw);
+  const view = data;
+  println(prof.memory().heapUsed);
+  println(measure(view));
+  println(prof.memory().heapUsed);
+}

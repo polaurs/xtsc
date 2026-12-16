@@ -68,6 +68,18 @@ XTS_PARALLEL_INTERNAL xts_task_outcome xts_parallel_transfer(
 
 #ifdef XTS_TASK_FILES
 #include "fs_stream.h"
+#ifdef XTS_FILE_BUFFER
+// The owner lives in a coroutine frame, including while a write borrows it.
+// The loop links outstanding owners so a failed run can dispose of them too.
+typedef struct xts_owned_chunk {
+  struct xts_owned_chunk *next, **link;
+  void *data;
+#ifdef XTS_PROF_H
+  size_t used, capacity;
+#endif
+} xts_owned_chunk;
+XTS_PARALLEL_INTERNAL void xts_release_chunk(xts_owned_chunk *chunk);
+#endif
 typedef struct xts_async_file_request {
   xts_task_frame frame;
   struct xts_async_file_request *next;
@@ -76,10 +88,23 @@ typedef struct xts_async_file_request {
   xts_file_stream *stream;
   void *data;
   size_t length, count;
+#ifdef XTS_FILE_BUFFER
+  xts_string storage;
+  xts_owned_chunk *owner;
+#ifdef XTS_PROF_H
+  size_t capacity;
+#endif
+  bool discard;
+  uint8_t read_mode;
+#endif
   uint8_t code;
   atomic_bool done;
 } xts_async_file_request;
 
+#ifdef XTS_FILE_BUFFER
+XTS_PARALLEL_INTERNAL void xts_async_file_read_buffer(xts_async_loop *loop, xts_async_file_request *request,
+  xts_async_job *continuation, size_t handle, size_t limit, bool all, xts_owned_chunk *owner, bool discard);
+#endif
 XTS_PARALLEL_INTERNAL void xts_async_file_start(xts_async_loop *loop, xts_async_file_request *request,
   xts_async_job *continuation, size_t handle, void *data, size_t capacity, bool writing, size_t length);
 #endif

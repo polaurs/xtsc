@@ -542,7 +542,7 @@ fn resolveLocal(state: Checker, name: Bytes): LocalBinding {
 fn captureTypeAllowed(types: Ptr<TypeContext>, id: usize): boolean {
   unsafe(() => {
     const kind = typeAt(ptrRead(types), id).kind;
-    if (kind >= 20 && kind <= 22) { return false; }
+    if (fileResource(ptrRead(types), id) || (kind >= 20 && kind <= 22)) { return false; }
     return kind == 18 || functionComponentLegal(types, id, false);
   });
 }
@@ -735,6 +735,7 @@ fn checkAggregateFields(types: Ptr<TypeContext>, module: usize, file: ParsedSour
           if (layout.length != 0) { id = fieldAnnotation(ptrRead(types), layout, module, field.value); }
           else { id = annotationType(types, module, field.value); }
           const storage = typeAt(ptrRead(types), id);
+          if (module != ptrRead(types).graph.fsModule && fileResource(ptrRead(types), id)) { return rejected(151, link.node); }
           let kind = storage.kind;
           if (kind == 17) { kind = typeAt(ptrRead(types), storage.element).kind; }
           if (layout.kind == 13 && (kind == 10 || kind == 11)) {
@@ -1942,7 +1943,7 @@ fn checkAsyncFetch(context: Ptr<Checker>, node: usize, origin: usize, declaratio
   });
 }
 
-fn fileAggregateKind(types: TypeContext, id: usize): i32 {
+export fn fileAggregateKind(types: TypeContext, id: usize): i32 {
   unsafe(() => {
     const layout = typeAt(types, id);
     if ((layout.kind != 13 && layout.kind != 14) || layout.module != types.graph.fsModule) { return 0; }
@@ -1950,13 +1951,219 @@ fn fileAggregateKind(types: TypeContext, id: usize): i32 {
     const declaration = nodeAt(file, layout.node).syntax;
     if (declaration.kind != "type_declaration" || !declaration.exported) { return 0; }
     const name = nameBytes(file, tokenAt(file.lexer.tokens, declaration.name).span);
+    if (layout.kind == 13 && matches(name, "File")) { return 6; }
+    if (layout.kind == 14 && matches(name, "FileOpenResult")) { return 7; }
     if (layout.kind == 13 && matches(name, "FileStream")) { return 1; }
     if (layout.kind != 14) { return 0; }
+    if (matches(name, "BytesReadResult")) { return 8; }
     if (matches(name, "OpenResult")) { return 2; }
     if (matches(name, "ChunkResult")) { return 3; }
     if (matches(name, "FileWriteResult")) { return 4; }
     if (matches(name, "FsResult")) { return 5; }
     return 0;
+  });
+}
+
+fn fileResource(types: TypeContext, id: usize): boolean {
+  unsafe(() => {
+    if (id < 9 || types.graph.fsModule == 0) { return false; }
+    const kind = fileAggregateKind(types, id);
+    return kind == 1 || kind == 2 || kind == 6 || kind == 7;
+  });
+}
+
+fn borrowsFileForTask(state: Checker, expr: usize): boolean {
+  unsafe(() => {
+    const types = ptrRead(state.types);
+    if (types.graph.fsModule == 0 || types.graph.taskModule == 0) { return false; }
+    const operand = ungroupIndex(state.file, expr);
+    if (ptrRead(factsAt(types, state.module, operand)).intrinsic != 48) { return false; }
+    const call = nodeAt(state.file, operand).syntax;
+    if (call.kind != "call") { return false; }
+    let cursor = linkAt(state.file, call.arguments).next;
+    while (cursor != 0) {
+      const arg = linkAt(state.file, cursor);
+      if (fileResource(types, ptrRead(factsAt(types, state.module, arg.node)).annotation)) { return true; }
+      cursor = arg.next;
+    }
+    return false;
+  });
+}
+
+// Require a direct join in the same statement list, before any path can
+// leave it. A branch with only a conditional join is not a lifetime proof.
+fn fileTaskJoined(state: Checker, binding: usize, remaining: usize): boolean {
+  unsafe(() => {
+    const file = state.file;
+    const types = ptrRead(state.types);
+    for (let cursor = remaining; cursor != 0; cursor = linkAt(file, cursor).next) {
+      const statement = linkAt(file, cursor).node;
+      const wait = asyncSuspension(file, statement);
+      if (wait != 0) {
+        const awaited = nodeAt(file, wait - 1).syntax;
+        if (awaited.kind == "await") {
+          const operand = ungroupIndex(file, awaited.expression);
+          const call = ptrRead(factsAt(types, state.module, operand));
+          if (call.intrinsic == 49 && call.local == binding + 1) { return true; }
+        }
+      }
+      const start = nodeAt(file, statement).span.start;
+      for (let cursorNode = statement + 1; cursorNode > 0; cursorNode--) {
+        const node = nodeAt(file, cursorNode - 1);
+        if (node.span.start < start) { break; }
+        const syntax = node.syntax;
+        if (syntax.kind == "return" || syntax.kind == "break" || syntax.kind == "continue") { return false; }
+      }
+    }
+    return false;
+  });
+}
+
+fn pendingFileTask(state: Checker, node: usize): boolean {
+  unsafe(() => {
+    const binding = nodeAt(state.file, node).syntax;
+    return binding.kind == "binding" && binding.initializer != 0 && borrowsFileForTask(state, binding.initializer - 1);
+  });
+}
+
+fn fileBuffer(types: TypeContext, id: usize): boolean {
+  unsafe(() => {
+    const ty = typeAt(types, id);
+    if (ty.kind != 13 || ty.module != types.graph.bytesModule) { return false; }
+    const file = moduleAt(types.graph, ty.module).file;
+    const decl = nodeAt(file, ty.node).syntax;
+    return decl.kind == "type_declaration" && decl.exported && matches(nameBytes(file, tokenAt(file.lexer.tokens, decl.name).span), "Buffer");
+  });
+}
+
+fn fileMethodResult(types: Ptr<TypeContext>, kind: i32): usize {
+  unsafe(() => {
+    const state = ptrRead(types);
+    const module = state.graph.fsModule;
+    const file = moduleAt(state.graph, module).file;
+    for (let cursor = firstModuleItem(file); cursor != 0; cursor = linkAt(file, cursor).next) {
+      const node = linkAt(file, cursor).node;
+      const decl = nodeAt(file, node).syntax;
+      if (decl.kind != "type_declaration" || !decl.exported || decl.typeParameters != 0) { continue; }
+      const id = aggregateType(types, module, node);
+      if (fileAggregateKind(ptrRead(types), id) == kind) { return id; }
+    }
+    return 0;
+  });
+}
+
+// Trace immutable local aliases to a canonical factory. Unknown modes and
+// ordinary function parameters are still checked by the handle table.
+fn fileAccess(state: Checker, receiver: usize): i32 {
+  unsafe(() => {
+    const types = ptrRead(state.types);
+    let node = ungroupIndex(state.file, receiver);
+    while (true) {
+      const expr = nodeAt(state.file, node).syntax;
+      if (expr.kind == "member") { node = ungroupIndex(state.file, expr.base); continue; }
+      if (expr.kind == "identifier") {
+        const local = ptrRead(factsAt(types, state.module, node)).local;
+        if (local == 0 || local > node) { return 0; }
+        const binding = nodeAt(state.file, local - 1).syntax;
+        if (binding.kind == "parameter") { return 4; }
+        if (binding.kind != "binding" || binding.initializer == 0) { return 0; }
+        node = ungroupIndex(state.file, binding.initializer - 1);
+        continue;
+      }
+      if (expr.kind != "call") { return 0; }
+      const call = ptrRead(factsAt(types, state.module, node));
+      if (call.target != types.graph.fsModule) { return 0; }
+      const file = moduleAt(types.graph, call.target).file;
+      const decl = nodeAt(file, call.declaration).syntax;
+      if (decl.kind != "function") { return 0; }
+      const name = nameBytes(file, tokenAt(file.lexer.tokens, decl.name).span);
+      if (matches(name, "createReadableStream")) { return 1; }
+      if (matches(name, "createWritableStream")) { return 2; }
+      if (matches(name, "createReadWriteStream")) { return 3; }
+      if (!matches(name, "open") || listLength(state.file, expr.arguments) != 2) { return 0; }
+      const mode = nodeAt(state.file, linkAt(state.file, linkAt(state.file, expr.arguments).next).node).syntax;
+      if (mode.kind != "string") { return 0; }
+      const literal = tokenAt(state.file.lexer.tokens, mode.token).text;
+      if (matches(literal, "r")) { return 1; }
+      if (matches(literal, "w")) { return 2; }
+      if (matches(literal, "rw")) { return 3; }
+      return 0;
+    }
+    return 0;
+  });
+}
+
+fn checkFileMethod(context: Ptr<Checker>, node: usize, receiver: usize, kind: i32, name: Bytes,
+    args: usize, depth: usize, publish: boolean, awaited: boolean): Checked {
+  unsafe(() => {
+    const state = ptrRead(context);
+    let operation: i32 = 0;
+    let resultKind: i32 = 4;
+    if (matches(name, "readInto")) { operation = 55; resultKind = 3; }
+    else if (matches(name, "write") || matches(name, "writeAll")) { operation = 56; }
+    else if (matches(name, "read")) { operation = 57; resultKind = 8; }
+    else if (matches(name, "readAll")) { operation = 58; resultKind = 8; }
+    else if (matches(name, "close")) { operation = 60; resultKind = 5; }
+    else if (matches(name, "commit")) { operation = 61; resultKind = 5; }
+    else { return rejected(9, node); }
+    if (operation < 60 && !awaited) { return rejected(114, node); }
+    if (operation >= 60 && awaited) { return rejected(108, node); }
+    const access = fileAccess(state, receiver);
+    if ((access == 1 && operation == 56) || (access == 2 && operation < 60 && operation != 56)
+        || (operation == 61 && (access == 1 || access == 3))) { return rejected(148, node); }
+    if (operation >= 60 && (access == 4 || (kind == 1 && fileView(state, receiver)))) { return rejected(149, node); }
+    const count = listLength(state.file, args);
+    if (operation >= 60) {
+      if (count != 0) { return rejected(11, node); }
+    } else if (operation == 57 || operation == 58) {
+      if (count > 1) { return rejected(11, node); }
+      if (count == 1) {
+        const limit = checkExpr(context, linkAt(state.file, args).node, 8, depth + 1, publish);
+        if (limit.error != 0) { return limit; }
+      }
+    } else {
+      if (count != 1) { return rejected(11, node); }
+      const arg = linkAt(state.file, args).node;
+      const checked = checkExpr(context, arg, 0, depth + 1, publish);
+      if (checked.error != 0) { return checked; }
+      const types = ptrRead(state.types);
+      const layout = typeAt(types, checked.typeId);
+      if (operation == 56 && fileBuffer(types, checked.typeId)) { operation = 59; }
+      else {
+        const buffer = nodeAt(state.file, ungroupIndex(state.file, arg));
+        if (buffer.syntax.kind != "identifier" || layout.kind != 12 || layout.element != 5
+            || (operation == 55 && !resolveLocal(state, nameBytes(state.file, buffer.span)).value.mutable)) {
+          return rejected(147, arg);
+        }
+      }
+    }
+    const result = fileMethodResult(state.types, resultKind);
+    if (result == 0) { return rejected(146, node); }
+    if (publish) {
+      publishValue(state, node, result, 0);
+      publishIntrinsic(state, node, operation);
+    }
+    return accepted(result);
+  });
+}
+
+fn fileView(state: Checker, receiver: usize): boolean {
+  unsafe(() => {
+    const types = ptrRead(state.types);
+    let node = ungroupIndex(state.file, receiver);
+    while (true) {
+      const expr = nodeAt(state.file, node).syntax;
+      if (expr.kind == "member") {
+        return fileAggregateKind(types, ptrRead(factsAt(types, state.module, expr.base)).annotation) == 6;
+      }
+      if (expr.kind != "identifier") { return false; }
+      const local = ptrRead(factsAt(types, state.module, node)).local;
+      if (local == 0 || local > node) { return false; }
+      const binding = nodeAt(state.file, local - 1).syntax;
+      if (binding.kind != "binding" || binding.initializer == 0) { return false; }
+      node = ungroupIndex(state.file, binding.initializer - 1);
+    }
+    return false;
   });
 }
 
@@ -2914,6 +3121,16 @@ fn checkCall(context: Ptr<Checker>, node: usize, callee: usize, args: usize, dep
         }
       }
       const checked = checkBoundCall(context, node, args, bound, depth, publish, false);
+      if (checked.error == 0 && bound.origin == types.graph.fsModule && args != 0) {
+        const file = moduleAt(types.graph, bound.origin).file;
+        const decl = nodeAt(file, declarationAt(types, bound.origin, bound.declarations).node).syntax;
+        if (decl.kind == "function") {
+          const name = nameBytes(file, tokenAt(file.lexer.tokens, decl.name).span);
+          const first = linkAt(state.file, args).node;
+          if ((matches(name, "close") || matches(name, "commit"))
+              && (fileAccess(state, first) == 4 || fileView(state, first))) { return rejected(149, first); }
+        }
+      }
       if (bound.origin == types.graph.stdModule && (checked.error == 12 || checked.error == 13)) {
         return checkNullablePrintln(context, node, callee, args, bound, depth, publish, checked);
       }
@@ -2959,6 +3176,10 @@ fn checkCall(context: Ptr<Checker>, node: usize, callee: usize, args: usize, dep
       if (base.error != 0) { return base; }
       const owner = typeAt(ptrRead(state.types), base.typeId);
       if (owner.kind == 13) {
+        const disk = fileAggregateKind(ptrRead(state.types), base.typeId);
+        if (disk == 1 || disk == 6) {
+          return checkFileMethod(context, node, syntax.base, disk, name, args, depth, publish, false);
+        }
         const member = ungroupIndex(state.file, callee);
         const value = memberValue(context, member, syntax.name, base, publish);
         if (value.error != 0) { return value; }
@@ -3126,6 +3347,7 @@ fn scopedStatement(context: Ptr<Checker>, index: usize, condition: usize, truth:
     const allowAwait = asyncBody && (nodeAt(state.file, index).syntax.kind != "binding"
         || asyncSuspension(state.file, index) != 0);
     const result = checkStatement(context, index, allowAwait);
+    if (result.error == 0 && pendingFileTask(state, index)) { return rejected(150, index); }
     state = ptrRead(context);
     state.localCount = count;
     state.scopeStart = previous;
@@ -3288,7 +3510,18 @@ fn checkAwaitCall(context: Ptr<Checker>, index: usize, expression: usize): Check
     }
     if (syntax.kind != "call") { return rejected(108, index); }
     const binding = directAwaitBinding(state, operand, syntax.callee);
-    if (binding.kind != 2) { return rejected(108, index); }
+    if (binding.kind != 2) {
+      const member = nodeAt(state.file, ungroupIndex(state.file, syntax.callee)).syntax;
+      if (member.kind == "member" && ptrRead(state.types).graph.fsModule != 0 && syntax.typeArguments == 0) {
+        const base = checkExpr(context, member.base, 0, 1, true);
+        if (base.error != 0) { return base; }
+        const kind = fileAggregateKind(ptrRead(state.types), base.typeId);
+        if (kind == 1 || kind == 6) {
+          return checkFileMethod(context, operand, member.base, kind, nameBytes(state.file, member.name), syntax.arguments, 1, true, true);
+        }
+      }
+      return rejected(108, index);
+    }
     return checkBoundCall(context, operand, syntax.arguments, binding, 0, true, true);
   });
 }
@@ -3318,6 +3551,13 @@ fn checkStatements(context: Ptr<Checker>, first: usize, asyncBody: boolean): Che
       if (result.typeId == 2) { exits = true; }
       cursor = link.next;
     }
+    const checked = ptrRead(context);
+    if (asyncBody && ptrRead(checked.types).graph.fsModule != 0 && ptrRead(checked.types).graph.taskModule != 0) {
+      for (let item = first; item != 0; item = linkAt(file, item).next) {
+        const entry = linkAt(file, item);
+        if (pendingFileTask(checked, entry.node) && !fileTaskJoined(checked, entry.node, entry.next)) { return rejected(150, entry.node); }
+      }
+    }
     if (exits) { return accepted(2); }
     return accepted(1);
   });
@@ -3333,6 +3573,7 @@ fn checkLoop(context: Ptr<Checker>, initializer: usize, condition: usize, update
         if (suspension != 0) { return rejected(108, suspension - 1); }
       }
       const result = checkStatement(context, initializer - 1, suspends);
+      if (result.error == 0 && pendingFileTask(ptrRead(context), initializer - 1)) { return rejected(150, initializer - 1); }
       if (result.error != 0) { return result; }
     }
     if (condition != 0) {
@@ -3514,7 +3755,10 @@ fn checkStatement(context: Ptr<Checker>, index: usize, asyncBody: boolean): Chec
     if (syntax.kind == "expression_statement") {
       const task = checkTaskSpawn(context, syntax.expression, true);
       if (task.error != 0) { return task; }
-      if (task.typeId != 0) { return accepted(1); }
+      if (task.typeId != 0) {
+        if (borrowsFileForTask(state, syntax.expression)) { return rejected(150, index); }
+        return accepted(1);
+      }
       const value = checkExpr(context, syntax.expression, 0, 0, true);
       if (value.error != 0) { return value; }
       return accepted(1);
@@ -3526,6 +3770,10 @@ fn checkStatement(context: Ptr<Checker>, index: usize, asyncBody: boolean): Chec
         if (state.returns == 1 && !awaited) { return rejected(26, index); }
         const value = checkAwaitValue(context, syntax.value - 1, state.returns, asyncBody);
         if (value.error != 0) { return value; }
+        if (fileResource(ptrRead(state.types), value.typeId)
+            && (fileAccess(state, syntax.value - 1) == 4 || fileView(state, syntax.value - 1))) {
+          return rejected(149, syntax.value - 1);
+        }
       }
       return accepted(2);
     }
@@ -3533,6 +3781,7 @@ fn checkStatement(context: Ptr<Checker>, index: usize, asyncBody: boolean): Chec
       const target = writable(context, syntax.target, 0, true);
       if (target.error != 0) { return target; }
       const ty = typeAt(ptrRead(state.types), target.typeId);
+      if (fileResource(ptrRead(state.types), target.typeId)) { return rejected(151, syntax.target); }
       if (ty.kind >= 10 && ty.kind <= 12) { return rejected(21, syntax.target); }
       const value = checkExpr(context, syntax.value, target.typeId, 0, true);
       if (value.error != 0) { return value; }
@@ -3669,7 +3918,7 @@ fn scalarIoLayout(types: TypeContext, id: usize, depth: usize): boolean {
   unsafe(() => {
     if (asyncScalar(id)) { return true; }
     const layout = typeAt(types, id);
-    if (depth >= 2 || (layout.kind != 13 && layout.kind != 14) || (layout.module != types.graph.netModule && layout.module != types.graph.fsModule)) { return false; }
+    if (depth >= 3 || (layout.kind != 13 && layout.kind != 14) || (layout.module != types.graph.netModule && layout.module != types.graph.fsModule && layout.module != types.graph.profModule)) { return false; }
     const file = moduleAt(types.graph, layout.module).file;
     let arm = aggregateVariants(types, layout);
     while (arm != 0) {
@@ -3697,7 +3946,10 @@ fn asyncLocalType(types: Ptr<TypeContext>, id: usize): boolean {
     if (layout.kind == 19) { return true; }
     if (layout.kind == 22) { return true; }
     if (validHttpFetchResult(types, id)) { return true; }
-    if (fileAggregateKind(state, id) != 0) { return scalarIoLayout(state, id, 0); }
+    if (fileAggregateKind(state, id) == 8 || fileBuffer(state, id)) { return true; }
+    if (fileAggregateKind(state, id) != 0 || (state.graph.profModule != 0 && layout.module == state.graph.profModule)) {
+      return scalarIoLayout(state, id, 0);
+    }
     const tcp = tcpAggregateKind(state, id);
     if (tcp == 7 || tcp == 8) { return validTcpEndpoint(types, id, tcp); }
     return tcp != 0 && scalarIoLayout(state, id, 0);
@@ -3709,7 +3961,7 @@ fn asyncParameterType(context: Ptr<TypeContext>, id: usize): boolean {
     if (asyncScalar(id)) { return true; }
     const types = ptrRead(context);
     if (typeAt(types, id).kind == 19) { return true; }
-    if (fileAggregateKind(types, id) == 1) { return scalarIoLayout(types, id, 0); }
+    if (fileAggregateKind(types, id) == 1 || fileAggregateKind(types, id) == 6) { return scalarIoLayout(types, id, 0); }
     const tcp = tcpAggregateKind(types, id);
     if (tcp == 7 || tcp == 8) { return validTcpEndpoint(context, id, tcp); }
     return (tcp == 1 || tcp == 2) && scalarIoLayout(types, id, 0);
@@ -3915,6 +4167,10 @@ fn errorCode(code: i32): string {
   if (code == 144) { return "invalid_task_worker_body"; }
   if (code == 145) { return "async_connect_requires_binding"; }
   if (code == 146) { return "invalid_async_file_signature"; }
+  if (code == 150) { return "unjoined_file_task"; }
+  if (code == 151) { return "escaping_file_resource"; }
+  if (code == 148) { return "invalid_file_access"; }
+  if (code == 149) { return "borrowed_file_resource"; }
   if (code == 147) { return "invalid_async_file_buffer"; }
   return "unsupported_expression";
 }
@@ -4049,6 +4305,10 @@ fn errorMessage(code: i32): string {
   if (code == 144) { return "async workers may await sleep or stream transfers using scalars, streams and local byte arrays"; }
   if (code == 145) { return "bind the connectAsync result so the connected stream can be closed"; }
   if (code == 146) { return "invalid native async file signature or result layout"; }
+  if (code == 150) { return "bind and await the task borrowing a file in the same block before any exit"; }
+  if (code == 151) { return "keep file resources in local bindings without reassignment"; }
+  if (code == 148) { return "file mode does not support this operation"; }
+  if (code == 149) { return "a borrowed file or stream cannot be closed, committed or returned"; }
   if (code == 147) { return "file reads require a writable byte buffer and async transfers require local fixed byte arrays"; }
   return "expression or statement is outside this checker slice";
 }
@@ -4764,7 +5024,7 @@ fn taskWorkerBodyAllowed(types: TypeContext, module: usize, file: ParsedSource, 
       if (syntax.kind == "await") {
         const operand = ungroupIndex(file, syntax.expression);
         const op = ptrRead(factsAt(types, module, operand)).intrinsic;
-        if (op != 23 && op != 24 && op != 25 && op != 53 && op != 54) { return false; }
+        if (op != 23 && op != 24 && op != 25 && op != 53 && op != 54 && op != 55 && op != 56) { return false; }
       } else if (syntax.kind == "binding") {
         let id = ptrRead(factsAt(types, module, node)).inferred;
         if (syntax.typeNode != 0) { id = ptrRead(factsAt(types, module, syntax.typeNode - 1)).annotation; }
@@ -4778,7 +5038,7 @@ fn taskWorkerBodyAllowed(types: TypeContext, module: usize, file: ParsedSource, 
       } else if (syntax.kind == "arrow") { return false; }
       else if (syntax.kind == "call") {
         const call = ptrRead(factsAt(types, module, node));
-        if (call.intrinsic == 48) { return false; }
+        if (call.intrinsic == 48 || call.intrinsic == 60 || call.intrinsic == 61) { return false; }
         if (call.target != 0 && (call.target == types.graph.fsModule || call.target == types.graph.netModule)
             && call.intrinsic == 0) { return false; }
       }

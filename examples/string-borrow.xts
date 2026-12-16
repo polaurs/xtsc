@@ -1,0 +1,10 @@
+fn label(i: i32): string { return "item-" + i; }
+fn measure(text: string): usize { return text.length; }
+fn main(): void {
+  let sum: usize = 0;
+  for (let i: i32 = 0; i < 50000; i++) {
+    const text = label(i);
+    sum = sum + measure(text);
+  }
+  std.println(sum);
+}

@@ -79,6 +79,18 @@ export fn nodeAt(source: ParsedSource, index: usize): Node {
   });
 }
 
+export fn ungroup(file: ParsedSource, node: usize): usize {
+  unsafe(() => {
+    let inner = node;
+    while (true) {
+      const syntax = nodeAt(file, inner).syntax;
+      if (syntax.kind != "group") { return inner; }
+      inner = syntax.child;
+    }
+    return inner;
+  });
+}
+
 export fn linkAt(file: ParsedSource, handle: usize): NodeLink {
   unsafe(() => {
     const original = file.ast.parser.links;

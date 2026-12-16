@@ -57,7 +57,7 @@ exports.run = async function () {
       "  const listing = fs.listDirectory(src);",
       "  const bounded = std.fs.listDirectory(src, 10);",
       "  const meta = fs.stat(src);",
-      "  const input = fs.openRead(src);",
+      "  const input = fs.createReadableStream(src);",
       "  if (input.ok) { fs.close(input.stream); }",
       "}",
       "async fn copyOne(src: fs.FileStream, dst: fs.FileStream): Promise<void> {",
@@ -67,6 +67,57 @@ exports.run = async function () {
       "    const saved = await fs.writeAsync(dst, buffer, chunk.bytesRead);",
       "  }",
       "}",
+      "async fn readPiece(reader: fs.FileStream): Promise<void> {",
+      "  const part = await reader.read(4);",
+      "  const memory = prof.memory();",
+      "  const cycles = std.prof.gc();",
+      "  const handles = prof.resources();",
+      "}",
+      "fn takeBuffer(input: bytes.Buffer): bytes.Buffer { return bytes.slice(input, 0, 3); }",
+      "fn bufferSize(input: bytes.Buffer): usize {",
+      "  const copied = takeBuffer(input);",
+      "  return copied.length;",
+      "}",
+      "type Label = { readonly text: string; };",
+      "fn makeLabel(i: i32): Label { return { text: `item-${i}` }; }",
+      "fn labelSize(i: i32): usize {",
+      "  const row = makeLabel(i);",
+      "  return row.text.length;",
+      "}",
+      "fn localRead(value: usize): usize {",
+      "  const readValue = () => value;",
+      "  return readValue();",
+      "}",
+      "fn useReader(): usize { return localRead(42); }",
+      "fn readTwice(read: () => usize): usize { return read() + read(); }",
+      "fn withBytes(input: bytes.Buffer): usize {",
+      "  const view = bytes.slice(input, 0, 2);",
+      "  return view.length;",
+      "}",
+      "fn sendCallback(value: usize): usize {",
+      "  const callback = () => value;",
+      "  return readTwice(callback);",
+      "}",
+      "type Wrapped = { body: string; };",
+      "fn wrapResult(read: (i: i32) => string): Wrapped { return { body: read(1) }; }",
+      "fn readBody(): usize {",
+      "  const reply = wrapResult(render);",
+      "  return reply.body.length;",
+      "}",
+      "async fn stageByte(n: u8): Promise<u8> { await std.os.sleep(0); return n; }",
+      "async fn waitTwice(): Promise<u8> {",
+      "  const pendingByte = std.task.spawn(stageByte, 42);",
+      "  const once = await pendingByte;",
+      "  const twice = await pendingByte;",
+      "  return twice;",
+      "}",
+      "fn tables(): void {",
+      "  const scores = new std.collect.Map<i32, i32>();",
+      "  const alias = scores;",
+      "  alias.get(1);",
+      "}",
+      'fn render(i: i32): string { return `value-${i}`; }',
+      "fn width(i: i32): usize { return render(i).length; }",
     ].join("\n");
     fs.writeFileSync(file, source);
     const doc = await vscode.workspace.openTextDocument(file);
@@ -108,7 +159,75 @@ exports.run = async function () {
     const readPrefix = "  const read: std.fs.TextReadResult = fs.";
     result.fsImport = await applyImport(await member(21, readPrefix, "readText"), "fs");
     assert.equal(doc.lineAt(0).text, 'import { json, println, strings, res, path, bytes, fs } from "std";');
+    result.profImport = await applyImport(await member(53, "  const memory = prof.", "memory"), "prof");
     assert.ok(await doc.save());
+    result.memory = (await member(53, "  const memory = prof.", "memory")).detail;
+    result.gc = (await member(54, "  const cycles = std.prof.", "gc")).detail;
+    result.resources = (await member(55, "  const handles = prof.", "resources")).detail;
+    assert.equal(result.memory, "memory(): MemoryStats");
+    assert.equal(result.gc, "gc(): GcStats");
+    assert.equal(result.resources, "resources(): ResourceStats");
+    const arrowLine = source.split("\n").findIndex(line => line.includes("const readValue ="));
+    const useLine = arrowLine + 3;
+    const [localTarget] = await vscode.commands.executeCommand("vscode.executeDefinitionProvider", doc.uri,
+      new vscode.Position(useLine, doc.lineAt(useLine).text.indexOf("localRead(") + 1));
+    assert.equal((localTarget.targetUri || localTarget.uri).fsPath, doc.uri.fsPath);
+    result.closureFunction = doc.getText(localTarget.targetSelectionRange || localTarget.range);
+    assert.equal(result.closureFunction, "localRead");
+    const hints = await vscode.commands.executeCommand("vscode.executeInlayHintProvider",
+      doc.uri, doc.lineAt(arrowLine).range);
+    result.closureHint = hints.find(h => h.position.line === arrowLine)?.label;
+    assert.equal(result.closureHint, ": () => usize");
+    const lines = source.split("\n");
+    const pendingLine = lines.findIndex(line => line.includes("const pendingByte ="));
+    const inferred = await vscode.commands.executeCommand("vscode.executeInlayHintProvider", doc.uri,
+      new vscode.Range(doc.lineAt(pendingLine).range.start, doc.lineAt(pendingLine + 2).range.end));
+    result.taskHints = inferred.filter(hint => hint.position.line >= pendingLine && hint.position.line <= pendingLine + 2)
+      .sort((a, b) => a.position.line - b.position.line).map(hint => hint.label);
+    assert.deepEqual(result.taskHints, [": Task<u8>", ": u8", ": u8"]);
+    const wrapperLine = lines.findIndex(line => line.includes("const reply = wrapResult("));
+    const [wrapped] = await vscode.commands.executeCommand("vscode.executeDefinitionProvider", doc.uri,
+      new vscode.Position(wrapperLine, doc.lineAt(wrapperLine).text.indexOf("wrapResult(") + 1));
+    assert.equal((wrapped.targetUri || wrapped.uri).fsPath, doc.uri.fsPath);
+    result.callbackReturn = doc.getText(wrapped.targetSelectionRange || wrapped.range);
+    assert.equal(result.callbackReturn, "wrapResult");
+    result.callbackField = (await member(wrapperLine + 1, "  return reply.", "body")).detail;
+    assert.equal(result.callbackField, "body: string");
+    const borrowLine = lines.findIndex(line => line.includes("return readTwice(callback)"));
+    const [borrowTarget] = await vscode.commands.executeCommand("vscode.executeDefinitionProvider", doc.uri,
+      new vscode.Position(borrowLine, doc.lineAt(borrowLine).text.indexOf("readTwice(") + 1));
+    assert.equal((borrowTarget.targetUri || borrowTarget.uri).fsPath, doc.uri.fsPath);
+    result.borrowTarget = doc.getText(borrowTarget.targetSelectionRange || borrowTarget.range);
+    assert.equal(result.borrowTarget, "readTwice");
+    const lastUse = lines.findIndex(line => line.includes("return view.length;"));
+    result.lastUse = (await member(lastUse, "  return view.", "length")).detail;
+    assert.equal(result.lastUse, "length: usize");
+    const callLine = doc.lineCount - 1;
+    const row = source.split("\n").findIndex(line => line.includes("const row = makeLabel("));
+    const [labelTarget] = await vscode.commands.executeCommand("vscode.executeDefinitionProvider", doc.uri,
+      new vscode.Position(row, doc.lineAt(row).text.indexOf("makeLabel(") + 1));
+    assert.equal((labelTarget.targetUri || labelTarget.uri).fsPath, doc.uri.fsPath);
+    result.recordReturn = doc.getText(labelTarget.targetSelectionRange || labelTarget.range);
+    assert.equal(result.recordReturn, "makeLabel");
+    result.recordField = (await member(row + 1, "  return row.", "text")).detail;
+    assert.equal(result.recordField, "text: string");
+    const bufferCall = source.split("\n").findIndex(line => line.includes("const copied = takeBuffer("));
+    const [bufferTarget] = await vscode.commands.executeCommand("vscode.executeDefinitionProvider", doc.uri,
+      new vscode.Position(bufferCall, doc.lineAt(bufferCall).text.indexOf("takeBuffer(") + 1));
+    assert.equal((bufferTarget.targetUri || bufferTarget.uri).fsPath, doc.uri.fsPath);
+    result.bufferReturn = doc.getText(bufferTarget.targetSelectionRange || bufferTarget.range);
+    assert.equal(result.bufferReturn, "takeBuffer");
+    result.bufferLength = (await member(bufferCall + 1, "  return copied.", "length")).detail;
+    assert.equal(result.bufferLength, "length: usize");
+    assert.equal((bufferTarget.targetSelectionRange || bufferTarget.range).start.line, bufferCall - 2);
+    result.alias = (await member(callLine - 3, "  alias.", "get")).detail;
+    assert.equal(result.alias, "get(key: i32): i32 | null");
+    const [render] = await vscode.commands.executeCommand("vscode.executeDefinitionProvider", doc.uri,
+      new vscode.Position(callLine, doc.lineAt(callLine).text.indexOf("render(") + 1));
+    assert.equal((render.targetUri || render.uri).fsPath, doc.uri.fsPath);
+    result.stringReturn = doc.getText(render.targetSelectionRange || render.range);
+    assert.equal(result.stringReturn, "render");
+    assert.equal((render.targetSelectionRange || render.range).start.line, callLine - 1);
     result.outcome = (await member(7, "  const result: res.", "Result")).detail;
     assert.equal(result.outcome, "Result<T, E>");
     const map = await member(8, "  const m = new std.collect.", "Map");
@@ -142,14 +261,19 @@ exports.run = async function () {
     assert.equal(result.listDirectory, "listDirectory(path: string): DirectoryResult (+3 overloads)");
     result.stat = (await member(40, "  const meta = fs.", "stat")).detail;
     assert.equal(result.stat, "stat(path: string): StatResult");
-    result.openRead = (await member(41, "  const input = fs.", "openRead")).detail;
-    assert.equal(result.openRead, "openRead(path: string): OpenResult");
+    result.createReadableStream = (await member(41, "  const input = fs.", "createReadableStream")).detail;
+    assert.equal(result.createReadableStream, "createReadableStream(path: string): OpenResult");
     assert.equal((await member(44, "async fn copyOne(src: fs.", "FileStream")).kind, vscode.CompletionItemKind.Struct);
+    result.readPiece = (await member(52, "  const part = await reader.", "read")).detail;
+    assert.equal(result.readPiece, "read(maxBytes?: usize): Promise<BytesReadResult>");
     result.readAsync = (await member(46, "  const chunk = await fs.", "readAsync")).detail;
     assert.equal(result.readAsync, "readAsync(stream: FileStream, destination: Array<u8, N>): Promise<ChunkResult>");
     result.writeAsync = (await member(48, "    const saved = await fs.", "writeAsync")).detail;
     assert.match(result.writeAsync, /Promise<FileWriteResult> \(\+1 overload\)/);
     for (const [line, prefix, filename, name] of [
+      [53, "  const memory = prof.", "prof.xts", "memory"],
+      [54, "  const cycles = std.prof.", "prof.xts", "gc"],
+      [55, "  const handles = prof.", "prof.xts", "resources"],
       [7, "  const result: res.", "res.xts", "Result"],
       [8, "  const m = new std.collect.", "collect.xts", "Map"],
       [11, "  const file = path.", "path.xts", "join"],
@@ -173,7 +297,7 @@ exports.run = async function () {
       [38, "  const listing = fs.", "fs.xts", "listDirectory"],
       [39, "  const bounded = std.fs.", "fs.xts", "listDirectory"],
       [40, "  const meta = fs.", "fs.xts", "stat"],
-      [41, "  const input = fs.", "fs.xts", "openRead"],
+      [41, "  const input = fs.", "fs.xts", "createReadableStream"],
       [44, "async fn copyOne(src: fs.", "fs.xts", "FileStream"],
       [46, "  const chunk = await fs.", "fs.xts", "readAsync"],
       [48, "    const saved = await fs.", "fs.xts", "writeAsync"],
@@ -209,6 +333,21 @@ exports.run = async function () {
       if (result.definition) assert.equal(location, result.definition);
       result.definition = location;
     }
+    const allocPath = path.join(root, "内存 分析.xts");
+    fs.writeFileSync(allocPath, [
+      "fn render(id: i32): string { return `item-${id}`; }",
+      "fn measure(text: string): usize { return text.length; }",
+      "fn main(): void { const text = render(7); std.println(measure(text)); }",
+      "",
+    ].join("\n"));
+    const allocDoc = await vscode.workspace.openTextDocument(allocPath);
+    await vscode.window.showTextDocument(allocDoc);
+    const report = await vscode.commands.executeCommand("staticTs.explainAllocations");
+    assert.match(report, /string-join -> caller/);
+    assert.match(report, /string-result -> local/);
+    result.allocationCommand = "string-result -> local";
+    assert.match(report, /string-borrow -> borrowed \(none, release=caller\)/);
+    result.stringBorrow = "string-borrow -> borrowed";
   } catch (error) {
     result.error = error.stack || String(error);
     throw error;

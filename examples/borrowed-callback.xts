@@ -1,0 +1,22 @@
+fn twice(read: () => usize): usize {
+  const local = read;
+  return local() + local();
+}
+
+fn forward(read: () => usize): usize {
+  return twice(read);
+}
+
+fn work(): usize {
+  let total: usize = 0;
+  for (let i: usize = 0; i < 500000; i++) {
+    const value = i;
+    const read = () => value;
+    total = total + forward(read);
+  }
+  return total;
+}
+
+fn main(): void {
+  std.println(work());
+}

@@ -3,6 +3,7 @@
 #include "fs_stream.h"
 #include <stdatomic.h>
 #include <stdlib.h>
+#include <stdio.h>
 #include <string.h>
 #ifndef _WIN32
 #include <errno.h>
@@ -14,7 +15,8 @@
 struct xts_file_stream {
   xts_file_stream *next;
   size_t handle;
-  bool writing, busy;
+  uint8_t access;  // 0 = read, 1 = staged replacement, 2 = existing read/write
+  bool writing, busy, retire;
   uint8_t failed;
 #ifdef _WIN32
   HANDLE file;
@@ -40,11 +42,12 @@ static uint8_t stream_open(xts_file_stream *s, xts_string path) {
   wchar_t name[1024];
   uint8_t code = xts_fs_string_path(path, name);
   if (code) return code;
-  return s->writing ? xts_fs_stage(name, &s->file, &s->target) : xts_fs_open_name(name, &s->file);
+  if (s->access == 1) return xts_fs_stage(name, &s->file, &s->target);
+  return xts_fs_open_access(name, &s->file, GENERIC_READ | (s->access == 2 ? GENERIC_WRITE : 0));
 }
 
 static uint8_t stream_finish(xts_file_stream *s, bool publish) {
-  if (!s->writing) return CloseHandle(s->file) ? 0 : 8;
+  if (s->access != 1) return CloseHandle(s->file) ? 0 : 8;
   uint8_t code = publish ? s->failed : 0;
   if (publish && !code && !FlushFileBuffers(s->file)) code = xts_fs_error(GetLastError());
   return xts_fs_finish(s->file, s->target, code, publish);
@@ -92,8 +95,9 @@ static uint8_t stream_open(xts_file_stream *s, xts_string path) {
   char name[1024];
   uint8_t code = xts_darwin_path(path, (uint8_t *)name);
   if (code) return code;
-  if (!s->writing) {
-    do { s->file = open(name, O_RDONLY | O_NONBLOCK | O_CLOEXEC); } while (s->file < 0 && errno == EINTR);
+  if (s->access != 1) {
+    const int flags = s->access == 2 ? O_RDWR | O_NOFOLLOW : O_RDONLY;
+    do { s->file = open(name, flags | O_NONBLOCK | O_CLOEXEC); } while (s->file < 0 && errno == EINTR);
     if (s->file < 0) return stream_error(errno);
     struct stat st;
     code = fstat(s->file, &st) ? stream_error(errno) : S_ISREG(st.st_mode) ? 0 : 4;
@@ -112,7 +116,7 @@ static uint8_t stream_open(xts_file_stream *s, xts_string path) {
 }
 
 static uint8_t stream_finish(xts_file_stream *s, bool publish) {
-  if (!s->writing) return close(s->file) ? 8 : 0;
+  if (s->access != 1) return close(s->file) ? 8 : 0;
   uint8_t code = publish ? s->failed : 0;
   if (publish && !code && (fchmod(s->file, s->mode) || fsync(s->file))) code = stream_error(errno);
   // Retain a descriptor through the identity check to prevent inode reuse.
@@ -142,11 +146,16 @@ void xts_leave_file_scope(xts_file_scope *scope) {
   xts_current_files = NULL;
 }
 
-uint8_t xts_file_open(xts_string path, bool writing, size_t *handle) {
+uint8_t xts_file_open(xts_string path, xts_string mode, size_t *handle) {
+  uint8_t access;
+  if (mode.len == 1 && mode.data[0] == 'r') access = 0;
+  else if (mode.len == 1 && mode.data[0] == 'w') access = 1;
+  else if (mode.len == 2 && mode.data[0] == 'r' && mode.data[1] == 'w') access = 2;
+  else return 1;
   if (!xts_current_files) return 15;
   xts_file_stream *s = calloc(1, sizeof(*s));
   if (!s) return 7;
-  s->writing = writing;
+  s->access = access;
   size_t id = atomic_fetch_add_explicit(&xts_next_file, 1, memory_order_relaxed);
   if (id == 0) abort();
   uint8_t code = stream_open(s, path);
@@ -166,12 +175,14 @@ static xts_file_stream **stream_lookup(size_t id) {
 
 static uint8_t stream_acquire(size_t id, bool writing, size_t capacity, size_t length, xts_file_stream **out) {
   xts_file_stream **link = stream_lookup(id);
-  if (!link || (*link)->writing != writing) return 15;
+  if (!link || (*link)->retire || ((*link)->access != 2 && (*link)->access != (uint8_t)writing)) return 15;
   xts_file_stream *s = *link;
   if (s->busy) return 16;
-  if (s->failed) return s->failed;
+  if (s->access == 1 && s->failed) return s->failed;
+  s->failed = 0;
+  s->writing = writing;
   if (length > capacity || (!writing && !length)) {
-    if (writing) s->failed = 1;
+    if (s->access == 1) s->failed = 1;
     return 1;
   }
   s->busy = true;
@@ -230,11 +241,41 @@ uint8_t xts_file_write(size_t id, xts_file_bytes bytes, size_t length) {
 
 uint8_t xts_file_close(size_t id, bool publish) {
   xts_file_stream **link = stream_lookup(id);
-  if (!link || (publish && !(*link)->writing)) return 15;
+  if (!link || (publish && (*link)->access != 1)) return 15;
   xts_file_stream *s = *link;
   if (s->busy) return 16;
   *link = s->next;
   uint8_t code = stream_finish(s, publish);
   free(s);
   return code;
+}
+
+// A mark is live only during synchronous expression evaluation. A nested
+// factory can return a new handle, but cannot confer ownership of an alias.
+size_t xts_file_mark(void) {
+  return atomic_load_explicit(&xts_next_file, memory_order_relaxed);
+}
+
+void xts_file_drop(size_t id) {
+  if (!id) return;
+  xts_file_stream **link = stream_lookup(id);
+  if (!link) return;  // explicitly closed or committed
+  if ((*link)->busy) {
+    (*link)->retire = true;
+    return;
+  }
+  uint8_t code = xts_file_close(id, false);
+  if (code) fprintf(stderr, "xts: automatic close of file %zu failed (code %u)\n", id, (unsigned)code);
+}
+
+size_t xts_file_collect(size_t mark, size_t keep) {
+  size_t owner = 0;
+  if (!xts_current_files) return 0;
+  for (xts_file_stream *s = xts_current_files->first; s && s->handle >= mark;) {
+    xts_file_stream *next = s->next;
+    if (s->handle == keep) owner = keep;
+    else xts_file_drop(s->handle);
+    s = next;
+  }
+  return owner;
 }

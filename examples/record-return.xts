@@ -1,0 +1,27 @@
+import { Result } from "res";
+
+type Label = { readonly text: string; };
+
+fn label(i: i32): Label {
+  return { text: `item-${i}` };
+}
+
+fn checkedLabel(i: i32): Result<string, u8> {
+  if (i < 0) { return { ok: false, error: 1 }; }
+  return { ok: true, value: `item-${i}` };
+}
+
+fn work(): usize {
+  let total: usize = 0;
+  for (let i: i32 = 0; i < 500000; i++) {
+    const result = checkedLabel(i);
+    if (result.ok) {
+      total = total + result.value.length + label(i).text.length;
+    }
+  }
+  return total;
+}
+
+fn main(): void {
+  std.println(work());
+}

@@ -52,6 +52,9 @@ test("standard completions propose a single case-sensitive import edit", () => {
   assert.equal(withImport("path."), 'import { path } from "std";\npath.');
   assert.equal(withImport("os.en"), 'import { os } from "std";\nos.en');
   assert.equal(withImport("bytes.fr"), 'import { bytes } from "std";\nbytes.fr');
+  assert.equal(withImport("prof.me"), 'import { prof } from "std";\nprof.me');
+  assert.equal(withImport("std.prof.me"), "std.prof.me");
+  assert.equal(withImport("const prof = 0; prof.me"), "const prof = 0; prof.me");
   const buffer = 'import { fs } from "std";\nfn read(input: bytes.Bu';
   assert.equal(withImport(buffer), buffer.replace("{ fs }", "{ fs, bytes }"));
   assert.equal(withImport("fs.readT"), 'import { fs } from "std";\nfs.readT');
@@ -72,6 +75,8 @@ test("standard completions propose a single case-sensitive import edit", () => {
 test("system snippets use lowercase namespaces and work without implicit local names", () => {
   const snippets = JSON.parse(fs.readFileSync(path.join(__dirname, "../snippets/static-ts.code-snippets"), "utf8"));
   const body = prefix => Object.values(snippets).find(item => item.prefix === prefix).body[0];
+  assert.equal(body("import-prof"), 'import { prof } from "std";');
+  assert.match(body("prof-memory"), /std\.prof\.memory\(\)/);
   assert.equal(body("import-bytes"), 'import { bytes } from "std";');
   assert.match(body("bytes-utf8"), /std\.bytes\.fromUtf8\(/);
   assert.match(body("fs-read-text"), /std\.fs\.readText\(/);

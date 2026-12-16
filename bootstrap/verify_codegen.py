@@ -413,10 +413,8 @@ def verify(emitter, seed, directory, sanitize):
             assert output.count(b'__asm__ __volatile__("nop" ::: "memory");') == 2
             assert output.count(b'__asm__ __volatile__("" ::: "memory");') == 1
         if name in ("concat-without-std", "template-evaluation-order"):
-            assert output.count(b"xts_join_strings(") == 1, (
-                name,
-                output.count(b"xts_join_strings("),
-            )
+            joins = output.count(b"xts_join_strings(") + output.count(b"xts_join_strings_in(")
+            assert joins == 1, (name, joins)
         if name == "concat-without-std":
             assert b"runtime/strings.c" in output and b"runtime/stdout.c" not in output
         if name == "to-string-without-arena":

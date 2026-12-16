@@ -85,6 +85,8 @@ NodeNext 的 ESM → CommonJS 具名与 namespace 导入保留合成命名空间
 
 同时可能失败和缺失的操作可用 `Result<Option<T>, E>`。HTTP 状态码、TCP EOF 和 JSON 值类型保留各自的协议含义。`T | null` 与可省略的尾部函数参数仍使用原有规则。模式绑定、错误传播语法和省略对象字段尚待实现。当前 `Result` 的成功载荷要求有可存储的类型。类字段仍沿用已有的存储限制，不能直接保存判别联合。
 
+原生 XTS 当前没有内建的 `Error` 类型，也没有 `throw`、`try/catch` 或 `finally` 语法。函数可通过 `Result<T, E>` 返回自定义错误值，调用方检查 `ok` 后处理或显式返回错误。部分标准库接口使用各自的结果记录和错误码。运行时越界、空值断言失败等检查触发不可捕获的 trap，报告位置并终止进程。
+
 `if result.ok` 的成功分支可读 `result.value`，`else` 可读 `result.error`。也可写 `if const result = parseInt(text); result.ok { ... } else { ... }`。带初始化的 `if` 等价于在一个局部块中先声明绑定，再执行普通 `if`。整条语句结束时，绑定和块内的类型收窄都随作用域结束。
 
 [标准类型](../stdlib/res.xts) · [运行示例](../examples/generic-results.xts) · [泛型验收](../bootstrap/verify_generics.py)
@@ -160,7 +162,7 @@ interface 方法仍然只做静态见证，`switch` 不提供基于运行时类�
 | 缩写和版本号 | 缩写按一个单词处理，数字紧跟其后 | `jsonResponse`、`decodeUtf8`、`JwtError`、`Ipv6Endpoint` |
 | 语言原生标量、协议字面量与外部链接名 | 沿用语言、协议或宿主约定的拼写 | `i32`、`HS256`、`open` |
 
-自举版提供 13 个子命名空间 `bytes`、`collect`、`fs`、`http`、`json`、`jwt`、`net`、`os`、`path`、`res`、`strings`、`task`、`time`。从 `"std"` 组合导入时使用小写模块名。`print`、`println` 和数学函数仍可在根入口调用或具名导入。
+自举版提供 14 个子命名空间 `bytes`、`collect`、`fs`、`http`、`json`、`jwt`、`net`、`os`、`path`、`prof`、`res`、`strings`、`task`、`time`。从 `"std"` 组合导入时使用小写模块名。`print`、`println` 和数学函数仍可在根入口调用或具名导入。
 
 ```ts
 import { collect, res, strings } from "std";
@@ -183,6 +185,25 @@ fn main(): void {
 标识符与包名区分大小写，Windows 也遵循这一规则。用户已有的局部变量、声明和显式导入优先于隐式 `std`。同一作用域内重复的显式导入仍然报错。标准 `net` 的四个旧类型名保留具名导入兼容，`IPv4Endpoint`、`IPv6Endpoint`、`IPv6Address`、`IPv6SocketAddress` 分别绑定到相应的 `Ipv` 拼写。两种拼写共享同一类型身份，补全和新示例统一使用新名称。
 
 [组合导入示例](../examples/standard-library.xts) · [标准库命名和用例检查](../bootstrap/test_standard_library.py)
+
+#### 运行时统计 prof
+
+自举驱动支持 `std.prof`、`import { prof } from "std";` 和 `import * as prof from "prof";`。三个采样函数都返回按值复制的只读记录，字段类型均为 `usize`。可以在事件循环里跨 `await` 保留采样结果。采样本身不分配 XTS 堆对象、不输出、不触发 GC。
+
+| 函数和返回值 | 字段 | 统计范围 |
+| --- | --- | --- |
+| `memory(): MemoryStats` | `rss`、`peakRss` | 进程当前和历史峰值驻留字节数。macOS 读 Mach 任务信息，Windows 读工作集。系统查询失败时二者均为 0。 |
+| 同上 | `heapUsed`、`heapCapacity` | 当前线程仍持有的托管块已用字节与有效容量。对象区已用量包含对齐填充，字符串按 UTF-16 存储单元计，含 Buffer 的尾部补齐。集合与动态对象的外置表按整张表大小计入两者。文件读取缓冲区移交给协程帧后，已用量计入偶数字节补齐，容量计入实际预留字节。 |
+| 同上 | `allocatedBytes` | 该线程累计申请的对象、字符串存储和外置表字节。对象对齐、空闲容量和分配器元数据不计。扩容计整张新表。释放不会减少累计值。 |
+| 同上 | `objectAllocations` | 对象分配器成功分配的累计次数。栈上值、内联字符串与字节缓冲、集合扩容均不计。按块保守回收无法精确推断存活对象数。 |
+| `gc(): GcStats` | `cycles`、`reclaimedBytes`、`pauseNanos` | 当前线程完成的收集次数、GC 释放的有效容量、累计停顿纳秒。同步入口未启动收集器时为零。局部释放和退出清理不计入 GC。 |
+| `resources(): ResourceStats` | `openFiles`、`openSockets`、`pendingFileTransfers` | 扫描当前入口注册表，统计文件流、套接字以及仍被传输占用的文件流。文件别名与流视图共享一项。监听、连接中、已连接的 TCP 和 UDP 都计入套接字。 |
+
+同一原生程序内各编译单元共享线程本地累计值。主线程不合并工作线程的累计值。托管堆不含尚未交付的原生 I/O 临时缓冲、系统分配器开销、任务帧和线程栈。局部集合的桶、已交付的文件缓冲区和超出内联容量的局部 Buffer 计入累计分配，作用域退出只扣减当前占用和容量。当前占用可能含尚未回收的空间。查看累计分配量时应在业务代码前后采样并相减，字符串插值和格式化本身也可能产生分配。
+
+`--metrics` 支持原生 `run`、可执行构建和有 `main` 的 `--emit=c`。正常返回时在用户作用域清理后、入口句柄兜底清理前写一行 JSON 到 stderr。顶层键为 `memory`、`gc`、`resources`，字段与上述记录相同。保留 stdout、退出状态及 `--` 后的参数。发生 trap、直接调用进程退出函数或进程被终止时不保证报告。开关参与整程序与增量构建缓存身份。仅使用采样函数时不自动打印。未生成任何采样函数且未指定开关时，预处理阶段移除计数、计时和统计字段。
+
+[标准库](../stdlib/prof.xts) · [示例](../examples/prof.xts) · [验证](../bootstrap/verify_prof.py)
 
 #### 路径与进程信息
 
@@ -267,7 +288,7 @@ fn main(): void {
 
 #### 字节缓冲区与文本文件
 
-`bytes.Buffer` 是拥有自身存储的只读字节序列。`length` 和下标以字节为单位。将它传给其他同步函数无需手动释放内存。切片和拼接会复制数据。`storage` 是实现使用的只读存储字段，可能含有任意二进制数据。请通过模块函数创建和解码，手工拼出的无效存储长度或尾部填充会触发运行时检查。当前异步帧不支持把这种记录直接保存为局部变量。
+`bytes.Buffer` 是拥有自身存储的只读字节序列。`length` 和下标以字节为单位。将它传给其他同步函数无需手动释放内存。切片和拼接会复制数据。`storage` 是实现使用的只读存储字段，可能含有任意二进制数据。请通过模块函数创建和解码，手工拼出的无效存储长度或尾部填充会触发运行时检查。异步函数可以在帧中保存文件读取结果及其 `Buffer` 局部变量。
 
 | 调用 | 行为 |
 | --- | --- |
@@ -277,6 +298,12 @@ fn main(): void {
 | `bytes.at(buffer, index)` | 下标为 `usize`，从零开始。返回 `u8`，越界返回 `null`。 |
 | `bytes.slice(buffer, start, end)` | 复制字节区间 `[start, end)`，上界最多到缓冲区末尾。起点越界或区间倒置时得到空缓冲区。 |
 | `bytes.concat(left, right)` | 按顺序拼接两个缓冲区。可以先拼接分块的多字节字符，再解码。 |
+
+##### Buffer 的借用与返回
+
+同步具名 XTS 函数可以跨模块接收和返回 `bytes.Buffer`。编译器逐个参数证明被调方不会保留输入。只读取长度、通过不可变别名访问，或者传入同样只借用的形参时，原存储可在调用后继续使用。把输入原样返回、保存到外层、通过函数值传递或捕获时，编译器保留较长的存储寿命。
+
+当 `bytes.from`、`fromUtf8`、`slice` 或 `concat` 的新结果只在局部使用时，调用方可以提供存储。最多 128 字节可内联，更大的结果在作用域退出时释放。挂起中的局部绑定由协程帧持有，等待写入完成后才能回收。返回值转交只改变底层存储，没有新增移动语法或失效状态。Buffer 仍然是只读值。直接带有 Buffer 的原生导出签名会被拒绝。[示例](../examples/buffer-return.xts) · [设计与限制](adr/0009-static-ownership-and-string-returns.md#v85-跨函数-buffer-借用与返回) · [验收](../bootstrap/verify_buffer_return.py)
 
 两个自举宿主都提供同步文本文件接口。三个入口共用严格 UTF-8 编解码，保留 BOM、内嵌 NUL 和原换行符，不自动添加 BOM 或末尾换行。
 
@@ -327,21 +354,57 @@ fn copy(source: string, destination: string): i32 {
 
 #### 文件流
 
-从 v80 起，顺序读写普通文件可复用固定大小的缓冲区，文件总长度不受整文件读取的 16 MiB 默认上限约束。macOS arm64 已运行下列接口，Windows 版本待原生复验。
+v81 通过 `fs.open(path, mode)` 取得文件，或通过三个工厂取得独立的流。检查 `.ok` 后再取 `.file` 或 `.stream`。失败分支通过 `.code` 返回错误码。打开、关闭和提交同步执行，方法形式的传输通过 `await` 等待。Windows x64 尚待原生复验。
 
-| 调用 | 成功结果 | 约束 |
+| 文件入口 | 流入口 | 生效方式 |
 | --- | --- | --- |
-| `fs.openRead(path)`、`fs.openWrite(path)` | `OpenResult.stream` 为 `FileStream` | 路径为 `string`。写入使用目标同目录的暂存文件，不截断原文件。 |
-| `fs.readInto(stream, buffer)`、`await fs.readAsync(stream, buffer)` | `ChunkResult.bytesRead` | 短读合法，仅前 `bytesRead` 个字节有效。成功读到 0 表示 EOF。目标不能为空。 |
-| `fs.write(stream, data)`、`await fs.writeAsync(stream, data)` | `FileWriteResult.bytesWritten` | 默认写入全部字节。可传第三个 `usize` 参数指定从开头写出的长度，允许 0，不能超过容量。 |
-| `fs.commit(stream)` | `FsResult` | 仅写流。刷新数据并原子替换目标，随后句柄失效。 |
-| `fs.close(stream)` | `FsResult` | 释放读流或丢弃写流，随后句柄失效。入口正常退出时自动清理未关闭的流。 |
+| `fs.open(path, "r")` | `fs.createReadableStream(path)` | 只读已有的普通文件。 |
+| `fs.open(path, "w")` | `fs.createWritableStream(path)` | 写入目标同目录的空暂存文件。仅在显式提交后替换目标，未提交则放弃。 |
+| `fs.open(path, "rw")` | `fs.createReadWriteStream(path)` | 从已有文件位置 0 开始，原地更新，不创建、不截断。失败或关闭不能回滚已写入的部分。 |
 
-所有结果均先检查 `ok`，失败时读取 `code`。错误码 15 表示句柄失效或模式错误。每条流只允许一项在途传输，冲突的读写、关闭或提交返回 16，原操作继续，完成后可重试。复制流值只复制句柄。写入超长或底层写入失败后，后续提交会丢弃暂存内容并失败。提交前的错误保留原目标。原子替换不保证断电后目录项已持久化。
+迁移时将 v80 的 `fs.openRead` 和 `fs.openWrite` 分别替换为前两个工厂。没有同名别名。`openStream` 是库内部实现。
 
-同步读取接受 `MutSlice<u8>` 或局部 `let` 字节数组，同步写入接受 `Slice<u8>` 或定长字节数组。异步传输要求当前函数帧内的具名 `Array<u8, N>`，读目标必须可写。打开、提交、关闭同步执行。macOS 写流拒绝末段非普通文件，也拒绝组或其他用户可写且未启用 sticky bit 的父目录。新文件权限为 `0600`，替换文件保留原有的普通权限位。
+```ts
+import { fs } from "std";
 
-[同步分块复制](../examples/fs-stream.xts) · [异步复制](../examples/task-io.xts) · [文件流验收](../bootstrap/verify_fs_stream.py)
+async fn main(): Promise<i32> {
+  const opened = fs.open("input.bin", "r");
+  if (!opened.ok) { return 1; }
+  const file = opened.file;
+  const header = await file.read(4);
+  if (!header.ok || header.data.length != 4) { return 2; }
+  const rest = await file.stream.readAll();
+  if (!rest.ok) { return 3; }
+  return 0;
+}
+```
+
+文件方法和借用的 `file.stream` 编译到同一套传输操作，共用一个句柄、文件位置和在途状态。上例的第二次读取从第 5 个字节开始。`fs.open` 返回 `FileOpenResult`，尚不能直接写 `fs.open(...).read()`。工厂返回 `OpenResult`，其 `.stream` 持有资源。
+
+| 调用 | 成功结果 | 行为 |
+| --- | --- | --- |
+| `await file.read(maxBytes?)` | `BytesReadResult.data` | 返回独立的 `bytes.Buffer`，单次至多 64 KiB，可指定更小的上限。短读合法，空缓冲区表示 EOF。 |
+| `await file.readAll(maxBytes?)` | `BytesReadResult.data` | 从当前位置读到 EOF，默认上限 16 MiB。超限返回 14，探测超限时多消费 1 字节。两种读取的上限都必须大于 0。 |
+| `await stream.readInto(buffer)` | `ChunkResult.bytesRead` | 目标为当前帧的可写定长字节数组。只有前 `bytesRead` 个字节有效。成功读到 0 表示 EOF。 |
+| `await stream.write(data)`、`await stream.writeAll(data)` | `FileWriteResult.bytesWritten` | 接受独立的 `Buffer` 或本地定长字节数组。普通文件均写完才成功，失败返回错误码，暂存写入仍需提交。 |
+| `owner.commit()`、`owner.close()` | `FsResult` | 持有者可提前关闭。只有暂存写入可以提交。通过 `file.stream` 的借用不能消费文件。 |
+
+`const chunk = await file.read()` 和 `readAll()` 的成功结果可以直接接收 I/O 线程分配的缓冲区。编译器验证所有用途，包括检查 `.ok`、`.code`、读取 `.data.length`、局部 `const` 别名、已验证不会保留输入的 `bytes` 操作，以及等待流写入完成。连续读取不会覆盖仍在使用的旧块。挂起期间保留旧块，离开绑定作用域时释放，包括 `return`、`break` 和 `continue`。丢弃读取结果仍执行 I/O。
+
+外层赋值、捕获、可变别名、直接访问底层存储或无法证明的调用保留原有分配区路径。切片与拼接产生独立副本，编译器分别检查这些新结果的生命周期。[文件复制](../examples/file.xts) · [生命周期验收](../bootstrap/verify_scoped_storage.py)
+
+复用固定数组时仍可用 `fs.readInto(stream, buffer)`、`await fs.readAsync(stream, buffer)`、`fs.write(stream, data, length?)` 和 `await fs.writeAsync(stream, data, length?)`。同步读取接受 `MutSlice<u8>` 或局部 `let` 字节数组，同步写入接受 `Slice<u8>` 或定长字节数组。异步数组操作要求当前帧中的具名数组。可选写入长度指定从开头写出的字节数，允许 0，不能超过容量。独立流也可用 `fs.commit(stream)` 或 `fs.close(stream)`。
+
+##### 文件资源释放
+
+- 成功打开文件的局部绑定离开词法作用域时，按创建的逆序释放。覆盖提前返回、循环跳转和正常离块。临时结果在完整表达式结束后回收。复制到局部别名不会多一份关闭责任。返回本函数创建的文件、流或打开结果时把责任转给调用者。
+- 挂起时关闭责任保存在协程帧。工作任务借用文件流时，必须在同一块直接等待任务，并在这之前避免任何可能离块的跳转。异步文件操作使用独立 I/O 线程。异常退出时仍由原生入口兜底清理。
+- 编译器拒绝直接返回或消费借来的文件、重赋值、直接存入用户记录、闭包捕获和未等待的文件任务。字面量模式下会检查方法的读写权限。动态模式、间接调用和显式关闭后的别名仍依赖运行时校验。首版没有面向任意用户类型的析构协议。
+- 模式串无效返回 1，句柄失效或操作与模式不符返回 15。每个句柄只允许一项在途传输，冲突操作返回 16，原操作继续。显式关闭或提交消费句柄后，自动清理跳过该句柄。自动关闭失败写入标准错误，调用者如需处理关闭失败应显式关闭并检查结果。
+- 写入超长或底层写入失败后，提交会丢弃暂存内容并失败。原子替换不保证断电后目录项已持久化。macOS 暂存写入拒绝末段非普通文件，也拒绝组或其他用户可写且未启用 sticky bit 的父目录。新文件权限为 `0600`，替换文件保留原有的普通权限位。
+
+[文件方法示例](../examples/file.xts) · [同步分块复制](../examples/fs-stream.xts) · [异步复制](../examples/task-io.xts) · [文件流验收](../bootstrap/verify_fs_stream.py) · [生命周期验收](../bootstrap/verify_file_lifetime.py)
+
 
 ### 2.2 数值和字符串
 
@@ -350,11 +413,28 @@ fn copy(source: string, destination: string): i32 {
 - `string` 是不可变的 UTF-16 值，`.length` 返回码元数。无参数 `.toString()` 支持 `string`、`boolean`、`number`、`u8`、`u32`、`i32` 和 `usize`。整数转成十进制，布尔值转成 `true` 或 `false`，`number` 使用最短往返十进制表示，采用 JavaScript 的指数显示阈值和特殊值拼写。
 - 当 `+` 的任一操作数是 `string`，另一操作数必须支持基本类型转换，结果是字符串。模板字面量支持多行、嵌套和 `${表达式}`，各表达式从左到右各求值一次，并使用同一转换规则。模板文本沿用引号字符串的转义，另支持转义反引号、美元符号和行续接。模板最多嵌套 128 层。
 - `std.print(value)` 将值按 `.toString()` 的规则写为 UTF-8 到标准输出。`std.println(value)` 追加一个换行，`std.println()` 只写换行。基本类型输出使用固定栈缓冲区完成格式化和转码。编译器只在依赖图包含 `std` 时生成标准输出实现。
-- 动态字符串通常在最外层原生入口的线程局部分配区分配，入口返回时统一释放。模板直接将各段拼成一份结果。只用于读 `.length`、再次拼接、经已验证的标准输出或集合方法消费的局部绑定可使用更短的寿命。数字 `toString()` 使用栈缓冲区。拼接结果在 64 个 UTF-16 码元以内使用栈缓冲区，较长结果在退出作用域时释放。赋给类字段、保存到外层绑定、返回或传给可能保留参数的调用仍使用入口分配区。跨原生调用借用字符串时，调用方负责在需要长期保留时复制字符数据。通过 `MutSlice<string>` 写入原生可能提供的缓冲区需要 `unsafe`，写入者负责保证内容寿命。[局部字符串实现](../src/runtime/strings.c)
+- 动态字符串默认使用最外层原生入口的线程局部分配区。只用于读取 `.length`、再次拼接、经验证的标准输出或集合方法的局部绑定可以使用更短的寿命。局部数字转文本使用栈缓冲区。局部拼接结果不超过 64 个 UTF-16 码元时内联保存，超过时使用独立的分配区，离开作用域即释放。[局部字符串实现](../src/runtime/strings.c)
+- 对同步具名函数的直接调用，若调用方能证明结果只在当前作用域消费，可为返回表达式提供存储。适用于模板、字符串加法、数值 `.toString()` 和直接转发，也识别紧邻 `return` 的未捕获 `const` 绑定。每次调用有独立存储。对象字段、闭包、未知调用和其他可能逃逸的值保留原寿命。被调函数的其他分配不受影响。异步入口可以同步读取 `render(i).length`，临时缓冲区不会跨挂起点。异步局部类型限制不变。[示例](../examples/string-return.xts) · [ADR 0009](adr/0009-static-ownership-and-string-returns.md)
+- 同步具名 XTS 函数可逐个借用 `string` 形参。编译器沿不可变局部别名、括号和已证明的同步直接调用追踪 `.length` 读取。只要有一次用途无法证明安全，该形参就不提供借用保证。调用方也必须检查同一值的其他用途。跨模块调用和已实例化的静态泛型使用相同规则。保留实参求值顺序和调用约定，无需借用标注。[示例](../examples/string-borrow.xts) · [分析范围](adr/0009-static-ownership-and-string-returns.md#v92-跨函数字符串借用)
+- 允许 XTS 模块间导出和导入返回 `string` 的函数。内部实现和函数值适配器可使用隐藏的结果参数，XTS 源码中的类型和公开 C ABI 保持不变。托管字符串仍不可作为 C ABI 返回类型。原生调用方需要长期保留传入的字符串时须复制内容。通过 `MutSlice<string>` 写入原生缓冲区需要 `unsafe`，写入者负责保证内容寿命。
+
+#### 记录和判别联合的返回字段
+
+同步具名函数直接返回记录字面量时，编译器可以将新建的字符串或 Buffer 写入调用方的局部存储。普通记录和 `Result<T, E>` 等已实例化的联合均可使用这一优化。字段分别判断。读取长度、不可变别名或将字符串及 Buffer 传给已证明只借用对应参数的函数可以保持短寿命。字段被外部保存时保留该字段的原始寿命。整个记录逃逸时保留全部字段的原始寿命。
+
+该优化不改变求值顺序、返回类型或字段的共享语义。每个调用独立保存结果。当前只分析声明顺序前八个顶层位置，联合的标签和不同分支都占位置。超出上限、通过回调返回联合、被保存的引用和异步函数体等未证明的情况保守回退。可通过 XTS 内部模块传递含字符串或 Buffer 的记录，导出 C 接口仍受原生 ABI 限制。[示例](../examples/record-return.xts) · [边界与测量](adr/0009-static-ownership-and-string-returns.md#v86-记录与判别联合的返回字段)
+
+#### 同步回调返回值
+
+通过函数值调用同步函数时，调用方可为字符串和普通记录的顶层字符串字段提供独立存储。同一签名的具名函数、表达式箭头和块体箭头接受相同的内部参数。签名决定这个参数是否存在，实际返回路径决定是否写入。直接返回参数、缓存或常量时仍引用原数据。这个选择和闭包本身是否需要长期保存相互独立。
+
+编译器识别唯一返回语句中把参数或参数的某个字段直接放入新记录的包装函数。位置按输入和输出各自的字段声明顺序对应，实参仍从左到右各求值一次。转发字符串若还被保存、重复引用或通过其他路径逃逸，就保留原寿命。编译器不能证明调用方的用途时，目标位置为空。普通记录仍只分析前八个顶层位置。通过函数值传递 Buffer 或联合的结果暂不使用这种转移。
+
+HTTP 的同步编码函数在返回前已将正文写入独立的字节缓冲区。编译器校验标准库函数体和原生调用，只有已证明的短期读取才允许提前释放该字符串。网络写入时继续保留要发送的字节。请求结束不会强制运行 GC。[回调返回示例](../examples/callback-return.xts) · [验收用例](../bootstrap/verify_callback_return.py) · [设计和实测](adr/0009-static-ownership-and-string-returns.md#v89-跨同步调用的返回值存储)
 
 ### 2.3 内存、借用和检查
 
-- 值类型可以位于栈、静态区或调用者提供的存储。编译器维护布局、大小和对齐。热路径通过固定布局和无分配 API 表达。需要承诺无分配的函数由编译器检查可达调用的分配行为。
+- 值类型可以位于栈、静态区或调用者提供的存储。编译器维护布局、大小和对齐。热路径通过固定布局和无分配 API 表达。全程序无追踪 GC 和无分配检查是后续目标，当前尚未提供此类构建保证。
 - `Slice<T>` 是由编译器或可信运行库构造的只读有界借用，`MutSlice<T>` 是独占写借用。两者的长度在借用期间固定。首版只支持词法作用域内的借用。切片可以传给已验证的原生函数作为参数，返回切片、将其保存到作用域外或从安全代码构造任意地址的切片都会报错。存储在借用结束前保持有效。
 - 具名记录可用 `readonly body: Slice<u8>` 等字段把只读借用与其他参数一起传给同步 XTS 函数。调用端写 `item({ head, body })`，其中 `{ head, body }` 等同于 `{ head: head, body: body }`。简写也适用于普通记录，可与显式字段混用，仍需提供全部必需字段。借用记录可作为形参转交给另一同步函数，在 C 中只复制切片描述符。记录本身限于同步参数，编译器拒绝局部保存、返回、闭包捕获、异步形参、嵌套记录和 C ABI 导出。[示例](../examples/borrowed-request.xts)
 - 当前 `MutSlice<T>` 从原生调用方提供的缓冲区进入 XTS。XTS 自举编译器将局部绑定视为重借用，原绑定在该作用域结束前不可访问。作为函数参数传递时，重借用在进入被调用函数时生效，到返回时结束。同一个切片不能传给同一次调用的多个可写参数。固定数组到切片的通用隐式转换只支持 `Slice<T>`。标准库 `fs.readInto` 另允许在调用期间独占借用可写的局部定长字节数组。
@@ -422,7 +502,7 @@ fn copy(source: string, destination: string): i32 {
 
 遍历期间新增键或成功删除元素会使当前遍历失效，包括通过别名修改、删后立即重插和最后一次回调中的修改。回调返回后，运行库先检查是否失效，再读取下一个槽位。失效时在调用处报告 `collection modified during forEach` 并终止程序。若需增删，可先记录待处理的键，等遍历结束后统一修改。[遍历示例](../examples/collection-order.xts) · [类型与运行时回归](../bootstrap/verify_collection_order.py)
 
-C 后端可以让原生字符串 Set 和 Map 的转发方法在调用期间借用作为直接实参的数字 `toString()` 结果。插入时保存的字符串按其使用范围取得稳定存储。由 `const` 直接构造，且只用于读取 `size` 或调用原生转发方法的 Map 和字符串 Set 可在作用域退出时释放其桶和键。字符串 Map 涉及 `get()` 时，值保持入口寿命。返回、传参或存在别名的实例使用原生入口的分配区。[存储设计](adr/0005-collections.md#集合的局部存储)
+C 后端可以让原生字符串 Set 和 Map 的转发方法在调用期间借用作为直接实参的数字 `toString()` 结果。插入时保存的字符串按其使用范围取得稳定存储。在同步函数中，直接构造的 `const` Map 和 Set 可以有多层不可变局部别名。所有引用都仅用于读取 `size` 或调用经验证的原生转发方法时，原始绑定在作用域退出时统一释放桶和键。字符串值 Map 通过任意别名调用 `get()` 或 `forEach()` 时，值沿用原生入口的分配策略。任一引用返回、被捕获或传给未知函数时，整组保留原路径。[集合示例](../examples/scoped-collections.xts) · [存储设计](adr/0005-collections.md#集合的局部存储)
 
 ### 2.7 原生空值与可选参数
 
@@ -485,9 +565,23 @@ fn main(): i32 {
 
 箭头捕获当时可见的外层局部变量或参数。外层代码和各闭包共享同一个绑定。`let` 的写入互相可见，`const` 和参数保持不可重新赋值。嵌套箭头可继续捕获祖先绑定。每次执行声明产生独立存储，因此两次调用工厂以及循环体内各轮声明互相独立。`for` 初始化器中的声明执行一次，同一次循环的各轮共享该头部绑定。裸指针、切片、固定数组、含裸指针的记录与 `this` 暂不可捕获。
 
-有捕获的函数值由代码和环境组成，捕获绑定与环境从最外层原生入口的分配区取得。它们能在创建函数返回后继续使用。异步入口会从活动栈、寄存器和协程帧追踪可达的分配块，入口正常返回时释放其余分配。项目中没有捕获时，函数值沿用带签名的 C 函数指针。无捕获箭头本身不分配环境。[闭包示例](../examples/closures.xts) · [专项验收](../bootstrap/verify_functions.py)
+有捕获的函数值由代码和环境组成。项目没有捕获时，函数值沿用带签名的 C 函数指针。无捕获箭头本身不分配环境。[闭包示例](../examples/closures.xts) · [函数值验收](../bootstrap/verify_functions.py)
 
-普通和分模块构建让异步入口内的模块共用同一个回收器。对象块、字符串块和集合桶分配计入回收预算，首次触发阈值为 4 MiB。回收以块为单位，同一块中的其他分配会随仍可达的值保留。同步入口在作用域退出或入口返回时释放分配。启用 AddressSanitizer 的假栈时沿用入口分配区，开启真实栈模式可同时验证 ASan、UBSan 和回收。[回收专项](../bootstrap/verify_gc.py)
+编译器分别决定环境和捕获绑定的存储位置。同步箭头只在局部调用时，可以在当前作用域的栈上保存环境。允许经括号及未被捕获的 `const` 别名链调用。返回函数值、存入字段或可变绑定、被其他箭头捕获及未证明的用途都保留原存储。当前单个栈环境最多容纳 32 个指针。这个实现上限不限制源程序的捕获个数。
+
+基本类型的共享绑定只有在所有相关环境均使用栈存储、且没有显式取地址时才能放在栈上。这包括字符串的值描述符，字符串内容仍按自身的寿命管理。若读闭包被返回，修改同一变量的局部闭包仍可在栈上保存环境，二者共同指向入口分配区中的同一个变量。嵌套捕获也遵守此规则。异步入口会从活动栈、寄存器和协程帧追踪可达的分配块，入口正常返回时释放其余分配。[局部闭包示例](../examples/local-closure.xts) · [存储专项](../bootstrap/verify_local_closure.py)
+
+### 同步回调借用
+
+对直接调用的同步 XTS 函数，编译器按形参检查回调的所有使用点。允许直接调用、通过未被捕获的 `const` 别名调用、转交给已证明只借用该回调的同步形参。泛型按具体实例判断。同一函数可以借用一个回调并返回另一个。经过函数值间接调用、进入异步函数、传入原生函数、被捕获或无法证明时，继续使用原来的存储路径。最多迭代八轮，未证明的调用链保守回退。借用结论不改变签名或调用约定。[示例](../examples/borrowed-callback.xts) · [专项](../bootstrap/verify_callback_borrow.py)
+
+### 缓冲区的最后使用点
+
+对于已有局部所有权的 `const` Buffer、编码结果和异步文件读取块，编译器跟踪全部已证明的不可变别名。在声明块中，包含最后一次使用的整条语句完成后，就可以释放独立的动态存储。外层变量在分支汇合、循环结束或写入恢复后释放。提前返回、跳出、继续循环和运行失败仍由原有清理路径兜底。作用域末尾继续使用原有退出清理。此优化不会提前提交或关闭文件，也不会消费调用者传入的借用值。
+
+[示例](../examples/last-use.xts)依次打印使用前的堆占用 4096、别名指向的数据长度 4096 和最后使用后的堆占用 0。其他程序应以同线程的基线差值判断释放结果。统计中的累计分配量不会随释放减少，进程 RSS 也可能受系统分配器的缓存影响。
+
+普通和分模块构建让异步入口内的模块共用同一个回收器。调用方持有的短期字符串在作用域结束时清理，长结果仍会计入累计分配量。入口分配区的对象块、字符串块和集合桶分配计入回收预算，首次触发阈值为 4 MiB。作用域持有的文件缓冲区、集合桶及其登记不消耗这项预算。局部集合仍登记为根，以保留表中引用的托管字符串。回收以块为单位，同一块中的其他分配会随仍可达的值保留。同步入口在作用域退出或入口返回时释放分配。启用 AddressSanitizer 的假栈时沿用入口分配区，开启真实栈模式可同时验证 ASan、UBSan 和回收。[回收专项](../bootstrap/verify_gc.py)
 
 ### 2.10 原生 UDP 数据报
 
@@ -520,7 +614,7 @@ async fn delayed(value: i32): Promise<i32> {
 - 可执行程序可用无参数、无导出的 `async fn main()`。返回类型为 `Promise<void>` 或 `Promise<i32>`，`i32` 作为进程退出状态。具名异步辅助函数支持必填的布尔、数值、`net.TcpStream`、`net.TcpListener`、`net.Ipv4Endpoint`、`net.Ipv6Endpoint` 参数，结果可为 `void`、布尔或数值，以 `Promise<T>` 标注。`export async fn` 允许 XTS 源码模块调用，C ABI 导出仍只接受同步函数。
 - 异步函数可在函数体、普通块、`if` 分支以及 `while` 和 `for` 循环体中写 `await child(...)`、`let` 或 `const` 的直接 `await` 初始化，以及 `return await child(...)`。恢复后从同一分支继续，循环条件、更新、`break` 和 `continue` 维持原有语义。实参按源码顺序各求值一次。调用方挂起，子函数完成后把结果写入调用方帧，再将调用方放入就绪队列。`Promise<T>` 当前是返回注解。可保存的 Promise、复合表达式、循环头和 `switch` 内的挂起点留待扩展。
 - `os.sleep(milliseconds: u32)` 由 `await` 直接调用。定时器使用单调时钟，`0` 毫秒也经过调度器。定时器登记、任务帧分配或事件循环失败时，程序输出错误并以状态 70 退出。同步等待使用 `os.sleepMillis(milliseconds: usize)`，会阻塞当前线程，遇到 `EINTR` 时继续等待剩余时长。
-- 异步函数的挂起作用域可保存布尔、数值、固定字节数组，以及 `net` 的 IPv4 和 IPv6 端点、TCP 句柄和监听、连接、读写结果。跨挂起点访问的变量保存在协程帧里。普通同步子块沿用原有局部变量规则。异步函数体内的 `unsafe` 和箭头函数会报错。普通及增量可执行构建均支持此语法。纯同步项目按需省略异步运行时。
+- 异步函数的挂起作用域可保存布尔、数值、固定字节数组，以及 `net` 的 IPv4 和 IPv6 端点、TCP 句柄和监听、连接、读写结果。跨挂起点访问的变量保存在协程帧里。编译器可以将不跨挂起点的局部数值和布尔值留在当前恢复调用的栈上。同一帧内类型相同且活跃区间不重叠的固定字节数组可共用一个字段，每次执行声明仍按原语义初始化。传输中的数组在 I/O 恢复前保持有效。分析会考虑循环条件、更新表达式和 `continue` 回边。普通同步子块沿用原有局部变量规则。异步函数体内的 `unsafe` 和箭头函数会报错。普通及增量可执行构建均支持此语法。纯同步项目按需省略异步运行时。
 
 `xtsc run examples/async-functions.xts` 等待异步函数并打印 `42`。 [原生示例](../examples/async-functions.xts) · [异步专项](../bootstrap/verify_async.py) · [运行时 ADR](adr/0006-native-async-runtime.md)
 
@@ -541,9 +635,9 @@ async fn main(): Promise<i32> {
 
 - `task.spawn(worker, ...args)` 在调用方从左到右求值参数，将值拷贝进任务帧，并把帧提交给线程池。任务可在调用方执行后续语句时运行。`await pending` 等待结果，期间事件循环可处理其他就绪工作。
 - `worker` 须为具名 XTS 函数，签名具体且无重载歧义。参数必填，结果为标量或 `void`。支持 `boolean`、`number`、`u8`、`u32`、`i32` 和 `usize`。同步工作函数只接收标量，在整个调用期间占用一条线程。
-- 具名异步工作函数用 `Promise<T>` 标注返回值，还可接收已打开的 `TcpStream` 和 `FileStream`。局部允许标量、定长字节数组、流和传输结果。挂起点包括 `os.sleep`、`net.readAsync`、`net.writeAsync`、`fs.readAsync` 和 `fs.writeAsync`。等待期间线程可运行其他任务，完成后任一空闲线程可恢复同一帧。普通 `await worker(...)` 仍在原事件循环中运行。
-- 入口负责打开和关闭流。请在任务完成后再关闭或提交。TCP 复用事件循环和原有截止时间，关闭会唤醒在途等待。文件读写交给每个入口按需启动的一条专用线程。工作任务不支持直接调用同步 `fs` 和 `net` 操作、连接、接入、提交子任务或外部取消。其他同步阻塞调用仍占用计算线程。
-- 在 `async fn` 中，提交写成独立语句或直接初始化 `const`。编译器推导 `Task<T>`，局部句柄只用于 `await`，同一句柄可在作用域内重复等待并得到同一结果。句柄在离开作用域时释放，独立提交在提交后立即释放句柄。调度器在完成通知后交还任务帧的所有权，两方都释放后回收帧和结果。入口退出时等待已提交任务完成。
+- 具名异步工作函数用 `Promise<T>` 标注返回值，还可接收已打开的 `TcpStream` 和 `FileStream`。局部允许标量、定长字节数组、流和传输结果。挂起点包括 `os.sleep`、`net.readAsync`、`net.writeAsync`、`fs.readAsync` 和 `fs.writeAsync`。文件工作任务也可用 `stream.readInto`、`stream.write` 和 `stream.writeAll` 传输本地数组。返回独立缓冲区的读取和传输 `Buffer` 暂限普通协程。等待期间线程可运行其他任务，完成后任一空闲线程可恢复同一帧。普通 `await worker(...)` 仍在原事件循环中运行。
+- 调用方先打开流，文件由创建作用域自动释放。借用文件的工作任务必须绑定并在同一块内直接等待。请在任务完成后再关闭或提交。TCP 复用事件循环和原有截止时间，关闭会唤醒在途等待。文件读写交给每个入口按需启动的一条专用线程。工作任务不支持直接调用同步 `fs` 和 `net` 操作、连接、接入、提交子任务或外部取消。其他同步阻塞调用仍占用计算线程。
+- 在 `async fn` 中，提交写成独立语句或直接初始化 `const`。编译器推导 `Task<T>`，局部句柄只用于 `await`，同一句柄可在作用域内重复等待并得到同一结果。编译器在最后一次等待复制结果、相应语句结束后即可释放调用方的句柄。等待位于分支或循环内时，外层句柄保留到整个分支或循环语句结束。作用域退出仍负责清理。未使用的句柄和独立提交可以在提交后立即放弃调用方的引用，任务继续执行。调度器在完成通知后交还任务帧的所有权，两方都释放后回收帧和结果。入口退出时等待已提交任务完成。
 - 第一次提交时启动线程池。默认线程数为在线 CPU 数量，上限为 8。`XTS_TASK_WORKERS` 可设为 1 到 64。无效配置及任务运行时初始化、提交或等待失败会报告错误并以状态 70 退出。
 
 [同步示例](../examples/task-spawn.xts) · [异步定时器示例](../examples/task-async.xts) · [TCP 回环](../examples/task-tcp.xts) · [文件复制](../examples/task-io.xts) · [调度专项](../bootstrap/verify_task_spawn.py) · [I/O 专项](../bootstrap/verify_task_io.py)
@@ -679,6 +773,9 @@ const present = Object.hasOwn(obj, "pending");
 ```sh
 xtsc main.xts -o app
 xtsc run main.xts --release -- arg1 "arg with spaces"
+xtsc run examples/prof.xts --metrics
+xtsc examples/explain-alloc.xts --explain-alloc
+xtsc examples/explain-alloc.xts --explain-alloc --json
 xtsc -c core.xts -o core.o
 xtsc api.xts --emit=dylib -o libapi.dylib
 xtsc api.xts --emit=decl -o libapi.d.xts
@@ -760,6 +857,27 @@ Rust CLI 与 XTS 自举驱动均提供 `fmt` 和 `lint`，使用同一 JSON 协�
 `--complete <byte-offset> --json` 从 stdin 读取编辑器缓冲区，以传入的文件路径解析相对导入。偏移量从 0 开始，以 UTF-8 字节计。光标位于导入命名空间的成员位置时，输出 `{ "version": 1, "items": [{ "name": "print", "signatures": [...] }] }`，每个导出函数一项。成员补全接受未写完的调用，无需代码生成或链接。
 
 `--definition <byte-offset> --json` 以已存在的 `.xts` 路径为入口，从 stdin 读取当前缓冲区，以磁盘上的依赖文件解析相对导入。光标落在已绑定的函数调用名称内时，返回 `{ "version": 1, "definitions": [{ "path": "/absolute/file.xts", "start": 20, "end": 25 }] }`。范围指向匹配重载的声明名称，以 UTF-8 字节计，包含 `start` 且排除 `end`。在 `await os.sleep(10)` 中查询 `sleep` 会定位到标准库 `os.xts` 的声明。未找到目标时返回空数组。查询无需生成代码或链接。
+
+#### 静态分配说明
+
+`xtsc <input.xts> --explain-alloc [--json]` 读取磁盘上的 XTS 源文件和导入图，可指定 `--std`。采用整程序 C 生成的存储决策，入口可以没有 `main`。生成的 C 流写入系统空设备，不启动 Clang、不运行程序、不产生编译产物或写入构建缓存。查询不能和 `run`、`--emit`、`-o`、`--metrics`、`--incremental`、`--check`、补全或定义查询组合。编辑器只在手动执行 `XTS: Explain Allocations` 时运行。
+
+默认文本为每个位置给出文件、行列、存储、是否可能单独分配、释放条件与原因。`--json` 成功时 stdout 返回单个对象，包含 `version: 1`、`success: true`、`scope: "user-modules"`、`sites` 和空的 `diagnostics`。输入、绑定、类型和代码生成失败沿用编译器错误协议，返回非零状态，不混入部分站点或 C 源码。
+
+| 站点字段 | 语义 |
+| --- | --- |
+| `path`、`start`、`end`、`line`、`column`、`endLine`、`endColumn` | 原文件路径和半开范围。偏移按 UTF-8 字节从 0 起，行列从 1 起，列按 Unicode 码点计。 |
+| `worker` | 为真时，该位置来自工作池版本的恢复函数。同一异步函数可以另有事件循环版本。 |
+| `kind`、`storage` | 区分分配操作和结果位置。例如 `string-join` 的 `caller` 表示可接收调用者提供的目标，`string-result` 的 `managed` 表示这个调用点未提供局部目标。 |
+| `allocation` | `none` 表示该操作不需单独分配，`dynamic` 表示执行时请求动态存储，`conditional` 取决于长度、容量或目标，`unknown` 表示缺少证据。 |
+| `release`、`reason` | 释放条件及解释。包括作用域、最后使用点或退出、调用者、帧、任务、传输完成、托管区及运行时等。托管区的具体回收时间不能由此推断。 |
+| `unprovenUse` | 可选。同一源文件中首次使局部候选失效的引用范围。它表示静态分析无法证明安全，不意味着运行时必然逃逸。 |
+
+报告涵盖后端发射的用户模块，包括导入的 XTS 模块、静态泛型实例和未必被调用的函数。同一位置可能对应多个实例、工作池版本和不同的存储决定。标准库内部、底层系统调用及分配器自身的开销不逐条展开。原生调用和间接调用可能标为未知。回调的返回存储与回调内部开销分别判断。固定字节数组复用帧时，`none` 只适用于该数组，帧本身仍可能动态分配。静态站点数不能换算为运行次数、分配次数或峰值内存。
+
+`string-borrow` 表示已证明的同步字符串传参。站点的 `storage` 为 `borrowed`，`allocation` 为 `none`，`release` 为 `caller`。这仅说明传递该参数不需要分配，字符串在调用结束前一直有效。实参表达式的 `string-result` 或 `string-join` 可以另有 `conditional` 站点。即使另一个用途使结果保留在托管区，这次调用仍可只借用该值。
+
+[示例](../examples/explain-alloc.xts)中，`label(42)` 返回的 7 个 UTF-16 单元需要 14 字节。编码结果可以使用局部 Buffer。128 字节的局部 Buffer 可内联，129 字节需在作用域内分配 130 字节，末尾包含一个补齐字节。两种长度都标为 `conditional`。实际申请量通过单独运行的 [prof 统计](#运行时统计-prof)核对。[双代回归](../bootstrap/verify_explain_alloc.py)
 
 ### 3.2 构建配置和增量
 

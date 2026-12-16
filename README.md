@@ -18,6 +18,7 @@ The XTS compiler can build itself on macOS arm64 and Windows x64. Both hosts can
 - Native `Map<K, V>` with integer or UTF-16 string keys and seven scalar value types. `get` returns the stored value or `null`. Run `xtsc run examples/typed-map.xts`. [Typed Map example](examples/typed-map.xts)
 - Native `Set<K>` with the same five key types as Map. Supports `add`, `has`, `delete`, and a read-only `size`. [Set example](examples/set.xts)
 - Both collections support synchronous `forEach` in insertion order. Map callbacks receive the value and key. Set callbacks receive the element. Inserting or deleting a key during traversal triggers a runtime error. [Traversal example](examples/collection-order.xts)
+- In synchronous functions, local Map and Set instances can share immutable aliases. When all uses stay local and use supported collection methods or `size`, the original binding releases the table on scope exit. [Collection lifetime example](examples/scoped-collections.xts)
 - Explicit JSON serialization and parsing. `json.stringify(oc)` encodes declared fields and `json.parse(text)` returns a tagged result. A `Map<string, V>` becomes a JSON object in insertion order. See the [class round trip](examples/json.xts) and [ordered map example](examples/map-json.xts).
 - Structural interfaces with single or multiple `extends` bases, canonical field projection and field contracts.
 - Discriminated unions with string-literal tags, native value layout, branch narrowing for immutable bindings and exhaustive `switch`.
@@ -329,7 +330,11 @@ fn label(count: u32): string {
 
 `string`, `boolean`, `number`, `u8`, `u32`, `i32` and `usize` share the same decimal and boolean conversion rules for `.toString()`, `+` with a string operand and `${...}`. Template expressions are evaluated once, from left to right, and `.length` counts UTF-16 code units. Numeric `toString()` takes no radix argument.
 
-Generated strings can use storage scoped to a local binding when the compiler can verify every use. A numeric conversion fits in a stack buffer. A local concatenation uses a stack buffer for short results and releases larger buffers at scope exit. Strings that cross the local scope use the thread-local arena of the outermost native entry. When passing strings through native interfaces, keep buffers borrowed for the call or copy the contents into caller-owned storage. [Local storage example](examples/local-storage.xts)
+The compiler can give a synchronous function caller-owned storage for a short-lived string result. For example, `render(i).length` can consume a template result across XTS modules without keeping a copy until program exit. Results up to 64 UTF-16 code units fit inline. Longer results use a separate allocation released at scope exit. A result saved in a closure or passed to a function that may keep it retains its original lifetime. The native C ABI still accepts strings as borrowed parameters only.
+
+Run `xtsc run examples/string-return.xts --release --metrics` to check 500,000 calls. The program prints `22888890` on stdout. The report on stderr measures managed allocations separately from process RSS. [String returns](examples/string-return.xts) · [Local storage](examples/local-storage.xts) · [Ownership decisions](docs/adr/0009-static-ownership-and-string-returns.md)
+
+A synchronous helper such as `fn measure(text: string): usize { return text.length; }` can borrow its argument. In the [string borrowing example](examples/string-borrow.xts), 50,000 calls to `measure(text)` print `488890`. Run `xtsc examples/string-borrow.xts --explain-alloc` to see the local result and the borrowed argument. Run `xtsc run examples/string-borrow.xts --release --metrics` to verify zero managed bytes for this input. A longer string may still allocate when it is created. [Borrow rules](docs/adr/0009-static-ownership-and-string-returns.md#v92-跨函数字符串借用)
 
 ## Standard library
 
@@ -466,17 +471,36 @@ Import `os` to sleep or launch a process. `os.sleepMillis(milliseconds: usize)` 
 
 Import `task` to run work on the runtime's worker pool. Inside `async fn`, `const pending = task.spawn(worker, value)` submits a named XTS function and returns an inferred `Task<T>`. `await pending` reads its result while keeping the event loop available. An async worker can suspend on a timer or a TCP or file transfer. The pool can run another task on the same thread during the wait. Try `XTS_TASK_WORKERS=1 xtsc run examples/task-async.xts`. [Task API](docs/spec.md#提交并行计算任务)
 
-With v80, copy a file of any number of chunks with one 64 KiB buffer. Only the prefix reported by `bytesRead` belongs to the current chunk. A successful zero-byte read ends the stream. Publish a completed write with `fs.commit` or discard it with `fs.close`. On macOS, output directories writable by the group or others must have the sticky bit. Windows native verification is pending.
+Run `xtsc run examples/async-lifetime.xts` to see a task awaited twice. The [example](examples/async-lifetime.xts) prints `42`. The compiler can release the caller's handle after the last wait and reuse a coroutine frame field for two fixed byte arrays of the same type used in separate phases. I/O keeps its buffer alive until completion. Dropping a handle lets the worker finish normally.
+
+Use `fs.open(path, "r")` and check `.ok` before taking `.file`. The file and its borrowed `.stream` share one cursor. Both support `await file.read()` for one owned chunk and `await file.readAll()` for the remaining bytes up to a default of 16 MiB. Check `.ok` before using `.data`. The compiler releases local file handles on scope exit, including early returns.
+
+In [the file copy example](examples/file.xts), each `const chunk = await file.read()` takes ownership of the read buffer. It stays valid through `await writer.writeAll(chunk.data)` and is released at the end of the iteration. The same optimization applies to `readAll()` when the compiler can verify every use. If a reference escapes, the runtime keeps the longer lifetime.
+
+Replace the former `fs.openRead` and `fs.openWrite` with `fs.createReadableStream` and `fs.createWritableStream`. These factories return an owning `.stream` on success. The `"w"` mode stages output until an explicit commit. The `"rw"` mode and `fs.createReadWriteStream` modify existing files in place without rollback.
+
+For reusable storage, copy a file of any number of chunks with one 64 KiB buffer. Only the prefix reported by `bytesRead` belongs to the current chunk. A successful zero-byte read ends the stream. Publish a completed write with `fs.commit` or discard it with `fs.close`. On macOS, output directories writable by the group or others must have the sticky bit. Windows native verification is pending.
 
 ```sh
+xtsc run examples/file.xts -- input.bin owned-copy.bin
 xtsc run examples/fs-stream.xts -- input.bin sync-copy.bin
 XTS_TASK_WORKERS=1 xtsc run examples/task-io.xts -- input.bin async-copy.bin
 XTS_TASK_WORKERS=1 xtsc run examples/task-tcp.xts
 ```
 
-Open streams before calling `task.spawn` and keep them open until the worker finishes. TCP waits use the event loop. File transfers use one separate thread per active entry, started on demand. Opening, committing and closing a file are synchronous. [Stream contract](docs/spec.md#文件流) · [File worker](examples/task-io.xts) · [TCP workers](examples/task-tcp.xts)
+Open streams before calling `task.spawn`. Bind and await tasks borrowing files in the same block before any exit. TCP waits use the event loop. File transfers use one separate thread per active entry, started on demand. Opening, committing and closing a file are synchronous. [Stream contract](docs/spec.md#文件流) · [File worker](examples/task-io.xts) · [TCP workers](examples/task-tcp.xts)
 
 On macOS and Windows, `fs.readText(path, maxBytes)` accepts a string path and an optional byte limit, defaulting to 16 MiB. Check `ok` before reading `text`. `fs.writeText(path, text)` replaces the file and reports `bytesWritten` on success. Error 13 means invalid text encoding and error 14 means the file exceeds the read limit. Both APIs preserve the BOM, embedded NUL characters and line endings.
+
+Run `xtsc run examples/callback-return.xts --release --metrics` to follow a [callback result](examples/callback-return.xts) through two different records. The example prints `5388890` and reports zero managed heap allocations for 500,000 iterations. The caller can supply storage for new text when it only reads the length. Stored results and existing strings keep their lifetimes. [Return rules](docs/spec.md#同步回调返回值) · [HTTP comparison](docs/adr/0009-static-ownership-and-string-returns.md#v89-跨同步调用的返回值存储)
+
+A [borrowed callback](examples/borrowed-callback.xts) can use a stack environment through direct calls to synchronous XTS functions. The compiler checks each parameter independently. Returning or saving a callback still preserves its captures. Run `xtsc run examples/last-use.xts --release --metrics` to see a local Buffer released after the last statement using its alias. [Lifetime rules](docs/spec.md#同步回调借用) · [Benchmark results](docs/performance-v88.md)
+
+Run `xtsc run examples/local-closure.xts --release --metrics` to check [local closures](examples/local-closure.xts). The example prints `124999750000` and reports zero object allocations over 500,000 iterations. XTS can keep the environment of a directly called arrow on the stack, including calls through immutable aliases. If a returned closure shares a captured variable with a local closure, both closures still share one stable binding. [Storage rules](docs/spec.md#29-原生函数值)
+
+Run `xtsc run examples/record-return.xts --release --metrics` to try [record and Result returns](examples/record-return.xts). The example prints `10777780`. Both fields are used only to read their lengths, so their short strings stay in caller storage. Fields retained by another scope keep their original lifetime. [Scope and measurements](docs/adr/0009-static-ownership-and-string-returns.md#v86-记录与判别联合的返回字段)
+
+Run `xtsc run examples/buffer-return.xts --release --metrics` to try [Buffer returns and borrowing](examples/buffer-return.xts). The example prints `6500000`. The compiler can store up to 128 bytes inline when it proves the result stays local. Larger results use storage released on scope exit. A function can borrow one argument and retain another. Aliases keep their usual meaning. [Ownership and limits](docs/adr/0009-static-ownership-and-string-returns.md#v85-跨函数-buffer-借用与返回)
 
 On macOS and Windows, `fs.readBytes(path)` returns an owned `bytes.Buffer` in `data` when `ok` is true. The optional second argument limits the number of bytes read, with the same 16 MiB default as `readText`. Pass the buffer directly to `fs.writeBytes(path, data)` for an exact binary copy. [Copy a file](examples/windows/copy-bytes.xts) · [Binary file APIs](docs/spec.md#二进制文件)
 
@@ -492,6 +516,55 @@ The 0700 staging directory prevents another UID from replacing its `publish.*` e
 
 Process APIs use a length-bounded, NUL-separated argument slice. `os.runCommand(tokens)` waits for the child and returns `ProcessResult`. `os.runCommandCapture(tokens, output, capacity)` redirects only stdout, copies up to the caller's capacity and continues draining the pipe so a large output cannot deadlock the child. An exit status is reported as 0 through 255, and signal termination as `128 + signal`. Empty tokens are ignored. The allocation-free wrapper accepts at most 16 non-empty arguments and 512 copied bytes including terminators. Codes 1, 2, 3, 6 and 7 report an invalid argument list, a missing program, permission denial, a resource limit and a spawn/pipe/wait failure. The child inherits stdin, stderr, environment and the current directory. This macOS arm64 slice does not invoke a shell and does not provide timeouts, process groups, signal forwarding or separate stderr capture.
 
+## Explain allocations
+
+```sh
+xtsc examples/explain-alloc.xts --explain-alloc
+xtsc examples/explain-alloc.xts --explain-alloc --json
+xtsc run examples/explain-alloc.xts --metrics
+```
+
+Use the first command to inspect storage decisions without building or running the program. The [example](examples/explain-alloc.xts) returns a seven-character string. The call at line 8 uses managed storage because the compiler cannot prove that the use at line 9 stays local. The encoded Buffer has a local slot with 128 inline bytes. The last command runs the program, prints `7` and reports 14 managed bytes for the string on macOS arm64.
+
+The report covers emitted user code, including functions that may never run. A conditional site may allocate depending on its input. An unknown call has no complete allocation summary. An empty report cannot establish that a program is allocation-free. For a saved file in VS Code, run **XTS: Explain Allocations** from the command palette and open the XTS output channel. [Report format](docs/spec.md#静态分配说明)
+
+## Runtime metrics
+
+Run `xtsc run examples/prof.xts` for a [working example](examples/prof.xts). With v85 the example prints `buffer bytes = 3` and `allocated bytes = 0`. The three bytes fit in local storage, so they do not increase the managed heap counter.
+Use `prof` to observe a live program. Import it from `"std"`, use
+`import * as prof from "prof";`, or call `std.prof.memory()` directly.
+
+```ts
+import { prof } from "std";
+
+fn main(): void {
+  const memory = prof.memory();
+  std.println(memory.rss);
+  std.println(memory.objectAllocations);
+  std.println(prof.gc().cycles);
+  std.println(prof.resources().openFiles);
+}
+```
+
+To measure an existing program without editing it, use either command below.
+Both executables print one JSON record on stderr when `main` returns.
+Arguments after `--`, stdout and the exit status are preserved.
+
+```sh
+xtsc run examples/main.xts --metrics
+xtsc examples/file.xts --release --metrics -o copy
+./copy input.bin output.bin 2>metrics.json
+```
+
+RSS and peak RSS cover the whole process. Managed heap counters and GC totals
+belong to the calling thread. `objectAllocations` counts heap object allocation
+requests since thread startup. It cannot tell how many objects are still live.
+Delivered file buffers and local collection tables contribute to cumulative
+allocation even after their current heap usage returns to zero.
+Resource counts cover the active entry's file and socket tables. Sampling is
+silent and never forces a GC. The compiler omits profiling when no `prof`
+function is emitted and `--metrics` is absent. [Counter definitions](docs/spec.md#运行时统计-prof)
+
 ## VS Code
 
 The zero-dependency extension in `editors/vscode` registers `.xts`, highlights native types and intrinsics, provides snippets, completes namespace functions after `.`, checks and lints files on save, shows inferred local types as inlay hints, and exposes a document formatting provider backed by `xtsc fmt --stdin`. The Rust workspace build and the current self-hosted drivers for macOS and Windows provide `xtsc check-server` for checks and lint. They reuse parsed modules and eligible function checks within one VS Code window. A compiler that does not support the protocol automatically falls back to one process per request. The extension contributes itself as the default `static-ts` formatter and adds Format and Lint buttons to the editor title bar. The editor's Run button saves the current file and runs `xtsc run` in the integrated terminal.
@@ -499,7 +572,7 @@ The zero-dependency extension in `editors/vscode` registers `.xts`, highlights n
 ```sh
 code --extensionDevelopmentPath="$PWD/editors/vscode"
 ./editors/vscode/package-vsix.sh
-code --install-extension dist/static-ts-vscode-0.1.66.vsix
+code --install-extension dist/static-ts-vscode-0.1.78.vsix
 ```
 
 Set `staticTs.compilerPath` to the absolute path of the verified `stage2/xtsc`. When the compiler path is left as `xtsc`, the extension selects `xtsc` from `PATH`, then falls back to the workspace release or debug build. On Windows, point the extension at `stage2/xtsc.exe` in the [Windows bundle](bootstrap/README.md#windows-分模块构建). The XTS output channel shows the selected compiler and transport. Set `staticTs.checkServer` to `false` to force one process per check or lint. A packaged `.vsix` can be installed with `code --install-extension <file>.vsix`. Enable VS Code's standard `editor.formatOnSave` setting to format through the registered provider on each save.

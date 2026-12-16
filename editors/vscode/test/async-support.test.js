@@ -36,7 +36,8 @@ test("the grammar and snippet expose the XTS async entry point", () => {
   assert.equal(snippets["XTS spawn task"].prefix, "task-spawn");
   const stream = snippets["XTS read file stream"];
   assert.equal(stream.prefix, "fs-read-stream");
-  assert.match(stream.body.join("\n"), /await std\.fs\.readAsync\([^)]+\)[\s\S]*bytesRead == 0[\s\S]*std\.fs\.close/);
+  assert.match(stream.body.join("\n"), /std\.fs\.createReadableStream\([\s\S]*await \$1\.stream\.readInto\(\$3\)[\s\S]*bytesRead == 0/);
+  assert.doesNotMatch(stream.body.join("\n"), /\.close\(/);
   assert.deepEqual(snippets["XTS async main"].body, [
     'import * as os from "os";', "",
     "async fn main(): Promise<void> {", "\tawait os.sleep(${1:10});", "\t$0", "}",
@@ -71,7 +72,7 @@ if (bundle && fs.existsSync(path.resolve(bundle, "sources/examples/task-io.xts")
       const valid = check(source);
       assert.equal(valid.success, true, JSON.stringify(valid.diagnostics));
       assert.equal(check(source.replace("await ", "")).diagnostics[0].code, "async_call_requires_await");
-      for (const name of ["fs-stream", "task-io", "task-tcp"]) {
+      for (const name of ["file", "fs-stream", "task-io", "task-tcp"]) {
         const output = check(fs.readFileSync(path.resolve(bundle, "sources/examples", name + ".xts"), "utf8"));
         assert.equal(output.success, true, JSON.stringify(output.diagnostics));
       }

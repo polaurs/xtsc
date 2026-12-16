@@ -1,0 +1,333 @@
+// The four nonzero call modes are a local owner, the caller's destination,
+// a private native writer into that destination, and a coroutine frame owner.
+// With no proof, use the original function and entry allocation.
+import { matches } from "./buffer.xts";
+import { ParsedSource, nodeAt, linkAt, tokenAt, firstModuleItem, ungroup } from "./parser.xts";
+import { nameBytes } from "./binder.xts";
+import { moduleAt } from "./loader.xts";
+import { TypeContext, NodeFacts, typeAt, factsAt, synchronousParameters, functionInstanceAt } from "./check_types.xts";
+import { calloc, free, exit } from "./platform.xts";
+
+type Use = { owner: usize; consumed: boolean; escapes: boolean; mode: u8; binding: usize; last: usize; };
+type Scan = { types: TypeContext; module: usize; file: ParsedSource; first: usize; uses: Ptr<Use>; };
+
+fn known(s: Scan, node: usize): NodeFacts {
+  unsafe(() => { return ptrRead(factsAt(s.types, s.module, node)); });
+}
+
+fn slot(s: Scan, node: usize): Ptr<Use> {
+  unsafe(() => { return ptrOffset(s.uses, node - s.first); });
+}
+
+export fn bufferCarrier(types: TypeContext, id: usize): boolean {
+  unsafe(() => {
+    if (id < 9) { return false; }
+    const ty = typeAt(types, id);
+    if (ty.module != types.graph.bytesModule || (ty.kind != 13 && ty.kind != 14)) { return false; }
+    const file = moduleAt(types.graph, ty.module).file;
+    const decl = nodeAt(file, ty.node).syntax;
+    if (decl.kind != "type_declaration" || !decl.exported) { return false; }
+    const name = nameBytes(file, tokenAt(file.lexer.tokens, decl.name).span);
+    return (ty.kind == 13 && matches(name, "Buffer")) || (ty.kind == 14 && matches(name, "EncodeResult"));
+  });
+}
+
+fn publishMode(s: Scan, node: usize, mode: u8): void {
+  unsafe(() => {
+    const dest = factsAt(s.types, s.module, node);
+    let fact = ptrRead(dest); fact.bufferMode = mode; ptrWrite(dest, fact);
+  });
+}
+
+// Trace immutable copies back to one producing call or parameter. Only
+// consumers of the value itself can mark the identifier as accounted for.
+fn consume(s: Scan, node: usize): usize {
+  unsafe(() => {
+    if (known(s, node).conversion != 0) { return 0; }
+    let reference = node;
+    const access = nodeAt(s.file, ungroup(s.file, node)).syntax;
+    if (access.kind == "member" && matches(nameBytes(s.file, access.name), "value")
+    && bufferCarrier(s.types, known(s, node).annotation)) {
+      reference = access.base;
+    }
+    const index = ungroup(s.file, reference);
+    if (index < s.first) { return 0; }
+    const syntax = nodeAt(s.file, index).syntax;
+    if (syntax.kind == "call") { return ptrRead(slot(s, index)).owner; }
+    // The checker records a grouped identifier on the outer expression.
+    // Account for the whole chain, including nested parentheses.
+    const local = known(s, reference).local;
+    if (syntax.kind != "identifier" || local <= s.first || local > index) { return 0; }
+    const owner = ptrRead(slot(s, local - 1)).owner;
+    if (owner != 0) {
+      while (true) {
+        let use = ptrRead(slot(s, reference)); use.consumed = true; ptrWrite(slot(s, reference), use);
+        const group = nodeAt(s.file, reference).syntax;
+        if (group.kind != "group") { break; }
+        reference = group.child;
+      }
+    }
+    return owner;
+  });
+}
+
+// Verify the actual native writer and its output address, even for --std.
+// A second use of the backing string outside the returned record invalidates
+// this path, as it might store the string beyond the caller's lifetime.
+fn returnedStorage(file: ParsedSource, node: usize): usize {
+  unsafe(() => {
+    const literal = nodeAt(file, node).syntax;
+    if (literal.kind != "record") { return 0; }
+    for (let it = literal.fields; it != 0; it = linkAt(file, it).next) {
+      const field = nodeAt(file, linkAt(file, it).node).syntax;
+      if (field.kind != "field") { continue; }
+      const name = nameBytes(file, tokenAt(file.lexer.tokens, field.name).span);
+      if (matches(name, "storage")) { return field.value + 1; }
+      if (matches(name, "value")) { return returnedStorage(file, field.value); }
+    }
+    return 0;
+  });
+}
+
+fn writerOutput(s: Scan, args: usize, position: usize): usize {
+  unsafe(() => {
+    let it = args;
+    for (let i: usize = 1; i < position && it != 0; i++) { it = linkAt(s.file, it).next; }
+    if (it == 0) { return 0; }
+    const node = linkAt(s.file, it).node;
+    const call = nodeAt(s.file, node).syntax;
+    if (call.kind != "call" || known(s, node).intrinsic != 7 || call.arguments == 0) { return 0; }
+    const output = linkAt(s.file, call.arguments).node;
+    if (nodeAt(s.file, output).syntax.kind != "identifier" || known(s, output).annotation != 4) { return 0; }
+    return output + 1;
+  });
+}
+
+fn planWriter(s: Scan, body: usize): void {
+  unsafe(() => {
+    let writer: usize = 0;
+    let output: usize = 0;
+    let returned: usize = 0;
+    for (let i = s.first; i < body; i++) {
+      const syntax = nodeAt(s.file, i).syntax;
+      if (syntax.kind == "for" || syntax.kind == "while" || syntax.kind == "arrow") { return; }
+      if (syntax.kind == "return" && syntax.value != 0) {
+        const storage = returnedStorage(s.file, syntax.value - 1);
+        if (storage != 0) {
+          if (returned != 0) { return; }
+          returned = storage;
+        }
+      }
+      if (syntax.kind != "call" || known(s, i).target != s.module || known(s, i).intrinsic != 0) { continue; }
+      const target = nodeAt(s.file, known(s, i).declaration).syntax;
+      if (target.kind != "function" || target.body != 0 || target.linkName == 0) { continue; }
+      const link = nodeAt(s.file, target.linkName - 1).syntax;
+      if (link.kind != "string") { return; }
+      const name = tokenAt(s.file.lexer.tokens, link.token).text;
+      let position: usize = 0;
+      if (matches(name, "xts_bytes_from") || matches(name, "xts_bytes_from_utf8")) { position = 2; }
+      if (matches(name, "xts_bytes_slice") || matches(name, "xts_bytes_concat")) { position = 5; }
+      if (position == 0 || writer != 0) { return; }
+      writer = i + 1;
+      output = writerOutput(s, syntax.arguments, position);
+    }
+    if (output == 0 || returned == 0 || returned <= writer) { return; }
+    const local = known(s, output - 1).local;
+    if (local <= s.first || known(s, returned - 1).local != local || known(s, local - 1).boxed
+    || nodeAt(s.file, local - 1).syntax.kind != "binding") { return; }
+    for (let i = s.first; i < body; i++) {
+      if (known(s, i).local == local && i + 1 != output && i + 1 != returned) { return; }
+    }
+    publishMode(s, writer - 1, 3);
+  });
+}
+
+// The primitive whitelist belongs to the actual bytes module, never to
+// arbitrary functions that happen to share public names.
+fn nativeBorrow(s: Scan, call: NodeFacts): boolean {
+  unsafe(() => {
+    if (call.target != s.types.graph.bytesModule || call.target != s.module || call.intrinsic != 0) { return false; }
+    const target = nodeAt(s.file, call.declaration).syntax;
+    if (target.kind != "function" || target.body != 0 || target.linkName == 0) { return false; }
+    const link = nodeAt(s.file, target.linkName - 1).syntax;
+    if (link.kind != "string") { return false; }
+    const name = tokenAt(s.file.lexer.tokens, link.token).text;
+    return matches(name, "xts_bytes_at") || matches(name, "xts_bytes_to_utf8")
+    || matches(name, "xts_bytes_slice") || matches(name, "xts_bytes_concat");
+  });
+}
+
+fn useValue(s: Scan, value: usize, asynchronous: boolean, mode: u8, binding: usize): void {
+  unsafe(() => {
+    const owner = consume(s, value);
+    if (owner == 0) { return; }
+    let root = ptrRead(slot(s, owner - 1));
+    if (root.last < value + 1) { root.last = value + 1; }
+    if (nodeAt(s.file, owner - 1).syntax.kind == "parameter") {
+      if (mode == 2) { root.escapes = true; }
+    } else if (mode == 2) {
+      root.mode = 2;
+    } else if (root.mode == 0) {
+      if (!asynchronous) { root.mode = 1; root.binding = binding; }
+      else if (binding != 0) { root.mode = 4; root.binding = binding; }
+    }
+    ptrWrite(slot(s, owner - 1), root);
+    if (binding != 0) {
+      let alias = ptrRead(slot(s, binding - 1)); alias.owner = owner; ptrWrite(slot(s, binding - 1), alias);
+    }
+  });
+}
+
+fn scanCall(s: Scan, i: usize, args: usize, asynchronous: boolean): void {
+  unsafe(() => {
+    const call = known(s, i);
+    if (call.target != 0 && call.intrinsic == 0 && ptrRead(factsAt(s.types, call.target, call.declaration)).bufferResult) {
+      let root = ptrRead(slot(s, i)); root.owner = i + 1; ptrWrite(slot(s, i), root);
+    }
+    let param = synchronousParameters(s.types, call);
+    const native = nativeBorrow(s, call);
+    if (param == 0 && !native && call.intrinsic != 59) { return; }
+    for (let arg = args; arg != 0; arg = linkAt(s.file, arg).next) {
+      const value = linkAt(s.file, arg).node;
+      if (native) {
+        const field = nodeAt(s.file, value).syntax;
+        if (field.kind == "member" && matches(nameBytes(s.file, field.name), "storage")) {
+          useValue(s, field.base, asynchronous, 1, 0);
+        }
+      } else if (param != 0) {
+        const entry = linkAt(moduleAt(s.types.graph, call.target).file, param);
+        if (ptrRead(factsAt(s.types, call.target, entry.node)).borrowsBuffer) {
+          useValue(s, value, asynchronous, 1, 0);
+        }
+        param = entry.next;
+      } else if (call.intrinsic == 59) { useValue(s, value, asynchronous, 1, 0); }
+    }
+  });
+}
+
+// Pass zero declares internal destinations before any caller is analyzed.
+// Subsequent passes only add proven borrows. A cycle with no proof keeps
+// its original lifetime. Each use must be accounted for by its consumer.
+fn planFunction(types: TypeContext, module: usize, declaration: usize, pass: usize): boolean {
+  unsafe(() => {
+    const file = moduleAt(types.graph, module).file;
+    const fnDecl = nodeAt(file, declaration).syntax;
+    if (fnDecl.kind != "function" || fnDecl.body == 0 || fnDecl.typeParameters != 0) { return false; }
+    const dest = factsAt(types, module, declaration);
+    if (fnDecl.asynchronous && ptrRead(dest).parallelWorker) { return false; }
+    const body = fnDecl.body - 1;
+    let first = body;
+    const start = nodeAt(file, body).span.start;
+    while (first != 0 && nodeAt(file, first - 1).span.start >= start) { first--; }
+    if (fnDecl.parameters != 0) { first = linkAt(file, fnDecl.parameters).node; }
+    if (first == body) { return false; }
+    let s: Scan = { types: types, module: module, file: file, first: first, uses: nullPtr() as Ptr<Use> };
+    if (pass == 0) {
+      if (!fnDecl.asynchronous && fnDecl.returnType != 0 && bufferCarrier(types, known(s, fnDecl.returnType - 1).annotation)) {
+        let mark = ptrRead(dest); mark.bufferResult = true; ptrWrite(dest, mark);
+        if (module == types.graph.bytesModule) { planWriter(s, body); }
+      }
+      return false;
+    }
+    // A loop-local owner can be created more than once before a return.
+    // Do not accumulate its prior iterations in a single caller slot.
+    let canForwardLocal = true;
+    let returns: usize = 0;
+    for (let i = first; i < body; i++) {
+      const statement = nodeAt(file, i).syntax;
+      // A nested function has its own returns and storage.
+      if (statement.kind == "arrow") { return false; }
+      if (statement.kind == "return") { returns++; }
+      if (statement.kind == "while" || statement.kind == "for") { canForwardLocal = false; }
+    }
+    const clear: Use = { owner: 0, consumed: false, escapes: false, mode: 0, binding: 0, last: 0 };
+    s.uses = calloc(body - first, sizeOf(clear)) as Ptr<Use>;
+    if (ptrIsNull(s.uses)) { exit(70); }
+    for (let it = fnDecl.parameters; it != 0; it = linkAt(file, it).next) {
+      const param = linkAt(file, it).node;
+      const syntax = nodeAt(file, param).syntax;
+      if (param >= first && syntax.kind == "parameter" && !known(s, param).boxed
+      && bufferCarrier(types, known(s, syntax.typeNode).annotation)) {
+        let use = clear; use.owner = param + 1; ptrWrite(slot(s, param), use);
+      }
+    }
+    for (let i = first; i < body; i++) {
+      const syntax = nodeAt(file, i).syntax;
+      if (syntax.kind == "call") {
+        scanCall(s, i, syntax.arguments, fnDecl.asynchronous);
+      } else if (syntax.kind == "binding" && !syntax.mutable && syntax.initializer != 0 && !known(s, i).boxed) {
+        useValue(s, syntax.initializer - 1, fnDecl.asynchronous, 1, i + 1);
+      } else if (syntax.kind == "member") {
+        const name = nameBytes(file, syntax.name);
+        if ((matches(name, "length") && known(s, i).annotation == 8) || (matches(name, "ok") && known(s, i).annotation == 2)) {
+          useValue(s, syntax.base, fnDecl.asynchronous, 1, 0);
+        }
+      } else if (syntax.kind == "return" && syntax.value != 0 && ptrRead(dest).bufferResult) {
+        // Only one precomputed result can occupy the caller's slot. Direct
+        // tail calls in disjoint return statements never overlap.
+        const value = syntax.value - 1;
+        if ((canForwardLocal && returns == 1) || nodeAt(file, ungroup(file, value)).syntax.kind == "call") {
+          useValue(s, value, false, 2, 0);
+        }
+      } else if (syntax.kind == "expression_statement" && nodeAt(file, syntax.expression).syntax.kind == "call") {
+        useValue(s, syntax.expression, fnDecl.asynchronous, 1, 0);
+      }
+    }
+    for (let i = first; i < body; i++) {
+      const source = nodeAt(file, i).syntax;
+      if ((source.kind != "identifier" && source.kind != "group") || ptrRead(slot(s, i)).consumed) { continue; }
+      const local = known(s, i).local;
+      if (local <= first || local > i) { continue; }
+      const owner = ptrRead(slot(s, local - 1)).owner;
+      if (owner != 0) {
+        let root = ptrRead(slot(s, owner - 1)); root.escapes = true; ptrWrite(slot(s, owner - 1), root);
+      }
+    }
+    let changed = false;
+    for (let i = first; i < body; i++) {
+      const use = ptrRead(slot(s, i));
+      if (use.owner != i + 1 || use.escapes) { continue; }
+      if (nodeAt(file, i).syntax.kind == "parameter") {
+        const parameter = factsAt(types, module, i);
+        let mark = ptrRead(parameter);
+        if (!mark.borrowsBuffer) { mark.borrowsBuffer = true; ptrWrite(parameter, mark); changed = true; }
+      } else if (use.mode != 0) {
+        publishMode(s, i, use.mode);
+        if (use.mode == 4) { publishMode(s, use.binding - 1, 4); }
+        if ((use.mode == 1 || use.mode == 4) && use.binding != 0 && use.last <= 4294967295) {
+          const owner = nodeAt(file, use.binding - 1).syntax;
+          if (owner.kind == "binding" && owner.initializer != 0 && ungroup(file, owner.initializer - 1) == i) {
+            const place = factsAt(types, module, use.binding - 1);
+            let mark = ptrRead(place); mark.lastRead = use.last as u32; ptrWrite(place, mark);
+          }
+        }
+      }
+    }
+    free(s.uses as Ptr<u8>);
+    return changed;
+  });
+}
+
+export fn planBuffers(types: TypeContext, unused: Ptr<Ptr<u8>>): void {
+  unsafe(() => {
+    // Bound analysis cost on deep call chains. Unresolved parameters retain
+    // the conservative calling convention regardless of declaration order.
+    for (let pass: usize = 0; pass <= 8; pass++) {
+      let changed = false;
+      for (let module = types.graph.moduleCount; module > 0; module--) {
+        const file = moduleAt(types.graph, module).file;
+        const skip = ptrRead(ptrOffset(unused, module));
+        for (let it = firstModuleItem(file); it != 0; it = linkAt(file, it).next) {
+          const node = linkAt(file, it).node;
+          if (!ptrIsNull(skip) && ptrRead(ptrOffset(skip, node)) != 0) { continue; }
+          if (planFunction(types, module, node, pass)) { changed = true; }
+        }
+      }
+      for (let index: usize = 0; index < types.instanceCount; index++) {
+        const instance = functionInstanceAt(types, index);
+        if (instance.active && planFunction(types, instance.module, instance.node, pass)) { changed = true; }
+      }
+      if (pass != 0 && !changed) { break; }
+    }
+  });
+}

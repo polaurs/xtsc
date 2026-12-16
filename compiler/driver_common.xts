@@ -17,9 +17,9 @@ export fn emptyNativeEnvironment(): NativeEnvironment {
 export type Options = {
   input: Bytes; output: Bytes; compiler: Bytes; stdPath: Bytes; runtime: Bytes;
   xcrunClang: Bytes; nativeEnvironment: NativeEnvironment;
-  release: boolean; kind: i32; check: boolean; json: boolean; launch: boolean;
+  release: boolean; kind: i32; check: boolean; explain: boolean; json: boolean; launch: boolean;
   completion: Bytes; definition: Bytes;
-  cacheDir: Bytes; noCache: boolean; verbose: boolean; incremental: boolean;
+  cacheDir: Bytes; noCache: boolean; verbose: boolean; incremental: boolean; metrics: boolean;
   links: Ptr<Ptr<u8>>; linkCount: usize;
   sourceFlag: usize; typescript: boolean; project: boolean; convertedOutput: boolean; runFlag: usize;
   firstProgramArgument: usize; help: boolean; version: boolean; error: string;
@@ -69,7 +69,7 @@ export fn clangFlag(context: Ptr<ClangArgs>, flag: string): void {
   unsafe(() => { ownClangArg(context, ascii(flag)); });
 }
 
-export fn generateStaged(graph: Graph, stage: Stage, wantHeader: boolean, kind: i32): Emission {
+export fn generateStaged(graph: Graph, stage: Stage, wantHeader: boolean, kind: i32, metrics: boolean): Emission {
   unsafe(() => {
     const descriptor = creat(stage.source.data, 384); // 0600 inside the private staging directory.
     if (descriptor < 0) { return { status: report(stage.source, "output_open", "cannot open generated file"), header: false }; }
@@ -81,7 +81,7 @@ export fn generateStaged(graph: Graph, stage: Stage, wantHeader: boolean, kind: 
         return { status: report(stage.header, "output_open", "cannot open generated header"), header: false };
       }
     }
-    const generated = generateOutput(graph, descriptor, kind, header);
+    const generated = generateOutput(graph, descriptor, kind, header, metrics);
     const closed = close(descriptor);
     let closedHeader: i32 = 0;
     if (header >= 0) { closedHeader = close(header); }

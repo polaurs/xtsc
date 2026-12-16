@@ -1,0 +1,50 @@
+// A slot is eligible only after the existing escape analysis has proved
+// ownership. Keep the greatest postorder use across all immutable aliases.
+import { ParsedSource, linkAt } from "./parser.xts";
+import { TypeContext, factsAt } from "./check_types.xts";
+import { calloc, exit } from "./platform.xts";
+
+export type Release = { statement: usize; head: usize; next: usize; };
+
+// Release after the whole sibling statement containing the last use. In
+// particular a loop, both arms of a branch and an awaited write must finish
+// before an outer binding can be dropped. Early exits keep lexical cleanup.
+export fn scheduleReleases(types: TypeContext, module: usize, file: ParsedSource, first: usize): Ptr<Release> {
+  unsafe(() => {
+    let count: usize = 0;
+    let found = false;
+    for (let it = first; it != 0; it = linkAt(file, it).next) {
+      count++;
+      if (!found && ptrRead(factsAt(types, module, linkAt(file, it).node)).lastRead != 0) { found = true; }
+    }
+    if (!found || count < 2) { return nullPtr() as Ptr<Release>; }
+    const empty: Release = { statement: 0, head: 0, next: 0 };
+    const entries = calloc(count, sizeOf(empty)) as Ptr<Release>;
+    if (ptrIsNull(entries)) { exit(70); }
+    let index: usize = 0;
+    for (let it = first; it != 0; it = linkAt(file, it).next) {
+      let entry = empty; entry.statement = linkAt(file, it).node;
+      ptrWrite(ptrOffset(entries, index), entry);
+      index++;
+    }
+    for (let i: usize = 0; i < count; i++) {
+      const owner = ptrOffset(entries, i);
+      let item = ptrRead(owner);
+      const last = ptrRead(factsAt(types, module, item.statement)).lastRead as usize;
+      if (last == 0) { continue; }
+      let lo = i;
+      let hi = count;
+      while (lo < hi) {
+        const mid = lo + (hi - lo) / 2;
+        if (ptrRead(ptrOffset(entries, mid)).statement < last - 1) { lo = mid + 1; }
+        else { hi = mid; }
+      }
+      // At block end the ordinary cleanup is already sufficient.
+      if (lo + 1 >= count) { continue; }
+      const target = ptrOffset(entries, lo);
+      item.next = ptrRead(target).head; ptrWrite(owner, item);
+      let end = ptrRead(target); end.head = i + 1; ptrWrite(target, end);
+    }
+    return entries;
+  });
+}

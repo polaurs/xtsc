@@ -22,6 +22,9 @@ union xts_object_block {
 typedef struct xts_object_buffer {
   void *data;
   struct xts_object_buffer *previous;
+#ifdef XTS_PROF_H
+  size_t prof_size;
+#endif
 #ifdef XTS_GC_COLLECTOR
   struct xts_gc_buffer *registration;
 #endif
@@ -65,25 +68,39 @@ static void xts_enter_object_scope(xts_object_scope *scope) {
   if (xts_active_object_scope == NULL) xts_active_object_scope = scope;
 }
 
+static inline __attribute__((always_inline)) void xts_free_object_buffer(xts_object_buffer *buffer) {
+#ifdef XTS_PROF_H
+  xts_prof_release(buffer->prof_size, buffer->prof_size);
+#endif
+  free(buffer->data);
+}
+
+static inline __attribute__((always_inline)) void xts_free_object_block(xts_object_block *block) {
+#ifdef XTS_PROF_H
+  xts_prof_release(block->info.used, block->info.capacity);
+#endif
+  free(block);
+}
+
 static void xts_leave_object_scope(xts_object_scope *scope) {
   if (xts_active_object_scope != scope) return;
   xts_active_object_scope = NULL;
 #ifdef XTS_GC_COLLECTOR
   while (scope->gc_buffers != NULL) {
     xts_gc_buffer *entry = scope->gc_buffers;
-    free(entry->buffer->data);
+    xts_free_object_buffer(entry->buffer);
     xts_release_gc_buffer(entry);
   }
 #endif
   while (scope->buffers != NULL) {
     xts_object_buffer *buffer = scope->buffers;
     scope->buffers = buffer->previous;
-    free(buffer->data);
+    xts_free_object_buffer(buffer);
   }
   while (scope->block != NULL) {
     xts_object_block *block = scope->block;
     scope->block = block->info.previous;
-    free(block);
+    xts_free_object_block(block);
   }
 }
 
@@ -116,10 +133,13 @@ static void xts_replace_object_buffer(xts_object_buffer *buffer, void *replaceme
       if (entry->next != NULL) entry->next->link = &entry->next;
       scope->gc_buffers = entry;
       buffer->registration = entry;
-      xts_gc_note_alloc(sizeof(*entry));
+      // Scoped tables may contain entry-lived strings and must remain
+      // visible to the marker. Only their lexical owner can free them, so
+      // neither the registry nor the buckets should trigger a collection.
+      if (!scoped) xts_gc_note_alloc(sizeof(*entry));
     }
     entry->size = size;
-    xts_gc_note_alloc(size);
+    if (!scoped) xts_gc_note_alloc(size);
   } else
 #else
   (void)size;
@@ -130,7 +150,13 @@ static void xts_replace_object_buffer(xts_object_buffer *buffer, void *replaceme
     buffer->previous = scope->buffers;
     scope->buffers = buffer;
   }
-  free(buffer->data);
+  xts_free_object_buffer(buffer);
+#ifdef XTS_PROF_H
+  buffer->prof_size = size;
+  xts_prof.allocated += size;
+  xts_prof.used += size;
+  xts_prof.capacity += size;
+#endif
   buffer->data = replacement;
 }
 
@@ -157,10 +183,18 @@ static void *xts_alloc_object(size_t size, size_t align, const char *module, siz
     block->info.marked = false;
 #endif
     scope->block = block;
+#ifdef XTS_PROF_H
+    xts_prof.capacity += capacity;
+#endif
     xts_gc_note_alloc(sizeof(*block) + capacity);
     padding = 0;
   }
   unsigned char *result = (unsigned char *)(block + 1) + block->info.used + padding;
   block->info.used += padding + size;
+#ifdef XTS_PROF_H
+  xts_prof.used += padding + size;
+  xts_prof.allocated += size;
+  ++xts_prof.objects;
+#endif
   return result;
 }

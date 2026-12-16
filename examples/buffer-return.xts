@@ -1,0 +1,30 @@
+import { bytes, println } from "std";
+
+fn make(value: u8): bytes.Buffer {
+  const data: Array<u8, 3> = [value, 0, 255];
+  const copy = bytes.from(data);
+  return copy;
+}
+
+fn duplicate(input: bytes.Buffer): bytes.Buffer {
+  return bytes.concat(input, input);
+}
+
+fn measure(input: bytes.Buffer): usize {
+  const view = input;
+  return view.length + (bytes.at(view, 0)! as usize);
+}
+
+fn work(): usize {
+  let total: usize = 0;
+  for (let i: usize = 0; i < 500000; i++) {
+    const piece = make(7);
+    const joined = duplicate(piece);
+    total = total + measure(joined);
+  }
+  return total;
+}
+
+fn main(): void {
+  println(work());
+}

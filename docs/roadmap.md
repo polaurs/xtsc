@@ -1,8 +1,36 @@
 # XTS 路线图
 
-更新于 2026-12-14。macOS arm64 在 v78 对齐两端标准库，v79 新增文件元数据，v80 支持文件流和工作任务等待 I/O。Windows x64 最近通过本机验收的便携包包含安全目录枚举。两个平台的验收范围分别记录在[项目状态](status.md#当前自举包和复现)。当前优先开发原生 XTS，TypeScript 迁移与 FaaS 保持暂缓。
+更新于 2026-12-16。macOS arm64 在 v78 对齐两端标准库，v79 新增文件元数据，v80 支持文件流和工作任务等待 I/O，v81 增加文件自动释放和流方法，v82 加入按需运行时统计，v83 优化跨函数返回的临时字符串，v84 缩短文件缓冲区和局部集合的存储寿命，v85 支持按参数分析 Buffer 借用与跨模块返回，v86 分别判断记录和联合的返回字段，v87 优化局部闭包的环境和捕获变量，v88 支持同步回调借用及局部缓冲区的提前释放，v89 支持同步回调返回字符串和记录包装，v90 缩短任务句柄寿命并复用协程帧字段，v91 增加静态分配说明，v92 优化跨函数的短期字符串借用。Windows x64 最近通过本机验收的便携包包含安全目录枚举。两个平台的验收范围分别记录在[项目状态](status.md#当前自举包和复现)。当前优先开发原生 XTS，TypeScript 迁移与 FaaS 保持暂缓。
 
 ## 下一批工作建议
+
+v81 已实现[文件作用域清理](adr/0008-resource-lifetime-and-error.md)、三种流工厂和文件方法委托。读一块和读到末尾可分别用 `read` 和 `readAll`，得到独立的 `Buffer`。`rw` 更新已有文件，`w` 用显式提交发布暂存文件。[文件和流的接口](adr/0007-stream-byte-counts.md)
+
+v82 提供 [prof](spec.md#运行时统计-prof) 和 `--metrics`。后续用同一输入核对流式读写前后的累计分配量、GC 停顿和文件句柄数。需要按类型或跨工作线程归因时，再单独评估统计成本和生命周期。精确存活对象数、CPU 采样和任务时间线尚未实现。
+
+v83 按[静态所有权 ADR](adr/0009-static-ownership-and-string-returns.md)让调用方持有可证明短期消费的同步字符串结果。[专项](../bootstrap/verify_string_return.py)覆盖直接调用、局部绑定、跨模块转发及逃逸回退。
+
+v84 让局部文件读取结果直接持有 I/O 缓冲，允许借用跨越等待写入的挂起点。同步函数的局部集合支持整数 Set 和不可变别名链。[专项](../bootstrap/verify_scoped_storage.py)覆盖逃逸回退、提前退出和覆盖标准库。
+
+v85 为普通 Buffer 构造、切片与拼接提供调用方存储。编译器逐参数检查借用，不能证明时保留原寿命。[示例](../examples/buffer-return.xts) · [专项](../bootstrap/verify_buffer_return.py)。Buffer 没有显式消费操作，文件等可消费资源仍需完善跨函数转移和别名失效诊断。
+
+v86 按字段分析返回记录和判别联合。调用方保留一个字段时，其他字段仍可在局部释放。[示例](../examples/record-return.xts) · [内存对照](adr/0009-static-ownership-and-string-returns.md#v86-实测) · [专项](../bootstrap/verify_record_return.py)
+
+v87 分开判断闭包环境和捕获变量的寿命，直接调用及不可变别名链可以使用栈存储。返回闭包与局部闭包仍能读写同一变量。[示例](../examples/local-closure.xts) · [内存对照](adr/0009-static-ownership-and-string-returns.md#v87-实测) · [专项](../bootstrap/verify_local_closure.py)
+
+v88 已支持同步函数逐参数判断回调借用，跟踪已证明局部所有的 Buffer 和文件读取块到最后一条使用语句。循环、分支和异步写入在完成后才触发释放。[借用示例](../examples/borrowed-callback.xts) · [释放示例](../examples/last-use.xts) · [综合测试](performance-v88.md)
+
+v89 支持[同步回调返回值](spec.md#同步回调返回值)和记录包装。用 HTTP 长连接验证响应内容、分配量、GC 与跨请求保留值。暂不增加专用请求分配区。[示例](../examples/callback-return.xts) · [实测方法](../bench/callback_http.py)
+
+v90 支持按最后一次等待释放任务句柄。同一帧内使用期分离的同型字节数组可复用存储。验证重复等待、循环回边、挂起期间的 I/O 和异常退出。[示例](../examples/async-lifetime.xts) · [串行与批量对照](../bench/async_lifetime.py)
+
+v91 已提供 [`--explain-alloc`](spec.md#静态分配说明)。编译器和编辑器可以解释局部存储、托管区、返回目标和协程帧复用。结合 [prof 示例](../examples/explain-alloc.xts)核对运行时实际分配。
+
+v92 已支持[同步字符串借用](adr/0009-static-ownership-and-string-returns.md#v92-跨函数字符串借用)。以 [measure(text)](../examples/string-borrow.xts) 为例，5 万次调用的累计托管分配从 977,780 字节降为 0。长字符串的创建仍可能分配。[借用回归](../bootstrap/verify_string_borrow.py) · [基准脚本](../bench/string_borrow.py)
+
+下一步为 `--no-gc` 和 `--no-alloc` 建立可达调用链上的分配检查。前者允许确定性管理的动态分配，后者禁止动态分配。未知原生调用和间接调用必须有证据才能通过检查。暂不引入装饰器。长期共享与弱引用单独评估。
+
+流式接口接下来让 `readInto(buffer)` 返回有效前缀的借用切片。先验证判别联合借用、跨 `await` 传输和缓冲区复用。随后再支持通用 `pipeTo`、HTTP 回显与文件下载。完善消费后的别名诊断和跨函数资源契约，待错误传播机制确定后再讨论直接链式打开。
 
 两端已统一 `fs` 与 `os` 的公开类型和重载。[目录遍历示例](../examples/fs-stat.xts)用 `fs.listDirectory` 枚举，再用 `fs.stat` 区分文件、目录、链接与其他条目。下一步在 Windows x64 上从已有 stage2 和固定 seed 重建，运行[元数据专项](../bootstrap/verify_fs_stat.py)、[文件流](../bootstrap/verify_fs_stream.py)、[工作池 I/O](../bootstrap/verify_task_io.py)与便携包回归，特别核对目录联接、重命名和关闭唤醒。
 
@@ -65,8 +93,8 @@ Windows x64 已完成首轮增量构建提速。52 模块 Release 无改动和�
 | 已实现 · 原生 TCP | `net` 提供同步 IPv4 监听、连接、接受连接和字节收发。 | 两个平台已跑通[回环示例](../examples/net-loopback.xts)。拒绝连接、对端重置、失效句柄、C 回调重入和退出清理见 [macOS 专项](../bootstrap/verify_net.py)。 |
 | 已实现 · 原生函数值 | 无捕获箭头函数、具名 `fn` 作值和 `(value: i32) => i32` 函数类型，支持跨模块传递和调用。 | 验证 `const cb = () => { ... }; cb();`、回调参数、重载选择、求值顺序、C ABI 拒绝和分模块缓存。[回调示例](../examples/callbacks.xts) · [专项](../bootstrap/verify_functions.py) |
 | 已实现 · 具名函数类型与只读函数字段 | 给同步函数签名命名，将函数值作为具名记录的只读字段初始化和调用。 | KV 的内存与快照存储通过同一 `Store` 接口注入，核对跨模块别名、闭包复制、间接调用顺序和增量构建。[用例](../examples/callable-records.xts) · [专项](../bootstrap/verify_callable_records.py) |
-| 已实现 · 闭包捕获 | 箭头可捕获共享绑定并逃逸创建函数。当前由最外层原生入口批量回收。 | 覆盖多个闭包共享绑定、离开作用域后调用、循环体重复声明、多层转发和原生入口回收。[闭包示例](../examples/closures.xts) · [专项](../bootstrap/verify_functions.py) |
-| 后续 · 闭包寿命 | 评估长驻入口的细粒度回收，以及跨原生 ABI 回调的调用约定。 | 验证循环中短寿命闭包释放、跨边界调用、长期句柄的所有权和释放顺序。 |
+| 已实现 · 闭包捕获 | 箭头可捕获共享绑定并逃逸创建函数。环境与共享绑定可分别使用栈存储。 | 覆盖多个闭包共享绑定、离开作用域后调用、循环体重复声明、多层转发和原生入口回收。[闭包示例](../examples/closures.xts) · [专项](../bootstrap/verify_functions.py) |
+| 后续 · 闭包寿命 | 验证长驻入口的逃逸闭包回收和跨原生 ABI 的回调约定。 | 验证循环中短寿命闭包释放、跨边界调用、长期句柄的所有权和释放顺序。 |
 | 已实现 · 原生 UDP | `net` 提供同步 IPv4 UDP 绑定、发送和接收，返回来源和截断信息。 | 两个平台已跑通 [UDP 回环](../examples/net-udp-loopback.xts)。独立系统对端、空报文、失效句柄和截断后读取下一条报文见 [macOS 专项](../bootstrap/verify_udp.py)。 |
 | 已实现 · IPv6 TCP | `net.ipv6` 与 TCP 监听、连接重载支持同步 IPv6。IPv6 套接字只接收 IPv6 连接。 | 在 `::1` 验证双向收发、EOF、独立系统对端和非法地址，再回归 IPv4 TCP、UDP。[IPv6 回环](../examples/net-ipv6-loopback.xts) · [专项](../bootstrap/verify_ipv6.py) |
 | 已实现 · IPv6 UDP | `bindUdp`、`sendTo`、`receiveFrom`、`receiveFromInto` 和 `close` 支持 IPv6 套接字。接收结果的来源地址可直接用于回包。 | 在 `::1` 验证报文边界、跨地址族句柄校验、独立系统对端和入口清理。[IPv6 UDP 回环](../examples/net-udp-ipv6-loopback.xts) · [专项](../bootstrap/verify_udp_ipv6.py) |
@@ -82,7 +110,7 @@ Windows x64 已完成首轮增量构建提速。52 模块 Release 无改动和�
 | 已实现 · 官方 HTTP 路由 | 在 `http` 中注册方法和路径，使用路径参数和文本、JSON 响应构造。KV 示例复用官方路由。 | 验证 `HEAD`、`404`、带 `Allow` 的 `405`、分块正文、连接复用和真实增量构建。[路由示例](../examples/http-router-server.xts) · [专项](../bootstrap/verify_http_router.py) |
 | 后续 · HTTP 和网络模块 | 异步 UDP、独立 DNS、TLS、KCP 和 QUIC 按依赖推进。 | 验证本机互通、错误处理和资源回收。[模块分工](../work/work-17.md#模块划分) |
 | 已实现 · 原生异步函数 | `async fn` 支持直接等待具名函数和 `os.sleep(ms)`。调用可跨 XTS 模块并返回标量，分支和循环体支持直接挂起。 | `xtsc run examples/async-functions.xts` 输出 `42`。专项覆盖跨模块、增量构建、跨挂起局部变量和一万层等待链。 [异步 ADR](adr/0006-native-async-runtime.md) · [专项](../bootstrap/verify_async.py) |
-| 已实现 · 工作池并行 | `task.spawn` 提交具名同步计算，`await` 读取标量结果，句柄离开作用域且完成通知后回收任务帧。 | 双线程同时运行时，事件循环仍可推进定时器。固定并发的百万次提交验证存活帧和 RSS 平稳。入口退出前等待后台工作完成。[示例](../examples/task-spawn.xts) · [专项](../bootstrap/verify_task_spawn.py) |
+| 已实现 · 工作池并行 | `task.spawn` 提交具名同步计算，`await` 读取标量结果，最后一次等待后可释放调用方句柄，调度器也完成通知后回收任务帧。 | 双线程同时运行时，事件循环仍可推进定时器。固定并发的百万次提交验证存活帧和 RSS 平稳。入口退出前等待后台工作完成。[示例](../examples/task-spawn.xts) · [专项](../bootstrap/verify_task_spawn.py) |
 | 已实现 · 可迁移定时任务 | `task.spawn` 接受以定时器挂起的具名 `async fn`。等待时归还线程，到期后恢复同一帧。 | 确定性测试分别在整程序和分模块构建中占用原 pthread，验证到期后从另一条线程执行续体。[异步 ADR](adr/0006-native-async-runtime.md) · [示例](../examples/task-async.xts) |
 | macOS 已验证 · 工作任务等待 I/O | TCP 由事件循环接管，文件读写使用按需启动的独立线程。 | [专项](../bootstrap/verify_task_io.py)验证单计算线程继续执行、超时与关流、文件忙、写入失败和异常退出。[异步 ADR](adr/0006-native-async-runtime.md) |
 
@@ -101,6 +129,8 @@ Windows x64 已完成首轮增量构建提速。52 模块 Release 无改动和�
 - [x] 用现有语法跑通 header、query、guard 和正文校验。查找返回可空值，鉴权和验证失败由 `Result` 传递，失败阶段短路。 [示例](../examples/http-typed-pipeline.xts) · [验收](../bootstrap/verify_http_request_pipeline.py)
 - [x] 实现独立的 `jwt` 标准库，用 HS256 验证自有服务签发的访问令牌，并接入 HTTP guard。 [JWT 首版](#jwt-首版)
 - [ ] 加入解密管道用例，覆盖解密失败、解密后校验失败和借用边界。
+- [ ] 优先验证文件流自动释放。普通绑定和临时结果都从成功获取时开始追踪，局部别名共享同一份关闭责任。覆盖提前退出、显式提交、返回转移和异步借用。首版不增加 `using` 或 `defer` 关键字。[自动释放讨论稿](adr/0008-resource-lifetime-and-error.md)
+- [ ] 用文件到 TCP 的传输用例评估错误传播。比较显式返回 `Result`、提前返回简写与静态类型的 `throw` 方案，核对统一 `Error` 捕获后的具体类型、部分写入进度、清理错误和异步调用边界。语法尚未选定。
 - [ ] 讨论装饰器的编译期注册、运行顺序、类型诊断和依赖注入边界，用同一份 HTTP 用例对照显式调用与生成产物。
 - [ ] 补一般泛型约束、切片与固定数组的符号元素类型、泛型和普通重载共存、单独特化为函数值及诊断的实例化调用链。视端到端案例再推进泛型异步函数。
 

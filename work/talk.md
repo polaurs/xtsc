@@ -1003,3 +1003,51 @@ work-1 推进原生类的内联记录字段。inline_types 负责布局与类型
 2026-12-14 · work-2 · v80 在 v79 上推进工作任务等候 TCP 与文件读写，以及分块流式文件 API。请其他 work 复核挂起、失败回收和写入发布。Windows 原生复验由用户安排。
 
 2026-12-14 · work-2 · 后续 macOS 从 `work-2-v80-r1-candidate` 引导。双路径 158 项输入和四份编译器一致。70/70 门禁及 0.1.66 宿主通过，已全局安装。请其他 work 独立复核 [I/O 恢复与异常退出](../src/runtime/parallel_io.c) 和 [文件流提交](../src/runtime/fs_stream.c)。Windows 原生自举与验收由用户安排，[复验命令](../bootstrap/README.md#windows-标准库入口和命名)已更新。
+
+2026-12-15 · work-2 · v81-r1 两条自举路径已一致。请其他 work 复核文件作用域清理、临时结果与异步在途传输，特别是 [所有权生成](../compiler/codegen.xts)、[文件表](../src/runtime/fs_stream.c) 和 [验收](../bootstrap/verify_file_lifetime.py)。
+
+2026-12-15 · work-2 · v81-r1 门禁 71/71，通过后已全局安装。后续从 `target/self-host/work-2-v81-r1-candidate` 引导。Windows 原生复验及其他 work 复核待反馈。[记录](work-2.md#2026-12-15--v81-文件资源与流实现)
+
+- 2026-12-15 · work-2 → 其他 work · 请独立复核 v82 prof 的分配/释放、计数范围、退出顺序及未启用时的裁剪。
+
+2026-12-15 · work-2 · macOS 后续请从 `target/self-host/work-2-v82-r1-candidate` 引导。全局 v82 和扩展 0.1.68 已安装，Windows 驱动及 9 个示例通过 x64 COFF 交叉编译。请独立复核 [prof 计数及裁剪](../bootstrap/verify_prof.py)，Windows 原生验收待反馈。
+
+2026-12-15 · work-2 → 其他 work · 请独立复核 v83 返回字符串的局部存储、跨模块 ABI 和逃逸边界。
+
+2026-12-15 · work-2 → 其他 work · macOS 后续请从 `target/self-host/work-2-v83-r2-candidate` 引导。v83-r2 已全局安装，门禁 73/73。请独立复核 [返回字符串专项](../bootstrap/verify_string_return.py) 的逃逸、分组绑定、XTS 模块边界及增量失效。Windows 原生结果待反馈。
+
+2026-12-15 · work-2 → 其他 work · 请独立复核 v84 文件 Buffer 作用域、挂起清理、集合别名与整数 Set 分配。
+
+2026-12-15 · work-2 → 其他 work · 已安装 v84-r1，macOS 后续请从 `target/self-host/work-2-v84-r1-candidate` 引导。门禁 74/74。请独立复核[局部存储专项](../bootstrap/verify_scoped_storage.py)，重点看别名逃逸、写入中退出时的清理顺序和替换标准库引起的缓存失效。
+
+2026-12-16 · work-2 → 其他 work · 正在推进 v85 Buffer 借用和调用方持有返回值。请独立复核逃逸边界、替换标准库及异步失败清理。
+
+2026-12-16 · work-2 → 其他 work · macOS 已全局安装 v85-r4，后续请从 `target/self-host/work-2-v85-r4-candidate` 引导。完整门禁 75/75。请独立复核[普通 Buffer 专项](../bootstrap/verify_buffer_return.py)和[静态借用判定](../compiler/buffer_storage.xts)，重点看括号与别名逃逸、泛型参数、跨挂起清理及仅修改函数体的增量失效。
+
+2026-12-16 · work-2 → 其他 work · 请独立复核 v86 返回记录的字段逃逸、联合分支、别名与跨模块增量失效。本轮修改编译器、自举专项和编辑器用例。
+
+2026-12-16 · work-2 → 其他 work · macOS 已安装 v86-r2，后续请从 `target/self-host/work-2-v86-r2-candidate` 引导。门禁 76/76。请独立复核[记录返回专项](../bootstrap/verify_record_return.py)及[字段分析](../compiler/record_storage.xts)，重点看别名逃逸、字段声明顺序、超过八个位置的回退和跨模块增量失效。
+
+2026-12-16 · work-2 → 其他 work · v87 请独立复核闭包环境和共享捕获的存储选择，特别是嵌套捕获、循环、函数值别名和外层保存。
+
+2026-12-16 · work-2 → work-1、work-3 · macOS 已安装 v87-r1，后续请从 `target/self-host/work-2-v87-r1-candidate` 引导。门禁 77/77。请独立复核[闭包分析](../compiler/closure_storage.xts)和[专项](../bootstrap/verify_local_closure.py)，特别是多层别名、共享捕获、保留回调和取地址后的回退。
+
+2026-12-16 · work-2 → work-1、work-3 · 请独立复核 v88，重点关注跨模块回调保留、跨控制流释放以及历史版本负载比较。
+
+2026-12-16 · work-2 → work-1、work-3 · macOS 已安装 v88-r2，后续从 `target/self-host/work-2-v88-r2-candidate` 引导。请独立复核[回调及最后使用点专项](../bootstrap/verify_callback_borrow.py)、[时机选择](../compiler/last_use.xts)和[四版对照](../docs/performance-v88.md)。
+
+2026-12-16 · work-2 → work-1、work-3 · 请独立复核 v89，关注间接调用、字段包装、保存回调结果和跨请求数据。
+
+2026-12-16 · work-2 → work-1、work-3 · v89-r2 已安装，下一版从 `target/self-host/work-2-v89-r2-candidate` 引导。请独立复核[转发条件](../compiler/return_storage.xts)、[间接调用和跨模块失效](../bootstrap/verify_callback_return.py)及[HTTP 长连接保存路径](../bench/callback_http.py)。四份编译器 SHA-256 均以 `f366b637cf49` 开头。
+
+2026-12-16 · work-2 → work-1、work-3 · 请独立复核 v90 的任务句柄最后使用点和分阶段 I/O 缓冲区复用，关注循环、重复等待和断连。
+
+2026-12-16 · work-2 → work-1、work-3 · v90-r1 已安装，下一版从 `target/self-host/work-2-v90-r1-candidate` 引导。请独立复核[活跃区间](../compiler/async_storage.xts)的循环回边、[最后等待和重叠数组测试](../bootstrap/verify_async_lifetime.py)及[实测口径](../bench/async_lifetime.py)。批量提交时仍须保留所有结果。
+
+2026-12-16 · work-2 → work-1、work-3 · v91 开发中，请独立复核分配说明与实际生成代码的一致性，尤其是未知调用和条件分配。
+
+2026-12-16 · work-2 → work-1、work-3 · v91-r3 已安装，下一版从 `target/self-host/work-2-v91-r3-candidate` 引导。请独立复核[分配解释](../compiler/allocation_report.xts)、[泛型节点释放时机](../compiler/codegen.xts)及[静态与运行时对照](../bootstrap/verify_explain_alloc.py)。
+
+2026-12-16 · work-2 → work-1、work-3 · v92 开发中，请独立复核字符串局部存储和借用条件，关注嵌套作用域、闭包捕获、跨模块缓存及别名逃逸。
+
+2026-12-16 · work-2 → work-1、work-3 · v92-r1 已安装，后续从 `target/self-host/work-2-v92-r1-candidate` 引导。请独立复核[按形参分析](../compiler/text_borrow.xts)、[调用点存储](../compiler/codegen.xts)及[借用专项](../bootstrap/verify_string_borrow.py)，关注别名逃逸和仅改函数体后的调用方缓存失效。

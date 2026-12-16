@@ -217,7 +217,7 @@ static void xts_gc_sweep(void) {
     for (xts_gc_buffer *entry = objects->gc_buffers; entry != NULL;) {
       xts_gc_buffer *next = entry->next;
       if (!entry->marked) {
-        free(entry->buffer->data);
+        xts_free_object_buffer(entry->buffer);
         xts_release_gc_buffer(entry);
       } else {
         entry->marked = false;
@@ -230,7 +230,7 @@ static void xts_gc_sweep(void) {
       xts_object_block *block = *blocks;
       if (!block->info.marked) {
         *blocks = block->info.previous;
-        free(block);
+        xts_free_object_block(block);
       } else {
         block->info.marked = false;
         live += sizeof(*block) + block->info.capacity;
@@ -247,7 +247,7 @@ static void xts_gc_sweep(void) {
       xts_string_block *block = *blocks;
       if (!block->mark) {
         *blocks = block->previous;
-        free(block);
+        xts_free_string_block(block);
       } else {
         block->mark = 0;
         live += sizeof(*block) + block->capacity * sizeof(uint16_t);
@@ -261,7 +261,20 @@ static void xts_gc_sweep(void) {
   xts_gc_threshold = doubled > XTS_GC_MIN_THRESHOLD ? doubled : XTS_GC_MIN_THRESHOLD;
 }
 
+#ifdef XTS_PROF_H
+#include <time.h>
+static size_t xts_gc_now(void) {
+  struct timespec now;
+  if (clock_gettime(CLOCK_MONOTONIC, &now) != 0) return 0;
+  return (size_t)now.tv_sec * 1000000000 + (size_t)now.tv_nsec;
+}
+#endif
+
 __attribute__((noinline)) static void xts_gc_collect(void) {
+#ifdef XTS_PROF_H
+  size_t start = xts_gc_now();
+  size_t capacity = xts_prof.capacity;
+#endif
   jmp_buf registers;
   (void)setjmp(registers);
   uintptr_t low = (uintptr_t)&registers;
@@ -292,6 +305,12 @@ __attribute__((noinline)) static void xts_gc_collect(void) {
   }
 #endif
   xts_gc_sweep();
+#ifdef XTS_PROF_H
+  size_t end = xts_gc_now();
+  ++xts_prof.cycles;
+  xts_prof.reclaimed += capacity - xts_prof.capacity;
+  if (start && end >= start) xts_prof.pause_ns += end - start;
+#endif
 }
 
 XTS_GC_INTERNAL void xts_gc_maybe_collect(void) {

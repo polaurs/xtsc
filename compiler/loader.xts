@@ -15,7 +15,7 @@ export type Graph = {
   libraryCount: usize; libraryModules: Ptr<usize>;
   // Fast paths for libraries with compiler intrinsics or a native runtime.
   active: usize; stdModule: usize; jsonModule: usize; collectModule: usize; bytesModule: usize; pathModule: usize; netModule: usize; osModule: usize; timeModule: usize;
-  fsModule: usize; httpModule: usize; stringsModule: usize; taskModule: usize; jwtModule: usize;
+  fsModule: usize; httpModule: usize; stringsModule: usize; taskModule: usize; jwtModule: usize; profModule: usize;
 };
 export type LoadedProject = { graph: Graph; status: i32; };
 export type ResolvedInput = { path: Bytes; invalidExtension: boolean; };
@@ -382,7 +382,7 @@ export fn emptyGraph(): Graph {
       pathSlots: nullPtr() as Ptr<usize>, pathCapacity: 0, active: 0, stdModule: 0, jsonModule: 0,
       libraryCount: namespaceCount(), libraryModules: nullPtr() as Ptr<usize>,
       collectModule: 0, bytesModule: 0, pathModule: 0, netModule: 0, osModule: 0, timeModule: 0, fsModule: 0, httpModule: 0,
-      stringsModule: 0, taskModule: 0, jwtModule: 0,
+      stringsModule: 0, taskModule: 0, jwtModule: 0, profModule: 0,
     };
   });
 }
@@ -727,6 +727,7 @@ fn identifyLibraries(graph: Graph, paths: Ptr<Bytes>): Graph {
       else if (matches(name, "net")) { next.netModule = target; }
       else if (matches(name, "os")) { next.osModule = target; }
       else if (matches(name, "path")) { next.pathModule = target; }
+      else if (matches(name, "prof")) { next.profModule = target; }
       else if (matches(name, "strings")) { next.stringsModule = target; }
       else if (matches(name, "task")) { next.taskModule = target; }
       else if (matches(name, "time")) { next.timeModule = target; }

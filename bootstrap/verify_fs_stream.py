@@ -13,10 +13,10 @@ from async_tcp_test import check_format, sanitizer_flags, toolchain, LINK_LIBS
 
 PROBE = '''import { fs } from "std";
 fn main(): i32 {
-  const missing = fs.openRead("missing");
+  const missing = fs.createReadableStream("missing");
   if (missing.ok || missing.code != 2) { return 1; }
-  if (fs.openWrite("").ok || fs.openRead(".").ok) { return 2; }
-  const input = fs.openRead("source");
+  if (fs.createWritableStream("").ok || fs.createReadableStream(".").ok) { return 2; }
+  const input = fs.createReadableStream("source");
   if (!input.ok) { return 3; }
   let buf: Array<u8, 2>;
   const one = fs.readInto(input.stream, buf);
@@ -26,21 +26,21 @@ fn main(): i32 {
   const end = fs.readInto(input.stream, buf);
   if (!end.ok || end.bytesRead != 0 || fs.commit(input.stream).ok) { return 6; }
   if (!fs.close(input.stream).ok || fs.close(input.stream).ok) { return 7; }
-  const replacement = fs.openRead("source");
+  const replacement = fs.createReadableStream("source");
   if (!replacement.ok) { return 8; }
   const stale = fs.readInto(input.stream, buf);
   if (stale.ok || stale.code != 15 || !fs.close(replacement.stream).ok) { return 9; }
-  const w = fs.openWrite("save");
+  const w = fs.createWritableStream("save");
   if (!w.ok || !fs.write(w.stream, buf).ok || fs.readInto(w.stream, buf).ok) { return 10; }
   const before = fs.fileSize("save");
   if (!before.ok || before.size != 8 || !fs.close(w.stream).ok) { return 11; }
-  const failed = fs.openWrite("save");
+  const failed = fs.createWritableStream("save");
   if (!failed.ok || !fs.write(failed.stream, buf, 1).ok) { return 12; }
   const bad = fs.write(failed.stream, buf, 3);
   if (bad.ok || bad.code != 1 || fs.commit(failed.stream).ok) { return 13; }
-  const abandoned = fs.openWrite("save");
+  const abandoned = fs.createWritableStream("save");
   if (!abandoned.ok || !fs.write(abandoned.stream, buf).ok) { return 14; }
-  const out = fs.openWrite("published");
+  const out = fs.createWritableStream("published");
   if (!out.ok || !fs.write(out.stream, buf, 0).ok || !fs.write(out.stream, buf, 1).ok) { return 15; }
   if (!fs.commit(out.stream).ok || fs.commit(out.stream).ok || fs.write(out.stream, buf).ok) { return 16; }
   return 0;
