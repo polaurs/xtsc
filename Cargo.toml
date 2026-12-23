@@ -3,6 +3,7 @@ name = "xtsc"
 version = "0.1.0"
 edition = "2024"
 description = "Native compiler for XTS"
+license-file = "LICENSE"
 
 [lib]
 name = "xtsc"

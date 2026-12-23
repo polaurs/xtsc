@@ -4,6 +4,7 @@
   "description": "XTS language support for .xts files",
   "version": "0.1.78",
   "publisher": "static-ts",
+  "license": "SEE LICENSE IN LICENSE",
   "engines": {
     "vscode": "^1.85.0"
   },

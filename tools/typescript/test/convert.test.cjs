@@ -160,6 +160,10 @@ test('versioned global installation bundles TypeScript and preserves current aft
   assert.equal(repeated.status, 0, repeated.stderr);
   assert.equal(fs.readlinkSync(path.join(prefix, 'current')), version);
   assert.equal(fs.statSync(path.join(prefix, 'current/cli.cjs')).mode & 0o111, 0o111);
+  assert.equal(
+    fs.readFileSync(path.join(prefix, 'current/LICENSE'), 'utf8'),
+    fs.readFileSync(path.join(root, 'LICENSE'), 'utf8'),
+  );
   const dependency = spawnSync(process.execPath, ['-e', 'console.log(require(process.argv[1]).loadTypeScript().version)', path.join(prefix, 'current/typescript.cjs')], {
     cwd: directory, encoding: 'utf8', timeout: 30_000,
     env: { ...process.env, PATH: path.dirname(process.execPath), XTS_TYPESCRIPT_PATH: '' },

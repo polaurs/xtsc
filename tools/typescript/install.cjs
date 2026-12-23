@@ -40,9 +40,13 @@ function install(source, prefix, binDirectory) {
   fs.accessSync(binDirectory, fs.constants.W_OK);
   const staging = fs.mkdtempSync(path.join(versions, '.install-'));
   try {
+    const sourceLicense = path.join(source, 'LICENSE');
+    const license = fs.existsSync(sourceLicense) ? sourceLicense : path.resolve(__dirname, '../../LICENSE');
+    if (!fs.existsSync(license)) throw new Error(`License file is missing for ${source}`);
     for (const filename of fs.readdirSync(source)) {
       if (filename.endsWith('.cjs') || filename === 'publish.py' || filename === 'package.json' || filename === 'README.md') fs.copyFileSync(path.join(source, filename), path.join(staging, filename));
     }
+    fs.copyFileSync(license, path.join(staging, 'LICENSE'));
     fs.cpSync(dependency, path.join(staging, 'node_modules/typescript'), { recursive: true, mode: fs.constants.COPYFILE_FICLONE });
     fs.chmodSync(path.join(staging, 'cli.cjs'), 0o755);
     const checked = spawnSync(process.execPath, ['-e', 'require(process.argv[1]).loadTypeScript()', path.join(staging, 'typescript.cjs')], { encoding: 'utf8', timeout: 30_000 });

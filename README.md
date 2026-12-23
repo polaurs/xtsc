@@ -695,3 +695,8 @@ The current suite has 37 unit, 68 CLI, 15 record and 6 unsafe integration tests.
 
 The design scope and acceptance targets live in [docs/spec.md](docs/spec.md).
 
+## License
+
+XTS is source-available under the [MIT + No Claude License 1.0](LICENSE)
+(`MITNC-1.0`, SPDX identifier `LicenseRef-MITNC-1.0`). It is not an
+OSI-approved open-source license.

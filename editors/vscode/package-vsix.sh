@@ -17,6 +17,7 @@ cp "$root/definitions.js" "$build/extension/"
 cp "$root/check-client.js" "$build/extension/"
 cp "$root/language-configuration.json" "$build/extension/"
 cp "$root/README.md" "$build/extension/"
+cp "$repo/LICENSE" "$build/extension/LICENSE"
 cp "$root/syntaxes/static-ts.tmLanguage.json" "$build/extension/syntaxes/"
 cp "$root/snippets/static-ts.code-snippets" "$build/extension/snippets/"
 
