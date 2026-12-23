@@ -1,5 +1,0 @@
-import * as http from "http";
-
-fn main() {
-
-}
