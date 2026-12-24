@@ -100,6 +100,20 @@ export fn emitScalarRuntime(split: boolean): void {
   std.print("#endif\n");
   std.print("  return (double)value;\n}\n\n");
 
+  std.print("static inline double xts_number_rem(double left, double right) {\n");
+  std.print("  if (fabs(left) < fabs(right)) return left;\n");
+  std.print("  const double exact = 9007199254740992.0;\n");
+  std.print("  if (fabs(left) <= exact && fabs(right) <= exact && right != 0.0) {\n");
+  std.print("    int64_t a = (int64_t)left;\n");
+  std.print("    int64_t b = (int64_t)right;\n");
+  std.print("    if ((double)a == left && (double)b == right) {\n");
+  std.print("      int64_t remainder = a % b;\n");
+  std.print("      if (remainder == 0 && signbit(left)) return -0.0;\n");
+  std.print("      return (double)remainder;\n");
+  std.print("    }\n");
+  std.print("  }\n");
+  std.print("  return fmod(left, right);\n}\n\n");
+
   std.print("static inline uintmax_t xts_bit_shift_left(uintmax_t value, uintmax_t amount, uintmax_t mask, unsigned width, const char *m, size_t l) {\n");
   std.print("  if (amount >= width) xts_trap(\"shift amount out of range\", m, l);\n");
   std.print("  return ((value & mask) << amount) & mask;\n}\n");

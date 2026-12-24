@@ -122,6 +122,35 @@ fn main(): i32 {
   return 0;
 }
 """, 6),
+    ("number-remainder", """
+fn main(): i32 {
+  if (7.5 % 2.0 != 1.5) { return 1; }
+  if (-7.5 % 2.0 != -1.5) { return 2; }
+  if (7.5 % -2.0 != 1.5) { return 3; }
+  if (-7.5 % -2.0 != -1.5) { return 4; }
+  if (5.0 % 1.5 != 0.5) { return 5; }
+  if (5.5 % 2.0 != 1.5) { return 6; }
+  if (0.25 % 2.0 != 0.25) { return 7; }
+  if (-0.25 % 2.0 != -0.25) { return 8; }
+  const maxExact = 9007199254740992.0;
+  if (maxExact % 3.0 != 2.0) { return 9; }
+  if (-maxExact % 3.0 != -2.0) { return 10; }
+  if (1e20 % 3.0 != 1.0) { return 11; }
+  const negativeZero = -4.0 % 2.0;
+  if (!(1.0 / negativeZero < 0.0)) { return 12; }
+  const positiveZero = 4.0 % -2.0;
+  if (!(1.0 / positiveZero > 0.0)) { return 13; }
+  const inputZero = -0.0 % 2.0;
+  if (!(1.0 / inputZero < 0.0)) { return 14; }
+  const infinite = 1.0 / 0.0;
+  if (2.0 % infinite != 2.0) { return 15; }
+  const invalid = 1.0 % 0.0;
+  if (invalid == invalid) { return 16; }
+  const infiniteRemainder = infinite % 2.0;
+  if (infiniteRemainder == infiniteRemainder) { return 17; }
+  return 42;
+}
+""", 42),
     ("container-views", """
 fn read(view: Slice<u32>): u32 { return view[0] + view[1]; }
 fn main(): i32 {

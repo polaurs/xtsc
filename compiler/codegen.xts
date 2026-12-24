@@ -1208,7 +1208,7 @@ fn emitArithmetic(state: Emitter, typeId: usize, op: u8, left: usize, right: usi
   unsafe(() => {
     if (typeId == 3) {
       if (negate) { std.print("-"); temp(right); }
-      else if (op == 37) { std.print("fmod("); temp(left); std.print(", "); temp(right); std.print(")"); }
+      else if (op == 37) { std.print("xts_number_rem("); temp(left); std.print(", "); temp(right); std.print(")"); }
       else { temp(left); std.print(" "); putchar(op as i32); std.print(" "); temp(right); }
       return;
     }

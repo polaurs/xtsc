@@ -1103,7 +1103,7 @@ impl<'a> Codegen<'a> {
             | BinaryOp::Remainder => {
                 if whole.ty == Type::Number {
                     if op == BinaryOp::Remainder {
-                        format!("fmod(({left}), ({right}))")
+                        format!("xts_number_rem(({left}), ({right}))")
                     } else {
                         let operator = match op {
                             BinaryOp::Add => "+",
@@ -1953,6 +1953,21 @@ static inline double xts_usize_to_number(size_t value, const char *file, int lin
     xts_trap("numeric conversion out of range", file, line);
 #endif
   return (double)value;
+}
+
+static inline double xts_number_rem(double left, double right) {
+  if (fabs(left) < fabs(right)) return left;
+  const double exact = 9007199254740992.0;
+  if (fabs(left) <= exact && fabs(right) <= exact && right != 0.0) {
+    int64_t a = (int64_t)left;
+    int64_t b = (int64_t)right;
+    if ((double)a == left && (double)b == right) {
+      int64_t remainder = a % b;
+      if (remainder == 0 && signbit(left)) return -0.0;
+      return (double)remainder;
+    }
+  }
+  return fmod(left, right);
 }
 
 static inline double xts_float_cast(
