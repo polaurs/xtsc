@@ -1,0 +1,44 @@
+import * as std from "std";
+import * as strings from "strings";
+import * as time from "time";
+import * as os from "os";
+import * as prof from "prof";
+
+type Pair = { a: i32; b: i32; };
+
+fn makePair(value: i32): Pair {
+  return { a: value, b: value + 1 };
+}
+
+fn sum(values: Slice<u32>): u32 {
+  let total: u32 = 0;
+  for (let index: usize = 0; index < values.length; index++) {
+    total = total + values[index];
+  }
+  return total;
+}
+
+fn depth(value: i32): i32 {
+  if (value == 0) { return 0; }
+  return depth(value - 1) + 1;
+}
+
+fn main(): void {
+  const values: Array<u32, 4> = [1, 2, 3, 4];
+  const pair = makePair(4);
+  const parsed = strings.parseInt("42");
+  std.println("xts");
+  std.println(sum(values));
+  std.println(pair.a + pair.b);
+  std.println(depth(3));
+  std.println(std.sqrt(81));
+  std.println(time.monotonicNanos() >= 0);
+  std.println(strings.indexOf("xts", "t"));
+  std.println(strings.startsWith("xts", "x"));
+  std.println(strings.endsWith("xts", "s"));
+  std.println(strings.includes("xts", "t"));
+  std.println(parsed.ok);
+  const memory = prof.memory();
+  std.println(memory.allocatedBytes);
+  os.sleepMillis(1);
+}

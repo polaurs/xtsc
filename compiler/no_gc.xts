@@ -1,0 +1,232 @@
+// Build the direct call graph from the same emission that chooses storage.
+// Edges are one-based, including the predecessor used for diagnostics.
+import * as std from "std";
+import { Bytes, matches } from "./buffer.xts";
+import { Graph, moduleAt, beginDiagnostic, endDiagnostic, printMessage, writePath } from "./loader.xts";
+import { nodeCount, nodeAt } from "./parser.xts";
+import { printDiagnosticSpan } from "./lexer.xts";
+import { calloc, realloc, free, exit } from "./platform.xts";
+
+type Body = { emitted: boolean; seen: boolean; first: usize; last: usize; via: usize; };
+type Edge = { owner: usize; module: usize; node: usize; target: usize; issue: i32; next: usize; };
+export type GcCheck = {
+  offsets: Ptr<usize>; bodies: Ptr<Body>; length: usize; current: usize;
+  edges: Ptr<Edge>; count: usize; capacity: usize;
+  noAlloc: boolean;
+};
+
+export fn startGcCheck(graph: Graph, noAlloc: boolean): GcCheck {
+  unsafe(() => {
+    let total: usize = 1;
+    const offsets = calloc(graph.moduleCount + 1, sizeOf(total)) as Ptr<usize>;
+    if (ptrIsNull(offsets)) { exit(70); }
+    for (let module: usize = 1; module <= graph.moduleCount; module++) {
+      ptrWrite(ptrOffset(offsets, module), total);
+      total = total + nodeCount(moduleAt(graph, module).file);
+    }
+    const empty: Body = { emitted: false, seen: false, first: 0, last: 0, via: 0 };
+    const bodies = calloc(total, sizeOf(empty)) as Ptr<Body>;
+    if (ptrIsNull(bodies)) { exit(70); }
+    return { offsets: offsets, bodies: bodies, length: total, current: 0,
+      edges: nullPtr() as Ptr<Edge>, count: 0, capacity: 0, noAlloc: noAlloc };
+  });
+}
+
+export fn disposeGcCheck(plan: GcCheck): void {
+  unsafe(() => {
+    free(plan.offsets as Ptr<u8>);
+    free(plan.bodies as Ptr<u8>);
+    free(plan.edges as Ptr<u8>);
+  });
+}
+
+fn bodyId(plan: GcCheck, module: usize, node: usize): usize {
+  unsafe(() => { return ptrRead(ptrOffset(plan.offsets, module)) + node; });
+}
+
+// The emitter writes whole function bodies sequentially. A worker and its
+// ordinary resume function contribute to the same conservative summary.
+export fn gcBody(check: Ptr<GcCheck>, module: usize, node: usize): void {
+  unsafe(() => {
+    if (ptrIsNull(check)) { return; }
+    let plan = ptrRead(check);
+    plan.current = bodyId(plan, module, node);
+    const slot = ptrOffset(plan.bodies, plan.current);
+    let body = ptrRead(slot);
+    body.emitted = true;
+    ptrWrite(slot, body);
+    ptrWrite(check, plan);
+  });
+}
+
+fn appendEdge(check: Ptr<GcCheck>, module: usize, node: usize, target: usize, issue: i32): void {
+  unsafe(() => {
+    let plan = ptrRead(check);
+    const edge: Edge = { owner: plan.current, module: module, node: node, target: target, issue: issue, next: 0 };
+    if (plan.current == 0) { exit(70); }
+    if (plan.count == plan.capacity) {
+      let next: usize = 32;
+      if (plan.capacity != 0) { next = plan.capacity * 2; }
+      if (next <= plan.capacity || next > 4294967295 / sizeOf(edge)) { exit(70); }
+      const data = realloc(plan.edges as Ptr<u8>, next * sizeOf(edge));
+      if (ptrIsNull(data)) { exit(70); }
+      plan.edges = data as Ptr<Edge>;
+      plan.capacity = next;
+    }
+    ptrWrite(ptrOffset(plan.edges, plan.count), edge);
+    plan.count++;
+    const slot = ptrOffset(plan.bodies, plan.current);
+    let body = ptrRead(slot);
+    if (body.last == 0) { body.first = plan.count; }
+    else {
+      const previous = ptrOffset(plan.edges, body.last - 1);
+      let link = ptrRead(previous);
+      link.next = plan.count;
+      ptrWrite(previous, link);
+    }
+    body.last = plan.count;
+    ptrWrite(slot, body);
+    ptrWrite(check, plan);
+  });
+}
+
+export fn gcCall(check: Ptr<GcCheck>, module: usize, node: usize, target: usize, declaration: usize): void {
+  unsafe(() => {
+    if (ptrIsNull(check)) { return; }
+    if (target == 0) { appendEdge(check, module, node, 0, 2); return; }
+    appendEdge(check, module, node, bodyId(ptrRead(check), target, declaration), 0);
+  });
+}
+
+export fn gcReject(check: Ptr<GcCheck>, module: usize, node: usize, issue: i32): void {
+  unsafe(() => {
+    if (!ptrIsNull(check)) { appendEdge(check, module, node, 0, issue); }
+  });
+}
+
+// A strict check rejects operations whose current storage decision can grow
+// into a heap allocation. The non-strict check only records graph edges.
+export fn gcAllocate(check: Ptr<GcCheck>, module: usize, node: usize, issue: i32): void {
+  unsafe(() => {
+    if (!ptrIsNull(check) && ptrRead(check).noAlloc) { appendEdge(check, module, node, 0, issue); }
+  });
+}
+
+// These declarations belong to the bundled standard library and map to
+// runtime routines that only read values, write caller-provided storage, or
+// invoke allocation-free scalar/platform operations. User-declared natives
+// are never admitted merely because they reuse a symbol name.
+export fn verifiedNoAllocationNative(symbol: Bytes): boolean {
+  unsafe(() => {
+    if (matches(symbol, "fabs") || matches(symbol, "fmin") || matches(symbol, "fmax")
+    || matches(symbol, "floor") || matches(symbol, "ceil") || matches(symbol, "round")
+    || matches(symbol, "trunc") || matches(symbol, "sqrt") || matches(symbol, "cbrt")
+    || matches(symbol, "pow") || matches(symbol, "exp") || matches(symbol, "log")
+    || matches(symbol, "log2") || matches(symbol, "log10") || matches(symbol, "sin")
+    || matches(symbol, "cos") || matches(symbol, "tan") || matches(symbol, "asin")
+    || matches(symbol, "acos") || matches(symbol, "atan") || matches(symbol, "atan2")
+    || matches(symbol, "hypot") || matches(symbol, "fmod")) { return true; }
+    if (matches(symbol, "clock_gettime") || matches(symbol, "nanosleep")
+    || matches(symbol, "Sleep") || matches(symbol, "__error") || matches(symbol, "abort")
+    || matches(symbol, "strlen")) { return true; }
+    if (matches(symbol, "xts_bytes_at") || matches(symbol, "xts_text_index_of")
+    || matches(symbol, "xts_text_starts_with") || matches(symbol, "xts_text_ends_with")
+    || matches(symbol, "xts_text_includes") || matches(symbol, "xts_text_parse_int")
+    || matches(symbol, "xts_text_matches_ascii") || matches(symbol, "xts_text_encode_utf8_into")) { return true; }
+    if (matches(symbol, "xts_prof_memory") || matches(symbol, "xts_prof_gc")
+    || matches(symbol, "xts_prof_resources")) { return true; }
+    return false;
+  });
+}
+
+fn reject(graph: Graph, plan: GcCheck, edge: Edge, scratch: Ptr<usize>): i32 {
+  unsafe(() => {
+    const source = moduleAt(graph, edge.module);
+    if (plan.noAlloc) { beginDiagnostic(source.path, "no_alloc_violation"); }
+    else { beginDiagnostic(source.path, "no_gc_violation"); }
+    std.print(",");
+    printDiagnosticSpan(source.file.lexer.source, nodeAt(source.file, edge.node).span);
+    if (plan.noAlloc) {
+      if (edge.issue == 1) { printMessage("--no-alloc: this value may require dynamic allocation. Use fixed stack storage or a proven allocation-free operation."); }
+      else if (edge.issue == 2) { printMessage("--no-alloc: indirect call has no proven allocation-free target. Call a checked function directly."); }
+      else if (edge.issue == 3) { printMessage("--no-alloc: native call has no verified allocation-free contract."); }
+      else if (edge.issue == 4) { printMessage("--no-alloc: this operation has no verified allocation-free contract."); }
+      else if (edge.issue == 5) { printMessage("--no-alloc: some returned fields may require dynamic storage."); }
+      else if (edge.issue == 6) { printMessage("--no-alloc: this operation may allocate dynamically. Use a proven allocation-free operation."); }
+      else { printMessage("--no-alloc: no checked implementation for this call."); }
+    } else {
+      if (edge.issue == 1) { printMessage("--no-gc: this value may require managed storage. Use a local owner or a proven borrow."); }
+      else if (edge.issue == 2) { printMessage("--no-gc: indirect call has no proven target. Call a checked function directly."); }
+      else if (edge.issue == 3) { printMessage("--no-gc: native call has no verified allocation contract."); }
+      else if (edge.issue == 4) { printMessage("--no-gc: this operation has no verified allocation contract."); }
+      else if (edge.issue == 5) { printMessage("--no-gc: some returned fields may lack caller-owned storage."); }
+      else { printMessage("--no-gc: no checked implementation for this call."); }
+    }
+    let count: usize = 0;
+    let current = edge.owner;
+    while (true) {
+      const via = ptrRead(ptrOffset(plan.bodies, current)).via;
+      if (via == 0) { break; }
+      ptrWrite(ptrOffset(scratch, count), via);
+      count++;
+      current = ptrRead(ptrOffset(plan.edges, via - 1)).owner;
+    }
+    std.print(",\"callChain\":[");
+    while (count > 0) {
+      count--;
+      const step = ptrRead(ptrOffset(plan.edges, ptrRead(ptrOffset(scratch, count)) - 1));
+      const caller = moduleAt(graph, step.module);
+      std.print("{\"path\":"); writePath(caller.path); std.print(",");
+      printDiagnosticSpan(caller.file.lexer.source, nodeAt(caller.file, step.node).span);
+      std.print("}");
+      if (count != 0) { std.print(","); }
+    }
+    std.print("]");
+    endDiagnostic();
+    return 1;
+  });
+}
+
+// The root is the executable entry. Visit each reachable body once, even
+// under mutual recursion, and report a shortest path to the first failure.
+fn visit(graph: Graph, plan: GcCheck, entry: usize, queue: Ptr<usize>): i32 {
+  unsafe(() => {
+    const root = bodyId(plan, 1, entry);
+    let mainBody = ptrRead(ptrOffset(plan.bodies, root));
+    if (!mainBody.emitted) { exit(70); }
+    mainBody.seen = true;
+    ptrWrite(ptrOffset(plan.bodies, root), mainBody);
+    ptrWrite(queue, root);
+    let count: usize = 1;
+    for (let index: usize = 0; index < count; index++) {
+      const owner = ptrRead(ptrOffset(queue, index));
+      let it = ptrRead(ptrOffset(plan.bodies, owner)).first;
+      while (it != 0) {
+        const edge = ptrRead(ptrOffset(plan.edges, it - 1));
+        if (edge.issue != 0) { return reject(graph, plan, edge, queue); }
+        const slot = ptrOffset(plan.bodies, edge.target);
+        let child = ptrRead(slot);
+        if (!child.emitted) { return reject(graph, plan, edge, queue); }
+        if (!child.seen) {
+          child.seen = true;
+          child.via = it;
+          ptrWrite(slot, child);
+          ptrWrite(ptrOffset(queue, count), edge.target);
+          count++;
+        }
+        it = edge.next;
+      }
+    }
+    return 0;
+  });
+}
+
+export fn verifyGc(graph: Graph, plan: GcCheck, entry: usize): i32 {
+  unsafe(() => {
+    const queue = calloc(plan.length, sizeOf(entry)) as Ptr<usize>;
+    if (ptrIsNull(queue)) { exit(70); }
+    const status = visit(graph, plan, entry, queue);
+    free(queue as Ptr<u8>);
+    return status;
+  });
+}

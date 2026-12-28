@@ -2,7 +2,7 @@ import * as std from "std";
 import { Bytes, emptyBytes, byteAt, appendByte, stringView, asciiByte, appendAscii, matches } from "./buffer.xts";
 import { Graph, cBytes, appendRange, loadProject, disposeGraph, moduleAt, pathSeparator } from "./loader.xts";
 import { Options, Stage, emptyNativeEnvironment, report, reportProcess } from "./driver_common.xts";
-import { explainAllocations } from "./codegen.xts";
+import { explainAllocations, checkNoGc, checkNoAlloc } from "./codegen.xts";
 import { buildStaged } from "./driver_build.xts";
 import { runChecker, runDefinition } from "./typecheck.xts";
 import { complete } from "./completion.xts";
@@ -19,7 +19,7 @@ fn emptyOptions(): Options {
     const empty = emptyBytes();
     return { input: empty, output: empty, compiler: empty, stdPath: empty, runtime: empty, xcrunClang: empty,
       nativeEnvironment: emptyNativeEnvironment(), release: false,
-      kind: 0, check: false, explain: false, json: false, launch: false, completion: empty, definition: empty,
+      kind: 0, check: false, explain: false, noGc: false, noAlloc: false, json: false, launch: false, completion: empty, definition: empty,
       cacheDir: empty, noCache: false, verbose: false, incremental: false, metrics: false,
       links: nullPtr() as Ptr<Ptr<u8>>, linkCount: 0,
       sourceFlag: 0, typescript: false, project: false, convertedOutput: false, runFlag: 0,
@@ -87,6 +87,8 @@ fn parseOptions(): Options {
       else if (matches(flag, "--emit=header")) { result.kind = 4; }
       else if (matches(flag, "--emit=decl")) { result.kind = 5; }
       else if (matches(flag, "--check")) { result.check = true; }
+      else if (matches(flag, "--no-gc")) { result.noGc = true; }
+      else if (matches(flag, "--no-alloc")) { result.noGc = true; result.noAlloc = true; }
       else if (matches(flag, "--explain-alloc")) { result.explain = true; }
       else if (matches(flag, "--json")) { result.json = true; }
       else if (matches(flag, "--no-cache")) { result.noCache = true; }
@@ -104,6 +106,11 @@ fn parseOptions(): Options {
       result.error = "--project and --out-dir require --source=ts";
     }
     else if (result.input.length == 0 && !result.project) { result.error = "expected an input module"; }
+    else if (result.noGc && (result.typescript || result.explain || result.kind > 1 || result.linkCount != 0
+    || result.completion.length != 0 || result.definition.length != 0 || (result.check && explicitEmit))) {
+      if (result.noAlloc) { result.error = "--no-alloc requires an XTS executable entry with build, run, --emit=c or --check, without --link"; }
+      else { result.error = "--no-gc requires an XTS executable entry with build, run, --emit=c or --check, without --link"; }
+    }
     else if (result.explain) {
       if (result.typescript || result.check || result.completion.length != 0 || result.definition.length != 0
       || result.launch || explicitEmit || result.kind != 0 || result.output.length != 0 || result.linkCount != 0
@@ -136,7 +143,7 @@ fn parseOptions(): Options {
         result.error = "--complete requires --json and a single input path without check, run, output or link options";
       }
     }
-    else if (result.check != result.json || (result.check && (result.kind != 0 || result.launch || result.output.length != 0))) {
+    else if ((result.check != result.json && !(result.check && result.noGc)) || (result.check && (result.kind != 0 || result.launch || result.output.length != 0))) {
       result.error = "--check and --json must be used together without an output or run";
     } else if (result.launch && (result.kind != 0 || result.output.length != 0)) {
       result.error = "run requires a temporary executable";
@@ -151,6 +158,8 @@ fn printUsage(): void {
   std.print("usage: xtsc <input.xts> [-o output] [--emit=exe|obj|dylib|c|header|decl] [--release]\n");
   std.print("       --metrics prints runtime counters as JSON to stderr on return from main (exe, run, --emit=c)\n");
   std.print("       xtsc <input.xts> --check --json\n");
+  std.print("       xtsc <input.xts> --no-gc [--check --json]  reject reachable managed allocation or unverified calls from main\n");
+  std.print("       xtsc <input.xts> --no-alloc [--check --json]  reject reachable dynamic allocation or unverified calls from main\n");
   std.print("       xtsc <input.xts> --explain-alloc [--json]  show static storage decisions for emitted user code\n");
   std.print("       xtsc check-server\n");
   std.print("       xtsc <input.xts> --complete <byte-offset> --json < source.xts\n");
@@ -604,6 +613,14 @@ fn main(): i32 {
       if (options.explain) {
         status = explainAllocations(project.graph, options.json);
         if (status == 74) { report(options.input, "allocation_output", "could not redirect compiler output for allocation analysis"); }
+      }
+      else if (options.check && options.noGc) {
+        if (options.noAlloc) { status = checkNoAlloc(project.graph); }
+        else { status = checkNoGc(project.graph); }
+        if (status == 74) {
+          if (options.noAlloc) { report(options.input, "allocation_output", "could not redirect compiler output for --no-alloc"); }
+          else { report(options.input, "allocation_output", "could not redirect compiler output for --no-gc"); }
+        }
       }
       else if (options.check) { status = runChecker(project.graph); }
       else {

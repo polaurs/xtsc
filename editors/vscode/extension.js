@@ -72,7 +72,9 @@ function activate(context) {
       { language: LANGUAGE_ID },
       { provideDocumentFormattingEdits: provideDocumentFormattingEdits },
     ),
-    vscode.commands.registerCommand("staticTs.checkFile", checkActiveFile),
+    vscode.commands.registerCommand("staticTs.checkFile", () => checkActiveFile("command")),
+    vscode.commands.registerCommand("staticTs.checkNoGc", () => checkActiveFile("no-gc")),
+    vscode.commands.registerCommand("staticTs.checkNoAlloc", () => checkActiveFile("no-alloc")),
     vscode.commands.registerCommand("staticTs.formatFile", formatActiveFile),
     vscode.commands.registerCommand("staticTs.lintFile", lintActiveFile),
     vscode.commands.registerCommand("staticTs.explainAllocations", explainAllocations),
@@ -126,7 +128,7 @@ function deactivate() {
   checkClient?.dispose();
 }
 
-async function checkActiveFile() {
+async function checkActiveFile(trigger) {
   const document = activeStaticTsDocument();
   if (!document) {
     return;
@@ -138,7 +140,7 @@ async function checkActiveFile() {
     return;
   }
 
-  await checkDocument(document, "command", true);
+  return checkDocument(document, trigger, true);
 }
 
 async function formatActiveFile() {
@@ -363,9 +365,15 @@ async function checkDocument(document, trigger, revealOutputOnError = false) {
     configuration.compilerPath,
     workspace.folderPath,
   );
+  const noGc = trigger === "no-gc";
+  const noAlloc = trigger === "no-alloc";
+  const restricted = noGc || noAlloc;
+  const restrictedFlags = noAlloc ? ["--no-alloc"] : noGc ? ["--no-gc"] : [];
   const argumentsList = buildCheckArguments(
     document.uri.fsPath,
-    configuration.extraArgs,
+    restricted
+      ? [...restrictedFlags, ...standardLibraryArguments(configuration.extraArgs)]
+      : configuration.extraArgs,
   );
   const commandLine = formatCommand(compiler.command, argumentsList);
 
@@ -377,7 +385,7 @@ async function checkDocument(document, trigger, revealOutputOnError = false) {
   const startedAt = performance.now();
   let result;
   let transport = "one-shot";
-  if (configuration.checkServer && configuration.extraArgs.length === 0) {
+  if (!restricted && configuration.checkServer && configuration.extraArgs.length === 0) {
     try {
       result = await checkClient.check({
         command: compiler.command,
@@ -472,6 +480,14 @@ async function checkDocument(document, trigger, revealOutputOnError = false) {
   outputChannel.appendLine(
     `[check:${trigger}] ${elapsedMs} ms; ${parsed.diagnostics.length} diagnostic(s), ${parsed.hints.length} hint(s); compiler: ${compiler.source}`,
   );
+  if (restricted) {
+    const label = noAlloc ? "No Alloc" : "No GC";
+    const message = parsed.success
+      ? `XTS: ${label} check passed`
+      : `XTS: ${label} check failed. See Problems.`;
+    vscode.window.setStatusBarMessage(message, 5000);
+    return parsed.success;
+  }
 }
 
 async function lintDocument(document, trigger, revealOutputOnError = false) {
@@ -800,6 +816,15 @@ function applyDiagnostics(
     );
     vsDiagnostic.source = "xtsc";
     vsDiagnostic.code = diagnostic.code;
+    if (diagnostic.callChain?.length) {
+      vsDiagnostic.relatedInformation = diagnostic.callChain.map((step, index) => {
+        const uri = vscode.Uri.file(resolveCheckPath(step.path, workspaceFolder));
+        const range = new vscode.Range(step.start.line, step.start.character, step.end.line, step.end.character);
+        return new vscode.DiagnosticRelatedInformation(
+          new vscode.Location(uri, range), `Call ${index + 1} from main`,
+        );
+      });
+    }
 
     const uriKey = uri.toString();
     const group = diagnosticsByUri.get(uriKey) || {

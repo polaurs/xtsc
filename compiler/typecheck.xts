@@ -5126,6 +5126,14 @@ fn checkTypesWithPass(types: Ptr<TypeContext>, pass: Ptr<CheckPass>): i32 {
   });
 }
 
+export fn writeCheckSuccess(types: TypeContext): void {
+  unsafe(() => {
+    std.print("{\"version\":1,\"success\":true,\"diagnostics\":[],\"hints\":[");
+    writeHints(types);
+    std.print("],\"calls\":["); writeCalls(types); std.print("]}\n");
+  });
+}
+
 export fn runChecker(graph: Graph): i32 {
   unsafe(() => { return runEditorCheck(graph, nullPtr() as Ptr<CheckPass>); });
 }
@@ -5139,9 +5147,7 @@ export fn runEditorCheck(graph: Graph, pass: Ptr<CheckPass>): i32 {
       if (!ptrIsNull(pass) && canCacheFunctions(graph)) { status = checkTypesWithPass(addressOf(types), pass); }
       else { status = checkProjectTypes(addressOf(types)); }
       if (status == 0) {
-        std.print("{\"version\":1,\"success\":true,\"diagnostics\":[],\"hints\":[");
-        writeHints(types);
-        std.print("],\"calls\":["); writeCalls(types); std.print("]}\n");
+        writeCheckSuccess(types);
       }
       disposeTypes(types);
     }

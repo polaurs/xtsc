@@ -94,7 +94,7 @@ function parseDiagnostic(value, index) {
     throw new CheckJsonError(`diagnostic ${index} ends before it starts`);
   }
 
-  return {
+  const diagnostic = {
     path: diagnosticPath,
     message,
     severity,
@@ -102,6 +102,21 @@ function parseDiagnostic(value, index) {
     start,
     end,
   };
+  if (value.callChain !== undefined) {
+    if (!Array.isArray(value.callChain)) {
+      throw new CheckJsonError(`diagnostic ${index} callChain must be an array`);
+    }
+    diagnostic.callChain = value.callChain.map((step, i) => {
+      const label = `diagnostic ${index} callChain[${i}]`;
+      if (!isRecord(step)) throw new CheckJsonError(`${label} must be an object`);
+      const path = requireNonEmptyString(step.path, `${label} path`);
+      const start = toZeroBasedPosition(step.line, step.column, label);
+      const end = toZeroBasedPosition(step.endLine, step.endColumn, `${label} end`);
+      if (comparePositions(end, start) < 0) throw new CheckJsonError(`${label} ends before it starts`);
+      return { path, start, end };
+    });
+  }
+  return diagnostic;
 }
 
 function parseHint(value, index) {

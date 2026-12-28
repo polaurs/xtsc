@@ -1,0 +1,24 @@
+import { os, println } from "std";
+
+fn label(id: i32): string {
+  return `item-${id}`;
+}
+
+fn measure(text: string): usize {
+  return text.length;
+}
+
+fn batch(): usize {
+  let total: usize = 0;
+  for (let i: i32 = 0; i < 1000; i++) {
+    const text = label(i);
+    total = total + measure(text);
+  }
+  return total;
+}
+
+async fn main(): Promise<void> {
+  const count = batch();
+  await os.sleep(1);
+  println(count);
+}

@@ -138,6 +138,10 @@ def bundle_suites(bundle):
         suites = (*suites, "explain_alloc")
     if (bundle / "sources/examples/string-borrow.xts").is_file():
         suites = (*suites, "string_borrow")
+    if (bundle / "sources/examples/no-gc.xts").is_file():
+        suites = (*suites, "no_gc")
+    if (bundle / "sources/examples/no-alloc.xts").is_file():
+        suites = (*suites, "no_alloc")
     return suites
 
 

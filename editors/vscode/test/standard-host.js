@@ -348,6 +348,34 @@ exports.run = async function () {
     result.allocationCommand = "string-result -> local";
     assert.match(report, /string-borrow -> borrowed \(none, release=caller\)/);
     result.stringBorrow = "string-borrow -> borrowed";
+    assert.equal(await vscode.commands.executeCommand("staticTs.checkNoGc"), true);
+    const noAllocPath = path.join(root, "无分配.xts");
+    fs.writeFileSync(noAllocPath, "import * as std from \"std\";\nfn main(): void { std.println(42); }\n");
+    const noAllocDoc = await vscode.workspace.openTextDocument(noAllocPath);
+    await vscode.window.showTextDocument(noAllocDoc);
+    assert.equal(await vscode.commands.executeCommand("staticTs.checkNoAlloc"), true);
+    const rejectedPath = path.join(root, "保留.xts");
+    fs.writeFileSync(rejectedPath, [
+      'fn retain(n: i32): void { std.println("value-" + n); }',
+      "fn main(): void { retain(3); }", "",
+    ].join("\n"));
+    const rejected = await vscode.workspace.openTextDocument(rejectedPath);
+    await vscode.window.showTextDocument(rejected);
+    assert.equal(await vscode.commands.executeCommand("staticTs.checkNoGc"), false);
+    const issue = vscode.languages.getDiagnostics(rejected.uri).find(d => d.code === "no_gc_violation");
+    assert.ok(issue);
+    assert.equal(issue.range.start.line, 0);
+    assert.equal(issue.relatedInformation[0].location.range.start.line, 1);
+    result.noGc = issue.code;
+    assert.equal(await vscode.commands.executeCommand("staticTs.checkNoAlloc"), false);
+    const noAllocIssue = vscode.languages.getDiagnostics(rejected.uri).find(d => d.code === "no_alloc_violation");
+    assert.ok(noAllocIssue);
+    assert.equal(noAllocIssue.range.start.line, 0);
+    assert.equal(noAllocIssue.relatedInformation[0].location.range.start.line, 1);
+    result.noAlloc = noAllocIssue.code;
+    await vscode.commands.executeCommand("staticTs.checkFile");
+    assert.ok(!vscode.languages.getDiagnostics(rejected.uri).some(d => d.code === "no_gc_violation"));
+    assert.ok(!vscode.languages.getDiagnostics(rejected.uri).some(d => d.code === "no_alloc_violation"));
   } catch (error) {
     result.error = error.stack || String(error);
     throw error;

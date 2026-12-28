@@ -1,0 +1,345 @@
+{
+  "date": "2026-12-18",
+  "scope": "local macOS arm64 candidate validation",
+  "versions": {
+    "v94": {
+      "previous": "v93-r2",
+      "seed": {
+        "name": "seed-v3-switch",
+        "sha256": "f82bfdccbbd5b0cf3a7d0d5abe7243cb8e76986cc3e8d82bbf26ec8e7f7c07ae",
+        "sourceSha256": "46188bfa45fa8d02f3eb9d4892e911919dd2bcc2d796c5e2aa0da7f89d6a3445"
+      },
+      "toolchain": {
+        "architecture": "arm64",
+        "clang": "Homebrew clang version 22.1.6\nTarget: arm64-apple-darwin27.2.0\nThread model: posix\nInstalledDir: /opt/homebrew/Cellar/llvm/22.1.6/bin\nConfiguration file: /opt/homebrew/Cellar/llvm/22.1.6/etc/clang/arm64-apple-darwin.cfg",
+        "clangSha256": "9a3ebf66e99cded4cee3f6efe79103994ed155694be5abcfdbb0bdf1910007cf",
+        "developerDir": null,
+        "linkerVersion": "27106.1",
+        "os": "Darwin",
+        "sdkBuild": "26B118",
+        "target": "arm64-apple-darwin27.2.0"
+      },
+      "sourceFiles": 185,
+      "sourceTreeSha256": "b1cd6e39c3775c687cd6aa9d78590249382ea56a450e0f7802c32dd9b7bfba91",
+      "runtimeSha256": "e46d71d133e3162eb713469c9951b2676a0ae56a3eea7b963ad643e3f2ad784c",
+      "identicalStage2AndStage3": {
+        "check.json": "5cfa4d38b32226637030abb78cdb5fd9db59cc337c16032f47ae54ee7c724858",
+        "driver.c": "a1857d5c89e0bf1f7f595fbf935dd9a99e22788bf40dead2eb98031ebb237278",
+        "driver.h": "65f50d48def6954f7269e7ea1c45b7e12168af83d5841b07c80d90e53a8c8537",
+        "invalid.check.json": "3e50c02ed971ca119fb30099238078b58300f5d794525339506cf7a4eed19e56",
+        "xtsc": "5ddbe2459936089d152559752e718a908de3d131b8cb9291bc08f2acbfa3c9ef",
+        "xtsc.h": "65f50d48def6954f7269e7ea1c45b7e12168af83d5841b07c80d90e53a8c8537"
+      },
+      "bundleReportSha256": {
+        "candidate": "f2667afb2e42f5e5ba93714823d163c36de367ca2d53327738404776cf02744a",
+        "previous": "11088204dec0cca4aeb255e826901a20c8c895ae0ea5f3838dccc73d0dd3c561",
+        "recovery": "6671523760ae30a3d333c0a9eee7df74490461faa3f35a190b9f42a620c3ab80"
+      },
+      "verificationScriptSha256": "3b9de8cbeae46d2b4abe3caf3fe145429d403dff06f3cd77c4573070804f09f4",
+      "referenceSha256": "e0dfccff0f1b46a34eb47cce2803a95afe89382cd477209f2835999a2c58fb8b",
+      "gate": {
+        "passed": 84,
+        "jobs": 4,
+        "wallSeconds": 433.409
+      },
+      "editor": {
+        "nodeTests": {
+          "tests": 98,
+          "pass": 98,
+          "fail": 0,
+          "cancelled": 0,
+          "skipped": 0,
+          "todo": 0
+        },
+        "vscode": "1.151.0",
+        "extension": "0.1.80",
+        "noGc": "no_gc_violation",
+        "noAlloc": "no_alloc_violation",
+        "stringBorrow": "string-borrow -> borrowed",
+        "bufferReturn": "takeBuffer",
+        "vsixSha256": "7654c558a636d97515b811453a427fe4e04b8d9b7efbe9234af613c5aba2f9ca",
+        "hostExit": 0
+      },
+      "passedSuites": [
+        "bundle_resources",
+        "abi",
+        "classes",
+        "collect",
+        "determinism",
+        "driver",
+        "format",
+        "fs",
+        "functions",
+        "interface",
+        "io",
+        "ipv6",
+        "json",
+        "net",
+        "nullable",
+        "process",
+        "std",
+        "switch",
+        "time",
+        "udp",
+        "udp_ipv6",
+        "borrowed_records",
+        "callable_records",
+        "generics",
+        "generic_functions",
+        "http_request_pipeline",
+        "if_initializer",
+        "async",
+        "async_tcp",
+        "async_connect",
+        "async_server",
+        "http_health",
+        "http_kv",
+        "http_kv_snapshot",
+        "http_router",
+        "jwt",
+        "http_fetch",
+        "strings",
+        "gc",
+        "task_scheduler",
+        "task_spawn",
+        "v_object",
+        "http_soak",
+        "bytes",
+        "path",
+        "collection_order",
+        "check_server",
+        "standard_registry",
+        "os_context",
+        "fs_paths",
+        "fs_directory",
+        "fs_text",
+        "fs_bytes",
+        "fs_stat",
+        "fs_stream",
+        "task_io",
+        "file_lifetime",
+        "prof",
+        "string_return",
+        "scoped_storage",
+        "buffer_return",
+        "record_return",
+        "local_closure",
+        "callback_borrow",
+        "callback_return",
+        "async_lifetime",
+        "explain_alloc",
+        "string_borrow",
+        "no_gc",
+        "no_alloc",
+        "standard_library",
+        "stage2_binder",
+        "stage2_codegen",
+        "stage2_lexer",
+        "stage2_loader",
+        "stage2_parser",
+        "stage2_typecheck",
+        "stage3_binder",
+        "stage3_codegen",
+        "stage3_lexer",
+        "stage3_loader",
+        "stage3_parser",
+        "stage3_typecheck",
+        "editor"
+      ],
+      "installedSmoke": {
+        "compiler": "5ddbe2459936089d152559752e718a908de3d131b8cb9291bc08f2acbfa3c9ef",
+        "sourceFilesVerified": 185,
+        "extension": "0.1.80",
+        "rejected": "no_alloc_violation",
+        "cold": {
+          "log": [
+            "xtsc: C/ABI cache miss",
+            "xtsc: module objects: 0 hit, 7 compiled"
+          ],
+          "metrics": {
+            "memory": {
+              "rss": 1703936,
+              "peakRss": 1703936,
+              "heapUsed": 0,
+              "heapCapacity": 0,
+              "allocatedBytes": 0,
+              "objectAllocations": 0
+            },
+            "gc": {
+              "cycles": 0,
+              "reclaimedBytes": 0,
+              "pauseNanos": 0
+            },
+            "resources": {
+              "openFiles": 0,
+              "openSockets": 0,
+              "pendingFileTransfers": 0
+            }
+          },
+          "result": "xts\n10\n9\n3\n9\ntrue\n1\ntrue\ntrue\ntrue\ntrue\n0\n"
+        },
+        "warm": {
+          "log": [
+            "xtsc: C/ABI cache hit",
+            "xtsc: module objects: 7 hit, 0 compiled"
+          ],
+          "metrics": {
+            "memory": {
+              "rss": 1703936,
+              "peakRss": 1703936,
+              "heapUsed": 0,
+              "heapCapacity": 0,
+              "allocatedBytes": 0,
+              "objectAllocations": 0
+            },
+            "gc": {
+              "cycles": 0,
+              "reclaimedBytes": 0,
+              "pauseNanos": 0
+            },
+            "resources": {
+              "openFiles": 0,
+              "openSockets": 0,
+              "pendingFileTransfers": 0
+            }
+          },
+          "result": "xts\n10\n9\n3\n9\ntrue\n1\ntrue\ntrue\ntrue\ntrue\n0\n"
+        },
+        "quietAfterToggle": true,
+        "noGcExample": 0,
+        "collectorRemoved": true,
+        "copy": {
+          "bytes": 16777475,
+          "sha256": "b7c44248ad7090db8833c607861b257239a2795e069f8fc3587a455d49b26576",
+          "metrics": {
+            "memory": {
+              "rss": 1982464,
+              "peakRss": 2015232,
+              "heapUsed": 152,
+              "heapCapacity": 2048,
+              "allocatedBytes": 16777628,
+              "objectAllocations": 0
+            },
+            "gc": {
+              "cycles": 0,
+              "reclaimedBytes": 0,
+              "pauseNanos": 0
+            },
+            "resources": {
+              "openFiles": 0,
+              "openSockets": 0,
+              "pendingFileTransfers": 0
+            }
+          }
+        }
+      },
+      "noAlloc": {
+        "scope": "macOS arm64 stage2. One warm-up pair and 61 alternating checks of --check --json on examples/no-alloc.xts; times include process startup and JSON output. Sizes are --release --no-cache without --metrics. Separate positive and negative acceptance uses two bootstrap paths and ASan/UBSan.",
+        "scriptSha256": "56946cd7c8f65a8d15dc3a136fc096397e80adb422ff8a3078eb930a15512aaf",
+        "positiveExample": "examples/no-alloc.xts",
+        "expectedOutput": "xts\\n10\\n9\\n3\\n9\\ntrue\\n1\\ntrue\\ntrue\\ntrue\\ntrue\\n0\\n",
+        "checkMediansMs": {
+          "normal": 10.919,
+          "no-gc": 13.395,
+          "no-alloc": 13.493
+        },
+        "noAllocExampleBytes": {
+          "normal": 51304,
+          "no-gc": 51304,
+          "no-alloc": 51304
+        },
+        "asyncLifetimeBytes": {
+          "normal": 53192,
+          "no-gc": 36376
+        },
+        "runtimeMetrics": {
+          "allocatedBytes": 0,
+          "heapUsed": 0,
+          "objectAllocations": 0,
+          "gcCycles": 0,
+          "resources": {
+            "openFiles": 0,
+            "openSockets": 0,
+            "pendingFileTransfers": 0
+          }
+        },
+        "contracts": [
+          "scalar libm",
+          "clock_gettime/nanosleep/Sleep/__error/abort/strlen",
+          "xts_text_index_of/starts_with/ends_with/includes/parse_int/matches_ascii/encode_utf8_into",
+          "xts_bytes_at",
+          "xts_prof_memory/gc/resources"
+        ],
+        "rejected": [
+          "string joins and conditional Buffer/record results",
+          "Map/Set creation or growth",
+          "dynamic objects and escaping closures",
+          "JSON",
+          "file and network I/O",
+          "async child frames, task frames and timers",
+          "unknown native calls and indirect calls"
+        ]
+      },
+      "sanitizers": {
+        "no_alloc": [
+          "stage2",
+          "stage3"
+        ],
+        "no_gc": [
+          "stage2",
+          "stage3"
+        ]
+      },
+      "rustTests": 135,
+      "selfBuildSeconds": {
+        "fromPrevious": {
+          "stage2": 12.826,
+          "stage3": 11.813
+        },
+        "fromSeed": {
+          "stage2": 13.016,
+          "stage3": 11.884
+        }
+      },
+      "normalComparison": {
+        "inputs": 88,
+        "statusStdoutStderrDifferences": 0,
+        "validCDifferences": 0,
+        "scope": "All examples including no-alloc.xts plus compiler/driver.xts, --emit=c --no-cache, v93-r2 stage2 vs v94-r1 stage2"
+      }
+    }
+  },
+  "windows": {
+    "scope": "macOS host cross-compilation of Windows x64 COFF objects with the Windows codegen overlay; no native Windows execution. no-alloc.xts uses --no-alloc and its generated entry skips xts_windows_arguments.",
+    "nativeExecution": false,
+    "inputs": [
+      "no-alloc.xts",
+      "no-gc.xts",
+      "string-borrow.xts",
+      "explain-alloc.xts",
+      "async-lifetime.xts",
+      "callback-return.xts",
+      "borrowed-callback.xts",
+      "last-use.xts",
+      "local-closure.xts",
+      "record-return.xts",
+      "buffer-return.xts",
+      "scoped-collections.xts",
+      "string-return.xts",
+      "prof.xts",
+      "file.xts",
+      "task-tcp.xts",
+      "fs-stream.xts",
+      "task-io.xts",
+      "fs-stat.xts",
+      "copy-bytes.xts",
+      "file-ops.xts",
+      "list-directory.xts",
+      "driver.xts"
+    ],
+    "noAllocInputs": [
+      "no-alloc.xts"
+    ],
+    "overlayCheckSha256": "327a3a4a65cfa2df9a769aad378ba6aaec4adce5730aadf573f9682a070e892f"
+  }
+}

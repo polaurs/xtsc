@@ -93,7 +93,7 @@ export fn finishKey(context: Ptr<u8>): Bytes {
   });
 }
 
-fn emissionKey(graph: Graph, kind: i32, attached: boolean, metrics: boolean): Bytes {
+fn emissionKey(graph: Graph, kind: i32, attached: boolean, metrics: boolean, noGc: boolean, noAlloc: boolean): Bytes {
   unsafe(() => {
     const context = newHash();
     const protocol = ascii("xtsc-emission-cache-v1");
@@ -101,6 +101,8 @@ fn emissionKey(graph: Graph, kind: i32, attached: boolean, metrics: boolean): By
     if (!hashCompiler(context)) { free(context); return emptyBytes(); }
     hashInteger(context, kind as usize);
     if (metrics) { hashInteger(context, 1); } else { hashInteger(context, 0); }
+    if (noGc) { hashInteger(context, 1); } else { hashInteger(context, 0); }
+    if (noAlloc) { hashInteger(context, 1); } else { hashInteger(context, 0); }
     if (attached) { hashInteger(context, 1); } else { hashInteger(context, 0); }
     hashInteger(context, graph.stdModule);
     hashInteger(context, graph.libraryCount);
@@ -124,7 +126,7 @@ fn emissionKey(graph: Graph, kind: i32, attached: boolean, metrics: boolean): By
 
 // Split C can be large. Keep one replaceable entry per entry point and output
 // kind. Its frame still carries the complete source graph and compiler key.
-fn splitEmissionSlot(graph: Graph, kind: i32, attached: boolean, metrics: boolean): Bytes {
+fn splitEmissionSlot(graph: Graph, kind: i32, attached: boolean, metrics: boolean, noGc: boolean, noAlloc: boolean): Bytes {
   unsafe(() => {
     const context = newHash();
     const protocol = ascii("xtsc-split-emission-slot-v1");
@@ -132,6 +134,8 @@ fn splitEmissionSlot(graph: Graph, kind: i32, attached: boolean, metrics: boolea
     hashField(context, moduleAt(graph, 1).path);
     hashInteger(context, kind as usize);
     if (metrics) { hashInteger(context, 1); } else { hashInteger(context, 0); }
+    if (noGc) { hashInteger(context, 1); } else { hashInteger(context, 0); }
+    if (noAlloc) { hashInteger(context, 1); } else { hashInteger(context, 0); }
     if (attached) { hashInteger(context, 1); } else { hashInteger(context, 0); }
     return finishKey(context);
   });
@@ -171,15 +175,15 @@ fn prepareDirectory(path: Bytes): i32 {
   });
 }
 
-export fn startEmissionCache(path: Bytes, graph: Graph, kind: i32, attached: boolean, metrics: boolean): EmissionCache {
+export fn startEmissionCache(path: Bytes, graph: Graph, kind: i32, attached: boolean, metrics: boolean, noGc: boolean, noAlloc: boolean): EmissionCache {
   unsafe(() => {
     let key = emptyBytes();
     if (path.length != 0 && environment("DYLD_INSERT_LIBRARIES").length == 0
         && environment("DYLD_LIBRARY_PATH").length == 0 && environment("DYLD_FRAMEWORK_PATH").length == 0) {
-      key = emissionKey(graph, kind, attached, metrics);
+      key = emissionKey(graph, kind, attached, metrics, noGc, noAlloc);
     }
     let cache = openCache(path, key);
-    if (cache.directory >= 0 && kind >= 6) { cache.slot = splitEmissionSlot(graph, kind, attached, metrics); }
+    if (cache.directory >= 0 && kind >= 6) { cache.slot = splitEmissionSlot(graph, kind, attached, metrics, noGc, noAlloc); }
     return cache;
   });
 }

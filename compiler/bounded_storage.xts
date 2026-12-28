@@ -1,0 +1,232 @@
+// Static upper bounds for local text and byte buffers. These are compiler
+// proofs only: a value is accepted when every emitted path stays within the
+// inline storage of its already selected destination.
+import { Bytes, byteAt, matches } from "./buffer.xts";
+import { ParsedSource, nodeAt, linkAt, tokenAt, ungroup } from "./parser.xts";
+import { nameBytes } from "./binder.xts";
+import { moduleAt, isInternalLibrary } from "./loader.xts";
+import { TypeContext, typeAt, factsAt } from "./check_types.xts";
+
+export type Limit = { known: boolean; units: usize; utf8: usize; };
+export type Bounds = { types: TypeContext; module: usize; file: ParsedSource; };
+
+export fn unknownLimit(): Limit { return { known: false, units: 0, utf8: 0 }; }
+export fn boundedLimit(units: usize, utf8: usize): Limit { return { known: true, units: units, utf8: utf8 }; }
+
+fn sourceLimit(file: ParsedSource, token: usize): Limit {
+  unsafe(() => {
+    const bytes = tokenAt(file.lexer.tokens, token).text;
+    let units: usize = 0;
+    let offset: usize = 0;
+    while (offset < bytes.length) {
+      const first = byteAt(bytes, offset);
+      let width: usize = 1;
+      if (first >= 240) { width = 4; units = units + 2; }
+      else if (first >= 224) { width = 3; units = units + 1; }
+      else if (first >= 192) { width = 2; units = units + 1; }
+      else { units = units + 1; }
+      if (width > bytes.length - offset) { return unknownLimit(); }
+      offset = offset + width;
+    }
+    return boundedLimit(units, bytes.length);
+  });
+}
+
+fn sumLimit(left: Limit, right: Limit): Limit {
+  unsafe(() => {
+    if (!left.known || !right.known) { return unknownLimit(); }
+    if (left.units > 1000000 || right.units > 1000000 || left.units + right.units > 1000000) { return unknownLimit(); }
+    if (left.utf8 > 1000000 || right.utf8 > 1000000 || left.utf8 + right.utf8 > 1000000) { return unknownLimit(); }
+    return boundedLimit(left.units + right.units, left.utf8 + right.utf8);
+  });
+}
+
+fn numberLimit(id: usize): Limit {
+  unsafe(() => {
+    if (id == 2) { return boundedLimit(5, 5); }
+    if (id == 3 || (id >= 5 && id <= 8)) { return boundedLimit(32, 32); }
+    return unknownLimit();
+  });
+}
+
+fn memberOperand(file: ParsedSource, node: usize): usize {
+  unsafe(() => {
+    const access = nodeAt(file, ungroup(file, node)).syntax;
+    if (access.kind == "member") { return access.base; }
+    return 0;
+  });
+}
+
+fn bindingLimit(bounds: Bounds, local: usize, depth: usize, buffer: boolean): Limit {
+  unsafe(() => {
+    if (depth == 0 || local == 0 || local > bounds.file.ast.parser.nodes.length) { return unknownLimit(); }
+    const declaration = nodeAt(bounds.file, local - 1).syntax;
+    if (declaration.kind != "binding" || declaration.mutable || declaration.initializer == 0) { return unknownLimit(); }
+    const initial = declaration.initializer - 1;
+    if (buffer) { return bufferLimit(bounds, initial, depth - 1); }
+    return textLimit(bounds, initial, depth - 1);
+  });
+}
+
+fn trustedBytes(bounds: Bounds, target: usize, declaration: usize, name: string): boolean {
+  unsafe(() => {
+    if (target == 0 || target != bounds.types.graph.bytesModule || !isInternalLibrary(bounds.types.graph, target)) { return false; }
+    const file = moduleAt(bounds.types.graph, target).file;
+    const function = nodeAt(file, declaration).syntax;
+    if (function.kind != "function" || function.body == 0) { return false; }
+    return matches(nameBytes(file, tokenAt(file.lexer.tokens, function.name).span), name);
+  });
+}
+
+fn arrayLimit(bounds: Bounds, node: usize, depth: usize): Limit {
+  unsafe(() => {
+    if (depth == 0) { return unknownLimit(); }
+    const ty = typeAt(bounds.types, ptrRead(factsAt(bounds.types, bounds.module, node)).annotation);
+    if (ty.kind == 12 && ty.element == 5) { return boundedLimit(0, ty.length); }
+    const inner = ungroup(bounds.file, node);
+    if (nodeAt(bounds.file, inner).syntax.kind != "identifier") { return unknownLimit(); }
+    const local = ptrRead(factsAt(bounds.types, bounds.module, node)).local;
+    if (local == 0 || local > bounds.file.ast.parser.nodes.length) { return unknownLimit(); }
+    const declaration = nodeAt(bounds.file, local - 1).syntax;
+    if (declaration.kind != "binding" || declaration.mutable || declaration.initializer == 0) { return unknownLimit(); }
+    return arrayLimit(bounds, declaration.initializer - 1, depth - 1);
+  });
+}
+
+fn bytesArgumentLimit(bounds: Bounds, node: usize, depth: usize): Limit {
+  unsafe(() => { return arrayLimit(bounds, node, depth); });
+}
+
+fn functionReturnLimit(bounds: Bounds, targetModule: usize, declaration: usize, depth: usize): Limit {
+  unsafe(() => {
+    if (depth == 0) { return unknownLimit(); }
+    const graph = bounds.types.graph;
+    const file = moduleAt(graph, targetModule).file;
+    if (declaration >= file.ast.parser.nodes.length) { return unknownLimit(); }
+    const function = nodeAt(file, declaration).syntax;
+    if (function.kind != "function" || function.body == 0 || function.asynchronous) { return unknownLimit(); }
+    if (function.returnType == 0) { return unknownLimit(); }
+    const body = function.body - 1;
+    let first = body;
+    const start = nodeAt(file, body).span.start;
+    while (first != 0 && nodeAt(file, first - 1).span.start >= start) { first--; }
+    let result: Limit = { known: false, units: 0, utf8: 0 };
+    for (let index = first; index <= body; index++) {
+      const syntax = nodeAt(file, index).syntax;
+      if (syntax.kind == "arrow" || syntax.kind == "function") { return unknownLimit(); }
+      if (syntax.kind != "return" || syntax.value == 0) { continue; }
+      const value = syntax.value - 1;
+      const child: Bounds = { types: bounds.types, module: targetModule, file: file };
+      const limit = textLimit(child, value, depth - 1);
+      if (!limit.known) { return unknownLimit(); }
+      if (!result.known) { result = limit; }
+      else {
+        if (limit.units > result.units) { result.units = limit.units; }
+        if (limit.utf8 > result.utf8) { result.utf8 = limit.utf8; }
+      }
+    }
+    if (!result.known) { return unknownLimit(); }
+    return result;
+  });
+}
+
+export fn textLimit(bounds: Bounds, node: usize, depth: usize): Limit {
+  unsafe(() => {
+    if (depth == 0 || node >= bounds.file.ast.parser.nodes.length) { return unknownLimit(); }
+    const inner = ungroup(bounds.file, node);
+    const syntax = nodeAt(bounds.file, inner).syntax;
+    const fact = ptrRead(factsAt(bounds.types, bounds.module, node));
+    const id = fact.annotation;
+    if (id == 2 || id == 3 || (id >= 5 && id <= 8)) { return numberLimit(id); }
+    if (id != 4) { return unknownLimit(); }
+    if (syntax.kind == "string") { return sourceLimit(bounds.file, syntax.token); }
+    if (syntax.kind == "template") {
+      let total: Limit = { known: true, units: 0, utf8: 0 };
+      let cursor = syntax.parts;
+      while (cursor != 0) {
+        const part = linkAt(bounds.file, cursor);
+        total = sumLimit(total, textLimit(bounds, part.node, depth - 1));
+        if (!total.known) { return unknownLimit(); }
+        cursor = part.next;
+      }
+      return total;
+    }
+    if (syntax.kind == "binary") {
+      const left = textLimit(bounds, syntax.left, depth - 1);
+      const right = textLimit(bounds, syntax.right, depth - 1);
+      return sumLimit(left, right);
+    }
+    if (syntax.kind == "call") {
+      const call = ptrRead(factsAt(bounds.types, bounds.module, inner));
+      if (call.intrinsic == 14) {
+        const operand = memberOperand(bounds.file, syntax.callee);
+        if (operand == 0) { return unknownLimit(); }
+        const operandId = ptrRead(factsAt(bounds.types, bounds.module, operand)).annotation;
+        if (operandId == 4) { return textLimit(bounds, operand, depth - 1); }
+        return numberLimit(operandId);
+      }
+      if (call.intrinsic == 0 && call.target != 0) {
+        const file = moduleAt(bounds.types.graph, call.target).file;
+        const target = nodeAt(file, call.declaration).syntax;
+        if (target.kind == "function" && target.body != 0 && target.returnType != 0) {
+          return functionReturnLimit(bounds, call.target, call.declaration, depth - 1);
+        }
+      }
+      return unknownLimit();
+    }
+    if (syntax.kind == "identifier") {
+      return bindingLimit(bounds, fact.local, depth - 1, false);
+    }
+    return unknownLimit();
+  });
+}
+
+export fn bufferLimit(bounds: Bounds, node: usize, depth: usize): Limit {
+  unsafe(() => {
+    if (depth == 0 || node >= bounds.file.ast.parser.nodes.length) { return unknownLimit(); }
+    const inner = ungroup(bounds.file, node);
+    const syntax = nodeAt(bounds.file, inner).syntax;
+    const fact = ptrRead(factsAt(bounds.types, bounds.module, node));
+    if (syntax.kind == "identifier") {
+      return bindingLimit(bounds, fact.local, depth - 1, true);
+    }
+    if (syntax.kind == "member") {
+      const name = nameBytes(bounds.file, syntax.name);
+      if (matches(name, "value")) { return bufferLimit(bounds, syntax.base, depth - 1); }
+      return unknownLimit();
+    }
+    if (syntax.kind != "call") { return unknownLimit(); }
+    const call = ptrRead(factsAt(bounds.types, bounds.module, inner));
+    if (call.intrinsic != 0 || call.target == 0) { return unknownLimit(); }
+    const args = syntax.arguments;
+    if (args == 0) { return unknownLimit(); }
+    const first = linkAt(bounds.file, args);
+    if (trustedBytes(bounds, call.target, call.declaration, "fromUtf8")) {
+      const text = textLimit(bounds, first.node, depth - 1);
+      if (!text.known) { return unknownLimit(); }
+      return boundedLimit(0, text.utf8);
+    }
+    if (trustedBytes(bounds, call.target, call.declaration, "from")) {
+      return bytesArgumentLimit(bounds, first.node, depth - 1);
+    }
+    if (trustedBytes(bounds, call.target, call.declaration, "slice")) {
+      return bufferLimit(bounds, first.node, depth - 1);
+    }
+    if (trustedBytes(bounds, call.target, call.declaration, "concat")) {
+      if (first.next == 0) { return unknownLimit(); }
+      const second = linkAt(bounds.file, first.next);
+      const left = bufferLimit(bounds, first.node, depth - 1);
+      const right = bufferLimit(bounds, second.node, depth - 1);
+      return sumLimit(left, right);
+    }
+    return unknownLimit();
+  });
+}
+
+export fn functionTextLimit(types: TypeContext, module: usize, declaration: usize, depth: usize): Limit {
+  unsafe(() => {
+    const file = moduleAt(types.graph, module).file;
+    const bounds: Bounds = { types: types, module: module, file: file };
+    return functionReturnLimit(bounds, module, declaration, depth);
+  });
+}

@@ -2,7 +2,7 @@
   "name": "static-ts-vscode",
   "displayName": "XTS",
   "description": "XTS language support for .xts files",
-  "version": "0.1.78",
+  "version": "0.1.81",
   "publisher": "static-ts",
   "license": "SEE LICENSE IN LICENSE",
   "engines": {
@@ -18,6 +18,8 @@
     "onCommand:staticTs.formatFile",
     "onCommand:staticTs.lintFile",
     "onCommand:staticTs.explainAllocations",
+    "onCommand:staticTs.checkNoGc",
+    "onCommand:staticTs.checkNoAlloc",
     "onCommand:staticTs.buildFile",
     "onCommand:staticTs.runFile"
   ],
@@ -107,6 +109,14 @@
       {
         "command": "staticTs.explainAllocations",
         "title": "XTS: Explain Allocations"
+      },
+      {
+        "command": "staticTs.checkNoGc",
+        "title": "XTS: Check No GC"
+      },
+      {
+        "command": "staticTs.checkNoAlloc",
+        "title": "XTS: Check No Alloc"
       },
       {
         "command": "staticTs.buildFile",

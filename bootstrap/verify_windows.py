@@ -38,6 +38,16 @@ def verify(bundle, incremental=False, compare_cache=False):
             return result.stdout
 
         for stage in (stage2, stage3):
+            if (examples / "no-gc.xts").is_file():
+                run(stage, "run", examples / "no-gc.xts", "--no-gc", expect=b"7890\n")
+                issue = json.loads(run(stage, examples / "explain-alloc.xts", "--no-gc", "--check", "--json", code=1))
+                require(issue["diagnostics"][0]["code"] == "no_gc_violation", "no-GC check")
+            if (examples / "no-alloc.xts").is_file():
+                run(stage, "run", examples / "no-alloc.xts", "--no-alloc", expect=b"xts\n10\n9\n3\n9\ntrue\n1\ntrue\ntrue\ntrue\ntrue\n0\n")
+                issue = json.loads(run(stage, examples / "no-gc.xts", "--no-alloc", "--check", "--json", code=1))
+                require(issue["diagnostics"][0]["code"] == "no_alloc_violation", "no-allocation check")
+            if (examples / "no-alloc-bounded.xts").is_file():
+                run(stage, "run", examples / "no-alloc-bounded.xts", "--no-alloc", expect=b"xitem-7\n2\n5\n4\n")
             if (examples / "explain-alloc.xts").is_file():
                 report = json.loads(run(stage, "--explain-alloc", "--json", examples / "explain-alloc.xts"))
                 require(report["success"] and any(site["kind"] == "buffer-result" and site["storage"] == "local"
@@ -157,6 +167,10 @@ fn main(): i32 {
             expected["standard-library"] = b'config\n{"port":8080}\n'
         if (examples / "bytes.xts").is_file():
             expected["bytes"] = "10\nXTS 你好\n".encode()
+        if (examples / "no-alloc.xts").is_file():
+            expected["no-alloc"] = b"xts\n10\n9\n3\n9\ntrue\n1\ntrue\ntrue\ntrue\ntrue\n0\n"
+        if (examples / "no-alloc-bounded.xts").is_file():
+            expected["no-alloc-bounded"] = b"xitem-7\n2\n5\n4\n"
         built = ran = 0
         if compare_cache:
             (work / "cache").mkdir()

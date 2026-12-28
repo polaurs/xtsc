@@ -1,0 +1,24 @@
+import * as std from "std";
+import * as bytes from "bytes";
+
+fn label(id: i32): string {
+  return `item-${id}`;
+}
+
+fn main(): void {
+  const text = label(7);
+  const joined = "x" + text;
+  std.println(joined);
+
+  const encoded = bytes.fromUtf8("XTS");
+  if (!encoded.ok) { return; }
+  const buffer: bytes.Buffer = encoded.value;
+  const copy = bytes.slice(buffer, 1, 3);
+  std.println(copy.length);
+  const combined = bytes.concat(buffer, copy);
+  std.println(combined.length);
+
+  const fixed: Array<u8, 4> = [1, 2, 3, 4];
+  const fromArray = bytes.from(fixed);
+  std.println(fromArray.length);
+}

@@ -5,7 +5,8 @@ import { ParsedSource, ungroup, nodeAt, nodeCount, linkAt, tokenAt, firstModuleI
 import { Graph, moduleAt, loadFromArguments, disposeGraph, beginDiagnostic, endDiagnostic, printMessage, asyncIntrinsicDeclaration, isHttpBodyView, isTaskSpawnDeclaration, asyncSuspension, statementSuspends, isInternalLibrary } from "./loader.xts";
 import { bindProject, disposeBindings, nameBytes, equalNames } from "./binder.xts";
 import { TypeContext, synchronousParameters, TypeEntry, NodeFacts, TypeMember, startTypes, disposeTypes, factsAt, typeAt, fieldAnnotation, isBuiltinCollection, nativeCollectionTypes, printType, isJsonValue, aggregateVariants, recordFields, interfaceFields, interfaceMemberAt, interfaceFieldNamed, functionParameter, captureAt, functionInstanceAt, functionInstanceFor } from "./check_types.xts";
-import { AllocationReport, Trace, traceModule, emptyReport, note, noteManaged, noteResult, noteAsync, finishReport, discardOutput } from "./allocation_report.xts";
+import { GcCheck, startGcCheck, disposeGcCheck, gcBody, gcCall, gcReject, verifyGc, verifiedNoAllocationNative } from "./no_gc.xts";
+import { AllocationReport, Trace, traceModule, emptyReport, note, noteAllocating, noteManaged, noteResult, noteResultBounded, noteAsync, finishReport, discardOutput } from "./allocation_report.xts";
 import { refineAsyncSlots } from "./async_storage.xts";
 import { Release, scheduleReleases } from "./last_use.xts";
 import { planClosures } from "./closure_storage.xts";
@@ -13,7 +14,8 @@ import { callbackMask } from "./return_storage.xts";
 import { planRecordFields, planArrowReturn } from "./record_storage.xts";
 import { planTextBorrows } from "./text_borrow.xts";
 import { planBuffers, bufferCarrier } from "./buffer_storage.xts";
-import { checkProjectTypes, fileAggregateKind, tagField, inlineAsmTemplate } from "./typecheck.xts";
+import { Bounds, textLimit, bufferLimit, functionTextLimit } from "./bounded_storage.xts";
+import { checkProjectTypes, writeCheckSuccess, fileAggregateKind, tagField, inlineAsmTemplate } from "./typecheck.xts";
 import { printCType, printUnsignedLimit, printFloatLimit, printBitWidth, emitScalarRuntime, emitTextRuntime } from "./c_scalar.xts";
 import { signatureStatus, printExportName, printCIdentifier, printFieldName, printModulePath, collectExportTypes, hasAmbiguousRecordNames, declarationConflict, printInterface, isGenericAggregate, startTypeNames, printTypeNameKey } from "./c_abi.xts";
 import { putchar, fflush, ferror, clearerr, dup, dup2, close, exit, calloc, realloc, free, memcmp } from "./platform.xts";
@@ -31,7 +33,7 @@ type Emitter = {
   typeNames: Ptr<u8>;
   unused: Ptr<Ptr<u8>>;
   localStorage: Ptr<LocalStorage>; callbackAdapters: Ptr<Ptr<u8>>;
-  asyncSlots: Ptr<usize>; asyncLabels: boolean; returnText: boolean;
+  asyncSlots: Ptr<usize>; asyncLabels: boolean; returnText: boolean; boundedReturn: boolean;
   parallelResult: usize;
   scopeBindings: Ptr<usize>; scopeCount: usize; loopScopeCount: usize;
 };
@@ -1125,6 +1127,7 @@ fn storedValueRef(state: Emitter, node: usize, classField: boolean): void {
       std.print("("); valueRef(state, node); std.print(".has ? ("); emitType(state, id);
       std.print("){ .has = true, .value = ");
     }
+    gcReject(state.trace.gc, state.module, node, 1);
     std.print("xts_capture_string("); valueRef(state, node);
     if (optional) { std.print(".value"); }
     sourceLocation(state, nodeAt(state.file, node).span); std.print(")");
@@ -1432,7 +1435,10 @@ fn emitStringJoin(state: Emitter, node: usize, span: Span, storage: i32): void {
   unsafe(() => {
     const count = walkStringParts(state, node, node, 0, false);
     if (count == 0) { emitString(state, node, emptyBytes()); return; }
-    noteResult(state.trace, node, "string-join", storage);
+    let bounded = false;
+    if (storage == 1 && textBound(state, node) != 0) { bounded = true; }
+    if (storage == 2 && state.returnText && state.boundedReturn) { bounded = true; }
+    noteResultBounded(state.trace, node, "string-join", storage, bounded);
     std.print("xts_string "); stringPartsName(node); std.print("["); std.print(count); std.print("];\n");
     walkStringParts(state, node, node, 0, true);
     if (storage == 1) { emitTextSlot(node); }
@@ -1951,6 +1957,24 @@ fn emitBorrowedNumberText(state: Emitter, argument: usize): boolean {
 
 fn numberTextType(id: usize): boolean { return id == 3 || (id >= 5 && id <= 8); }
 
+fn textBound(state: Emitter, node: usize): usize {
+  unsafe(() => {
+    const bounds: Bounds = { types: state.types, module: state.module, file: state.file };
+    const limit = textLimit(bounds, node, 32);
+    if (!limit.known || limit.units > 64) { return 0; }
+    return limit.units + 1;
+  });
+}
+
+fn bufferBound(state: Emitter, node: usize): usize {
+  unsafe(() => {
+    const bounds: Bounds = { types: state.types, module: state.module, file: state.file };
+    const limit = bufferLimit(bounds, node, 32);
+    if (!limit.known || limit.utf8 > 128) { return 0; }
+    return limit.utf8 + 1;
+  });
+}
+
 fn scopedCollectionName(binding: usize): void {
   std.print("xts_scoped_collection_"); std.print(binding);
 }
@@ -1971,7 +1995,7 @@ fn parallelWorkerName(state: Emitter, module: usize, declaration: usize): void {
 
 fn emitParallelSpawn(state: Emitter, node: usize, inner: usize, first: usize): void {
   unsafe(() => {
-    note(state.trace, inner, "task", "frame", "dynamic", "task", "The pool and caller share the task frame until both release it after completion and last use.");
+    noteAllocating(state.trace, inner, "task", "frame", "dynamic", "task", "The pool and caller share the task frame until both release it after completion and last use.");
     const arguments = linkAt(state.file, first).next;
     evaluateArguments(state, arguments);
     convertArguments(state, arguments);
@@ -2064,11 +2088,66 @@ fn emitWrapperInputs(state: Emitter, node: usize, first: usize, call: NodeFacts,
   });
 }
 
+// Record direct edges only after overload selection and specialization.
+// Intrinsics implemented by the emitter do not call their source stubs.
+fn checkGcCall(state: Emitter, node: usize, call: NodeFacts, storage: i32): void {
+  unsafe(() => {
+    const check = state.trace.gc;
+    const op = call.intrinsic;
+    if (op == 15 || op == 16 || op == 17 || op == 22) { gcReject(check, state.module, node, 1); return; }
+    if (op == 21) {
+      gcCall(check, state.module, node, call.target, call.declaration);
+      const expr = nodeAt(state.file, node).syntax;
+      if (expr.kind == "call" && typeAt(state.types, facts(state, linkAt(state.file, expr.arguments).node).annotation).kind == 17) {
+        const other = facts(state, expr.callee);
+        gcCall(check, state.module, node, other.target, other.declaration);
+      }
+      return;
+    }
+    if (op == 48) { gcCall(check, state.module, node, call.target, call.declaration); return; }
+    if (op == 50 || (call.target == 0 && op == 0)) { gcReject(check, state.module, node, 2); return; }
+    if (op != 0) {
+      if (!((op >= 1 && op <= 14) || (op >= 18 && op <= 20) || op == 47 || op == 60 || op == 61)) {
+        gcReject(check, state.module, node, 4);
+      }
+      return;
+    }
+    const file = moduleAt(state.types.graph, call.target).file;
+    const target = nodeAt(file, call.declaration).syntax;
+    if (target.kind == "function" && target.body == 0) {
+      const symbol = nativeSymbol(file, target.name, target.linkName);
+      // Only compiler-owned runtime operations with a known destination.
+      if (isInternalLibrary(state.types.graph, call.target) && verifiedNoAllocationNative(symbol)) { return; }
+      if (call.target == state.types.graph.bytesModule && (matches(symbol, "xts_bytes_at")
+      || (storage == 3 && call.bufferMode == 3))) { return; }
+      if (call.target == state.types.graph.profModule && (matches(symbol, "xts_prof_memory")
+      || matches(symbol, "xts_prof_gc") || matches(symbol, "xts_prof_resources"))) { return; }
+      gcReject(check, state.module, node, 3);
+      return;
+    }
+    const info = ptrRead(factsAt(state.types, call.target, call.declaration));
+    if ((storage == 5 && info.recordMask != call.recordMask) || storage == 8) {
+      gcReject(check, state.module, node, 5);
+    }
+    // A specialized table insertion may be emitted directly into a scoped
+    // table. Validate it where the receiver's actual storage is known.
+    if (call.target == state.types.graph.collectModule && info.annotation >= 9) {
+      const forward = forwardedCollectionCall(state, info.annotation, call.target, call.declaration, file);
+      if (forward != 0) {
+        const operation = ptrRead(factsAt(state.types, call.target, forward - 1)).intrinsic;
+        if (operation == 17 || operation == 22 || operation == 50) { return; }
+      }
+    }
+    gcCall(check, state.module, node, call.target, call.declaration);
+  });
+}
+
 // Record the selected result destination separately from opaque call effects.
 // A local return slot says nothing about allocations made inside a callback.
 fn explainCall(state: Emitter, node: usize, inner: usize, storage: i32): void {
   unsafe(() => {
     const call = facts(state, inner);
+    if (!ptrIsNull(state.trace.gc)) { checkGcCall(state, inner, call, storage); }
     if (call.intrinsic == 15 || call.intrinsic == 16) {
       note(state.trace, inner, "json", "runtime", "conditional", "managed", "JSON encoding or parsing may allocate data based on the input.");
     }
@@ -2092,9 +2171,14 @@ fn explainCall(state: Emitter, node: usize, inner: usize, storage: i32): void {
       }
     }
     if (!destination) { return; }
+    let bounded = false;
+    if (storage == 1) {
+      if (result == 4 && textBound(state, node) != 0) { bounded = true; }
+      else if (bufferCarrier(state.types, result) && bufferBound(state, node) != 0) { bounded = true; }
+    } else if (storage == 2 && state.returnText && state.boundedReturn && result == 4) { bounded = true; }
     if (storage >= 5 && storage != 7) { noteResult(state.trace, inner, "record-result", storage); }
-    else if (result == 4) { noteResult(state.trace, inner, "string-result", storage); }
-    else if (bufferCarrier(state.types, result)) { noteResult(state.trace, inner, "buffer-result", storage); }
+    else if (result == 4) { noteResultBounded(state.trace, inner, "string-result", storage, bounded); }
+    else if (bufferCarrier(state.types, result)) { noteResultBounded(state.trace, inner, "buffer-result", storage, bounded); }
     else { noteResult(state.trace, inner, "record-result", storage); }
   });
 }
@@ -2195,20 +2279,22 @@ fn emitCall(state: Emitter, node: usize, inner: usize, callee: usize, first: usi
     if (forward != 0) { intrinsic = ptrRead(factsAt(state.types, call.target, forward - 1)).intrinsic; }
     const local = storageOwner(state, facts(state, receiver).local);
     if (intrinsic == 50) {
+      gcReject(state.trace.gc, state.module, inner, 2);
       emitCollectionVisit(state, owner, receiver, linkAt(state.file, first).node, span);
       return;
     }
     if (!ptrIsNull(state.trace.report) && (intrinsic == 17 || intrinsic == 22)) {
+      if (bindingStorage(state, local) != 1) { gcReject(state.trace.gc, state.module, inner, 1); }
       if (scopedCollectionBinding(state, local)) {
         if (bindingStorage(state, local) == 2) {
-          note(state.trace, inner, "collection-write", "local", "conditional", "scope",
+          noteAllocating(state.trace, inner, "collection-write", "local", "conditional", "scope",
           "Buckets are local but string values may escape and retain managed storage.");
         } else {
-          note(state.trace, inner, "collection-write", "local", "conditional", "scope",
+          noteAllocating(state.trace, inner, "collection-write", "local", "conditional", "scope",
           "Insertion may grow locally owned buckets. Lookup does not grow the table.");
         }
       } else {
-        note(state.trace, inner, "collection-write", "managed", "conditional", "managed",
+        noteAllocating(state.trace, inner, "collection-write", "managed", "conditional", "managed",
         "Insertion may grow the managed table.");
       }
     }
@@ -2308,6 +2394,9 @@ fn emitNew(state: Emitter, node: usize, first: usize, span: Span, stack: boolean
     const owner = typeAt(state.types, id);
     const file = moduleAt(state.types.graph, owner.module).file;
     const decl = nodeAt(file, owner.node).syntax;
+    let constructor = owner.node;
+    if (decl.kind == "class_declaration" && decl.constructorNode != 0) { constructor = decl.constructorNode - 1; }
+    gcCall(state.trace.gc, state.module, node, owner.module, constructor);
     if (decl.kind == "class_declaration" && decl.constructorNode != 0) {
       const ctor = nodeAt(file, decl.constructorNode - 1).syntax;
       if (ctor.kind == "function") { emitOmittedArguments(state, owner.module, file, ctor.parameters, first, true); }
@@ -2422,6 +2511,7 @@ fn emitPropertyKey(node: usize, key: Bytes): void {
 
 fn emitDynamicSet(state: Emitter, base: usize, key: usize, value: usize, span: Span, named: boolean): void {
   unsafe(() => {
+    gcReject(state.trace.gc, state.module, value, 1);
     if (named) { std.print("xts_v_object_set_named("); }
     else { std.print("xts_v_object_set("); }
     temp(base); std.print(", "); propertyKeyName(key);
@@ -2466,6 +2556,7 @@ fn emitCapturedDynamicValue(state: Emitter, value: usize, span: Span): void {
     // Only strings, including runtime-tagged values, may borrow a buffer.
     const kind = typeAt(state.types, facts(state, value).annotation).kind;
     if (kind != 4 && kind != 21) { valueRef(state, value); return; }
+    gcReject(state.trace.gc, state.module, value, 1);
     std.print("xts_v_capture_value("); valueRef(state, value); sourceLocation(state, span); std.print(")");
   });
 }
@@ -3269,7 +3360,7 @@ fn emitReturnedText(state: Emitter, node: usize): void {
       }
       if (call.intrinsic == 14 && numberTextType(facts(state, memberOperand(state.file, syntax.callee)).annotation)) {
         const operand = memberOperand(state.file, syntax.callee);
-        noteResult(state.trace, node, "number-text", 2);
+        noteResultBounded(state.trace, node, "number-text", 2, state.returnText && state.boundedReturn);
         emitExpression(state, operand);
         std.print("xts_string "); temp(node); std.print(";\nif (xts_result) {\n");
         temp(node); std.print(" = "); emitStringText(state, operand, source.span, true);
@@ -3309,6 +3400,7 @@ fn allocateCell(state: Emitter, declaration: usize, id: usize, span: Span): void
       if (facts(state, declaration - 1).stackCell) {
         note(state.trace, declaration - 1, "capture", "stack", "none", "scope", "All users of this captured cell stay local.");
       } else {
+        gcReject(state.trace.gc, state.module, declaration - 1, 1);
         note(state.trace, declaration - 1, "capture", "managed", "dynamic", "managed", "A captured cell can outlive the declaring scope.");
       }
     }
@@ -3381,7 +3473,7 @@ fn emitStatementBody(state: Emitter, node: usize): void {
         return;
       }
       if (scopedCollectionBinding(state, node + 1)) {
-        note(state.trace, node, "collection", "local", "conditional", "scope", "The table stays local. Growing buckets may allocate until scope exit.");
+        noteAllocating(state.trace, node, "collection", "local", "conditional", "scope", "The table stays local. Growing buckets may allocate until scope exit.");
         const id = facts(state, syntax.initializer - 1).annotation;
         std.print("struct xts_object_"); typeName(state, id); std.print(" "); scopedCollectionObjectName(node + 1); std.print(" = {0};\n");
         std.print("xts_scoped_collection "); scopedCollectionName(node + 1);
@@ -3563,6 +3655,7 @@ fn emitClassCallable(state: Emitter, owner: usize, node: usize, mode: i32): void
     const type = typeAt(state.types, owner);
     const declaration = nodeAt(state.file, type.node).syntax;
     if (declaration.kind != "class_declaration") { exit(70); return; }
+    if (mode == 0) { gcBody(state.trace.gc, state.module, node); }
     const initializer = node == type.node || declaration.constructorNode == node + 1;
     const syntax = nodeAt(state.file, node).syntax;
     let result: usize = 1;
@@ -3663,6 +3756,11 @@ fn emitResultImplementation(state: Emitter, node: usize, result: usize, paramete
     std.print(") {\n");
     let implementation = state;
     implementation.returnText = result == 4;
+    implementation.boundedReturn = false;
+    if (result == 4) {
+      const limit = functionTextLimit(state.types, state.module, node, 32);
+      if (limit.known && limit.units <= 64) { implementation.boundedReturn = true; }
+    }
     emitBoxedParameters(implementation, parameters);
     emitStatement(implementation, body);
     std.print("}\n");
@@ -3674,6 +3772,7 @@ fn emitFunction(state: Emitter, node: usize, mode: i32): void {
     const functionNode = nodeAt(state.file, node);
     const syntax = functionNode.syntax;
     if (syntax.kind != "function" || syntax.typeParameters != 0 || isAsyncMarker(state, node) || (mode == 0 && syntax.body == 0)) { return; }
+    if (mode == 0) { gcBody(state.trace.gc, state.module, node); }
     if (state.module == state.types.graph.httpModule && isHttpBodyView(state.file, node)) {
       if (mode != 1) { return; }
       const result = facts(state, syntax.returnType - 1).annotation;
@@ -3770,6 +3869,7 @@ fn emitArrow(input: Emitter, node: usize, mode: i32): void {
     let state = input;
     const syntax = nodeAt(state.file, node).syntax;
     if (syntax.kind != "arrow") { return; }
+    if (mode == 0) { gcBody(state.trace.gc, state.module, node); }
     const id = facts(state, node).annotation;
     if (id == 0) { return; }
     const signature = typeAt(state.types, id);
@@ -3816,7 +3916,7 @@ fn emitFunctions(input: Emitter, mode: i32): void {
   unsafe(() => {
     let state = input;
     if (mode == 0) {
-      if (!ptrIsNull(state.trace.report)) {
+      if (!ptrIsNull(state.trace.report) && ptrIsNull(state.trace.gc)) {
         let trace = state.trace;
         trace.uses = calloc(nodeCount(state.file) + 1, sizeOf(state.module)) as Ptr<usize>;
         if (ptrIsNull(trace.uses)) { exit(70); }
@@ -3864,7 +3964,7 @@ fn moduleEmitter(root: Emitter, module: usize): Emitter {
   unsafe(() => {
     return { trace: traceModule(root.trace.report, root.types.graph, module), types: root.types, module: module, file: moduleAt(root.types.graph, module).file, text: root.text,
       symbols: root.symbols, typeNames: root.typeNames, unused: root.unused,
-      localStorage: nullPtr() as Ptr<LocalStorage>, callbackAdapters: root.callbackAdapters, asyncSlots: nullPtr() as Ptr<usize>, asyncLabels: false, returnText: false,
+      localStorage: nullPtr() as Ptr<LocalStorage>, callbackAdapters: root.callbackAdapters, asyncSlots: nullPtr() as Ptr<usize>, asyncLabels: false, returnText: false, boundedReturn: false,
       parallelResult: 0,
       scopeBindings: nullPtr() as Ptr<usize>, scopeCount: 0, loopScopeCount: 0 };
   });
@@ -4390,7 +4490,7 @@ fn writeSplitProject(root: Emitter, entry: usize): void {
         std.print("size_t xts_argc;\nchar **xts_argv;\n");
         if (root.text.allocation) { std.print("_Thread_local xts_string_scope *xts_active_string_scope;\n"); }
         if (root.text.objects) { std.print("_Thread_local xts_object_scope *xts_active_object_scope;\n"); }
-        if (root.text.asynchronous) { std.print("#include \"runtime/gc.c\"\n"); }
+        if (root.text.asynchronous && ptrIsNull(root.trace.gc)) { std.print("#include \"runtime/gc.c\"\n"); }
         if (root.text.vObject) { std.print("#include \"runtime/v_object.c\"\n"); }
         if (root.types.graph.netModule != 0) { std.print("#include \"runtime/net.c\"\n"); }
         if (root.text.asynchronous) { std.print("#include \"runtime/async_loop.c\"\n"); }
@@ -4441,7 +4541,7 @@ fn writeProject(types: TypeContext, project: Emitter, entry: usize): void {
     if (split && isWindows() && root.text.stringTools) { std.print("#include <string.h>\n"); }
     // Preprocessing runs before units split, so both users need the decoder in the prefix.
     if (split && root.text.httpFetch && root.text.stringTools) { std.print("#include \"runtime/utf8.h\"\n"); }
-    if (root.text.asynchronous) { std.print("#define XTS_GC_COLLECTOR 1\n"); }
+    if (root.text.asynchronous && ptrIsNull(root.trace.gc)) { std.print("#define XTS_GC_COLLECTOR 1\n"); }
     if (root.text.prof) { std.print("#include \"runtime/prof.h\"\n"); }
     emitScalarRuntime(split);
     emitTextRuntime(types.graph.stdModule != 0, root.text.format, root.text.allocation);
@@ -4461,7 +4561,7 @@ fn writeProject(types: TypeContext, project: Emitter, entry: usize): void {
     }
     if (root.text.orderedCollections) { std.print("#define XTS_ORDERED_COLLECTIONS 1\n"); }
     if (root.text.collections) { std.print("#include \"runtime/map.c\"\n"); }
-    if (!split && root.text.asynchronous) { std.print("#include \"runtime/gc.c\"\n"); }
+    if (!split && root.text.asynchronous && ptrIsNull(root.trace.gc)) { std.print("#include \"runtime/gc.c\"\n"); }
     if (types.graph.netModule != 0) {
       std.print("#include \"runtime/net_scope.h\"\n");
       if (!split) { std.print("#include \"runtime/net.c\"\n"); }
@@ -4690,8 +4790,9 @@ fn emitAsyncFetchWait(state: Emitter, arguments: usize): void {
 
 fn emitAsyncChild(state: Emitter, inner: usize, arguments: usize, keepResult: boolean): void {
   unsafe(() => {
-    note(state.trace, inner, "async-call", "frame", "dynamic", "completion", "A child coroutine owns a frame until it finishes.");
+    noteAllocating(state.trace, inner, "async-call", "frame", "dynamic", "completion", "A child coroutine owns a frame until it finishes.");
     const known = facts(state, inner);
+    gcCall(state.trace.gc, state.module, inner, known.target, known.declaration);
     functionName(state, known.target, known.declaration);
     std.print("(xts_loop, &xts_frame->task, ");
     if (keepResult && known.annotation != 1) {
@@ -4904,6 +5005,9 @@ fn emitAsyncTransferWait(state: Emitter, inner: usize, callee: usize, arguments:
 fn emitAsyncOperation(state: Emitter, inner: usize, keepResult: boolean): void {
   unsafe(() => {
     const known = facts(state, inner);
+    if (known.intrinsic != 0 && known.intrinsic != 23 && known.intrinsic != 26 && known.intrinsic != 28 && known.intrinsic != 49) {
+      gcReject(state.trace.gc, state.module, inner, 4);
+    }
     if (known.intrinsic == 49) {
       std.print("if (!xts_parallel_wait("); localSlot(state, known.local); std.print(", xts_loop, xts_job)) ");
       std.print("xts_loop->failure = \"could not wait for task\";\n");
@@ -4983,6 +5087,7 @@ fn asyncResumeName(state: Emitter, node: usize, entry: boolean): void {
 
 fn emitAsyncResume(root: Emitter, node: usize, body: usize, parameters: usize, entry: boolean): void {
   unsafe(() => {
+    gcBody(root.trace.gc, root.module, node);
     const block = nodeAt(root.file, body).syntax;
     if (block.kind != "block") { exit(70); return; }
     let state = root;
@@ -5202,9 +5307,14 @@ fn emitEntry(root: Emitter, entry: usize): void {
     if (entry == 0) { return; }
     const signature = nodeAt(root.file, entry - 1).syntax;
     const asynchronous = signature.kind == "function" && signature.asynchronous;
+    const strict = !ptrIsNull(root.trace.gc) && ptrRead(root.trace.gc).noAlloc;
     if (signature.kind == "function" && signature.asynchronous) { emitAsyncResume(root, entry - 1, signature.body - 1, 0, true); }
-    std.print("\n#ifdef _WIN32\n#include \"runtime/windows_entry.h\"\n#endif\n");
-    std.print("int main(int argc, char **argv) {\n#ifdef _WIN32\nargv = xts_windows_arguments(&argc);\nif (!argv) return 70;\n#endif\nxts_argv = argv;\nxts_argc = (size_t)argc;\n");
+    if (strict) { std.print("\n#ifdef _WIN32\n#define XTS_NO_ALLOC 1\n#include \"runtime/windows_entry.h\"\n#endif\n"); }
+    else { std.print("\n#ifdef _WIN32\n#include \"runtime/windows_entry.h\"\n#endif\n"); }
+    std.print("int main(int argc, char **argv) {\n");
+    if (strict) { std.print("#ifdef _WIN32\nxts_windows_prepare();\n#endif\n"); }
+    else { std.print("#ifdef _WIN32\nargv = xts_windows_arguments(&argc);\nif (!argv) return 70;\n#endif\n"); }
+    std.print("xts_argv = argv;\nxts_argc = (size_t)argc;\n");
     emitAllocationScopes(root.text, root.types.graph.netModule != 0);
     if (root.text.metrics) {
       std.print("int xts_report __attribute__((cleanup(xts_prof_report))) = 0;\n");
@@ -5212,7 +5322,7 @@ fn emitEntry(root: Emitter, entry: usize): void {
     if (asynchronous) {
       note(root.trace, entry - 1, "async-main", "stack", "none", "scope", "The entry coroutine embeds its frame on the stack.");
       if (root.text.parallel) {
-        note(root.trace, entry - 1, "task-pool", "runtime", "dynamic", "scope", "The entry owns a task scope shared by its workers.");
+        noteAllocating(root.trace, entry - 1, "task-pool", "runtime", "dynamic", "scope", "The entry owns a task scope shared by its workers.");
       }
       std.print("xts_async_loop xts_loop = {0};\nint32_t xts_status = 0;\n");
       if (root.text.parallel) {
@@ -5220,7 +5330,8 @@ fn emitEntry(root: Emitter, entry: usize): void {
       }
       if (root.text.asyncTcp) { std.print("xts_async_tcp_attach(&xts_loop, &xts_sockets);\n"); }
       std.print("struct xts_async_frame_main xts_frame = { .task = { .job = { .resume = xts_async_resume_main }, .result = &xts_status } };\n");
-      std.print("xts_gc_begin(&xts_loop);\nxts_async_resume_main(&xts_loop, &xts_frame.task.job);\n");
+      if (ptrIsNull(root.trace.gc)) { std.print("xts_gc_begin(&xts_loop);\n"); }
+      std.print("xts_async_resume_main(&xts_loop, &xts_frame.task.job);\n");
       if (root.text.parallel) {
         std.print("bool xts_ok = xts_async_run(&xts_loop);\nxts_parallel_close(&xts_loop);\n");
         std.print("if (!xts_ok || xts_loop.failure != NULL) {\n");
@@ -5229,7 +5340,8 @@ fn emitEntry(root: Emitter, entry: usize): void {
       if ((root.text.byteTools || root.text.fileBuffer) && root.text.allocation) {
         std.print("while (xts_loop.buffers) xts_drop_frame_buffer(xts_loop.buffers);\n");
       }
-      std.print("xts_async_dispose(&xts_loop);\nxts_gc_end();\n");
+      std.print("xts_async_dispose(&xts_loop);\n");
+      if (ptrIsNull(root.trace.gc)) { std.print("xts_gc_end();\n"); }
       if (root.text.asyncTcp) { std.print("xts_async_tcp_attach(NULL, &xts_sockets);\n"); }
       std.print("return (int)xts_status;\n}\n");
     } else if (signature.kind == "function" && signature.returnType != 0 && facts(root, signature.returnType - 1).annotation == 7) {
@@ -5489,12 +5601,12 @@ fn emitProject(types: TypeContext, descriptor: i32, kind: i32, header: i32, metr
     let text: RuntimeUses = { prof: metrics, metrics: metrics, format: false, allocation: false, objects: false, collections: false, orderedCollections: false, collectionUses: nullPtr(), jsonEncode: false, jsonRead: false, arrows: false, callbacks: false, closures: false, asynchronous: false, asyncTcp: false, httpFetch: false, httpServerText: false, stringTools: false, pathTools: false, byteTools: false, fsText: false, fsBytes: false, stringPaths: false, fsStat: false, fsStreams: false, fileBuffer: false, asyncFiles: false, osContext: false, vObject: false, parallel: false };
     let root: Emitter = { trace: traceModule(reporting, types.graph, 1), types: types, module: 1, file: moduleAt(types.graph, 1).file, text: text,
       symbols: nullPtr() as Ptr<Ptr<Callable>>, typeNames: nullPtr(), unused: nullPtr() as Ptr<Ptr<u8>>,
-      localStorage: nullPtr() as Ptr<LocalStorage>, callbackAdapters: nullPtr() as Ptr<Ptr<u8>>, asyncSlots: nullPtr() as Ptr<usize>, asyncLabels: false, returnText: false,
+      localStorage: nullPtr() as Ptr<LocalStorage>, callbackAdapters: nullPtr() as Ptr<Ptr<u8>>, asyncSlots: nullPtr() as Ptr<usize>, asyncLabels: false, returnText: false, boundedReturn: false,
       parallelResult: 0,
       scopeBindings: nullPtr() as Ptr<usize>, scopeCount: 0, loopScopeCount: 0 };
     const rejected: Emission = { status: 1, header: false };
     let entry: Entry = { node: 0, valid: true };
-    if (kind <= 1 || kind == 6) { entry = entryPoint(root, kind != 1 || metrics); }
+    if (kind <= 1 || kind == 6) { entry = entryPoint(root, kind != 1 || metrics || !ptrIsNull(root.trace.gc)); }
     if (!entry.valid) { return rejected; }
     if (kind != 4 && kind != 5) {
       if (types.graph.collectModule != 0) {
@@ -5561,6 +5673,7 @@ fn emitProject(types: TypeContext, descriptor: i32, kind: i32, header: i32, metr
     }
     if (text.closures || (text.allocation && (text.arrows || text.callbacks))) { root.callbackAdapters = planCallbackAdapters(root); }
     let status = emitToDescriptor(types, root, entry.node, kind, marked, descriptor);
+    if (status == 0 && !ptrIsNull(root.trace.gc)) { status = verifyGc(types.graph, ptrRead(root.trace.gc), entry.node - 1); }
     if (status == 0 && attached) { status = emitToDescriptor(types, root, 0, 4, marked, header); }
     if (!ptrIsNull(root.symbols)) {
       for (let module: usize = 0; module < types.graph.moduleCount; module++) {
@@ -5582,12 +5695,20 @@ fn emitProject(types: TypeContext, descriptor: i32, kind: i32, header: i32, metr
 }
 
 // 0 executable C, 1 optional entry, 2 object, 3 dylib, 4 header, 5 XTS declarations, 6/7 split executable/dylib.
-export fn generateOutput(graph: Graph, descriptor: i32, kind: i32, header: i32, metrics: boolean): Emission {
-  unsafe(() => { return analyzeOutput(graph, descriptor, kind, header, metrics, false, false); });
+export fn generateOutput(graph: Graph, descriptor: i32, kind: i32, header: i32, metrics: boolean, noGc: boolean, noAlloc: boolean): Emission {
+  unsafe(() => { return analyzeOutput(graph, descriptor, kind, header, metrics, false, false, noGc, noAlloc); });
+}
+
+export fn checkNoGc(graph: Graph): i32 {
+  unsafe(() => { return analyzeOutput(graph, -1, 0, -1, false, false, true, true, false).status; });
+}
+
+export fn checkNoAlloc(graph: Graph): i32 {
+  unsafe(() => { return analyzeOutput(graph, -1, 0, -1, false, false, true, true, true).status; });
 }
 
 export fn explainAllocations(graph: Graph, json: boolean): i32 {
-  unsafe(() => { return analyzeOutput(graph, -1, 1, -1, false, true, json).status; });
+  unsafe(() => { return analyzeOutput(graph, -1, 1, -1, false, true, json, false, false).status; });
 }
 
 fn explainProject(types: TypeContext, json: boolean): Emission {
@@ -5605,7 +5726,7 @@ fn explainProject(types: TypeContext, json: boolean): Emission {
 }
 
 fn analyzeOutput(graph: Graph, descriptor: i32, kind: i32, header: i32, metrics: boolean,
-explain: boolean, json: boolean): Emission {
+explain: boolean, json: boolean, noGc: boolean, noAlloc: boolean): Emission {
   unsafe(() => {
     const bindings = bindProject(graph);
     let emission: Emission = { status: bindings.status, header: false };
@@ -5613,7 +5734,22 @@ explain: boolean, json: boolean): Emission {
       let types = startTypes(graph, bindings);
       emission.status = checkProjectTypes(addressOf(types));
       if (emission.status == 0) {
-        if (explain) { emission = explainProject(types, json); }
+        if (noGc || noAlloc) {
+          let sink = descriptor;
+          if (descriptor < 0) { sink = discardOutput(); }
+          if (sink < 0) { emission.status = 74; }
+          else {
+            let check = startGcCheck(types.graph, noAlloc);
+            let details = emptyReport();
+            details.gc = addressOf(check);
+            emission = emitProject(types, sink, kind, header, metrics, addressOf(details));
+            disposeGcCheck(check);
+            if (descriptor < 0) {
+              close(sink);
+              if (emission.status == 0) { writeCheckSuccess(types); }
+            }
+          }
+        } else if (explain) { emission = explainProject(types, json); }
         else { emission = emitProject(types, descriptor, kind, header, metrics, nullPtr() as Ptr<AllocationReport>); }
       }
       disposeTypes(types);
@@ -5627,7 +5763,7 @@ fn main(): i32 {
   unsafe(() => {
     const project = loadFromArguments("xts-emit-c");
     let status = project.status;
-    if (status == 0) { status = generateOutput(project.graph, 1, 0, -1, false).status; }
+    if (status == 0) { status = generateOutput(project.graph, 1, 0, -1, false, false, false).status; }
     disposeGraph(project.graph);
     return status;
   });

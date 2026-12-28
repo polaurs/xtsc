@@ -24,6 +24,17 @@ enum { xts_utf8 = CP_UTF8, xts_reject_invalid = WC_ERR_INVALID_CHARS };
 #include <io.h>
 #include <locale.h>
 
+// Platform setup is allocation-free. The normal entry then converts wide
+// arguments into a process-lifetime UTF-8 array. A strict --no-alloc entry
+// skips that conversion and uses the CRT's argv directly.
+static void xts_windows_prepare(void) {
+  _setmode(0, _O_BINARY);
+  _setmode(1, _O_BINARY);
+  _setmode(2, _O_BINARY);
+  setlocale(LC_CTYPE, ".UTF8");
+}
+
+#ifndef XTS_NO_ALLOC
 // Both emitters expose argv as NUL-terminated UTF-8, including empty arguments.
 // Keep the storage alive until process exit just like the CRT's argv.
 static char **xts_windows_argv;
@@ -32,10 +43,7 @@ static void xts_windows_free_arguments(void) {
 }
 
 static char **xts_windows_arguments(int *count) {
-  _setmode(0, _O_BINARY);
-  _setmode(1, _O_BINARY);
-  _setmode(2, _O_BINARY);
-  setlocale(LC_CTYPE, ".UTF8");
+  xts_windows_prepare();
   wchar_t **wide = CommandLineToArgvW(GetCommandLineW(), count);
   if (!wide) return NULL;
   // Windows limits the entire command line to 32767 UTF-16 code units.
@@ -64,5 +72,6 @@ static char **xts_windows_arguments(int *count) {
   LocalFree(wide);
   return args;
 }
+#endif
 
 #endif
