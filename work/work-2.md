@@ -421,3 +421,40 @@ v91-r3 已完成全局安装。静态报告通过 C 发射路径记录结果存�
 - 相同源码交替测量 11 对无缓存 C 生成，含进程启动和写出，不含 Clang 和链接，中位数 222.00 → 215.72 ms。编译器体积 1,325,656 → 1,342,504 字节。固定相同输入比较新旧 C 输出，已有的 84 份有效输入不变，新增借用示例的 C 有变化，越界负例仍被拒绝。两代及 ASan/UBSan 编译器对 85 个例子与编译器入口的报告或诊断一致。
 - 双路径 182 项输入一致，四份编译器 SHA-256 为 `6bedcd25ed21f11730ce29c3fdf55a4ef4da4f32ed8d8ebb351520f1ffae20cf`。完整门禁 82/82，388.152 秒。字符串借用、字符串返回、记录返回与回调返回在两代通过 ASan/UBSan。Rust 135/135，fmt 和 Clippy 通过。Windows 覆盖源码检查与 22 项 COFF 交叉编译通过，未做原生验证。
 - VSIX 0.1.78 的 10 个文件逐一核对，94 项测试全绿。VS Code 1.150.0 隔离宿主验证分配说明，宿主与启动器均返回 0。编译器与扩展已全局安装，仓库外冷热构建、关闭指标输出和 16,777,475 字节复制校验通过。已请求独立复核，尚未收到反馈。[基线](../bootstrap/results/2026-12-16-macos-arm64-v92.json)
+
+## 2026-12-16 · v93 · 静态无追踪 GC 检查
+
+以 v92-r1 为基线，确认可达调用、返回目标、未知调用及编译缓存中的无 GC 约束。
+
+### 2026-12-16 · v93-r2 验收与安装
+
+- 已将上一批提交 `191e0db` 推送至 GitHub `origin/main`，并核对远端指向。本批 v93 留在工作区。
+- [入口可达性分析](../compiler/no_gc.xts)按发射时选定的直接目标和实际存储决策建图。支持 `--no-gc` 检查、运行、整程序与分模块构建。拒绝未知调用或可能需要托管存储的操作，附有源码位置的最短调用链。通过时不发射追踪回收器。手动编辑器检查沿调用链定位。
+- r1 通过 83 项后只调整三个新增表达式的缩进。r2 无新增格式或 lint 问题。从 v92-r1 和固定 seed 重建的 184 项源码摘要以 `5b41895c75b9` 开头，四份编译器摘要均以 `623a07486715` 开头。r2 完整门禁 83/83，耗时 426.44 秒。核对本机源码、套件脚本、验收脚本与四组产物。
+- 双代 [专项](../bootstrap/verify_no_gc.py) 的 ASan 与 UBSan 均通过。两代及插桩构建对 87 份输入给出一致的检查输出。额外验证了 193 层调用、短路径优先、常量假分支和未引用函数。普通模式的 86 份有效 C 输出与 v92 一致。
+- 26 个程序通过检查且受检 C 中无追踪回收入口。实际对比普通与受检程序的标准输出和退出状态，24 个正常结束的程序均无回收、最终堆用量为 0。两个运行时陷阱按预期触发。局部集合累计分配 65,444,000 字节。无动态分配需单独判定。
+- 在 macOS arm64 上，普通和受检 [定时器示例](../examples/no-gc.xts) 均输出 `7890`。两份 Release 可执行文件分别为 52,104 和 51,640 字节，未启用运行时统计，未额外去符号。预热一次后交替测 21 对 `--check --json`，耗时中位数分别为 7.19 和 7.85 ms，含启动进程与读取结果。检查耗时与导入图及发射范围有关。 同一份驱动源码交替测 11 对普通模式无缓存 C 发射，v92 和 v93 的中位数分别为 192.70 和 195.85 ms，不含 Clang 和链接。
+- Rust 135/135，fmt 和 Clippy 通过。Windows 覆盖源码检查与 23 项 COFF 交叉编译通过，其中五个示例使用受检模式，未做 Windows 原生运行。扩展 0.1.79 通过 96 项测试，真实 VS Code 1.150.0 宿主验证违规诊断、调用点和普通检查清理。已安装编译器和扩展，仓库外冷热增量构建、诊断、缓存切换和 16,777,475 字节复制校验通过。独立复核待反馈。[基线](../bootstrap/results/2026-12-16-macos-arm64-v93.json)
+
+## 2026-12-18 · v94 · `--no-alloc`
+
+以 v93-r2 为基线，复用入口可达图和 C 发射时的存储决策，增加更严格的无动态分配检查。
+
+### v94-r1 交付与验收
+
+- [入口可达性与分配检查](../compiler/no_gc.xts)在原有图上增加严格模式：`conditional`、`dynamic` 和 `unknown` 实际分配位置在 `--no-alloc` 下拒绝，诊断代码为 `no_alloc_violation`，消息以 `--no-alloc:` 开头，沿用最短调用链。`--no-gc` 的确定性释放语义保持不变。内部原生无分配契约覆盖标量数学、时钟/休眠、字符串查询和整数解析、向调用方缓冲区写入 UTF-8、`bytes.at` 和 `prof` 计数；用户原生和间接调用仍需证明。
+- [分配报告](../compiler/allocation_report.xts)、驱动和 Windows 覆盖层加入严格模式。整程序、`run`、`--emit=c`、`--check [--json]` 均支持 `--no-alloc`，普通/`--no-gc`/`--no-alloc` 的 C/ABI 和分模块缓存键分离。检查失败不覆盖已有产物或写入成功缓存。Windows 严格入口通过 `XTS_NO_ALLOC` 跳过需要分配的 UTF-8 参数转换，只执行无分配的入口准备。
+- [无动态分配示例](../examples/no-alloc.xts)覆盖固定数组、标量记录、递归、纯数学、字符串查询、时钟、`prof` 计数和无分配休眠。Release 运行输出 `xts`、`10`、`9`、`3`、`9`、`true`、`1`、`true`、`true`、`true`、`true`、`0`，`--metrics` 的 `allocatedBytes`、`heapUsed`、`objectAllocations` 和 GC 计数均为 0。两代及 ASan/UBSan 编译器均通过 [专项](../bootstrap/verify_no_alloc.py)，覆盖字符串拼接、JSON、Map、任务、定时器、文件/网络、未知原生和间接调用拒绝，以及三种模式缓存隔离和旧产物保护。
+- 双路径 185 项源码摘要为 `b1cd6e39c3775c687cd6aa9d78590249382ea56a450e0f7802c32dd9b7bfba91`，四份编译器 SHA-256 为 `5ddbe2459936089d152559752e718a908de3d131b8cb9291bc08f2acbfa3c9ef`。从 v93-r2 和固定 `seed-v3-switch` 重建均成功。完整门禁 84/84，耗时 433.409 秒。Rust 135/135，fmt 和 Clippy 通过；普通模式的已有 C 输出未改变。
+- 61 对交替检查 `examples/no-alloc.xts` 的 `--check --json` 中位数：普通 10.919 ms、`--no-gc` 13.395 ms、`--no-alloc` 13.493 ms，包含进程启动与 JSON 输出；Release 体积三者为 51,304 字节。`async-lifetime.xts` 普通与 `--no-gc` 体积为 53,192 和 36,376 字节。
+- 扩展 0.1.80 通过 98 项 Node 测试，并在 VS Code 1.151.0 真实隔离宿主中验证 `XTS: Check No Alloc`、`no_alloc_violation` 调用链和普通检查清除旧诊断；VSIX 10 个文件逐字节核对。已全局安装 v94-r1 和扩展 0.1.80，仓库外冷热增量构建、模式切换、无分配统计和 16,777,475 字节复制校验通过。Windows 覆盖层 `--check` 成功，驱动及 22 个示例完成 23 个 x64 COFF 目标交叉编译；未做 Windows 原生运行。独立复核待反馈。见[验收记录](../bootstrap/results/2026-12-18-macos-arm64-v94.json)。
+
+## 2026-12-18 · v95 · 有界无分配证明
+
+### v95-r1 交付与验收
+
+- 新增 [bounded_storage.xts](../compiler/bounded_storage.xts)：对不可变局部字符串模板/拼接计算 UTF-16 上界（数字、整数和布尔文本按 32 个码元上限），对固定 `Array<u8, N>`（N <= 128）、`bytes.fromUtf8`（UTF-8 <= 128 字节）、有界 `bytes.slice` 和 `bytes.concat` 计算 Buffer 上界；沿不可变别名和直接有界同步函数返回值传播。只有当前调用点确实传入局部 `xts_local_string` 时才放宽 `--no-alloc`，超过上界、未知参数、可变绑定、捕获逃逸、`bytes.toUtf8`、`strings.substring`/`trim`、动态集合、JSON、任务、定时器、文件和网络仍拒绝。普通构建、`--no-gc` 和 `--explain-alloc` 报告保持不变。
+- [no-alloc-bounded.xts](../examples/no-alloc-bounded.xts) 覆盖字符串模板、数字格式化、函数返回、Buffer 固定数组构造、`fromUtf8`、`slice` 和 `concat`，输出 `xitem-7`、`2`、`5`、`4`，`--no-alloc --metrics` 的 `allocatedBytes`、`heapUsed`、`objectAllocations` 和 GC 次数均为 0。`verify_no_alloc.py` 覆盖 64 码元/128 字节边界、局部别名、函数返回、超限/未知参数反例和三种缓存隔离；两代及 ASan/UBSan 通过。另将 `string-borrow.xts`、`local-storage.xts` 的局部有界路径纳入正例。
+- 双路径 187 项源码摘要为 `bf6e64795331fa5cbcf19fce93a5451c82dc35072c0ac39dec99472b696ca192`，四份编译器 SHA-256 为 `6b2d588c4fb34d3e0433c49e626dbfe31143a3e36706970c8c4ae8776da5fbb6`。完整门禁 84/84，耗时 449.648 秒。Rust 135/135，fmt 和 Clippy 通过。89 份普通模式 C 输出和 `--explain-alloc` 输出与 v94-r1 逐字节一致。
+- 61 对交替 `examples/no-alloc-bounded.xts` 的 `--check --json` 中位数：普通 9.456 ms、`--no-gc` 11.947 ms、`--no-alloc` 11.685 ms，包含进程启动和 JSON 输出；Release 体积三者均为 50,792 字节。
+- 扩展 0.1.81 通过 98 项 Node 测试，VS Code 1.151.0 真实隔离宿主验证 `no_alloc_violation` 与普通检查清理。已全局安装 v95-r1 和 0.1.81；仓库外验证有界示例零分配、冷热增量构建、模式切换和 16,777,475 字节复制。Windows 覆盖层 `--check` 成功，驱动及 23 个示例完成 24 个 x64 COFF 目标交叉编译，未做 Windows 原生运行。独立复核待反馈。[验收记录](../bootstrap/results/2026-12-18-macos-arm64-v95.json)

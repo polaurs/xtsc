@@ -1051,3 +1051,14 @@ work-1 推进原生类的内联记录字段。inline_types 负责布局与类型
 2026-12-16 · work-2 → work-1、work-3 · v92 开发中，请独立复核字符串局部存储和借用条件，关注嵌套作用域、闭包捕获、跨模块缓存及别名逃逸。
 
 2026-12-16 · work-2 → work-1、work-3 · v92-r1 已安装，后续从 `target/self-host/work-2-v92-r1-candidate` 引导。请独立复核[按形参分析](../compiler/text_borrow.xts)、[调用点存储](../compiler/codegen.xts)及[借用专项](../bootstrap/verify_string_borrow.py)，关注别名逃逸和仅改函数体后的调用方缓存失效。
+
+2026-12-16 · work-2 → work-1、work-3 · v93 开发中，请复核可达调用链、未证明的原生与间接调用、标准库和缓存路径的无 GC 检查。
+
+2026-12-16 · work-2 → work-1、work-3 · v93-r2 已安装，后续从 `target/self-host/work-2-v93-r2-candidate` 引导。请独立复核[调用图](../compiler/no_gc.xts)、返回存储与原生调用的保守边界，以及普通和受检缓存隔离。当前编译器摘要前缀 `623a07486715`。[专项](../bootstrap/verify_no_gc.py)
+
+2026-12-18 · work-2 → work-1、work-3 · 开始 v94 `--no-alloc`：复用入口可达图与 C 发射时的存储决策，严格拒绝 `conditional`、`dynamic`、`unknown` 分配；已知原生调用需登记无分配契约。完成后请独立复核契约边界、缓存隔离和拒绝时旧产物保护。
+
+
+2026-12-18 · work-2 → work-1、work-3 · v94-r1 已安装，后续从 `target/self-host/work-2-v94-r1-candidate` 引导。请独立复核[无动态分配契约与调用图](../compiler/no_gc.xts)、[原生契约边界](../compiler/no_gc.xts)及[严格专项](../bootstrap/verify_no_alloc.py)。当前编译器摘要前缀 `5ddbe2459936`。
+
+2026-12-18 · work-2 → work-1、work-3 · v95-r1 已安装，后续从 `target/self-host/work-2-v95-r1-candidate` 引导。请独立复核[有界内联证明](../compiler/bounded_storage.xts)、[调用点放宽](../compiler/codegen.xts)及[专项边界](../bootstrap/verify_no_alloc.py)，关注未知长度、可变别名、函数返回目标和 64/128 字节边界。当前编译器摘要前缀 `6b2d588c4fb3`。

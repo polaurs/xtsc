@@ -21,3 +21,7 @@
 3. 更新扩展版本，用 `editors/vscode/package-vsix.sh` 构建 VSIX，安装到当前用户的 VS Code。核对已安装版本，用代表样例验证安装结果并记录验收。语法变更完成时一并交付编译器和扩展。
 
 [扩展安装说明](../editors/vscode/README.md#install) · [配套验收命令](../bootstrap/README.md#离线自编与复用-stage2)
+
+## 内存所有权与特化 profile 规划
+
+2026-12-18 讨论的未实现语言和运行时能力已记录在[路线图的内存所有权、动态长度与嵌入式 profile 计划](../docs/roadmap.md#ownership-profiles)：`--no-alloc` 作为 OS/MCU/嵌入式等内存严格场景的可选 profile，保留单一编译器；动态长度字符串和 `v_object` 通过 `--no-gc` 下的 Arena/所有权/引用计数路线推进；HTTP query/header 借用视图、请求级 Arena、流式 body 和 freestanding 目标按该节的验收顺序执行。普通模式仍是默认，不强制 `--no-alloc`。

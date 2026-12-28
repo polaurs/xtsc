@@ -434,6 +434,8 @@ run from the workspace folder.
 
 ## Commands
 
+- `XTS: Check No GC` runs `xtsc --no-gc --check --json` on the saved executable entry with the configured standard library. Requires v93. The Problems view shows the failing site and links to callers from `main`. Run `XTS: Check Current File` to return to normal diagnostics. Automatic checks keep their default behavior. To enforce the contract when building an executable, pass `--no-gc` to the build or run command.
+- `XTS: Check No Alloc` runs `xtsc --no-alloc --check --json` on the saved executable entry with the configured standard library. Requires v94; v95 adds static proofs for bounded inline strings and Buffer operations. It is stricter than the no-GC check: conditional, dynamic and unknown allocations are rejected, while proven stack-only operations and verified allocation-free standard-library calls pass. The Problems view shows the failing site and links to callers from `main`. Run `XTS: Check Current File` to return to normal diagnostics. Automatic checks keep their default behavior. To enforce the contract when building an executable, pass `--no-alloc` to the build or run command.
 - `XTS: Explain Allocations` runs `xtsc --explain-alloc` on the saved file and displays source locations, storage choices and release rules in XTS Output. It uses the configured compiler and `--std` path. It runs only on request and never launches the program. Requires v91 or newer. From v92, `string-borrow -> borrowed` means a checked synchronous parameter only reads the string during the call. This site covers argument passing. Check the producer separately (`string-result` or `string-join`) and run with `--metrics` for actual allocations.
 
 - `XTS: Check Current File` runs an immediate JSON check.

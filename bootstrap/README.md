@@ -54,8 +54,8 @@ npm test --prefix editors/vscode
 
 ```powershell
 # 从含 fs.stat、文件流和工作任务 I/O 的源码构建新包。$archive 是上文 LLVM-MinGW 压缩包的路径。
-py -3 bootstrap/self_host.py --llvm-mingw $archive --output dist/xtsc-windows-x64-v92
-$env:XTSC_TEST_BUNDLE = (Resolve-Path .\dist\xtsc-windows-x64-v92).Path
+py -3 bootstrap/self_host.py --llvm-mingw $archive --output dist/xtsc-windows-x64-v95
+$env:XTSC_TEST_BUNDLE = (Resolve-Path .\dist\xtsc-windows-x64-v95).Path
 py -3 bootstrap/test_standard_library.py -v
 py -3 bootstrap/verify_path.py --bundle $env:XTSC_TEST_BUNDLE
 py -3 bootstrap/verify_os_context.py --bundle $env:XTSC_TEST_BUNDLE
@@ -101,6 +101,12 @@ v91 的[静态分配专项](verify_explain_alloc.py)核对文本与 JSON、导�
 
 v92 的[字符串借用专项](verify_string_borrow.py)核对参数独立性、不可变别名、重载、泛型转发、UTF-16 边界、逃逸和仅改函数体时的缓存失效。在真实宿主输出中核对 `stringBorrow` 为 `string-borrow -> borrowed`。在空闲 macOS 主机执行 `python3 -B bench/string_borrow.py --previous target/self-host/work-2-v91-r3-candidate --candidate target/self-host/work-2-v92-r1-candidate --output target/string-borrow.json`，比较相同输入的直接读取和跨函数调用。运行指标在计时进程外采集。
 
+v93 的[无追踪 GC 专项](verify_no_gc.py)核对入口可达性、递归、未验证调用、确定性分配、受检与普通缓存隔离，以及失败时原有产物保持不变。通过 `--sanitize` 对生成的 C 执行 ASan 和 UBSan。用真实宿主执行 **XTS: Check No GC**，核对 `noGc` 为 `no_gc_violation`、相关调用点可定位，普通检查清除该诊断。
+
+v94 的[无动态分配专项](verify_no_alloc.py)核对严格入口检查、允许的无分配原生调用、字符串拼接/集合/任务/定时器/未知调用的拒绝、调用链、三种构建缓存隔离，以及失败时原有产物保持不变。通过 `--sanitize` 对正例生成的 C 执行 ASan 和 UBSan。真实宿主执行 **XTS: Check No Alloc**，核对 `noAlloc` 为 `no_alloc_violation` 并清除普通检查后的旧诊断。
+
+v95 为 `--no-alloc` 增加有界内联证明：不超过 64 个 UTF-16 码元的局部不可变字符串拼接/模板、不超过 128 字节的固定数组和 `bytes.fromUtf8`/`slice`/`concat`，以及有界直接函数返回可通过检查并运行时零分配；超长、未知参数和逃逸仍拒绝。
+
 v88 的[借用与最后使用点专项](verify_callback_borrow.py)验证逐参数借用、静态泛型、间接调用、跨模块缓存失效、嵌套分支和循环、别名、跨挂起读取与异步写入完成后的释放。[基准复现](../docs/performance-v88.md)
 
 v87 的[局部闭包专项](verify_local_closure.py)用两代编译器分别检查普通和分模块构建。验证局部调用、共享写入、泛型实例、循环、跨作用域保存、记录简写字段、取地址、32 和 33 个捕获的边界，以及更改函数体后的缓存失效。使用 `--sanitize` 时还会检测作用域退出和函数返回后的非法访问。
@@ -119,25 +125,27 @@ v81 新增[文件生命周期专项](verify_file_lifetime.py)，覆盖 256 次�
 
 ```sh
 export XTSC_CC=/opt/homebrew/opt/llvm/bin/clang
-python3 bootstrap/verify_fs_stream.py --bundle target/self-host/work-2-v92-r1-candidate --sanitize
-python3 bootstrap/verify_file_lifetime.py --bundle target/self-host/work-2-v92-r1-candidate --sanitize
-python3 bootstrap/verify_prof.py --bundle target/self-host/work-2-v92-r1-candidate --sanitize
-python3 bootstrap/verify_string_return.py --bundle target/self-host/work-2-v92-r1-candidate --sanitize
-python3 bootstrap/verify_scoped_storage.py --bundle target/self-host/work-2-v92-r1-candidate --sanitize
-python3 bootstrap/verify_buffer_return.py --bundle target/self-host/work-2-v92-r1-candidate --sanitize
-python3 bootstrap/verify_record_return.py --bundle target/self-host/work-2-v92-r1-candidate --sanitize
-python3 bootstrap/verify_local_closure.py --bundle target/self-host/work-2-v92-r1-candidate --sanitize
-python3 bootstrap/verify_callback_borrow.py --bundle target/self-host/work-2-v92-r1-candidate --sanitize
-python3 bootstrap/verify_callback_return.py --bundle target/self-host/work-2-v92-r1-candidate --sanitize
-python3 bootstrap/verify_task_io.py --bundle target/self-host/work-2-v92-r1-candidate --sanitize
-python3 bootstrap/verify_async_lifetime.py --bundle target/self-host/work-2-v92-r1-candidate --sanitize
-python3 bootstrap/verify_explain_alloc.py --bundle target/self-host/work-2-v92-r1-candidate
-python3 bootstrap/verify_string_borrow.py --bundle target/self-host/work-2-v92-r1-candidate --sanitize
+python3 bootstrap/verify_fs_stream.py --bundle target/self-host/work-2-v95-r1-candidate --sanitize
+python3 bootstrap/verify_file_lifetime.py --bundle target/self-host/work-2-v95-r1-candidate --sanitize
+python3 bootstrap/verify_prof.py --bundle target/self-host/work-2-v95-r1-candidate --sanitize
+python3 bootstrap/verify_string_return.py --bundle target/self-host/work-2-v95-r1-candidate --sanitize
+python3 bootstrap/verify_scoped_storage.py --bundle target/self-host/work-2-v95-r1-candidate --sanitize
+python3 bootstrap/verify_buffer_return.py --bundle target/self-host/work-2-v95-r1-candidate --sanitize
+python3 bootstrap/verify_record_return.py --bundle target/self-host/work-2-v95-r1-candidate --sanitize
+python3 bootstrap/verify_local_closure.py --bundle target/self-host/work-2-v95-r1-candidate --sanitize
+python3 bootstrap/verify_callback_borrow.py --bundle target/self-host/work-2-v95-r1-candidate --sanitize
+python3 bootstrap/verify_callback_return.py --bundle target/self-host/work-2-v95-r1-candidate --sanitize
+python3 bootstrap/verify_task_io.py --bundle target/self-host/work-2-v95-r1-candidate --sanitize
+python3 bootstrap/verify_async_lifetime.py --bundle target/self-host/work-2-v95-r1-candidate --sanitize
+python3 bootstrap/verify_explain_alloc.py --bundle target/self-host/work-2-v95-r1-candidate
+python3 bootstrap/verify_string_borrow.py --bundle target/self-host/work-2-v95-r1-candidate --sanitize
+python3 bootstrap/verify_no_gc.py --bundle target/self-host/work-2-v95-r1-candidate --sanitize
+python3 bootstrap/verify_no_alloc.py --bundle target/self-host/work-2-v95-r1-candidate --sanitize
 ```
 
 路径和进程信息专项使用两代编译器覆盖整程序与分模块构建。注册表测试在临时目录复制编译器源码并追加 28 个模块，检查别名先于隐式 `std`、组合与直接导入、补全、实际编译对象数和缓存命中。切换 `--std` 后，即使源码路径与依赖边不变，C/ABI 缓存也应区分普通模块与标准模块。临时模块不会写入便携包。
 
-下文的 VS Code 隔离宿主步骤也可用于这个版本。扩展版本使用 `0.1.78`，测试入口改为 `editors/vscode/test/standard-host.js`，在 `workspace/xts-std-*/result.json` 检查子模块补全、导入编辑、类型拼写和真实定义路径。宿主会验证回调返回记录的字段补全、同步回调的调用跳转、模块函数返回的 Buffer 成员补全、局部闭包的 `: () => usize` 推导提示、普通记录返回函数跳转、`text: string` 字段补全、Buffer 返回值的 `length` 字段提示和函数跳转、集合别名的 `get` 签名、`render(i).length` 到原声明的跳转、`prof` 三个采样函数的补全与定义跳转、文件流 `read` 方法提示、`bytes`、`fs` 的组合导入，以及 `fromUtf8`、`readText`、`writeText`、两个 `readBytes` 重载、`writeBytes`、`fileSize` 的两种路径重载、`listDirectory` 的两个安全重载以及 `stat`、`FileStream`、`createReadableStream`、`readAsync` 和带长度的 `writeAsync` 的声明跳转位置。
+下文的 VS Code 隔离宿主步骤也可用于这个版本。扩展版本使用 `0.1.81`，测试入口改为 `editors/vscode/test/standard-host.js`，在 `workspace/xts-std-*/result.json` 检查子模块补全、导入编辑、类型拼写和真实定义路径。宿主会验证回调返回记录的字段补全、同步回调的调用跳转、模块函数返回的 Buffer 成员补全、局部闭包的 `: () => usize` 推导提示、普通记录返回函数跳转、`text: string` 字段补全、Buffer 返回值的 `length` 字段提示和函数跳转、集合别名的 `get` 签名、`render(i).length` 到原声明的跳转、`prof` 三个采样函数的补全与定义跳转、文件流 `read` 方法提示、`bytes`、`fs` 的组合导入，以及 `fromUtf8`、`readText`、`writeText`、两个 `readBytes` 重载、`writeBytes`、`fileSize` 的两种路径重载、`listDirectory` 的两个安全重载以及 `stat`、`FileStream`、`createReadableStream`、`readAsync` 和带长度的 `writeAsync` 的声明跳转位置。无 GC 和无动态分配命令的结果分别记录为 `noGc` 和 `noAlloc`。
 
 ### Windows 离线恢复
 
@@ -401,7 +409,7 @@ XTSC_TEST_BUNDLE=target/self-host/next node --test editors/vscode/test/*.test.js
 已验收的构建包可用 `install.py` 安装到当前用户目录。安装器校验资源标记和 `report.json` 中的 stage2 摘要，复制完整包到 `~/.local/share/xtsc/versions/`，切换 `current`，并建立 `~/.local/bin/xtsc`。随后用安装后的路径执行一次包资源检查。
 
 ```sh
-python3 -B bootstrap/install.py --bundle target/self-host/work-2-v92-r1-candidate
+python3 -B bootstrap/install.py --bundle target/self-host/work-2-v95-r1-candidate
 xtsc --check --json examples/main.xts
 ```
 
@@ -410,18 +418,18 @@ xtsc --check --json examples/main.xts
 将 VS Code 的 `staticTs.compilerPath` 指向包内 `stage2/xtsc` 即可使用诊断、类型提示和命名空间补全。Rust 工作区构建、macOS v78 及以上自举包和[当前 Windows 自举包](#windows-常驻检查服务)提供常驻 `xtsc check-server`，旧版 stage2 不支持时自动回退到单次命令。可用以下命令验收资源的查找、覆盖和回退行为。
 
 ```sh
-python3 bootstrap/verify_bundle_resources.py target/self-host/work-2-v92-r1-candidate
+python3 bootstrap/verify_bundle_resources.py target/self-host/work-2-v95-r1-candidate
 ```
 
 ## 发布候选本机验收
 
-候选验收对照上一版包、由上一版重建的候选包以及由固定 seed 引导的恢复包。主脚本默认并行执行互相独立的套件，保留串行时的套件顺序、断言和报告结构。参考编译器用于词法、类型检查、C 生成、switch 和系统 API 差分。门禁在系统 PATH 中运行，显式选择 Clang 和 Node。[macOS 双路径基线](results/2026-12-16-macos-arm64-v92.json)
+候选验收对照上一版包、由上一版重建的候选包以及由固定 seed 引导的恢复包。主脚本默认并行执行互相独立的套件，保留串行时的套件顺序、断言和报告结构。参考编译器用于词法、类型检查、C 生成、switch 和系统 API 差分。门禁在系统 PATH 中运行，显式选择 Clang 和 Node。[macOS 双路径基线](results/2026-12-18-macos-arm64-v95.json)
 
 ```sh
 XTSC_CC=/opt/homebrew/opt/llvm/bin/clang python3 -B bootstrap/verify_candidate.py \
-  --previous target/self-host/work-2-v91-r3-candidate \
-  --candidate target/self-host/work-2-v92-r1-candidate \
-  --recovery target/self-host/work-2-v92-r1-recovery \
+  --previous target/self-host/work-2-v94-r1-candidate \
+  --candidate target/self-host/work-2-v95-r1-candidate \
+  --recovery target/self-host/work-2-v95-r1-recovery \
   --reference target/work-18-v65-reference/release/xtsc \
   --jobs 4 --output target/self-host/next-acceptance.json
 ```

@@ -455,3 +455,13 @@ work-19 完成 Windows 安全目录枚举、集合结果类型检查与 VS Code 
 - 2026-12-16 · work-2 · 开始 v92，推进具名函数字符串形参的借用分析。
 
 - 2026-12-16 · work-2 · v92-r1 已全局安装。同步只读字符串形参支持逐参数借用。`measure(text)` 5 万次累计托管分配从 977,780 字节降至 0。完整门禁 82/82，扩展 0.1.78，编辑器 94/94。[示例](../examples/string-borrow.xts) · [验收](../bootstrap/results/2026-12-16-macos-arm64-v92.json)
+
+- 2026-12-16 · work-2 · 开始 v93，推进 `--no-gc` 编译期检查。
+
+2026-12-16 · work-2 · v93-r2 已安装，新增 [`--no-gc`](../docs/spec.md#无追踪-gc-检查) 与 VS Code 0.1.79 的 **XTS: Check No GC**。入口可达性检查提供调用链，通过后移除追踪回收器，保留可确定释放的动态分配。双路径四份编译器一致，完整门禁 83/83，扩展 96/96，Rust 135/135。Windows 仅交叉编译。[记录](../bootstrap/results/2026-12-16-macos-arm64-v93.json)
+
+2026-12-18 · work-2 · v94-r1 已全局安装。新增 [`--no-alloc`](../docs/spec.md#无动态分配检查) 与 VS Code 0.1.80 的 **XTS: Check No Alloc**。严格检查复用入口可达图，拒绝条件/动态/未知分配并登记无分配原生契约；示例运行时分配、堆用量和对象分配均为 0。完整门禁 84/84，编辑器 98/98，Rust 135/135，双路径 185 项输入与四份编译器一致。Windows 仅交叉编译。[记录](../bootstrap/results/2026-12-18-macos-arm64-v94.json)
+
+2026-12-18 · work-2 · v95-r1 已全局安装。为 `--no-alloc` 增加有界内联证明：局部不可变字符串模板/拼接（<=64 UTF-16 码元）、固定数组（<=128 字节）、有界 `bytes.fromUtf8`/`slice`/`concat` 和直接有界函数返回可通过并运行时零分配；超长、未知参数、逃逸和未证明路径仍拒绝。完整门禁 84/84，编辑器 98/98，Rust 135/135，双路径 187 项输入与四份编译器一致。Windows 仅交叉编译。[记录](../bootstrap/results/2026-12-18-macos-arm64-v95.json)
+
+2026-12-18 · work-2 · 将内存所有权与嵌入式 profile 规划记录到 [路线图](../docs/roadmap.md#ownership-profiles) 和 [协作计划](../work/plan.md#内存所有权与特化-profile-规划)：明确 `--no-alloc` 为可选特化 profile，动态字符串/`v_object` 走 `--no-gc` + Arena/所有权，HTTP 增加借用视图、请求级 Arena 和流式 body，嵌入式目标单独验收。

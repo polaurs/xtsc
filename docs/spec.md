@@ -434,7 +434,7 @@ HTTP 的同步编码函数在返回前已将正文写入独立的字节缓冲区
 
 ### 2.3 内存、借用和检查
 
-- 值类型可以位于栈、静态区或调用者提供的存储。编译器维护布局、大小和对齐。热路径通过固定布局和无分配 API 表达。全程序无追踪 GC 和无分配检查是后续目标，当前尚未提供此类构建保证。
+- 值类型可以位于栈、静态区或调用者提供的存储。编译器维护布局、大小和对齐。热路径通过固定布局和无分配 API 表达。全程序无追踪 GC（`--no-gc`）和严格无动态分配（`--no-alloc`）检查已提供。前者允许作用域内确定性释放，后者拒绝当前存储规划可能进行的动态分配。
 - `Slice<T>` 是由编译器或可信运行库构造的只读有界借用，`MutSlice<T>` 是独占写借用。两者的长度在借用期间固定。首版只支持词法作用域内的借用。切片可以传给已验证的原生函数作为参数，返回切片、将其保存到作用域外或从安全代码构造任意地址的切片都会报错。存储在借用结束前保持有效。
 - 具名记录可用 `readonly body: Slice<u8>` 等字段把只读借用与其他参数一起传给同步 XTS 函数。调用端写 `item({ head, body })`，其中 `{ head, body }` 等同于 `{ head: head, body: body }`。简写也适用于普通记录，可与显式字段混用，仍需提供全部必需字段。借用记录可作为形参转交给另一同步函数，在 C 中只复制切片描述符。记录本身限于同步参数，编译器拒绝局部保存、返回、闭包捕获、异步形参、嵌套记录和 C ABI 导出。[示例](../examples/borrowed-request.xts)
 - 当前 `MutSlice<T>` 从原生调用方提供的缓冲区进入 XTS。XTS 自举编译器将局部绑定视为重借用，原绑定在该作用域结束前不可访问。作为函数参数传递时，重借用在进入被调用函数时生效，到返回时结束。同一个切片不能传给同一次调用的多个可写参数。固定数组到切片的通用隐式转换只支持 `Slice<T>`。标准库 `fs.readInto` 另允许在调用期间独占借用可写的局部定长字节数组。
@@ -644,7 +644,7 @@ async fn main(): Promise<i32> {
 
 ### 2.12 异步 TCP 收发
 
-macOS arm64 和 Windows x64 已验证 `const result = await net.connectAsync(endpoint)` 和 `const result = await net.connectAsync(endpoint, timeoutMs)`。两种形式均接受 `Ipv4Endpoint` 或 `Ipv6Endpoint`，复用同步连接的地址校验和错误码。参数从左到右各求值一次。调用方必须绑定 `StreamResult`。成功后通过 `result.stream` 收发并负责关闭。省略 `await` 会报 `async_call_requires_await`，直接丢弃结果会报 `async_connect_requires_binding`。该操作限事件循环，工作池任务目前只允许等待定时器。
+macOS arm64 和 Windows x64 已验证 `const result = await net.connectAsync(endpoint)` 和 `const result = await net.connectAsync(endpoint, timeoutMs)`。两种形式均接受 `Ipv4Endpoint` 或 `Ipv6Endpoint`，复用同步连接的地址校验和错误码。参数从左到右各求值一次。调用方必须绑定 `StreamResult`。成功后通过 `result.stream` 收发并负责关闭。省略 `await` 会报 `async_call_requires_await`，直接丢弃结果会报 `async_connect_requires_binding`。连接操作在入口事件循环中执行。打开后的流可传给工作任务，支持范围见[提交并行计算任务](#提交并行计算任务)。
 
 `timeoutMs` 是 `u32` 毫秒数。省略时遵循系统连接超时。传入 0 仍会尝试一次非阻塞连接，需要等待时立即返回 7。无效端点返回 1，拒绝连接返回 5。等待期间若截止时间与就绪同时到达，超时优先。失败和超时由运行库关闭套接字，成功后沿用 `TcpStream` 的关闭规则。仅接受数字地址。[回环示例](../examples/net-async-connect.xts) · [验收脚本](../bootstrap/verify_async_connect.py)
 
@@ -776,6 +776,10 @@ xtsc run main.xts --release -- arg1 "arg with spaces"
 xtsc run examples/prof.xts --metrics
 xtsc examples/explain-alloc.xts --explain-alloc
 xtsc examples/explain-alloc.xts --explain-alloc --json
+xtsc examples/no-gc.xts --no-gc --check --json
+xtsc run examples/no-gc.xts --no-gc --release --metrics
+xtsc examples/no-alloc.xts --no-alloc --check --json
+xtsc run examples/no-alloc.xts --no-alloc --release --metrics
 xtsc -c core.xts -o core.o
 xtsc api.xts --emit=dylib -o libapi.dylib
 xtsc api.xts --emit=decl -o libapi.d.xts
@@ -857,6 +861,54 @@ Rust CLI 与 XTS 自举驱动均提供 `fmt` 和 `lint`，使用同一 JSON 协�
 `--complete <byte-offset> --json` 从 stdin 读取编辑器缓冲区，以传入的文件路径解析相对导入。偏移量从 0 开始，以 UTF-8 字节计。光标位于导入命名空间的成员位置时，输出 `{ "version": 1, "items": [{ "name": "print", "signatures": [...] }] }`，每个导出函数一项。成员补全接受未写完的调用，无需代码生成或链接。
 
 `--definition <byte-offset> --json` 以已存在的 `.xts` 路径为入口，从 stdin 读取当前缓冲区，以磁盘上的依赖文件解析相对导入。光标落在已绑定的函数调用名称内时，返回 `{ "version": 1, "definitions": [{ "path": "/absolute/file.xts", "start": 20, "end": 25 }] }`。范围指向匹配重载的声明名称，以 UTF-8 字节计，包含 `start` 且排除 `end`。在 `await os.sleep(10)` 中查询 `sleep` 会定位到标准库 `os.xts` 的声明。未找到目标时返回空数组。查询无需生成代码或链接。
+
+#### 无追踪 GC 检查
+
+`--no-gc` 要求原生 XTS 程序从 `main` 出发的可达调用不依赖追踪回收。检查通过时，整程序和分模块构建都省去 `XTS_GC_COLLECTOR`、`runtime/gc.c` 和入口的 `xts_gc_begin/end`。普通构建沿用原有策略。作用域结束时确定释放的长字符串、Buffer、集合桶，以及由运行时管理生命周期的任务和定时器仍可动态分配。该选项不能保证零分配。
+
+- `xtsc entry.xts --no-gc --check [--json]` 返回版本 1 的 JSON。检查复用类型检查和 C 发射时的存储选择，向系统空设备写入 C，不启动 Clang、不写构建缓存。成功保留常规诊断、类型提示与调用信息。
+- 构建可执行文件、`run` 和 `--emit=c` 时须再次显式传入 `--no-gc`。允许 `--metrics` 和增量构建。缓存区分普通和受检模式。检查失败不覆盖已有产物或写入成功缓存。
+- 要求有合法的 `main`，包括仅发射 C 的情况。不能与 TypeScript 输入、`--link`、库、原生对象、头文件、声明输出、补全、定义跳转或 `--explain-alloc` 组合。参数冲突返回 2，入口或类型错误保留原诊断。
+
+编译器对重载选择和泛型实例化后的直接调用建图，包含跨模块函数、方法、构造器和已知的异步调用。从入口广度优先遍历，每个函数体只访问一次。没有从入口调用的函数不参与此项判定，仍须通过类型检查。函数内不按实参和条件值排除分支。可能进入托管区的返回值、字段和捕获，无法解析的间接调用，未经验证的原生调用和部分 I/O 操作均保守拒绝。
+
+首次发现违规时返回 1。诊断 `code` 为 `no_gc_violation`，主位置指向违规表达式，`message` 给出原因。`callChain` 按入口到违规函数的顺序列出调用点，每项含 `path` 和源码范围。违规直接出现在入口时数组为空。VS Code 的 **XTS: Check No GC** 对已保存入口手动运行此检查，问题面板可跳到每个调用点。保存时的普通检查保持原行为。
+
+可用下面两个输入观察不同的拒绝原因。
+
+```sh
+xtsc examples/explain-alloc.xts --no-gc --check --json
+xtsc compiler/driver.xts --no-gc --check --json
+```
+
+第一条定位到 [`label(42)`](../examples/explain-alloc.xts#L8)，其返回值可能使用托管存储。另行用 `--explain-alloc` 可查看哪个用途阻止了局部存储。第二条从 [`main` 调用 `cBytes`](../compiler/driver.xts#L583) 到 [`strlen`](../compiler/loader.xts#L25)。当前没有为该原生调用登记分配契约，因此编译器自身也会被拒绝。诊断表达的是缺少静态保证。
+
+[可运行示例](../examples/no-gc.xts) · [实现决策](adr/0009-static-ownership-and-string-returns.md#v93-无追踪-gc-检查) · [专项](../bootstrap/verify_no_gc.py)
+
+#### 无动态分配检查
+
+`--no-alloc` 是 `--no-gc` 的严格模式，隐含不启用追踪回收器。它从 `main` 沿直接调用检查：只有当前 C 发射器能证明不需要动态堆分配的操作才通过。通过后整程序和分模块构建同样省去 `XTS_GC_COLLECTOR`、`runtime/gc.c` 与入口的 `xts_gc_begin/end`。
+
+这里的动态分配指 XTS 编译器、发射代码和运行库主动申请的堆存储，包括字符串拼接或长字符串块、Buffer、动态对象与闭包环境、Map/Set 扩容、JSON、文件与网络缓冲区，以及任务帧、协程帧和定时器队列。原生契约依赖随包受信运行库，自定义 `--std` 或 `--runtime-dir` 不自动获得这些契约。C 库、操作系统启动和内部缓冲的实现不属于该证明范围。Windows 的 `--no-alloc` 入口跳过需要分配的 UTF-8 `argv` 转换，直接使用 CRT 参数。
+
+检查复用 `--no-gc` 的入口可达图与发射时的实际存储决策。所有实际存储决策仍标为 `conditional`、`dynamic` 或 `unknown` 的位置默认拒绝。仅用于解释报告的库调用提示本身不是分配点，调用图仍会检查其实现或原生契约。当前可接受的典型操作包括标量运算、固定数组、局部标量记录、递归和直接函数调用；显式登记的内部无分配原生操作包括标量数学函数、时钟与休眠、字符串查询和整数解析、向调用方缓冲区写入 UTF-8、`bytes.at` 和 `prof` 计数读取。用户声明的原生函数、间接调用、未知标准库函数和任何动态容器操作仍需额外证明。
+
+##### 有界内联证明
+
+对已选为局部 `xts_local_string` 的目标，编译器计算静态上界，证明运行时不会走到增长分支。当前证明覆盖以下局部、不可变表达式，并沿不可变别名和已证明有界的直接函数返回值传播：
+
+- 字符串字面量、字符串 `+` 和模板插值。字符串按 UTF-16 码元计，数字、整数和布尔文本按格式化缓冲区上限 32 个码元计。总上界不超过 64 个码元时，`xts_join_strings_in` 只写入内联缓冲，不调用堆分配。
+- `bytes.fromUtf8(string)` 的 UTF-8 字节上界不超过 128 字节，`bytes.from(array)` 的固定 `Array<u8, N>` 长度为 `N <= 128`，以及输入已有界时的 `bytes.slice` 和 `bytes.concat`。这些 Buffer 写入调用方 `xts_local_string` 的 128 字节内联区。
+- 上述证明只在当前调用点确实传入非空局部目标时成立。参数长度未知、可变绑定、捕获逃逸、超过 128 字节或结果需要托管存储时，仍按原规则拒绝。`bytes.toUtf8`、`strings.substring`、`strings.trim`、动态集合、JSON、任务、定时器、文件与网络 I/O、未知原生函数和间接调用尚未纳入有界证明。
+
+严格检查的证明是编译期的，不依赖某次输入的运行时长度。`--metrics` 可用于核对通过的程序实际 `allocatedBytes`、`heapUsed`、`objectAllocations` 和 GC 次数均为 0。
+
+- `xtsc entry.xts --no-alloc --check [--json]` 返回版本 1 的 JSON，成功结果与普通检查一致。失败返回 1，诊断 `code` 为 `no_alloc_violation`，`message` 以 `--no-alloc:` 开头，`callChain` 按入口到违规函数列出调用点。
+- 构建可执行文件、`run` 和 `--emit=c` 时须再次显式传入 `--no-alloc`。它允许 `--metrics` 和增量构建，缓存键区分普通、`--no-gc` 和 `--no-alloc` 三种模式。检查失败不覆盖已有产物或写入成功缓存。
+- 与 `--no-gc` 一样，要求合法的 XTS 可执行入口，不能与 TypeScript 输入、`--link`、库、原生对象、头文件、声明输出、补全、定义跳转或 `--explain-alloc` 组合。
+- VS Code 的 **XTS: Check No Alloc** 对已保存入口手动运行检查，并可在问题面板沿调用链定位。保存时的自动检查保持原行为。
+
+[可运行示例](../examples/no-alloc.xts) · [有界示例](../examples/no-alloc-bounded.xts) · [实现决策](adr/0009-static-ownership-and-string-returns.md#v94-无动态分配检查) · [有界证明决策](adr/0009-static-ownership-and-string-returns.md#v95-有界内联证明) · [专项](../bootstrap/verify_no_alloc.py)
 
 #### 静态分配说明
 

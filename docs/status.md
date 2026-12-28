@@ -1,8 +1,10 @@
 # XTS 项目状态
 
-更新于 2026-12-16。XTS 是面向系统编程的静态 TypeScript 方言。自举宿主包括 macOS arm64 和 Windows x64。两个宿主都可以从固定 Rust seed 离线恢复，也可以从同平台已验证的 stage2 自编。正式发布流程仍待切换。
+更新于 2026-12-18。XTS 是面向系统编程的静态 TypeScript 方言。自举宿主包括 macOS arm64 和 Windows x64。两个宿主都可以从固定 Rust seed 离线恢复，也可以从同平台已验证的 stage2 自编。正式发布流程仍待切换。
 
 [Windows x64 候选包](../bootstrap/README.md#windows-x64) 已验证 stage2 与 stage3 产物一致、诊断及格式化、原生 `.exe`、`.obj`、`.dll` 和 C 头文件导出。文件、进程、时钟、异步任务、TCP、UDP 和 HTTP 的本机示例由 [Windows 验收脚本](../bootstrap/verify_windows.py) 覆盖。下文的 Darwin 缓存、POSIX 接口和 macOS 验收记录仍限于原宿主。
+
+devbox-k3s 的 Linux x86_64 验证以 v95-r1 为引导输入。Linux 自编两代产物一致，通过常驻检查、格式化、无动态分配样例、ELF 共享库、单工作线程 TCP 读等待和 HTTP 服务回环。当前使用整程序构建。 [Linux 构建与验收](../bootstrap/linux/README.md)
 
 继续开发时，从本页确认已验收能力和待办。后续优先级与各阶段验收见[项目路线图](roadmap.md)。语言语义与目标以[技术规格](spec.md)为准，引导和发布条件见[自举 ADR](adr/0001-self-hosting.md)，运行命令和测量记录见[自举工程](../bootstrap/README.md)。
 
@@ -25,6 +27,9 @@
 | 标准库入口 | 默认可用 `std.println`、`std.json.parse` 等。支持 `import { collect, json, res, strings } from "std"`。14 个模块名全小写，函数和字段用小驼峰，类型用大驼峰。 | [规则与兼容范围](spec.md#标准库入口与大小写) · [示例](../examples/standard-library.xts) · [注册表扩展测试](../bootstrap/verify_standard_registry.py) |
 | 跨函数字符串 | 同步具名函数返回的临时模板、拼接和数字文本可直接写入调用方的局部存储。支持 XTS 跨模块调用及同步函数值转发。可能逃逸的结果保持原寿命。 | [设计](adr/0009-static-ownership-and-string-returns.md) · [示例](../examples/string-return.xts) · [验收](../bootstrap/verify_string_return.py) |
 | 字符串参数借用 | 逐形参判断同步长度读取和不可变别名转发，允许跨模块调用和已实例化泛型。保留行为不明的值沿用原寿命。 | [示例](../examples/string-borrow.xts) · [专项](../bootstrap/verify_string_borrow.py) |
+| 无追踪 GC 检查 | `--no-gc` 从 `main` 沿调用链检查。通过后省去追踪回收器，仍可有确定性释放的动态分配。 | [约束](spec.md#无追踪-gc-检查) · [示例](../examples/no-gc.xts) · [专项](../bootstrap/verify_no_gc.py) |
+| 无动态分配检查 | `--no-alloc` 严格拒绝可达的条件、动态和未知分配。已登记的无分配原生调用可通过，通过后省去追踪回收器。 | [约束](spec.md#无动态分配检查) · [示例](../examples/no-alloc.xts) · [专项](../bootstrap/verify_no_alloc.py) |
+| 有界内联证明 | `--no-alloc` 对不超过 64 码元的局部字符串和不超 128 字节的 Buffer 证明内联路径；未知长度、逃逸和超限仍拒绝。 | [规则](spec.md#有界内联证明) · [示例](../examples/no-alloc-bounded.xts) · [专项](../bootstrap/verify_no_alloc.py) |
 | 同步回调返回值 | 函数值可将新构造的文本写入调用方存储。通过唯一的包装路径，普通记录之间可以按不同的字段顺序转发。缓存、捕获和写入外部的值保留原寿命。 | [规格](spec.md#同步回调返回值) · [示例](../examples/callback-return.xts) · [专项](../bootstrap/verify_callback_return.py) |
 | 记录与联合的返回字段 | 同步具名函数直接返回记录字面量时，字符串、Buffer 的生命周期可以逐字段分析。已支持单态化泛型、不逃逸的局部别名和 `Result<T, E>` 分支。 | [规格](spec.md#记录和判别联合的返回字段) · [示例](../examples/record-return.xts) · [验收](../bootstrap/verify_record_return.py) |
 | 跨函数 Buffer | 对已证明不会被保留的同步具名函数参数，编译器允许按参数借用。构造、切片和拼接结果可直接写入调用方存储，最多 128 字节内联。不可变别名可跨挂起保留，无法证明时沿用原寿命。 | [设计](adr/0009-static-ownership-and-string-returns.md#v85-跨函数-buffer-借用与返回) · [示例](../examples/buffer-return.xts) · [验收](../bootstrap/verify_buffer_return.py) |
@@ -90,7 +95,23 @@ Windows x64 最近通过原生验收的候选包为 `dist/xtsc-windows-x64-fs-di
 
 P0 包在 10,104 行样本上分别运行 21 次，关闭缓存与热构建 p95 为 985 和 528 毫秒。热构建的 C/ABI 和目标文件均命中 21 次。旧版 `dist/xtsc-windows-x64` 及其无缓存基线保留作对照。[候选包与命中数据](../bootstrap/README.md#windows-整程序缓存) · [首版基线](../bootstrap/README.md#windows-x64-构建基线)
 
-macOS arm64 当前全局版本为 **v92-r1**，后续从 `work-2-v92-r1-candidate` 引导。v91-r3 和固定 `seed-v3-switch` 的 182 项输入一致，四份 stage2/stage3 编译器 SHA-256 均以 `6bedcd25ed21` 开头。完整门禁 82/82，耗时 388.152 秒。编辑器 94/94，Rust 135/135。已安装扩展 0.1.78，真实隔离宿主核对局部返回与借用传参的分配说明。仓库外已验证冷热增量构建。Windows 驱动及 21 个示例通过 x64 COFF 交叉编译，原生复验待完成。[验收记录](../bootstrap/results/2026-12-16-macos-arm64-v92.json)
+macOS arm64 当前全局版本为 **v95-r1**，后续从 `work-2-v95-r1-candidate` 引导。v94-r1 和固定 `seed-v3-switch` 的 187 项输入一致，四份 stage2/stage3 编译器 SHA-256 均以 `6b2d588c4fb3` 开头。完整门禁 84/84，耗时 449.648 秒。编辑器 98/98，Rust 135/135。已安装扩展 0.1.81，真实隔离宿主验证无动态分配检查、调用链定位和普通检查清理。仓库外冷热增量构建、有界示例零分配统计和 16,777,475 字节复制校验通过。Windows 驱动及 23 个示例完成 24 个 x64 COFF 目标交叉编译，尚未原生复验。[验收记录](../bootstrap/results/2026-12-18-macos-arm64-v95.json)
+
+v95 为 `--no-alloc` 增加有界内联证明：局部不可变字符串模板和 `+` 在静态上界不超过 64 个 UTF-16 码元时通过，固定 `Array<u8, N>`（N <= 128）、`bytes.fromUtf8`、`bytes.slice` 和 `bytes.concat` 在 UTF-8/字节上界不超过 128 时通过；证明沿不可变别名和直接同步函数返回值传播。`examples/no-alloc-bounded.xts` 输出 `xitem-7`、`2`、`5`、`4`，`--metrics` 的 `allocatedBytes`、`heapUsed`、`objectAllocations` 和 GC 次数均为 0。未知参数长度、可变绑定、逃逸、超长值和 `bytes.toUtf8`/`strings.substring`/`trim` 等未证明路径仍拒绝。61 对交替 `--check --json` 的耗时中位数为普通 9.456、`--no-gc` 11.947、`--no-alloc` 11.685 ms，Release 体积均为 50,792 字节。
+
+macOS arm64 v94-r1 是 v95 的上一版。v93-r2 和固定 `seed-v3-switch` 的 185 项输入一致，四份 stage2/stage3 编译器 SHA-256 均以 `5ddbe2459936` 开头。完整门禁 84/84，耗时 433.409 秒。编辑器 98/98，Rust 135/135。已安装扩展 0.1.80，真实隔离宿主验证无动态分配检查及调用链定位。仓库外冷热增量构建、诊断及模式切换均通过。Windows 驱动及 22 个示例完成 23 个 x64 COFF 目标交叉编译，尚未原生复验。[验收记录](../bootstrap/results/2026-12-18-macos-arm64-v94.json)
+
+v94 的 `--no-alloc` 复用入口可达图与 C 发射时的存储决策，严格拒绝条件、动态和未知分配；内部原生无分配契约覆盖标量数学、时钟与休眠、字符串查询和整数解析、向调用方缓冲区写入 UTF-8、`bytes.at` 与 `prof` 计数。未知原生和间接调用、未知长度的字符串拼接、Map/Set、任务与定时器、JSON、文件与网络仍会拒绝。`--no-alloc --check --json` 失败返回 `no_alloc_violation`，沿用 `--no-gc` 的调用链协议；两代专项均通过 ASan/UBSan。
+
+v94 的[无动态分配示例](../examples/no-alloc.xts) 的固定数组、标量记录、递归、纯数学、字符串查询、时钟和 `prof` 读取输出 `xts`、`10`、`9`、`3`、`9`、`true`、`1`、`true`、`true`、`true`、`true`、`0`，运行时统计为 `allocatedBytes=0`、`heapUsed=0`、`objectAllocations=0`，GC 次数为 0。在 macOS arm64 上，普通、`--no-gc` 和 `--no-alloc` 的 Release 体积均为 51,304 字节；61 对交替 `--check --json` 的耗时中位数为 10.919、13.395、13.493 ms，包含进程启动和 JSON 输出。`async-lifetime.xts` 的普通与 `--no-gc` 体积分别为 53,192 和 36,376 字节。
+
+macOS arm64 v93-r2 是 v94 的上一版。v92-r1 和固定 `seed-v3-switch` 的 184 项输入一致，四份 stage2/stage3 编译器 SHA-256 均以 `623a07486715` 开头。完整门禁 83/83，耗时 426.44 秒。编辑器 96/96，Rust 135/135。已安装扩展 0.1.79，真实隔离宿主验证无追踪 GC 检查及调用链定位。仓库外冷热增量构建、诊断及模式切换均通过。Windows 驱动及 22 个示例完成 x64 COFF 交叉编译，尚未原生复验。[验收记录](../bootstrap/results/2026-12-16-macos-arm64-v93.json)
+
+两代编译器和使用 ASan、UBSan 构建的编译器对 86 个示例与编译器入口给出一致的受检结果。26 个程序通过，56 个缺少无追踪 GC 保证，4 个库缺少入口，另有 1 个预设越界反例。通过的 26 个输入在普通与受检构建下输出和退出状态一致，含两个预期运行时陷阱。固定同一份源码和标准库后，普通模式的 86 份有效 C 输出与 v92 逐字节一致。
+
+在 macOS arm64 上，普通和受检 [定时器示例](../examples/no-gc.xts) 均输出 `7890`。两份 Release 可执行文件分别为 52,104 和 51,640 字节，未启用运行时统计，未额外去符号。预热一次后交替测 21 对 `--check --json`，耗时中位数分别为 7.19 和 7.85 ms，含启动进程与读取结果。检查耗时与导入图及发射范围有关。
+
+macOS arm64 v92-r1 是 v93 的上一版。v91-r3 和固定 `seed-v3-switch` 的 182 项输入一致，四份 stage2/stage3 编译器 SHA-256 均以 `6bedcd25ed21` 开头。完整门禁 82/82，耗时 388.152 秒。编辑器 94/94，Rust 135/135。已安装扩展 0.1.78，真实隔离宿主核对局部返回与借用传参的分配说明。仓库外已验证冷热增量构建。Windows 驱动及 21 个示例通过 x64 COFF 交叉编译，原生复验待完成。[验收记录](../bootstrap/results/2026-12-16-macos-arm64-v92.json)
 
 将 [measure(text)](../examples/string-borrow.xts) 放大到 100 万次，v91 → v92 的 CPU 时间中位数为 12.84 → 8.37 ms，进程总耗时 16.51 → 14.51 ms，峰值 RSS 为 29.50 → 1.66 MiB。独立运行时统计显示累计托管分配为 21,777,780 → 0 字节。在 macOS arm64 上使用 Release 程序，预热一对后交替运行 9 对，包含启动和退出。计时关闭统计，另行使用 `--metrics` 测分配量。只代表这组短字符串。 [测量脚本](../bench/string_borrow.py) · [借用范围](adr/0009-static-ownership-and-string-returns.md#v92-跨函数字符串借用)
 
@@ -233,11 +254,11 @@ v32 交付的字符串 Set 支持临时数字键借用及可证明局部使用�
 构造检查采用按 AST 节点压位的内部标记。在 80,042 节点、4 字段的对照模块，标记分配从 80,042 字节降至 10,006 字节。两轮测量均未建立稳定的全进程耗时或峰值 RSS 改善。冻结检查器经过 112 个 ASan/UBSan 正反例。[计时与内存对照](../bootstrap/README.md#构造字段标记) · [跨版本诊断](../target/self-host/work-1-v23-field-marks-independent.json) · [检查器消毒器报告](../target/self-host/work-1-v23-field-marks-sanitized.json)
 
 
-以下是 macOS arm64 的复现命令，需有相应的本地 v92-r1 包和匹配工具链。从仓库根目录执行，使用新的输出目录。Windows 请使用[便携包命令](../bootstrap/README.md#windows-x64)。
+以下是 macOS arm64 的复现命令，需有相应的本地 v95-r1 包和匹配工具链。从仓库根目录执行，使用新的输出目录。Windows 请使用[便携包命令](../bootstrap/README.md#windows-x64)。
 
 ```sh
-python3 bootstrap/self_host.py --from-stage target/self-host/work-2-v92-r1-candidate \
-  --source-root target/self-host/work-2-v92-r1-candidate/sources --output target/self-host/next
+python3 bootstrap/self_host.py --from-stage target/self-host/work-2-v95-r1-candidate \
+  --source-root target/self-host/work-2-v95-r1-candidate/sources --output target/self-host/next
 python3 bootstrap/verify_bundle_resources.py target/self-host/next
 XTSC_TEST_BUNDLE=target/self-host/next python3 bootstrap/test_standard_library.py
 python3 bootstrap/verify_os_context.py --bundle target/self-host/next
@@ -260,6 +281,8 @@ python3 bootstrap/verify_task_io.py --bundle target/self-host/next --sanitize
 python3 bootstrap/verify_async_lifetime.py --bundle target/self-host/next --sanitize
 python3 bootstrap/verify_explain_alloc.py --bundle target/self-host/next
 python3 bootstrap/verify_string_borrow.py --bundle target/self-host/next --sanitize
+python3 bootstrap/verify_no_gc.py --bundle target/self-host/next --sanitize
+python3 bootstrap/verify_no_alloc.py --bundle target/self-host/next --sanitize
 python3 bootstrap/verify_async.py --bundle target/self-host/next
 python3 bootstrap/verify_async_tcp.py --bundle target/self-host/next
 python3 bootstrap/verify_async_server.py --bundle target/self-host/next
@@ -301,7 +324,7 @@ macOS 首次引导可使用 `python3 bootstrap/self_host.py --seed seed-v3-switc
 
 近期建议在独立 Windows 宿主和隔离 CI 上复验恢复流程，继续跟踪增量构建的前端、校验和发布耗时。具体依赖和验收见[下一批工作建议](roadmap.md#下一批工作建议)。
 
-- **内存与所有权。** 下一步验证 HTTP 请求级回收、断连和持久连接。可消费资源的跨函数转移及消费后别名诊断仍待完善。尚未提供无追踪 GC 的构建保证。
+- **内存与所有权。** 下一步验证 HTTP 请求级回收、断连和持久连接。可消费资源的跨函数转移及消费后别名诊断仍待完善。`--no-gc` 与 `--no-alloc` 已提供入口级静态保证；严格检查仍会保守拒绝未知长度的字符串拼接、局部 Map 和部分内部调用。
 - **构建速度与发布。** 52 模块真实构建使用等效参数比较 Apple Clang 系统入口和直连入口。直连使两轮私有编辑 p95 下降，无改动 p95 的变化方向随轮次翻转。直连结果仍高于无改动 100 ms 和私有编辑 300 ms 的目标。Windows 自举驱动的编辑器检查已支持常驻服务，检查缓存只在当前会话内有效。正式发布还需独立宿主与 CI 验收、完整性能记录、更广的固定 seed 诊断语料和连续发布验证。 [Clang 对照](../work/work-1.md#同一-apple-clang-的两种入口) · [发布门禁](adr/0001-self-hosting.md#发布门禁)
 - **类型与工具链。** 当前接口值支持只读字段访问，以及单基和多基 `extends`。类到接口的转换、动态方法分派、泛型约束和逃逸闭包的细粒度回收待推进。HTTP 请求头、查询参数和守卫已落地。解密用例、装饰器与通用泛型约束见[语言与 HTTP 待办](roadmap.md#语言与-http-待办)。派生暂缓。ECS 反射与存储策略见[讨论提案](roadmap.md#ecs-装饰器提案讨论中)。Formatter 和 lint 已覆盖花括号缩进、行尾空白、行内运算符间距和行尾规则，自动折行与更复杂的续行排版待推进。 [接口协作记录](../work/work-3.md) · [接口验收](../bootstrap/verify_interface.py)
 - **标准库。** 下一步在 Windows x64 原生复验 `fs.stat`、目录联接、文件流和工作池 I/O。本地时区、时区数据库、日期解析与本地化格式、数学常量、随机数、追加写和按偏移读写、递归删除等功能待实现。

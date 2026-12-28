@@ -49,6 +49,14 @@ The project status tracks pending work on ECMAScript object semantics, user-decl
 
 ## Usage
 
+### Linux x86_64 on devbox-k3s
+
+The native v95-r1 build is available through SSH. Run the single-worker TCP example with the installed compiler. [Build and verification steps](bootstrap/linux/README.md)
+
+```sh
+ssh devbox-k3s 'XTS_TASK_WORKERS=1 ~/.local/bin/xtsc run ~/static_ts/current/sources/examples/task-tcp.xts --release'
+```
+
 ### Windows x64
 
 For a portable build, use x64 Windows 10 or 11, Python 3.9+ and the [LLVM-MinGW x64 UCRT archive](https://github.com/mstorsjo/llvm-mingw/releases/download/20261202/llvm-mingw-20261202-ucrt-x86_64.zip). The bootstrap script checks the pinned Windows seed, its golden outputs and the archive digest, then includes Clang in the output. Start with a fresh output directory. [Offline recovery](bootstrap/README.md#windows-离线恢复) works without an installed Rust toolchain or a previous XTS compiler.
@@ -528,6 +536,32 @@ Use the first command to inspect storage decisions without building or running t
 
 The report covers emitted user code, including functions that may never run. A conditional site may allocate depending on its input. An unknown call has no complete allocation summary. An empty report cannot establish that a program is allocation-free. For a saved file in VS Code, run **XTS: Explain Allocations** from the command palette and open the XTS output channel. [Report format](docs/spec.md#静态分配说明)
 
+## Build without the tracing collector
+
+```sh
+xtsc examples/no-gc.xts --no-gc --check --json
+xtsc run examples/no-gc.xts --no-gc --release --metrics
+```
+
+The [example](examples/no-gc.xts) borrows a string in a synchronous helper, waits for a timer and prints `7890`. Pass `--no-gc` on the build or run command to enforce the check and omit the tracing collector. The check alone writes no build artifacts and needs no C compiler.
+
+Starting at `main`, the compiler follows direct calls and rejects any reachable operation that may need managed storage or lacks a verified allocation contract. A `no_gc_violation` includes the failing location and a `callChain` of caller locations. In VS Code, run **XTS: Check No GC** on the saved entry and follow the links in Problems.
+
+Scoped allocations are allowed. For example, a long string can use heap storage that the compiler releases at scope exit. Use `--metrics` to measure allocations. [Supported commands and limits](docs/spec.md#无追踪-gc-检查)
+
+## Build without dynamic allocation
+
+```sh
+xtsc examples/no-alloc.xts --no-alloc --check --json
+xtsc run examples/no-alloc.xts --no-alloc --release --metrics
+```
+
+`--no-alloc` is the strict form of `--no-gc`: it rejects conditional, dynamic and unknown allocation sites in the call graph reachable from `main`. The [example](examples/no-alloc.xts) uses fixed arrays, scalar records, recursion, pure math, string queries and runtime counters; its `--metrics` output reports zero allocated bytes and zero managed heap usage. The compiler still omits the tracing collector when the check passes.
+
+The strict check is deliberately conservative. A string join with an unknown length, a mutable or escaping binding still uses a conditional runtime path, so it is rejected. Map and Set creation, dynamic objects, closures that escape, tasks, timers, file and network buffers, JSON, unknown native functions and indirect calls need a proof that this version does not yet derive. Literal strings, `std.println` of scalar values, fixed-size arrays and verified allocation-free internal calls pass. [Runtime contracts and limits](docs/spec.md#无动态分配检查)
+
+Starting with v95, local immutable string templates and joins with a static upper bound of 64 UTF-16 code units, bounded number formatting, fixed arrays of up to 128 bytes passed to `bytes.from`, bounded `bytes.fromUtf8`, `bytes.slice` and `bytes.concat` can also pass when the compiler proves the inline path. The [bounded example](examples/no-alloc-bounded.xts) prints `xitem-7`, `2`, `5`, `4` and reports zero allocated bytes with `--metrics`. Oversized values, unknown parameter lengths, escaping aliases and unverified operations remain rejected. [Bounded proof rules](docs/spec.md#有界内联证明)
+
 ## Runtime metrics
 
 Run `xtsc run examples/prof.xts` for a [working example](examples/prof.xts). With v85 the example prints `buffer bytes = 3` and `allocated bytes = 0`. The three bytes fit in local storage, so they do not increase the managed heap counter.
@@ -572,7 +606,7 @@ The zero-dependency extension in `editors/vscode` registers `.xts`, highlights n
 ```sh
 code --extensionDevelopmentPath="$PWD/editors/vscode"
 ./editors/vscode/package-vsix.sh
-code --install-extension dist/static-ts-vscode-0.1.78.vsix
+code --install-extension dist/static-ts-vscode-0.1.81.vsix
 ```
 
 Set `staticTs.compilerPath` to the absolute path of the verified `stage2/xtsc`. When the compiler path is left as `xtsc`, the extension selects `xtsc` from `PATH`, then falls back to the workspace release or debug build. On Windows, point the extension at `stage2/xtsc.exe` in the [Windows bundle](bootstrap/README.md#windows-分模块构建). The XTS output channel shows the selected compiler and transport. Set `staticTs.checkServer` to `false` to force one process per check or lint. A packaged `.vsix` can be installed with `code --install-extension <file>.vsix`. Enable VS Code's standard `editor.formatOnSave` setting to format through the registered provider on each save.
