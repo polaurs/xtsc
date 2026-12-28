@@ -207,3 +207,9 @@ v75 和固定 `seed-v3-switch` 分别引导同一 114 文件快照。源码树 S
 单个工作线程使用 v76 stage2 的 Release 程序，三次各提交 10,000 个等待 500 ms 的异步任务。每次都记录到 10,000 个同时在途的定时任务，分别用时 506.092、506.007、509.772 ms，峰值 RSS 2.94–2.97 MiB。测量从首次提交前到入口完成收尾，C 探针逐次校对完成总数。[负载与原始数据](../target/work-18-task-async-codegen/soak/task-timer-soak.json)
 
 首轮完整门禁的编辑器断言收进了依赖模块的类型提示。按当前文件筛选后，使用相同候选和匹配 VSIX 的冻结输入复验，54 项完整门禁在 6 路并行下耗时 225.281 秒，72 项编辑器回归全部通过。已全局安装 v76 与 VS Code 0.1.53，核对 114 个源码资源与 10 个扩展文件。仓库外用一个工作线程运行示例输出 `42`，冷编译与热命中各四个模块对象，补全包含异步定时任务说明。[最终门禁](../target/self-host/work-18-v76-task-async-acceptance-r2.json) · [装机](../target/self-host/work-18-v76-task-async-installed.json) · [VSIX](../dist/static-ts-vscode-0.1.53.vsix)
+
+## devbox-k3s Linux x86_64 原生验证
+
+以 macOS v95-r1 冻结源码和 stage2 为引导，将宿主绑定适配到 glibc。在 devbox-k3s 用户目录解包 Clang 19.1.7，用生成的 C 构建 Linux stage1，再由 Linux 依次自编 stage2 和 stage3。两代二进制及生成头逐字节一致，编译器 SHA-256 为 `4fad928283d7ef5b96d87f56e875b3ed852faa04756fe772b99f2cacb6f04990`。[构建与复现](../bootstrap/linux/README.md)
+
+两代均通过常驻检查、格式化、无动态分配样例、ELF 共享库调用、TCP 等待和 HTTP 回环。TCP 探针在单工作线程下验证读取超时返回 7，且对端在同步任务输出后才发送数据，读取随后恢复并读到 42。远端 `~/.local/bin/xtsc` 指向 `~/static_ts/current/stage2/xtsc`，项目外通过安装入口跑 TCP 示例输出 `pong`。[专项](../bootstrap/linux/verify.py)

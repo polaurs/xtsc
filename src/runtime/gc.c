@@ -282,6 +282,18 @@ __attribute__((noinline)) static void xts_gc_collect(void) {
   ULONG_PTR stack_low, high;
   GetCurrentThreadStackLimits(&stack_low, &high);
   if (low < stack_low || high <= low) return;
+#elif defined(__linux__)
+  pthread_attr_t attributes;
+  if (pthread_getattr_np(pthread_self(), &attributes) != 0) return;
+  void *stack_base;
+  size_t stack_size;
+  const int stack_status = pthread_attr_getstack(&attributes, &stack_base, &stack_size);
+  pthread_attr_destroy(&attributes);
+  if (stack_status != 0) return;
+  const uintptr_t stack_low = (uintptr_t)stack_base;
+  if (stack_size > UINTPTR_MAX - stack_low) return;
+  const uintptr_t high = stack_low + stack_size;
+  if (low < stack_low || high <= low) return;
 #else
   uintptr_t high = (uintptr_t)pthread_get_stackaddr_np(pthread_self());
   if (high <= low || high - low > pthread_get_stacksize_np(pthread_self())) return;
