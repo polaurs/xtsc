@@ -54,8 +54,8 @@ npm test --prefix editors/vscode
 
 ```powershell
 # 从含 fs.stat、文件流和工作任务 I/O 的源码构建新包。$archive 是上文 LLVM-MinGW 压缩包的路径。
-py -3 bootstrap/self_host.py --llvm-mingw $archive --output dist/xtsc-windows-x64-v102
-$env:XTSC_TEST_BUNDLE = (Resolve-Path .\dist\xtsc-windows-x64-v102).Path
+py -3 bootstrap/self_host.py --llvm-mingw $archive --output dist/xtsc-windows-x64-v104
+$env:XTSC_TEST_BUNDLE = (Resolve-Path .\dist\xtsc-windows-x64-v104).Path
 py -3 bootstrap/test_standard_library.py -v
 py -3 bootstrap/verify_path.py --bundle $env:XTSC_TEST_BUNDLE
 py -3 bootstrap/verify_os_context.py --bundle $env:XTSC_TEST_BUNDLE
@@ -71,6 +71,7 @@ py -3 bootstrap/verify_file_lifetime.py --bundle $env:XTSC_TEST_BUNDLE
 py -3 bootstrap/verify_prof.py --bundle $env:XTSC_TEST_BUNDLE
 py -3 bootstrap/verify_string_return.py --bundle $env:XTSC_TEST_BUNDLE
 py -3 bootstrap/verify_scoped_storage.py --bundle $env:XTSC_TEST_BUNDLE
+py -3 bootstrap/verify_byte_set.py --bundle $env:XTSC_TEST_BUNDLE
 py -3 bootstrap/verify_buffer_return.py --bundle $env:XTSC_TEST_BUNDLE
 py -3 bootstrap/verify_record_return.py --bundle $env:XTSC_TEST_BUNDLE
 py -3 bootstrap/verify_local_closure.py --bundle $env:XTSC_TEST_BUNDLE
@@ -104,6 +105,10 @@ v92 的[字符串借用专项](verify_string_borrow.py)核对参数独立性、�
 v93 的[无追踪 GC 专项](verify_no_gc.py)核对入口可达性、递归、未验证调用、确定性分配、受检与普通缓存隔离，以及失败时原有产物保持不变。通过 `--sanitize` 对生成的 C 执行 ASan 和 UBSan。用真实宿主执行 **XTS: Check No GC**，核对 `noGc` 为 `no_gc_violation`、相关调用点可定位，普通检查清除该诊断。
 
 v94 的[无动态分配专项](verify_no_alloc.py)核对严格入口检查、允许的无分配原生调用、字符串拼接/集合/任务/定时器/未知调用的拒绝、调用链、三种构建缓存隔离，以及失败时原有产物保持不变。通过 `--sanitize` 对正例生成的 C 执行 ASan 和 UBSan。真实宿主执行 **XTS: Check No Alloc**，核对 `noAlloc` 为 `no_alloc_violation` 并清除普通检查后的旧诊断。
+
+v104 的[字节集合验收](verify_byte_set.py)覆盖全键域、别名、逃逸、有序回退、遍历中修改和跨模块缓存切换。另用 `verify_scoped_storage.py` 检查每个局部集合的清理归属。[基准与复现](#v104-字节集合位图基准)
+
+v103 的[流式请求体验收](verify_http_stream.py)使用两代编译器分别验证整程序、增量和 ASan/UBSan 构建。覆盖跨读分帧、尾部字段、连接复用、超限、提前响应、暂停、断连和切片逃逸。[测量脚本](../bench/http_stream.py)为每个大小和传输方式启动独立进程，记录接收阶段分配量和进程峰值 RSS。该脚本和回环专项需允许本机 TCP 连接。真实宿主结果中核对 `serveStream`、`bodyNext`、`bodyPause` 和 `bodyRespond`。
 
 v102 的 [HTTP 字段专项](verify_http_fields.py)使用两代编译器，在普通和 `--no-gc` 构建中验证同步视图、整数边界、无效范围、重复字段、实测分配和借用逃逸。真实路由通过同一条回环连接发送多次请求。推导专项另测同一函数的安全与不安全实参、显式擦除、可变别名和多层同步转发。
 
@@ -151,32 +156,36 @@ v81 新增[文件生命周期专项](verify_file_lifetime.py)，覆盖 256 次�
 
 ```sh
 export XTSC_CC=/opt/homebrew/opt/llvm/bin/clang
-python3 bootstrap/verify_http_request_pipeline.py --bundle target/self-host/work-2-v102-r2-candidate
-python3 bootstrap/verify_http_fields.py --bundle target/self-host/work-2-v102-r2-candidate --sanitize
-python3 bench/http_fields.py --bundle target/self-host/work-2-v102-r2-candidate --rounds 9
-python3 bootstrap/verify_fs_stream.py --bundle target/self-host/work-2-v102-r2-candidate --sanitize
-python3 bootstrap/verify_file_lifetime.py --bundle target/self-host/work-2-v102-r2-candidate --sanitize
-python3 bootstrap/verify_prof.py --bundle target/self-host/work-2-v102-r2-candidate --sanitize
-python3 bootstrap/verify_string_return.py --bundle target/self-host/work-2-v102-r2-candidate --sanitize
-python3 bootstrap/verify_scoped_storage.py --bundle target/self-host/work-2-v102-r2-candidate --sanitize
-python3 bootstrap/verify_buffer_return.py --bundle target/self-host/work-2-v102-r2-candidate --sanitize
-python3 bootstrap/verify_record_return.py --bundle target/self-host/work-2-v102-r2-candidate --sanitize
-python3 bootstrap/verify_local_closure.py --bundle target/self-host/work-2-v102-r2-candidate --sanitize
-python3 bootstrap/verify_callback_borrow.py --bundle target/self-host/work-2-v102-r2-candidate --sanitize
-python3 bootstrap/verify_callback_return.py --bundle target/self-host/work-2-v102-r2-candidate --sanitize
-python3 bootstrap/verify_task_io.py --bundle target/self-host/work-2-v102-r2-candidate --sanitize
-python3 bootstrap/verify_async_lifetime.py --bundle target/self-host/work-2-v102-r2-candidate --sanitize
-python3 bootstrap/verify_explain_alloc.py --bundle target/self-host/work-2-v102-r2-candidate
-python3 bootstrap/verify_string_borrow.py --bundle target/self-host/work-2-v102-r2-candidate --sanitize
-python3 bootstrap/verify_nogc_contract.py --bundle target/self-host/work-2-v102-r2-candidate --sanitize
-python3 bootstrap/verify_nogc_inference.py --bundle target/self-host/work-2-v102-r2-candidate --sanitize
-python3 bootstrap/verify_no_gc.py --bundle target/self-host/work-2-v102-r2-candidate --sanitize
-python3 bootstrap/verify_no_alloc.py --bundle target/self-host/work-2-v102-r2-candidate --sanitize
+python3 bootstrap/verify_http_request_pipeline.py --bundle target/self-host/work-2-v104-r1-candidate
+python3 bootstrap/verify_http_fields.py --bundle target/self-host/work-2-v104-r1-candidate --sanitize
+python3 bootstrap/verify_http_stream.py --bundle target/self-host/work-2-v104-r1-candidate --sanitize
+python3 bench/http_stream.py --bundle target/self-host/work-2-v104-r1-candidate --stage stage2
+python3 bench/http_stream.py --bundle target/self-host/work-2-v104-r1-candidate --stage stage3
+python3 bench/http_fields.py --bundle target/self-host/work-2-v104-r1-candidate --rounds 9
+python3 bootstrap/verify_fs_stream.py --bundle target/self-host/work-2-v104-r1-candidate --sanitize
+python3 bootstrap/verify_file_lifetime.py --bundle target/self-host/work-2-v104-r1-candidate --sanitize
+python3 bootstrap/verify_prof.py --bundle target/self-host/work-2-v104-r1-candidate --sanitize
+python3 bootstrap/verify_string_return.py --bundle target/self-host/work-2-v104-r1-candidate --sanitize
+python3 bootstrap/verify_scoped_storage.py --bundle target/self-host/work-2-v104-r1-candidate --sanitize
+python3 bootstrap/verify_byte_set.py --bundle target/self-host/work-2-v104-r1-candidate --sanitize
+python3 bootstrap/verify_buffer_return.py --bundle target/self-host/work-2-v104-r1-candidate --sanitize
+python3 bootstrap/verify_record_return.py --bundle target/self-host/work-2-v104-r1-candidate --sanitize
+python3 bootstrap/verify_local_closure.py --bundle target/self-host/work-2-v104-r1-candidate --sanitize
+python3 bootstrap/verify_callback_borrow.py --bundle target/self-host/work-2-v104-r1-candidate --sanitize
+python3 bootstrap/verify_callback_return.py --bundle target/self-host/work-2-v104-r1-candidate --sanitize
+python3 bootstrap/verify_task_io.py --bundle target/self-host/work-2-v104-r1-candidate --sanitize
+python3 bootstrap/verify_async_lifetime.py --bundle target/self-host/work-2-v104-r1-candidate --sanitize
+python3 bootstrap/verify_explain_alloc.py --bundle target/self-host/work-2-v104-r1-candidate
+python3 bootstrap/verify_string_borrow.py --bundle target/self-host/work-2-v104-r1-candidate --sanitize
+python3 bootstrap/verify_nogc_contract.py --bundle target/self-host/work-2-v104-r1-candidate --sanitize
+python3 bootstrap/verify_nogc_inference.py --bundle target/self-host/work-2-v104-r1-candidate --sanitize
+python3 bootstrap/verify_no_gc.py --bundle target/self-host/work-2-v104-r1-candidate --sanitize
+python3 bootstrap/verify_no_alloc.py --bundle target/self-host/work-2-v104-r1-candidate --sanitize
 ```
 
 路径和进程信息专项使用两代编译器覆盖整程序与分模块构建。注册表测试在临时目录复制编译器源码并追加 28 个模块，检查别名先于隐式 `std`、组合与直接导入、补全、实际编译对象数和缓存命中。切换 `--std` 后，即使源码路径与依赖边不变，C/ABI 缓存也应区分普通模块与标准模块。临时模块不会写入便携包。
 
-下文的 VS Code 隔离宿主步骤也可用于这个版本。扩展版本使用 `0.1.87`，测试入口改为 `editors/vscode/test/standard-host.js`，在 `workspace/xts-std-*/result.json` 检查子模块补全、导入编辑、类型拼写和真实定义路径。宿主会验证 `headerView`、`queryView`、`paramView` 及 `headerInt`、`queryInt`、`paramInt` 的签名与定义跳转、回调返回记录的字段补全、同步回调的调用跳转、模块函数返回的 Buffer 成员补全、局部闭包的 `: () => usize` 推导提示、普通记录返回函数跳转、`text: string` 字段补全、Buffer 返回值的 `length` 字段提示和函数跳转、集合别名的 `get` 签名、`render(i).length` 到原声明的跳转、`prof` 三个采样函数的补全与定义跳转、文件流 `read` 方法提示、`bytes`、`fs` 的组合导入，以及 `fromUtf8`、`readText`、`writeText`、两个 `readBytes` 重载、`writeBytes`、`fileSize` 的两种路径重载、`listDirectory` 的两个安全重载以及 `stat`、`FileStream`、`createReadableStream`、`readAsync` 和带长度的 `writeAsync` 的声明跳转位置。无 GC 和无动态分配命令的结果分别记录为 `noGc` 和 `noAlloc`。
+下文的 VS Code 隔离宿主步骤也可用于这个版本。扩展版本使用 `0.1.88`，测试入口改为 `editors/vscode/test/standard-host.js`，在 `workspace/xts-std-*/result.json` 检查子模块补全、导入编辑、类型拼写和真实定义路径。宿主会验证 `headerView`、`queryView`、`paramView` 及 `headerInt`、`queryInt`、`paramInt` 的签名与定义跳转、回调返回记录的字段补全、同步回调的调用跳转、模块函数返回的 Buffer 成员补全、局部闭包的 `: () => usize` 推导提示、普通记录返回函数跳转、`text: string` 字段补全、Buffer 返回值的 `length` 字段提示和函数跳转、集合别名的 `get` 签名、`render(i).length` 到原声明的跳转、`prof` 三个采样函数的补全与定义跳转、文件流 `read` 方法提示、`bytes`、`fs` 的组合导入，以及 `fromUtf8`、`readText`、`writeText`、两个 `readBytes` 重载、`writeBytes`、`fileSize` 的两种路径重载、`listDirectory` 的两个安全重载以及 `stat`、`FileStream`、`createReadableStream`、`readAsync` 和带长度的 `writeAsync` 的声明跳转位置。无 GC 和无动态分配命令的结果分别记录为 `noGc` 和 `noAlloc`。
 
 ### Windows 离线恢复
 
@@ -440,7 +449,7 @@ XTSC_TEST_BUNDLE=target/self-host/next node --test editors/vscode/test/*.test.js
 已验收的构建包可用 `install.py` 安装到当前用户目录。安装器校验资源标记和 `report.json` 中的 stage2 摘要，复制完整包到 `~/.local/share/xtsc/versions/`，切换 `current`，并建立 `~/.local/bin/xtsc`。随后用安装后的路径执行一次包资源检查。
 
 ```sh
-python3 -B bootstrap/install.py --bundle target/self-host/work-2-v102-r2-candidate
+python3 -B bootstrap/install.py --bundle target/self-host/work-2-v104-r1-candidate
 xtsc --check --json examples/main.xts
 ```
 
@@ -449,7 +458,7 @@ xtsc --check --json examples/main.xts
 将 VS Code 的 `staticTs.compilerPath` 指向包内 `stage2/xtsc` 即可使用诊断、类型提示和命名空间补全。Rust 工作区构建、macOS v78 及以上自举包和[当前 Windows 自举包](#windows-常驻检查服务)提供常驻 `xtsc check-server`，旧版 stage2 不支持时自动回退到单次命令。可用以下命令验收资源的查找、覆盖和回退行为。
 
 ```sh
-python3 bootstrap/verify_bundle_resources.py target/self-host/work-2-v102-r2-candidate
+python3 bootstrap/verify_bundle_resources.py target/self-host/work-2-v104-r1-candidate
 ```
 
 ## v97 工具链迁移
@@ -465,13 +474,13 @@ python3 -B bootstrap/self_host.py --seed seed-v3-switch --output target/self-hos
 
 ## 发布候选本机验收
 
-候选验收对照上一版包、由上一版重建的候选包以及由固定 seed 引导的恢复包。主脚本默认并行执行互相独立的套件，保留串行时的套件顺序、断言和报告结构。参考编译器用于词法、类型检查、C 生成、switch 和系统 API 差分。门禁在系统 PATH 中运行，显式选择 Clang 和 Node。[macOS 双路径基线](results/2026-12-29-macos-arm64-v102.json)
+候选验收对照上一版包、由上一版重建的候选包以及由固定 seed 引导的恢复包。主脚本默认并行执行互相独立的套件，保留串行时的套件顺序、断言和报告结构。参考编译器用于词法、类型检查、C 生成、switch 和系统 API 差分。门禁在系统 PATH 中运行，显式选择 Clang 和 Node。[macOS 双路径基线](results/2026-12-29-macos-arm64-v104.json)
 
 ```sh
 XTSC_CC=/opt/homebrew/opt/llvm/bin/clang python3 -B bootstrap/verify_candidate.py \
-  --previous target/self-host/work-2-v101-r1-candidate \
-  --candidate target/self-host/work-2-v102-r2-candidate \
-  --recovery target/self-host/work-2-v102-r2-recovery \
+  --previous target/self-host/work-2-v103-r1-candidate \
+  --candidate target/self-host/work-2-v104-r1-candidate \
+  --recovery target/self-host/work-2-v104-r1-recovery \
   --reference target/release/xtsc \
   --jobs 4 --output target/self-host/next-acceptance.json
 ```
@@ -726,6 +735,52 @@ python3 -B bootstrap/verify_collect.py --bundle target/self-host/work-1-v37-map-
 ```
 
 集合专项运行 stage2 和 stage3，覆盖真实模块调用、扩容时的别名、删除重插、零值、C 入口重入及未释放的分配计数，并检查只使用类型注解的生成 C 会裁剪哈希实现。35 种 Map 和 5 种 Set 实例在原生优化构建和 ASan/UBSan 下对照输出，字符串键和值另经释放原缓冲区的 C 回调测试。
+
+### v105 有界整数容器实验
+
+[布局分析](../docs/adr/0005-collections.md#v105-有界整数容器实验) · [逐轮结果](results/2026-12-29-macos-arm64-v105-layouts.json)
+
+本实验只依赖已验收的 v104-r1 包、Python 3 和 Clang。它不会安装新的编译器。以下命令分开运行，消毒器只验证正确性，不参与速度排名。
+
+```sh
+export XTSC_CC=/opt/homebrew/opt/llvm/bin/clang
+python3 -B bench/dense_collections.py --bundle target/self-host/work-2-v104-r1-candidate \
+  --sanitize --output target/dense-checked.json
+python3 -B bench/dense_collections.py --bundle target/self-host/work-2-v104-r1-candidate \
+  --rounds 12 --output target/dense-release.json
+```
+
+基准用 `xtsc --release --no-cache --emit=c` 取得 v104 的 `Map<u32, u32>` 与 `Set<u32>` 特化，再用相同的 Clang C11 `-O2 -fno-fast-math -ffp-contract=off` 分别构建七种布局。每个进程只运行一种布局。每组预热一次，再轮转并颠倒进程启动顺序，取 12 次中位数。原型和哈希对照共享同一份二进制输入。Python 对照字典和集合检查结果，另用带计数的程序核对分配、扩容峰值和释放。
+
+- `keys` 是存活键数，`domain` 是键的排他上界。用固定种子 105 生成数据，包含零和最高键。除全满组外，混合查询一半命中，删除后换入不相交的另一批键，偶数轮后恢复。全满组删除后插回原键。
+- `buildUs` 含初始化和首次装入。`hitNs`、`mixedNs` 按单次查询计，`churnPairNs` 按一次删除加一次插入计，`scanNs` 按一次遍历中的每个存活元素计。遍历使用相同的累加工作，不含回调。紧凑哈希对照直接扫描桶，公开的保序语义另用带顺序链接的哈希表测量。
+- `storage.liveBytes` 只计存活的后备存储，不含对象头、分配器元数据和输入。`peakBytes` 包含扩容时同时存活的新旧缓冲区。`rssMiB` 和 `cpuMs` 由 `wait4` 采集，覆盖整个进程。未写入的零页可能尚未驻留。
+
+### v104 字节集合位图基准
+
+`bench/set_u8.py` 对两个包使用同一份输入和 `--release --no-cache`。每组先各预热一次，再交替先后顺序各跑 12 次。程序内的单调时钟只测目标循环，进程 CPU 包含输入准备和退出。`--metrics` 使用单独的二进制。均匀访问 256 种字节时，4、128、224 和 256 个键分别对应约 1.56%、50%、87.5% 和 100% 命中。结果不应外推到所有查询分布。
+
+```sh
+python3 -B bench/set_u8.py --previous target/self-host/work-2-v103-r1-candidate \
+  --candidate target/self-host/work-2-v104-r1-candidate --rounds 12 --output target/set-u8.json
+python3 -B bootstrap/verify_byte_set.py --bundle target/self-host/work-2-v104-r1-candidate --sanitize
+xtsc run examples/byte-set.xts --release --no-alloc --metrics
+xtsc run bench/set_u8_escape.xts --release --no-cache --metrics
+```
+
+| 循环负载 | v103-r1 中位数 | v104-r1 中位数 | 耗时比 |
+| --- | ---: | ---: | ---: |
+| 查询 4 个键 | 102.17 ms | 10.52 ms | 9.71× |
+| 查询 128 个键 | 131.90 ms | 77.95 ms | 1.69× |
+| 查询 224 个键 | 70.80 ms | 26.51 ms | 2.67× |
+| 查询 256 个键 | 58.62 ms | 9.23 ms | 6.35× |
+| 重复插入 | 18.08 ms | 6.26 ms | 2.89× |
+| 删除后重插 | 77.89 ms | 6.34 ms | 12.29× |
+| 反复创建四元素集合 | 21.10 ms | 1.77 ms | 11.93× |
+| 8 MiB 按 1 KiB 分块去重 | 67.68 ms | 12.71 ms | 5.33× |
+| 带一次遍历的 128 键查询对照 | 70.77 ms | 70.50 ms | 1.00× |
+
+查询每档 16,777,216 次。重复插入与删除重插各 4,194,304 轮。短命集合 524,288 个。有序对照为 8,388,608 次查询和一次遍历，验证两版保留相同实现。分块去重中每个集合只计本块，累计托管分配从 33,521,664 字节降至 0，进程 CPU 中位数从 69.59 ms 降至 14.75 ms。累计分配不等于峰值驻留内存。跨函数返回的压力样例应输出 `146309625`，两版仍各分配 500,001 个对象。[详细结果](results/2026-12-29-macos-arm64-v104.json)
 
 ### 窄整数 Set 查询基准
 

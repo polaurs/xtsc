@@ -1,0 +1,438 @@
+{
+  "date": "2026-12-29",
+  "scope": "local macOS arm64 candidate validation",
+  "versions": {
+    "v103": {
+      "seed": {
+        "name": "seed-v3-switch",
+        "sha256": "f82bfdccbbd5b0cf3a7d0d5abe7243cb8e76986cc3e8d82bbf26ec8e7f7c07ae",
+        "sourceSha256": "46188bfa45fa8d02f3eb9d4892e911919dd2bcc2d796c5e2aa0da7f89d6a3445"
+      },
+      "toolchain": {
+        "architecture": "arm64",
+        "clang": "Homebrew clang version 23.1.8\nTarget: arm64-apple-darwin27.3.0\nThread model: posix\nInstalledDir: /opt/homebrew/Cellar/llvm/23.1.8/bin\nConfiguration file: /opt/homebrew/Cellar/llvm/23.1.8/etc/clang/arm64-apple-darwin.cfg",
+        "clangSha256": "df41a74d5e0c1c814c8884b6687f5ee1a7227ff8207483578165c8b3634899c1",
+        "developerDir": null,
+        "linkerVersion": "27200",
+        "os": "Darwin",
+        "sdkBuild": "26C57",
+        "target": "arm64-apple-darwin27.3.0"
+      },
+      "sourceTreeSha256": "c44769dce5acffaee1941da299f6ce54281f4eaa63cb9a980909770fdb13b826",
+      "runtimeSha256": "bf3b91299805735a1429450aa5ca2cac865fcc3ff993b4750397d412393cd1f5",
+      "artifacts": {
+        "stage2": {
+          "check.json": "0d4f0bbb6ef7fafa88ccc87e2f6de014fe9afd4cdb12e643323a5bde3537fd31",
+          "driver.c": "bf4cc3ec1b729e77639632be5480eb1b1f085356588cf76f87d717b1a2cb1469",
+          "driver.h": "e600371b1b7ff7ed50edc736b9029fd0a8d43294db4d2c058e4656b4fc9d1db0",
+          "invalid.check.json": "3e50c02ed971ca119fb30099238078b58300f5d794525339506cf7a4eed19e56",
+          "xtsc": "df8d5e735d5d4569823e2003efe03b3bdbc35159c7e9082a5ec766d0f0ba9e06",
+          "xtsc.h": "e600371b1b7ff7ed50edc736b9029fd0a8d43294db4d2c058e4656b4fc9d1db0"
+        },
+        "stage3": {
+          "check.json": "0d4f0bbb6ef7fafa88ccc87e2f6de014fe9afd4cdb12e643323a5bde3537fd31",
+          "driver.c": "bf4cc3ec1b729e77639632be5480eb1b1f085356588cf76f87d717b1a2cb1469",
+          "driver.h": "e600371b1b7ff7ed50edc736b9029fd0a8d43294db4d2c058e4656b4fc9d1db0",
+          "invalid.check.json": "3e50c02ed971ca119fb30099238078b58300f5d794525339506cf7a4eed19e56",
+          "xtsc": "df8d5e735d5d4569823e2003efe03b3bdbc35159c7e9082a5ec766d0f0ba9e06",
+          "xtsc.h": "e600371b1b7ff7ed50edc736b9029fd0a8d43294db4d2c058e4656b4fc9d1db0"
+        }
+      },
+      "verificationScriptSha256": "cfc23a63a200600a44b37455e798ea2abae34ad02acb923792e2cf56ce12c1b2",
+      "bundleReportSha256": {
+        "candidate": "9960be9d243163781d2ea9a29c96a430f748537b6b97b397e0c17021c685f974",
+        "previous": "e96f3a18c4367d3f528c4e0220885b6989b01fce69c37fd8d11169fd7ea92097",
+        "recovery": "61619f5d06cfd11a5e3490998ba56647affd379b6d14b449d02e8829b79b04e9"
+      },
+      "referenceSha256": "0df708040e87c8464bc9f20d986ebfb357971555578a1c708ab5afd91c36bac8",
+      "wallSeconds": 375.313,
+      "mode": "full",
+      "jobs": 4,
+      "previous": "v102-r2",
+      "candidate": "v103-r1",
+      "previousSourceTreeSha256": "8c68fd442ee164c22f5b913ce229aaf668b89e15751837d3bd75d0389daddcff",
+      "sourceFiles": 195,
+      "changedSourceInputs": [
+        "examples/http-stream-server.xts",
+        "stdlib/http.xts"
+      ],
+      "passedSuites": [
+        "bundle_resources",
+        "abi",
+        "classes",
+        "collect",
+        "determinism",
+        "driver",
+        "format",
+        "fs",
+        "functions",
+        "interface",
+        "io",
+        "ipv6",
+        "json",
+        "net",
+        "nullable",
+        "process",
+        "std",
+        "switch",
+        "time",
+        "udp",
+        "udp_ipv6",
+        "borrowed_records",
+        "callable_records",
+        "generics",
+        "generic_functions",
+        "http_request_pipeline",
+        "if_initializer",
+        "init",
+        "async",
+        "async_tcp",
+        "async_connect",
+        "async_server",
+        "http_health",
+        "http_kv",
+        "http_kv_snapshot",
+        "http_router",
+        "jwt",
+        "http_fetch",
+        "strings",
+        "gc",
+        "task_scheduler",
+        "task_spawn",
+        "v_object",
+        "http_soak",
+        "bytes",
+        "path",
+        "collection_order",
+        "check_server",
+        "standard_registry",
+        "os_context",
+        "fs_paths",
+        "fs_directory",
+        "fs_text",
+        "fs_bytes",
+        "fs_stat",
+        "fs_stream",
+        "task_io",
+        "file_lifetime",
+        "prof",
+        "string_return",
+        "scoped_storage",
+        "buffer_return",
+        "record_return",
+        "local_closure",
+        "callback_borrow",
+        "callback_return",
+        "async_lifetime",
+        "explain_alloc",
+        "string_borrow",
+        "no_gc",
+        "nogc_contract",
+        "nogc_inference",
+        "http_fields",
+        "http_stream",
+        "no_alloc",
+        "standard_library",
+        "stage2_binder",
+        "stage2_codegen",
+        "stage2_lexer",
+        "stage2_loader",
+        "stage2_parser",
+        "stage2_typecheck",
+        "stage3_binder",
+        "stage3_codegen",
+        "stage3_lexer",
+        "stage3_loader",
+        "stage3_parser",
+        "stage3_typecheck",
+        "editor"
+      ],
+      "rust": {
+        "tests": 139,
+        "fmt": true,
+        "clippy": true
+      },
+      "editor": {
+        "tests": 105,
+        "skipped": 0,
+        "vsixSha256": "d73d0ae4ea9260e03a3902d9f7fc1bfbd8df3c7595e96ed39f78134b374adf0a",
+        "vscode": "1.151.1",
+        "extension": "0.1.88",
+        "serveStream": "serveStream(listener: TcpListener, workers: u32, maxBodyBytes: usize, open: (data: Slice<u8>, head: RequestHead) => BodyConsumer): Promise<void>",
+        "bodyNext": "bodyNext(): BodyAction",
+        "bodyPause": "bodyPause(milliseconds: u32): BodyAction",
+        "bodyRespond": "bodyRespond(response: Response): BodyAction"
+      },
+      "sanitized": [
+        "verify_http_stream stage2 and stage3 ASan + UBSan including loopback"
+      ],
+      "streaming": {
+        "script": "bootstrap/verify_http_stream.py",
+        "scriptSha256": "a3d31e9971445347357df490ad9307d96182bd1cab5cd1876cf112a1e7e571f2",
+        "stages": [
+          "stage2",
+          "stage3"
+        ],
+        "modes": [
+          "whole",
+          "incremental",
+          "sanitize"
+        ],
+        "review": {
+          "mixedRequestsPerRun": 96,
+          "keepAliveRequests": 16,
+          "maxUploadTested": 8388608,
+          "notes": [
+            "Disconnect during pause may surface only on the next I/O.",
+            "An oversized request head can cause a TCP reset after a 431 response, also observed on v102."
+          ]
+        }
+      },
+      "comparison": {
+        "previousInputs": 94,
+        "matchingCFiles": 93,
+        "matchingNegative": {
+          "examples/bounds.xts": "invalid_index"
+        },
+        "checkedInputs": 95,
+        "matchingStage2AndStage3": [
+          "--no-gc --check --json",
+          "--no-alloc --check --json",
+          "--explain-alloc --json"
+        ],
+        "scope": "Ordinary C comparison uses the same v103 sources, standard library and runtime on both compilers. Strict checks use each bundle with its own standard library. Only the new example changed.",
+        "newExample": {
+          "--no-gc": "no_gc_violation",
+          "--no-alloc": "no_alloc_violation",
+          "--explain-alloc": 17
+        }
+      },
+      "windows": {
+        "nativeRun": false,
+        "coffX64": [
+          "no-alloc.xts",
+          "no-alloc-bounded.xts",
+          "no-gc.xts",
+          "nogc-inference.xts",
+          "nogc-contract.xts",
+          "http-views.xts",
+          "http-numbers.xts",
+          "http-typed-pipeline.xts",
+          "http-stream-server.xts",
+          "http-alloc-server.xts",
+          "owned-text.xts",
+          "string-borrow.xts",
+          "explain-alloc.xts",
+          "async-lifetime.xts",
+          "callback-return.xts",
+          "borrowed-callback.xts",
+          "last-use.xts",
+          "local-closure.xts",
+          "record-return.xts",
+          "buffer-return.xts",
+          "scoped-collections.xts",
+          "string-return.xts",
+          "prof.xts",
+          "file.xts",
+          "task-tcp.xts",
+          "fs-stream.xts",
+          "task-io.xts",
+          "fs-stat.xts",
+          "copy-bytes.xts",
+          "file-ops.xts",
+          "list-directory.xts",
+          "driver.xts"
+        ]
+      },
+      "linux": {
+        "nativeRun": false
+      },
+      "installed": {
+        "compiler": "df8d5e735d5d4569823e2003efe03b3bdbc35159c7e9082a5ec766d0f0ba9e06",
+        "sourceFilesVerified": 195,
+        "extension": "0.1.88",
+        "cold": {
+          "cache": "module objects: 0 hit, 8 compiled",
+          "payload": 32774,
+          "framing": [
+            "fixed",
+            "chunked"
+          ],
+          "reused": true
+        },
+        "warm": {
+          "cache": "module objects: 8 hit, 0 compiled",
+          "payload": 32774,
+          "framing": [
+            "fixed",
+            "chunked"
+          ],
+          "reused": true
+        },
+        "httpNumbersNoGc": "42\n7\n-3\n",
+        "outsideCheckout": true
+      },
+      "receiverBenchmark": {
+        "script": "bench/http_stream.py",
+        "scriptSha256": "5350178e5d98c04b2a99f2de853a0f17df4e57f7ef6f5f732ff0f5c06be35a46",
+        "scope": "macOS arm64, --release --no-cache, loopback. A fresh process for each stage, framing and size. Each sample checks decoded length, byte offsets and checksum. allocatedBytes is the XTS allocation counter delta from start to end before creating a response. heapUsed and process peakRss are sampled at end, all in bytes. Consumer creation, response construction and system allocations are outside that delta. This does not measure throughput or establish an allocation-free server.",
+        "stage2": {
+          "fixed": [
+            {
+              "bytes": 1024,
+              "checksum": 130560,
+              "calls": 3,
+              "maxChunk": 512,
+              "allocatedBytes": 0,
+              "heapUsed": 80,
+              "peakRss": 1540096
+            },
+            {
+              "bytes": 16384,
+              "checksum": 2088960,
+              "calls": 32,
+              "maxChunk": 512,
+              "allocatedBytes": 0,
+              "heapUsed": 80,
+              "peakRss": 1540096
+            },
+            {
+              "bytes": 1048576,
+              "checksum": 133693440,
+              "calls": 2048,
+              "maxChunk": 512,
+              "allocatedBytes": 0,
+              "heapUsed": 80,
+              "peakRss": 1572864
+            },
+            {
+              "bytes": 8388608,
+              "checksum": 1069547520,
+              "calls": 16384,
+              "maxChunk": 512,
+              "allocatedBytes": 0,
+              "heapUsed": 80,
+              "peakRss": 1540096
+            }
+          ],
+          "chunked": [
+            {
+              "bytes": 1024,
+              "checksum": 130560,
+              "calls": 3,
+              "maxChunk": 512,
+              "allocatedBytes": 0,
+              "heapUsed": 80,
+              "peakRss": 1556480
+            },
+            {
+              "bytes": 16384,
+              "checksum": 2088960,
+              "calls": 33,
+              "maxChunk": 512,
+              "allocatedBytes": 0,
+              "heapUsed": 80,
+              "peakRss": 1556480
+            },
+            {
+              "bytes": 1048576,
+              "checksum": 133693440,
+              "calls": 2112,
+              "maxChunk": 512,
+              "allocatedBytes": 0,
+              "heapUsed": 80,
+              "peakRss": 1556480
+            },
+            {
+              "bytes": 8388608,
+              "checksum": 1069547520,
+              "calls": 16896,
+              "maxChunk": 512,
+              "allocatedBytes": 0,
+              "heapUsed": 80,
+              "peakRss": 1556480
+            }
+          ]
+        },
+        "stage3": {
+          "fixed": [
+            {
+              "bytes": 1024,
+              "checksum": 130560,
+              "calls": 3,
+              "maxChunk": 512,
+              "allocatedBytes": 0,
+              "heapUsed": 80,
+              "peakRss": 1540096
+            },
+            {
+              "bytes": 16384,
+              "checksum": 2088960,
+              "calls": 33,
+              "maxChunk": 512,
+              "allocatedBytes": 0,
+              "heapUsed": 80,
+              "peakRss": 1540096
+            },
+            {
+              "bytes": 1048576,
+              "checksum": 133693440,
+              "calls": 2048,
+              "maxChunk": 512,
+              "allocatedBytes": 0,
+              "heapUsed": 80,
+              "peakRss": 1556480
+            },
+            {
+              "bytes": 8388608,
+              "checksum": 1069547520,
+              "calls": 16384,
+              "maxChunk": 512,
+              "allocatedBytes": 0,
+              "heapUsed": 80,
+              "peakRss": 1540096
+            }
+          ],
+          "chunked": [
+            {
+              "bytes": 1024,
+              "checksum": 130560,
+              "calls": 3,
+              "maxChunk": 512,
+              "allocatedBytes": 0,
+              "heapUsed": 80,
+              "peakRss": 1540096
+            },
+            {
+              "bytes": 16384,
+              "checksum": 2088960,
+              "calls": 33,
+              "maxChunk": 512,
+              "allocatedBytes": 0,
+              "heapUsed": 80,
+              "peakRss": 1540096
+            },
+            {
+              "bytes": 1048576,
+              "checksum": 133693440,
+              "calls": 2112,
+              "maxChunk": 512,
+              "allocatedBytes": 0,
+              "heapUsed": 80,
+              "peakRss": 1540096
+            },
+            {
+              "bytes": 8388608,
+              "checksum": 1069547520,
+              "calls": 16896,
+              "maxChunk": 512,
+              "allocatedBytes": 0,
+              "heapUsed": 80,
+              "peakRss": 1540096
+            }
+          ]
+        }
+      }
+    }
+  }
+}

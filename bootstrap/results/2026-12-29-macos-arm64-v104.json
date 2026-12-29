@@ -1,0 +1,1316 @@
+{
+  "date": "2026-12-29",
+  "scope": "local macOS arm64 candidate validation",
+  "versions": {
+    "v104": {
+      "seed": {
+        "name": "seed-v3-switch",
+        "sha256": "f82bfdccbbd5b0cf3a7d0d5abe7243cb8e76986cc3e8d82bbf26ec8e7f7c07ae",
+        "sourceSha256": "46188bfa45fa8d02f3eb9d4892e911919dd2bcc2d796c5e2aa0da7f89d6a3445"
+      },
+      "toolchain": {
+        "architecture": "arm64",
+        "clang": "Homebrew clang version 23.1.8\nTarget: arm64-apple-darwin27.3.0\nThread model: posix\nInstalledDir: /opt/homebrew/Cellar/llvm/23.1.8/bin\nConfiguration file: /opt/homebrew/Cellar/llvm/23.1.8/etc/clang/arm64-apple-darwin.cfg",
+        "clangSha256": "df41a74d5e0c1c814c8884b6687f5ee1a7227ff8207483578165c8b3634899c1",
+        "developerDir": null,
+        "linkerVersion": "27200",
+        "os": "Darwin",
+        "sdkBuild": "26C57",
+        "target": "arm64-apple-darwin27.3.0"
+      },
+      "sourceTreeSha256": "20feb8acc306d8d2f5d272f98062bc6274683570b34326b7b4b43222f3880800",
+      "runtimeSha256": "2691cc42ae6925ffd956336061a381da33fb63f9d66734ec44a0f370e7810659",
+      "artifacts": {
+        "stage2": {
+          "check.json": "06184fd73cee4fddc86e13c4e2b9a65a56c4041b33bae1e540826d6e243594bb",
+          "driver.c": "f410863d2c991f4b2e0646df98e97c5d07144f82204fe67c3b54d72f4774c3a6",
+          "driver.h": "e600371b1b7ff7ed50edc736b9029fd0a8d43294db4d2c058e4656b4fc9d1db0",
+          "invalid.check.json": "3e50c02ed971ca119fb30099238078b58300f5d794525339506cf7a4eed19e56",
+          "xtsc": "d099bc743ad3fd2d62610a619444983a69067d8c34d668bf21a11d99c12f52f1",
+          "xtsc.h": "e600371b1b7ff7ed50edc736b9029fd0a8d43294db4d2c058e4656b4fc9d1db0"
+        },
+        "stage3": {
+          "check.json": "06184fd73cee4fddc86e13c4e2b9a65a56c4041b33bae1e540826d6e243594bb",
+          "driver.c": "f410863d2c991f4b2e0646df98e97c5d07144f82204fe67c3b54d72f4774c3a6",
+          "driver.h": "e600371b1b7ff7ed50edc736b9029fd0a8d43294db4d2c058e4656b4fc9d1db0",
+          "invalid.check.json": "3e50c02ed971ca119fb30099238078b58300f5d794525339506cf7a4eed19e56",
+          "xtsc": "d099bc743ad3fd2d62610a619444983a69067d8c34d668bf21a11d99c12f52f1",
+          "xtsc.h": "e600371b1b7ff7ed50edc736b9029fd0a8d43294db4d2c058e4656b4fc9d1db0"
+        }
+      },
+      "verificationScriptSha256": "131fb1118f67a2f1398d081b8c5e602cdb8d544e2a2855e502a6a271c2680dfd",
+      "bundleReportSha256": {
+        "candidate": "a323d1cc970d2dbe806d6283b22954054d96b65e17d67dbad0b3df50cb359e52",
+        "previous": "9960be9d243163781d2ea9a29c96a430f748537b6b97b397e0c17021c685f974",
+        "recovery": "f5df12153321a4795a49587dd31c575f24f6462347a34f97729d7c7594030b0a"
+      },
+      "referenceSha256": "0df708040e87c8464bc9f20d986ebfb357971555578a1c708ab5afd91c36bac8",
+      "wallSeconds": 496.448,
+      "mode": "full",
+      "jobs": 4,
+      "previous": "v103-r1",
+      "candidate": "v104-r1",
+      "previousSourceTreeSha256": "c44769dce5acffaee1941da299f6ce54281f4eaa63cb9a980909770fdb13b826",
+      "sourceFiles": 196,
+      "changedSourceInputs": [
+        "compiler/codegen.xts",
+        "examples/byte-set.xts",
+        "src/runtime/map.c"
+      ],
+      "passedSuites": [
+        "bundle_resources",
+        "abi",
+        "classes",
+        "collect",
+        "determinism",
+        "driver",
+        "format",
+        "fs",
+        "functions",
+        "interface",
+        "io",
+        "ipv6",
+        "json",
+        "net",
+        "nullable",
+        "process",
+        "std",
+        "switch",
+        "time",
+        "udp",
+        "udp_ipv6",
+        "borrowed_records",
+        "callable_records",
+        "generics",
+        "generic_functions",
+        "http_request_pipeline",
+        "if_initializer",
+        "init",
+        "async",
+        "async_tcp",
+        "async_connect",
+        "async_server",
+        "http_health",
+        "http_kv",
+        "http_kv_snapshot",
+        "http_router",
+        "jwt",
+        "http_fetch",
+        "strings",
+        "gc",
+        "task_scheduler",
+        "task_spawn",
+        "v_object",
+        "http_soak",
+        "bytes",
+        "path",
+        "collection_order",
+        "check_server",
+        "standard_registry",
+        "os_context",
+        "fs_paths",
+        "fs_directory",
+        "fs_text",
+        "fs_bytes",
+        "fs_stat",
+        "fs_stream",
+        "task_io",
+        "file_lifetime",
+        "prof",
+        "string_return",
+        "scoped_storage",
+        "buffer_return",
+        "record_return",
+        "local_closure",
+        "callback_borrow",
+        "callback_return",
+        "async_lifetime",
+        "explain_alloc",
+        "string_borrow",
+        "no_gc",
+        "nogc_contract",
+        "nogc_inference",
+        "http_fields",
+        "http_stream",
+        "byte_set",
+        "no_alloc",
+        "standard_library",
+        "stage2_binder",
+        "stage2_codegen",
+        "stage2_lexer",
+        "stage2_loader",
+        "stage2_parser",
+        "stage2_typecheck",
+        "stage3_binder",
+        "stage3_codegen",
+        "stage3_lexer",
+        "stage3_loader",
+        "stage3_parser",
+        "stage3_typecheck",
+        "editor"
+      ],
+      "rust": {
+        "tests": 139,
+        "fmt": true,
+        "clippy": true
+      },
+      "editor": {
+        "tests": 105,
+        "skipped": 0,
+        "vsixSha256": "d73d0ae4ea9260e03a3902d9f7fc1bfbd8df3c7595e96ed39f78134b374adf0a",
+        "checkNoAlloc": {
+          "accepted": true,
+          "diagnostics": []
+        },
+        "vscode": "1.151.1",
+        "extension": "0.1.88"
+      },
+      "sanitized": [
+        "verify_byte_set stage2 and stage3 ASan + UBSan",
+        "verify_scoped_storage stage2 and stage3 ASan + UBSan"
+      ],
+      "comparison": {
+        "previousInputs": 95,
+        "matchingCFiles": 94,
+        "matchingNegative": {
+          "examples/bounds.xts": "invalid_index"
+        },
+        "checkedInputs": 96,
+        "matchingStage2AndStage3": [
+          "--no-gc --check --json",
+          "--no-alloc --check --json",
+          "--explain-alloc --json"
+        ],
+        "scope": "Ordinary C compares the same current sources with both compilers, excluding the new example. Strict checks compare exit status and primary code between versions. Only byte-set changes from no_alloc_violation to pass. All stage2 and stage3 JSON outputs match byte-for-byte.",
+        "newExample": {
+          "--no-gc": [
+            "pass",
+            "pass"
+          ],
+          "--no-alloc": [
+            "no_alloc_violation",
+            "pass"
+          ],
+          "--explain-alloc": [
+            3,
+            3
+          ]
+        }
+      },
+      "windows": {
+        "nativeRun": false,
+        "coffX64": [
+          "byte-set.xts",
+          "no-alloc.xts",
+          "no-alloc-bounded.xts",
+          "no-gc.xts",
+          "nogc-inference.xts",
+          "nogc-contract.xts",
+          "http-views.xts",
+          "http-numbers.xts",
+          "http-typed-pipeline.xts",
+          "http-stream-server.xts",
+          "http-alloc-server.xts",
+          "owned-text.xts",
+          "string-borrow.xts",
+          "explain-alloc.xts",
+          "async-lifetime.xts",
+          "callback-return.xts",
+          "borrowed-callback.xts",
+          "last-use.xts",
+          "local-closure.xts",
+          "record-return.xts",
+          "buffer-return.xts",
+          "scoped-collections.xts",
+          "string-return.xts",
+          "prof.xts",
+          "file.xts",
+          "task-tcp.xts",
+          "fs-stream.xts",
+          "task-io.xts",
+          "fs-stat.xts",
+          "copy-bytes.xts",
+          "file-ops.xts",
+          "list-directory.xts",
+          "driver.xts"
+        ]
+      },
+      "linux": {
+        "nativeRun": false
+      },
+      "installed": {
+        "compiler": "d099bc743ad3fd2d62610a619444983a69067d8c34d668bf21a11d99c12f52f1",
+        "sourceFilesVerified": 196,
+        "extension": "0.1.88",
+        "local": [
+          "none",
+          "none"
+        ],
+        "cold": {
+          "cache": "module objects: 0 hit, 3 compiled",
+          "output": "5\n",
+          "stats": {
+            "memory": {
+              "rss": 1458176,
+              "peakRss": 1458176,
+              "heapUsed": 0,
+              "heapCapacity": 0,
+              "allocatedBytes": 0,
+              "objectAllocations": 0
+            },
+            "gc": {
+              "cycles": 0,
+              "reclaimedBytes": 0,
+              "pauseNanos": 0
+            },
+            "resources": {
+              "openFiles": 0,
+              "openSockets": 0,
+              "pendingFileTransfers": 0
+            }
+          }
+        },
+        "warm": {
+          "cache": "module objects: 3 hit, 0 compiled",
+          "output": "5\n",
+          "stats": {
+            "memory": {
+              "rss": 1458176,
+              "peakRss": 1458176,
+              "heapUsed": 0,
+              "heapCapacity": 0,
+              "allocatedBytes": 0,
+              "objectAllocations": 0
+            },
+            "gc": {
+              "cycles": 0,
+              "reclaimedBytes": 0,
+              "pauseNanos": 0
+            },
+            "resources": {
+              "openFiles": 0,
+              "openSockets": 0,
+              "pendingFileTransfers": 0
+            }
+          }
+        },
+        "escape": {
+          "memory": {
+            "rss": 6930432,
+            "peakRss": 6930432,
+            "heapUsed": 3277488,
+            "heapCapacity": 3293184,
+            "allocatedBytes": 24000048,
+            "objectAllocations": 500001
+          },
+          "gc": {
+            "cycles": 5,
+            "reclaimedBytes": 20824064,
+            "pauseNanos": 527000
+          },
+          "resources": {
+            "openFiles": 0,
+            "openSockets": 0,
+            "pendingFileTransfers": 0
+          }
+        },
+        "outsideCheckout": true
+      },
+      "rerun": {
+        "scope": "The first gate required cleanup for all four local collections. The bitmap has no bucket to release. The verifier now checks the identity of every cleanup and verifies the bitmap separately. Rechecked with v103 and v104 before full revalidation. Same frozen source and runtime.",
+        "firstReportSha256": "ee414ad7a22f45ca557da288a6db66a6e5376bc81cabd88ee88d18fb6dd0e640"
+      },
+      "byteSetBenchmark": {
+        "script": "bench/set_u8.py",
+        "scriptSha256": "d7d83afb162466dc3ab862b2b66f25f51200daff513647cad58a397870b6be3a",
+        "supportSha256": "704048d0e6bf7b3077fdc4c329f602c87d5d7c2274dae1b01990a26501ddc0e3",
+        "scope": "macOS arm64 stage2, --release --no-cache. Same source for both versions. One warmup then twelve paired runs, alternating order. loopMs includes only the timed section. cpuMs includes user and system process time. elapsedMs includes process start and exit. Speedup is the ratio of medians. Separate --metrics executable for cumulative allocated bytes and final heap use. The high byte of a full-period LCG visits all keys equally. Query time includes the hit branch. Ordered control contains one visit. Numbers are not whole-application speedups.",
+        "rounds": 12,
+        "host": "Darwin",
+        "arch": "arm64",
+        "compiler": {
+          "previous": "df8d5e735d5d4569823e2003efe03b3bdbc35159c7e9082a5ec766d0f0ba9e06",
+          "candidate": "d099bc743ad3fd2d62610a619444983a69067d8c34d668bf21a11d99c12f52f1"
+        },
+        "cases": {
+          "has4": {
+            "sourceSha256": "997de84d4f74eef2f6975666fb571ebcc51eb25cdeb9ac6ae70f0234502f5322",
+            "keys": 4,
+            "iterations": 16777216,
+            "expected": 262144,
+            "results": {
+              "previous": {
+                "layout": "set32",
+                "binaryBytes": 50760,
+                "allocatedBytes": 36,
+                "heapUsed": 0,
+                "cSha256": "c8de2efb97a637cddde6c15d7d5df872ed44737a7ea1917eafbe6bbe6d1e6330",
+                "median": {
+                  "cpuMs": 103.7335,
+                  "userMs": 101.9745,
+                  "systemMs": 1.6455,
+                  "elapsedMs": 107.94127,
+                  "peakRssMiB": 1.4375,
+                  "loopMs": 102.171
+                },
+                "range": {
+                  "cpuMs": [
+                    101.723,
+                    107.107
+                  ],
+                  "elapsedMs": [
+                    104.41462,
+                    118.91346
+                  ],
+                  "peakRssMiB": [
+                    1.42188,
+                    1.4375
+                  ]
+                },
+                "loopSamplesMs": [
+                  102.459,
+                  100.343,
+                  101.546,
+                  101.835,
+                  100.035,
+                  106.57,
+                  113.06,
+                  101.883,
+                  105.355,
+                  100.7,
+                  113.987,
+                  107.836
+                ]
+              },
+              "candidate": {
+                "layout": "bitmap",
+                "binaryBytes": 50680,
+                "allocatedBytes": 0,
+                "heapUsed": 0,
+                "cSha256": "99ff54664cfee517976cbcf6c0f5fb47807953b4be825d290a3f77b75f2d16e9",
+                "median": {
+                  "cpuMs": 12.6775,
+                  "userMs": 11.3315,
+                  "systemMs": 1.349,
+                  "elapsedMs": 15.85925,
+                  "peakRssMiB": 1.42188,
+                  "loopMs": 10.521
+                },
+                "range": {
+                  "cpuMs": [
+                    12.225,
+                    13.306
+                  ],
+                  "elapsedMs": [
+                    14.35725,
+                    25.16867
+                  ],
+                  "peakRssMiB": [
+                    1.42188,
+                    1.42188
+                  ]
+                },
+                "loopSamplesMs": [
+                  10.562,
+                  10.493,
+                  10.417,
+                  10.473,
+                  10.275,
+                  11.092,
+                  10.941,
+                  10.726,
+                  10.296,
+                  10.419,
+                  10.63,
+                  10.549
+                ]
+              }
+            },
+            "speedup": {
+              "loopMs": 9.711,
+              "cpuMs": 8.182,
+              "elapsedMs": 6.806
+            }
+          },
+          "has128": {
+            "sourceSha256": "62a3a4210384b6b9a09bdbe6cbf5ce435cbfdb13269d24ca8bb3b3c6c49fe0f6",
+            "keys": 128,
+            "iterations": 16777216,
+            "expected": 8388608,
+            "results": {
+              "previous": {
+                "layout": "set32",
+                "binaryBytes": 50760,
+                "allocatedBytes": 2040,
+                "heapUsed": 0,
+                "cSha256": "7b14f7f7f49681f41ee04b3c42428292a199b0f1ecdc37d9ea45feb9a8441640",
+                "median": {
+                  "cpuMs": 133.2995,
+                  "userMs": 131.798,
+                  "systemMs": 1.504,
+                  "elapsedMs": 137.79181,
+                  "peakRssMiB": 1.4375,
+                  "loopMs": 131.903
+                },
+                "range": {
+                  "cpuMs": [
+                    132.024,
+                    134.8
+                  ],
+                  "elapsedMs": [
+                    134.92404,
+                    151.50475
+                  ],
+                  "peakRssMiB": [
+                    1.4375,
+                    1.4375
+                  ]
+                },
+                "loopSamplesMs": [
+                  133.514,
+                  130.61,
+                  131.254,
+                  131.139,
+                  131.792,
+                  130.195,
+                  132.185,
+                  130.405,
+                  132.014,
+                  132.174,
+                  132.736,
+                  132.03
+                ]
+              },
+              "candidate": {
+                "layout": "bitmap",
+                "binaryBytes": 50680,
+                "allocatedBytes": 0,
+                "heapUsed": 0,
+                "cSha256": "f892a340a6842ffca53a2bb25b6a9c496709d2f93af7607b0563a9f211cd81b4",
+                "median": {
+                  "cpuMs": 79.747,
+                  "userMs": 78.382,
+                  "systemMs": 1.4335,
+                  "elapsedMs": 82.49475,
+                  "peakRssMiB": 1.4375,
+                  "loopMs": 77.9485
+                },
+                "range": {
+                  "cpuMs": [
+                    79.101,
+                    81.398
+                  ],
+                  "elapsedMs": [
+                    81.27229,
+                    90.72996
+                  ],
+                  "peakRssMiB": [
+                    1.4375,
+                    1.4375
+                  ]
+                },
+                "loopSamplesMs": [
+                  77.563,
+                  77.702,
+                  77.182,
+                  77.535,
+                  79.28,
+                  77.796,
+                  78.255,
+                  78.579,
+                  78.083,
+                  78.133,
+                  77.902,
+                  77.995
+                ]
+              }
+            },
+            "speedup": {
+              "loopMs": 1.692,
+              "cpuMs": 1.672,
+              "elapsedMs": 1.67
+            }
+          },
+          "has224": {
+            "sourceSha256": "e891d6c5fd590e0e0ff3093024294d08a1976beb2bfbf067c6c37d827e0ebcb5",
+            "keys": 224,
+            "iterations": 16777216,
+            "expected": 14680064,
+            "results": {
+              "previous": {
+                "layout": "set32",
+                "binaryBytes": 50760,
+                "allocatedBytes": 4092,
+                "heapUsed": 0,
+                "cSha256": "1940141d57cf63100d6263ee684bf2a006b9bbd827c6b65ee29bc43a2206a581",
+                "median": {
+                  "cpuMs": 72.569,
+                  "userMs": 71.0825,
+                  "systemMs": 1.5305,
+                  "elapsedMs": 76.27123,
+                  "peakRssMiB": 1.42188,
+                  "loopMs": 70.8
+                },
+                "range": {
+                  "cpuMs": [
+                    71.824,
+                    74.614
+                  ],
+                  "elapsedMs": [
+                    73.99692,
+                    104.99625
+                  ],
+                  "peakRssMiB": [
+                    1.42188,
+                    1.4375
+                  ]
+                },
+                "loopSamplesMs": [
+                  70.655,
+                  71.09,
+                  73.228,
+                  70.917,
+                  70.482,
+                  71.682,
+                  70.803,
+                  90.417,
+                  70.73,
+                  69.825,
+                  70.797,
+                  69.821
+                ]
+              },
+              "candidate": {
+                "layout": "bitmap",
+                "binaryBytes": 50680,
+                "allocatedBytes": 0,
+                "heapUsed": 0,
+                "cSha256": "0d0ade5c4a70f2701e37a873f4f4a14baa6bf3a9df07fbc6e1c1f461db201bd4",
+                "median": {
+                  "cpuMs": 28.5595,
+                  "userMs": 27.149,
+                  "systemMs": 1.366,
+                  "elapsedMs": 32.45652,
+                  "peakRssMiB": 1.42188,
+                  "loopMs": 26.5125
+                },
+                "range": {
+                  "cpuMs": [
+                    28.166,
+                    28.852
+                  ],
+                  "elapsedMs": [
+                    30.45838,
+                    34.42654
+                  ],
+                  "peakRssMiB": [
+                    1.42188,
+                    1.42188
+                  ]
+                },
+                "loopSamplesMs": [
+                  26.727,
+                  26.5,
+                  26.152,
+                  26.365,
+                  26.525,
+                  26.538,
+                  26.796,
+                  26.692,
+                  26.392,
+                  26.395,
+                  26.435,
+                  26.879
+                ]
+              }
+            },
+            "speedup": {
+              "loopMs": 2.67,
+              "cpuMs": 2.541,
+              "elapsedMs": 2.35
+            }
+          },
+          "has256": {
+            "sourceSha256": "5db3237df3475d6cae56de4d2bfefd17c50fe5edc3feb3c09642d6a99ed1768c",
+            "keys": 256,
+            "iterations": 16777216,
+            "expected": 16777216,
+            "results": {
+              "previous": {
+                "layout": "set32",
+                "binaryBytes": 50760,
+                "allocatedBytes": 4092,
+                "heapUsed": 0,
+                "cSha256": "ae4545a4411f664fe7f7b70c200929b35db3ec3bb2eaafc4932489a873df092a",
+                "median": {
+                  "cpuMs": 60.5525,
+                  "userMs": 59.135,
+                  "systemMs": 1.3365,
+                  "elapsedMs": 63.46019,
+                  "peakRssMiB": 1.42188,
+                  "loopMs": 58.623
+                },
+                "range": {
+                  "cpuMs": [
+                    59.718,
+                    61.298
+                  ],
+                  "elapsedMs": [
+                    62.48367,
+                    67.58154
+                  ],
+                  "peakRssMiB": [
+                    1.42188,
+                    1.42188
+                  ]
+                },
+                "loopSamplesMs": [
+                  58.413,
+                  58.756,
+                  58.083,
+                  59.333,
+                  58.888,
+                  58.478,
+                  57.856,
+                  59.36,
+                  58.781,
+                  58.732,
+                  58.227,
+                  58.514
+                ]
+              },
+              "candidate": {
+                "layout": "bitmap",
+                "binaryBytes": 50680,
+                "allocatedBytes": 0,
+                "heapUsed": 0,
+                "cSha256": "ae792e1fe969bd86082aca933b605a35888c1a8318b22811138846aef4709922",
+                "median": {
+                  "cpuMs": 11.2545,
+                  "userMs": 10.0235,
+                  "systemMs": 1.239,
+                  "elapsedMs": 14.798,
+                  "peakRssMiB": 1.42188,
+                  "loopMs": 9.2295
+                },
+                "range": {
+                  "cpuMs": [
+                    11.136,
+                    11.727
+                  ],
+                  "elapsedMs": [
+                    12.72312,
+                    20.50608
+                  ],
+                  "peakRssMiB": [
+                    1.42188,
+                    1.42188
+                  ]
+                },
+                "loopSamplesMs": [
+                  9.204,
+                  9.151,
+                  9.37,
+                  9.279,
+                  9.221,
+                  9.238,
+                  9.336,
+                  9.192,
+                  8.872,
+                  9.284,
+                  8.962,
+                  9.355
+                ]
+              }
+            },
+            "speedup": {
+              "loopMs": 6.352,
+              "cpuMs": 5.38,
+              "elapsedMs": 4.288
+            }
+          },
+          "duplicateAdd": {
+            "sourceSha256": "14c968b8c76da09488c3b74cf3e4d427ceba16bbd1b0c5ca2a200eb30c2f9218",
+            "keys": 256,
+            "iterations": 4194304,
+            "expected": 1073741824,
+            "results": {
+              "previous": {
+                "layout": "set32",
+                "binaryBytes": 50792,
+                "allocatedBytes": 4092,
+                "heapUsed": 0,
+                "cSha256": "49a7073d97ca48ccf8d086fa28c2b3daa3fc984ffbe3e2caf6670cf738b56c84",
+                "median": {
+                  "cpuMs": 20.246,
+                  "userMs": 18.747,
+                  "systemMs": 1.509,
+                  "elapsedMs": 25.44471,
+                  "peakRssMiB": 1.42188,
+                  "loopMs": 18.0785
+                },
+                "range": {
+                  "cpuMs": [
+                    19.716,
+                    21.554
+                  ],
+                  "elapsedMs": [
+                    22.59642,
+                    74.36342
+                  ],
+                  "peakRssMiB": [
+                    1.42188,
+                    1.42188
+                  ]
+                },
+                "loopSamplesMs": [
+                  17.76,
+                  18.016,
+                  18.191,
+                  17.934,
+                  18.912,
+                  22.913,
+                  17.89,
+                  22.188,
+                  18.105,
+                  18.26,
+                  17.774,
+                  18.052
+                ]
+              },
+              "candidate": {
+                "layout": "bitmap",
+                "binaryBytes": 50680,
+                "allocatedBytes": 0,
+                "heapUsed": 0,
+                "cSha256": "1bd1bb2a68fcd7bd55c67c644ff795d6849e988da6282b6a97aa661a3fcf5bf7",
+                "median": {
+                  "cpuMs": 8.5625,
+                  "userMs": 7.0995,
+                  "systemMs": 1.454,
+                  "elapsedMs": 13.36544,
+                  "peakRssMiB": 1.4375,
+                  "loopMs": 6.2645
+                },
+                "range": {
+                  "cpuMs": [
+                    8.111,
+                    8.888
+                  ],
+                  "elapsedMs": [
+                    10.47612,
+                    21.66746
+                  ],
+                  "peakRssMiB": [
+                    1.42188,
+                    1.4375
+                  ]
+                },
+                "loopSamplesMs": [
+                  6.593,
+                  6.282,
+                  6.235,
+                  6.084,
+                  7.684,
+                  6.253,
+                  6.263,
+                  6.331,
+                  6.334,
+                  6.266,
+                  6.16,
+                  6.061
+                ]
+              }
+            },
+            "speedup": {
+              "loopMs": 2.886,
+              "cpuMs": 2.364,
+              "elapsedMs": 1.904
+            }
+          },
+          "deleteAdd": {
+            "sourceSha256": "32e96013073ae487744404ab00ae11a999c9777bdc31662c7b790b4a184c53f2",
+            "keys": 256,
+            "iterations": 4194304,
+            "expected": 4194304,
+            "results": {
+              "previous": {
+                "layout": "set32",
+                "binaryBytes": 50792,
+                "allocatedBytes": 4092,
+                "heapUsed": 0,
+                "cSha256": "e6ca9414af9c591871df433b9bf0190c876ec3144603944c351b897e86e8bb0b",
+                "median": {
+                  "cpuMs": 79.905,
+                  "userMs": 78.459,
+                  "systemMs": 1.399,
+                  "elapsedMs": 83.13833,
+                  "peakRssMiB": 1.4375,
+                  "loopMs": 77.8895
+                },
+                "range": {
+                  "cpuMs": [
+                    79.442,
+                    81.198
+                  ],
+                  "elapsedMs": [
+                    81.53512,
+                    97.84771
+                  ],
+                  "peakRssMiB": [
+                    1.4375,
+                    1.4375
+                  ]
+                },
+                "loopSamplesMs": [
+                  77.698,
+                  77.906,
+                  78.352,
+                  79.558,
+                  77.654,
+                  77.834,
+                  78.679,
+                  77.458,
+                  77.929,
+                  77.873,
+                  78.763,
+                  77.82
+                ]
+              },
+              "candidate": {
+                "layout": "bitmap",
+                "binaryBytes": 50680,
+                "allocatedBytes": 0,
+                "heapUsed": 0,
+                "cSha256": "1214dc8affc875a99903a158c4fa5c473984f88830bcc3d151ab4d0567b84d5b",
+                "median": {
+                  "cpuMs": 8.4535,
+                  "userMs": 7.1445,
+                  "systemMs": 1.273,
+                  "elapsedMs": 11.46773,
+                  "peakRssMiB": 1.4375,
+                  "loopMs": 6.3385
+                },
+                "range": {
+                  "cpuMs": [
+                    8.097,
+                    8.83
+                  ],
+                  "elapsedMs": [
+                    10.15938,
+                    22.81717
+                  ],
+                  "peakRssMiB": [
+                    1.42188,
+                    1.4375
+                  ]
+                },
+                "loopSamplesMs": [
+                  6.284,
+                  6.393,
+                  6.313,
+                  6.349,
+                  6.155,
+                  6.259,
+                  6.386,
+                  6.396,
+                  6.216,
+                  6.464,
+                  6.43,
+                  6.328
+                ]
+              }
+            },
+            "speedup": {
+              "loopMs": 12.288,
+              "cpuMs": 9.452,
+              "elapsedMs": 7.25
+            }
+          },
+          "shortLived": {
+            "sourceSha256": "5a623a95e540ff361c0898f4cf5742a643c7a4a8f1e45a95992c2ed37bbaeb59",
+            "keys": 0,
+            "iterations": 524288,
+            "expected": 2097152,
+            "results": {
+              "previous": {
+                "layout": "set32",
+                "binaryBytes": 50792,
+                "allocatedBytes": 18874368,
+                "heapUsed": 0,
+                "cSha256": "037d539c114b4df28e3ff22c33b74c9ceca5f131d85dc1ba236c0a024fe39126",
+                "median": {
+                  "cpuMs": 23.0565,
+                  "userMs": 21.815,
+                  "systemMs": 1.2965,
+                  "elapsedMs": 26.13708,
+                  "peakRssMiB": 1.45312,
+                  "loopMs": 21.0965
+                },
+                "range": {
+                  "cpuMs": [
+                    22.49,
+                    25.437
+                  ],
+                  "elapsedMs": [
+                    24.651,
+                    31.41863
+                  ],
+                  "peakRssMiB": [
+                    1.45312,
+                    1.45312
+                  ]
+                },
+                "loopSamplesMs": [
+                  21.022,
+                  21.101,
+                  21.282,
+                  21.255,
+                  20.445,
+                  20.811,
+                  21.264,
+                  21.233,
+                  20.779,
+                  21.043,
+                  21.092,
+                  23.33
+                ]
+              },
+              "candidate": {
+                "layout": "bitmap",
+                "binaryBytes": 50680,
+                "allocatedBytes": 0,
+                "heapUsed": 0,
+                "cSha256": "43dda5471b8dbf9a18c8aa53112f93a33449d95bc01dc8bd954c8c46662dd821",
+                "median": {
+                  "cpuMs": 3.7455,
+                  "userMs": 2.5535,
+                  "systemMs": 1.205,
+                  "elapsedMs": 6.09804,
+                  "peakRssMiB": 1.4375,
+                  "loopMs": 1.7685
+                },
+                "range": {
+                  "cpuMs": [
+                    3.603,
+                    4.019
+                  ],
+                  "elapsedMs": [
+                    5.69233,
+                    11.10038
+                  ],
+                  "peakRssMiB": [
+                    1.4375,
+                    1.4375
+                  ]
+                },
+                "loopSamplesMs": [
+                  1.786,
+                  1.87,
+                  1.787,
+                  1.686,
+                  1.894,
+                  1.913,
+                  1.752,
+                  1.785,
+                  1.751,
+                  1.697,
+                  1.674,
+                  1.681
+                ]
+              }
+            },
+            "speedup": {
+              "loopMs": 11.929,
+              "cpuMs": 6.156,
+              "elapsedMs": 4.286
+            }
+          },
+          "distinctKiB": {
+            "sourceSha256": "e7216b2cf81338b40bbac74ddcac6fb3a36dc920f29dbef985b420009deb1645",
+            "keys": 0,
+            "iterations": 8192,
+            "expected": 2060288,
+            "results": {
+              "previous": {
+                "layout": "set32",
+                "binaryBytes": 50760,
+                "allocatedBytes": 33521664,
+                "heapUsed": 0,
+                "cSha256": "182d29ff14e0ebc82b1927a46e436878806ae43a2e334cc96db9c18e0a3bce46",
+                "median": {
+                  "cpuMs": 69.5905,
+                  "userMs": 68.22,
+                  "systemMs": 1.482,
+                  "elapsedMs": 73.21983,
+                  "peakRssMiB": 1.54688,
+                  "loopMs": 67.679
+                },
+                "range": {
+                  "cpuMs": [
+                    68.146,
+                    73.225
+                  ],
+                  "elapsedMs": [
+                    71.88567,
+                    164.63046
+                  ],
+                  "peakRssMiB": [
+                    1.54688,
+                    1.57812
+                  ]
+                },
+                "loopSamplesMs": [
+                  66.937,
+                  67.639,
+                  68.204,
+                  67.478,
+                  66.291,
+                  67.718,
+                  68.081,
+                  68.234,
+                  67.64,
+                  68.496,
+                  67.468,
+                  78.329
+                ]
+              },
+              "candidate": {
+                "layout": "bitmap",
+                "binaryBytes": 50680,
+                "allocatedBytes": 0,
+                "heapUsed": 0,
+                "cSha256": "95b337d8bd525a0cfb9d76b2ece39c54626b5baa20e13f47df960ed46c5c8f7b",
+                "median": {
+                  "cpuMs": 14.747,
+                  "userMs": 13.4655,
+                  "systemMs": 1.3275,
+                  "elapsedMs": 17.58815,
+                  "peakRssMiB": 1.42188,
+                  "loopMs": 12.7075
+                },
+                "range": {
+                  "cpuMs": [
+                    14.387,
+                    15.566
+                  ],
+                  "elapsedMs": [
+                    16.53487,
+                    41.77379
+                  ],
+                  "peakRssMiB": [
+                    1.42188,
+                    1.4375
+                  ]
+                },
+                "loopSamplesMs": [
+                  12.553,
+                  12.666,
+                  12.838,
+                  12.356,
+                  12.424,
+                  12.717,
+                  12.717,
+                  12.698,
+                  12.934,
+                  12.62,
+                  12.891,
+                  13.199
+                ]
+              }
+            },
+            "speedup": {
+              "loopMs": 5.326,
+              "cpuMs": 4.719,
+              "elapsedMs": 4.163
+            }
+          },
+          "orderedControl": {
+            "sourceSha256": "518edd8751f0d1f8d697cd98b78d1351705b212fc8f3e3dd38ad87b13abfb182",
+            "keys": 128,
+            "iterations": 8388608,
+            "expected": 4202432,
+            "results": {
+              "previous": {
+                "layout": "set32",
+                "binaryBytes": 50808,
+                "allocatedBytes": 10240,
+                "heapUsed": 16,
+                "cSha256": "2be2779df2f9089506b65e1cc950c24239d62aee314a9ff135f17a8e18b063cb",
+                "median": {
+                  "cpuMs": 72.205,
+                  "userMs": 70.371,
+                  "systemMs": 1.6795,
+                  "elapsedMs": 77.86019,
+                  "peakRssMiB": 1.45312,
+                  "loopMs": 70.7665
+                },
+                "range": {
+                  "cpuMs": [
+                    70.319,
+                    74.476
+                  ],
+                  "elapsedMs": [
+                    73.05146,
+                    97.74675
+                  ],
+                  "peakRssMiB": [
+                    1.45312,
+                    1.45312
+                  ]
+                },
+                "loopSamplesMs": [
+                  70.623,
+                  74.612,
+                  68.669,
+                  69.735,
+                  70.91,
+                  68.365,
+                  70.072,
+                  73.722,
+                  71.947,
+                  68.627,
+                  71.016,
+                  74.33
+                ]
+              },
+              "candidate": {
+                "layout": "set32",
+                "binaryBytes": 50808,
+                "allocatedBytes": 10240,
+                "heapUsed": 16,
+                "cSha256": "2be2779df2f9089506b65e1cc950c24239d62aee314a9ff135f17a8e18b063cb",
+                "median": {
+                  "cpuMs": 71.9785,
+                  "userMs": 70.3855,
+                  "systemMs": 1.7145,
+                  "elapsedMs": 77.72204,
+                  "peakRssMiB": 1.45312,
+                  "loopMs": 70.504
+                },
+                "range": {
+                  "cpuMs": [
+                    70.8,
+                    75.675
+                  ],
+                  "elapsedMs": [
+                    73.32879,
+                    154.07713
+                  ],
+                  "peakRssMiB": [
+                    1.45312,
+                    1.45312
+                  ]
+                },
+                "loopSamplesMs": [
+                  71.358,
+                  69.927,
+                  68.58,
+                  71.081,
+                  69.811,
+                  69.726,
+                  69.764,
+                  68.882,
+                  72.41,
+                  77.65,
+                  120.586,
+                  71.474
+                ]
+              }
+            },
+            "speedup": {
+              "loopMs": 1.004,
+              "cpuMs": 1.003,
+              "elapsedMs": 1.002
+            }
+          }
+        }
+      },
+      "byteSetLayout": {
+        "units": "bytes",
+        "scope": "macOS arm64, C11 sizeof for the emitted xts_set_u8 storage and containing object. Release with no profiler, with --metrics, and with Set<u8>.forEach. Excludes any bucket storage, pointer to object, and allocator overhead.",
+        "previous": {
+          "plain": {
+            "table": 32,
+            "object": 40
+          },
+          "metrics": {
+            "table": 40,
+            "object": 48
+          },
+          "ordered": {
+            "table": 64,
+            "object": 72
+          }
+        },
+        "candidate": {
+          "plain": {
+            "table": 40,
+            "object": 48
+          },
+          "metrics": {
+            "table": 40,
+            "object": 48
+          },
+          "ordered": {
+            "table": 64,
+            "object": 72
+          }
+        }
+      },
+      "escapingSets": {
+        "script": "bench/set_u8_escape.xts",
+        "scriptSha256": "a8a1aba228a0e961c6071e3f454cac19e1631096db08f8b38646d3b910a0ccd7",
+        "scope": "One run per version with --release --metrics --no-cache. A long-lived alias receives 500000 pseudo-random mutations and queries. A separate set escapes its factory on each iteration. Python set reference checksum 146309625. Counters are cumulative except current heap and RSS. GC counts depend on runtime conditions.",
+        "results": {
+          "work-2-v103-r1-candidate": {
+            "sum": 146309625,
+            "stats": {
+              "memory": {
+                "rss": 7667712,
+                "peakRss": 7667712,
+                "heapUsed": 2095832,
+                "heapCapacity": 2098664,
+                "allocatedBytes": 46002096,
+                "objectAllocations": 500001
+              },
+              "gc": {
+                "cycles": 16,
+                "reclaimedBytes": 43980444,
+                "pauseNanos": 25444000
+              },
+              "resources": {
+                "openFiles": 0,
+                "openSockets": 0,
+                "pendingFileTransfers": 0
+              }
+            }
+          },
+          "work-2-v104-r1-candidate": {
+            "sum": 146309625,
+            "stats": {
+              "memory": {
+                "rss": 6930432,
+                "peakRss": 6930432,
+                "heapUsed": 3277488,
+                "heapCapacity": 3293184,
+                "allocatedBytes": 24000048,
+                "objectAllocations": 500001
+              },
+              "gc": {
+                "cycles": 5,
+                "reclaimedBytes": 20824064,
+                "pauseNanos": 444000
+              },
+              "resources": {
+                "openFiles": 0,
+                "openSockets": 0,
+                "pendingFileTransfers": 0
+              }
+            }
+          }
+        }
+      }
+    }
+  }
+}

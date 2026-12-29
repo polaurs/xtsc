@@ -215,7 +215,7 @@ def emitted_maps(source):
 
 
 def emitted_sets(source):
-    return re.findall(r"^XTS_DEFINE_(SET(?:32)?)\(xts_set_([a-z0-9]+),", source, re.M)
+    return re.findall(r"^XTS_DEFINE_(SET(?:8|32)?)\(xts_set_([a-z0-9]+),", source, re.M)
 
 
 def set_matrix():
@@ -465,7 +465,8 @@ def verify_sets(compiler, xtsc, fixture, directory, sources, cc):
     emitted = generated.read_text()
     assert emitted.count('#include "runtime/map.c"') == 1
     assert emitted_maps(emitted) == [("i32", "i32")]
-    expected_sets = [("SET32", key) for key in ("u8", "u32", "i32")] + [("SET", "usize"), ("SET", "string")]
+    narrow = "SET8" if (sources / "examples/byte-set.xts").is_file() else "SET32"
+    expected_sets = [(narrow, "u8"), ("SET32", "u32"), ("SET32", "i32"), ("SET", "usize"), ("SET", "string")]
     assert sorted(emitted_sets(emitted)) == sorted(expected_sets)
     probe = fixture("collection-probe.c", COLLECTION_PROBE_TEST)
     invoke([cc, "-std=c11", "-O1", "-fsanitize=address,undefined", "-fno-sanitize-recover=all",

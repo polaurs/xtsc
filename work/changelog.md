@@ -485,3 +485,9 @@ v96 新增 `xtsc init [directory]`，在空目录独占创建 `main.xts`、`READ
 2026-12-29 · work-2 · v101-r1 按需推导 `nogc` 与跨模块标量函数摘要已验收并安装。完整 87/87，编辑器 103/103，VSIX 0.1.86，Windows 仅交叉编译。[数据](../bootstrap/results/2026-12-29-macos-arm64-v101.json)
 
 2026-12-29 · work-2 · v102-r2 HTTP 字段借用与整数读取已安装，保留普通回调，按调用点验证同步访问者。完整 88/88、编辑器 104/104、扩展 0.1.87。[数据](../bootstrap/results/2026-12-29-macos-arm64-v102.json)
+
+2026-12-29 · work-2 · v103-r1 [流式 HTTP 请求体](../docs/spec.md#流式-http-请求体)已安装。定长和 chunked 支持按块交付、暂停与提前响应。完整 89/89，Rust 139 项，编辑器 105 项，扩展 0.1.88。[原始数据](../bootstrap/results/2026-12-29-macos-arm64-v103.json)
+
+2026-12-29 · work-2 · v104-r1 `Set<u8>` 位图已全局安装。1 KiB 分块去重快 5.33 倍，有序访问保留原布局。完整 90/90，Rust 139 项，编辑器 105 项。[数据](../bootstrap/results/2026-12-29-macos-arm64-v104.json)
+
+2026-12-29 · work-2 · v105 [DenseMap 与 SparseSet 实验](../docs/adr/0005-collections.md#v105-有界整数容器实验)完成。14 组输入、95 个组合、1,140 次 Release 计时，ASan 和 UBSan 通过。保留 v104-r1 全局基线和现有集合 API。[逐轮数据](../bootstrap/results/2026-12-29-macos-arm64-v105-layouts.json)

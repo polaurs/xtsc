@@ -6,7 +6,7 @@ const fs = require("node:fs");
 const os = require("node:os");
 const path = require("node:path");
 const { test } = require("node:test");
-const { buildCompletionArguments, parseCompletionItems } = require("../completions");
+const { buildCompletionArguments, buildEditorQueryArguments, parseCompletionItems } = require("../completions");
 
 const bundle = process.env.XTSC_TEST_BUNDLE;
 const hasAsyncTcp = bundle && fs.existsSync(path.resolve(bundle, "sources/examples/net-async-loopback.xts"));
@@ -19,6 +19,7 @@ const httpModule = bundle && path.resolve(bundle, "sources/stdlib/http.xts");
 const hasRequestLookups = hasHttpRouter && fs.readFileSync(httpModule, "utf8").includes("export fn header<T>(");
 const hasHttpViews = bundle && fs.existsSync(path.resolve(bundle, "sources/examples/http-views.xts"));
 const hasHttpNumbers = bundle && fs.existsSync(path.resolve(bundle, "sources/examples/http-numbers.xts"));
+const hasHttpStream = bundle && fs.existsSync(path.resolve(bundle, "sources/examples/http-stream-server.xts"));
 const hasBorrowedRecords = bundle && fs.existsSync(path.resolve(bundle, "sources/examples/borrowed-request.xts"));
 const hasGenericRequests = bundle && fs.existsSync(path.resolve(bundle, "sources/examples/generic-results.xts"));
 const hasKvSnapshot = bundle && fs.existsSync(path.resolve(bundle, "sources/examples/http-kv-snapshot.xts"));
@@ -256,6 +257,11 @@ if (bundle && fs.existsSync(path.resolve(bundle, "sources/src/runtime/http_fetch
       assert.deepEqual(items.get("createServer"), [
         "createServer(listener: TcpListener, workers: u32, handler: (data: Slice<u8>, head: RequestHead) => ServerResponse): Promise<void>",
       ]);
+      if (hasHttpStream) {
+        for (const [name, signature] of Object.entries(require("./http-stream-cases").signatures)) {
+          assert.deepEqual(items.get(name), [signature]);
+        }
+      }
       const createWithBody = items.get("createServerWithBody");
       assert.deepEqual(createWithBody, hasHttpBody ? [
         "createServerWithBody(listener: TcpListener, workers: u32, handler: (data: Slice<u8>, head: RequestHead, body: Slice<u8>) => ServerResponse): Promise<void>",
@@ -299,6 +305,45 @@ if (bundle && fs.existsSync(path.resolve(bundle, "sources/src/runtime/http_fetch
             : /^route\(routes: .*handler: \(req: Request\) => Response\)/);
         }
         assert.match(items.get("serveRoutes")[0], /^serveRoutes\(listener: TcpListener, workers: u32, routes: .*: Promise<boolean>$/);
+      }
+    }
+  });
+}
+
+if (hasHttpStream) {
+  test("HTTP stream snippets check and stream operations resolve to the shipped HTTP module", t => {
+    const { probe, signatures } = require("./http-stream-cases");
+    const { parseDefinitionTargets } = require("../definitions");
+    const snippets = JSON.parse(fs.readFileSync(path.join(__dirname, "../snippets/static-ts.code-snippets"), "utf8"));
+    const snippet = snippets["XTS HTTP streaming body"];
+    assert.equal(snippet.prefix, "http-stream");
+    const expanded = snippet.body.join("\n").replace(/\$\{\d+:([^}]+)\}/g, "$1").replace("$0", "");
+    assert.match(expanded, /await std\.http\.serveStream\(listener, 2, 1048576, openBody\)/);
+    const directory = fs.realpathSync.native(fs.mkdtempSync(path.join(os.tmpdir(), "xts-editor-stream-body-")));
+    t.after(() => fs.rmSync(directory, { recursive: true, force: true }));
+    const file = path.join(directory, "stream.xts");
+    const http = fs.realpathSync(httpModule);
+    const library = fs.readFileSync(http);
+    for (const stage of ["stage2", "stage3"]) {
+      const compiler = path.resolve(bundle, stage, "xtsc");
+      function query(args, input) {
+        const run = spawnSync(compiler, args, { cwd: directory, input, encoding: "utf8", timeout: 10000 });
+        assert.ifError(run.error);
+        assert.equal(run.status, 0, run.stderr || run.stdout);
+        return run.stdout;
+      }
+      for (const source of [expanded, probe]) {
+        fs.writeFileSync(file, source);
+        assert.deepEqual(JSON.parse(query(["--check", "--json", file])).diagnostics, []);
+      }
+      for (const name of Object.keys(signatures)) {
+        const start = library.indexOf("fn " + name + "(");
+        assert.notEqual(start, -1, name);
+        const offset = Buffer.byteLength(probe.slice(0, probe.indexOf(name + "(") + 1));
+        const args = buildEditorQueryArguments("--definition", file, offset);
+        assert.deepEqual(parseDefinitionTargets(query(args, probe)), [
+          { path: http, start: start + 3, end: start + 3 + name.length },
+        ]);
       }
     }
   });

@@ -307,6 +307,28 @@ for both `decodeUtf8` overloads. Completion and Go to Definition use the
 standard library modules shipped with the selected `xtsc`.
 Use `http-fetch` inside an async function to insert a call to `await http.fetch(...)`.
 
+With v103, type `http-stream` at module scope to insert a body consumer,
+an opener and an async `serveUploads` function. Pass an existing TCP listener
+to `await serveUploads(listener)`. The snippet sets two workers and a 1 MiB
+request limit. Change those arguments to `std.http.serveStream` as needed.
+Go to Definition opens the selected stream function in `http.xts`.
+
+The opener receives the request header bytes and parsed head, then returns
+a `BodyConsumer` for this request. Each synchronous callback receives a
+`BodyEvent` and a read-only `Slice<u8>`. Consume or copy the bytes before
+returning. Retaining the borrowed slice across callbacks is invalid.
+
+| `event.kind` | Available fields | Consumer action |
+| --- | --- | --- |
+| `start` | None beyond the tag | Return `bodyNext()` to begin reading. |
+| `data` | `event.offset` | Handle `chunk`, then continue or return `bodyPause(milliseconds)` to delay further reads. |
+| `end` | `event.length` | Return `bodyRespond(response)` to finish. |
+| `abort` | `event.length`, `event.status` | Clean up. The server ignores the return value. |
+
+Responding early with `bodyRespond` during `start` or `data` triggers
+`abort` and closes the connection. Use the `std.http.` prefix for these
+actions or import the module as `http`.
+
 With v99, complete `std.http.headerView` or `std.http.queryView` to inspect a
 field without making a string. Go to Definition opens the declaration in
 `http.xts`.

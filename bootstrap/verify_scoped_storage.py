@@ -4,6 +4,7 @@ import argparse
 import json
 import os
 from pathlib import Path
+import re
 import shutil
 import subprocess
 import tempfile
@@ -193,7 +194,19 @@ def verify(compiler, bundle, root, sanitize):
         if source == ESCAPES:
             assert emitted.count("xts_owned_chunk xts_chunk") == 1
         if source == TABLES:
-            assert emitted.count("cleanup(xts_release_scoped_collection)") == 4
+            # Four objects stay local. Only the bitmap has no external buckets,
+            # even though the u32 set elsewhere in this function is ordered.
+            locals_by_type = re.findall(r"struct (xts_object_\d+) (xts_scoped_object_\d+) = ", emitted)
+            assert len(locals_by_type) == 4
+            expected = {obj for _, obj in locals_by_type}
+            if (bundle / "sources/examples/byte-set.xts").is_file():
+                assert "XTS_DEFINE_SET8(xts_set_u8, uint8_t)" in emitted
+                byte_type, = re.findall(r"typedef struct (xts_object_\d+) \{\s*xts_set_u8 xts_map;", emitted)
+                bitmap, = [obj for ty, obj in locals_by_type if ty == byte_type]
+                expected.remove(bitmap)
+            cleanups = re.findall(r"cleanup\(xts_release_scoped_collection\).*?\.table = &(xts_scoped_object_\d+)\.", emitted)
+            assert emitted.count("cleanup(xts_release_scoped_collection)") == len(expected)
+            assert sorted(cleanups) == sorted(expected)
         if sanitize:
             runtime = bundle / "sources/src"
             run(toolchain(bundle), *sanitizer_flags(), "-I", runtime, "-I", runtime / "runtime",

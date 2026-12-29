@@ -7,6 +7,7 @@ const path = require("node:path");
 const vscode = require("vscode");
 const noAllocCases = require("./no-alloc-cases");
 const inference = require("./nogc-inference-cases");
+const stream = require("./http-stream-cases");
 
 // Saving starts an asynchronous check. Only accept hints for this saved
 // version, and fail on a wrong label instead of retrying a mismatched result.
@@ -33,6 +34,9 @@ exports.run = async function () {
     await extension.activate();
     result.extension = extension.packageJSON.version;
     const file = path.join(root, "标准库.xts");
+    result.compiler = vscode.workspace.getConfiguration("staticTs", vscode.Uri.file(file)).get("compilerPath");
+    const hasHttpStream = result.compiler && fs.existsSync(path.resolve(
+      path.dirname(result.compiler), "../sources/examples/http-stream-server.xts"));
     const source = [
       'import { json, println } from "std";',
       "fn main(): void {",
@@ -138,6 +142,7 @@ exports.run = async function () {
       '  std.http.queryInt(req, "limit");',
       "  std.http.paramInt(req);",
       "}",
+      ...(hasHttpStream ? stream.probe.split("\n") : []),
       "fn tables(): void {",
       "  const scores = new std.collect.Map<i32, i32>();",
       "  const alias = scores;",
@@ -149,7 +154,6 @@ exports.run = async function () {
     fs.writeFileSync(file, source);
     const doc = await vscode.workspace.openTextDocument(file);
     await vscode.window.showTextDocument(doc);
-    result.compiler = vscode.workspace.getConfiguration("staticTs", doc.uri).get("compilerPath");
     async function member(line, prefix, label) {
       assert.ok(doc.lineAt(line).text.startsWith(prefix + label), prefix + label);
       const pos = new vscode.Position(line, prefix.length);
@@ -227,7 +231,6 @@ exports.run = async function () {
     const lastUse = lines.findIndex(line => line.includes("return view.length;"));
     result.lastUse = (await member(lastUse, "  return view.", "length")).detail;
     assert.equal(result.lastUse, "length: usize");
-    const httpPrefix = "  std.http.";
     const namedView = "(req: Request<T>, name: string, visit: (value: Slice<u8>) => void): boolean";
     const namedInt = "(req: Request<T>, name: string): Result<i32, u8>";
     const fieldSignatures = {
@@ -238,16 +241,26 @@ exports.run = async function () {
       queryInt: namedInt,
       paramInt: "(req: Request<T>): Result<i32, u8>",
     };
-    for (const [name, signature] of Object.entries(fieldSignatures)) {
-      const line = lines.findIndex(row => row.startsWith(httpPrefix + name));
-      result[name] = (await member(line, httpPrefix, name)).detail;
-      assert.equal(result[name], `${name}<T>${signature}`);
+    async function verifyHttpMember(name, signature) {
+      const line = lines.findIndex(row => row.includes("std.http." + name + "("));
+      assert.ok(line >= 0, name);
+      const prefix = lines[line].slice(0, lines[line].indexOf(name + "("));
+      result[name] = (await member(line, prefix, name)).detail;
+      assert.equal(result[name], signature);
       const [target] = await vscode.commands.executeCommand("vscode.executeDefinitionProvider", doc.uri,
-        new vscode.Position(line, httpPrefix.length + 1));
+        new vscode.Position(line, prefix.length + 1));
       const uri = target.targetUri || target.uri;
       assert.equal(path.basename(uri.fsPath), "http.xts");
       const declaration = await vscode.workspace.openTextDocument(uri);
       assert.equal(declaration.getText(target.targetSelectionRange || target.range), name);
+    }
+    for (const [name, signature] of Object.entries(fieldSignatures)) {
+      await verifyHttpMember(name, `${name}<T>${signature}`);
+    }
+    if (hasHttpStream) {
+      for (const [name, signature] of Object.entries(stream.signatures)) {
+        await verifyHttpMember(name, signature);
+      }
     }
     const callLine = doc.lineCount - 1;
     const row = source.split("\n").findIndex(line => line.includes("const row = makeLabel("));

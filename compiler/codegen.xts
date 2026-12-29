@@ -300,14 +300,22 @@ fn stringFieldNeedsCopy(state: Emitter, value: usize): boolean {
   });
 }
 
-// Storage and capture scopes follow collection instances with constructors or method calls.
-fn useCollection(state: Emitter, runtime: Ptr<RuntimeUses>, id: usize): void {
+// Plan one layout per concrete collection type across the whole program.
+// 0 = unused, 1 = normal storage, 2 = inline byte bitmap. A visit requires
+// insertion order, so it permanently selects normal storage for that type.
+fn useCollection(state: Emitter, runtime: Ptr<RuntimeUses>, id: usize, ordered: boolean): void {
   unsafe(() => {
     let uses = ptrRead(runtime);
-    if (ptrIsNull(uses.collectionUses) || ptrRead(ptrOffset(uses.collectionUses, id)) != 0) { return; }
+    if (ptrIsNull(uses.collectionUses)) { return; }
+    const slot = ptrOffset(uses.collectionUses, id);
+    if (ptrRead(slot) != 0) {
+      if (ordered) { ptrWrite(slot, 1); }
+      return;
+    }
     const collection = nativeCollectionTypes(state.types, id);
     if (collection.key == 0) { return; }
-    ptrWrite(ptrOffset(uses.collectionUses, id), 1);
+    if (!ordered && collection.key == 5 && collection.value == 0) { ptrWrite(slot, 2); }
+    else { ptrWrite(slot, 1); }
     uses.collections = true;
     uses.objects = true;
     if (collection.key == 4 || collection.value == 4) { uses.allocation = true; }
@@ -317,6 +325,10 @@ fn useCollection(state: Emitter, runtime: Ptr<RuntimeUses>, id: usize): void {
 
 fn usesCollection(state: Emitter, id: usize): boolean {
   unsafe(() => { return !ptrIsNull(state.text.collectionUses) && ptrRead(ptrOffset(state.text.collectionUses, id)) != 0; });
+}
+
+fn byteBitmap(state: Emitter, id: usize): boolean {
+  unsafe(() => { return !ptrIsNull(state.text.collectionUses) && ptrRead(ptrOffset(state.text.collectionUses, id)) == 2; });
 }
 
 // A destination is optional and applies only to the final result, never to
@@ -430,7 +442,11 @@ fn validateModule(state: Emitter, textRuntime: Ptr<RuntimeUses>): boolean {
       if (syntax.kind == "call") {
         const call = facts(state, inner);
         if (call.intrinsic == 48 && emitsNode(state, node)) { text.parallel = true; }
-        if (call.intrinsic == 50 && emitsNode(state, node)) { text.orderedCollections = true; }
+        if (call.intrinsic == 50 && emitsNode(state, node)) {
+          text.orderedCollections = true;
+          const receiver = linkAt(state.file, syntax.arguments);
+          useCollection(state, addressOf(text), facts(state, receiver.node).annotation, true);
+        }
         if (asyncTcpCall(call.intrinsic) && emitsNode(state, node)) { text.asyncTcp = true; }
         if ((call.intrinsic == 60 || call.intrinsic == 61) && emitsNode(state, node)) { text.fsStreams = true; }
         if (asyncFileCall(call.intrinsic) && emitsNode(state, node)) {
@@ -500,7 +516,7 @@ fn validateModule(state: Emitter, textRuntime: Ptr<RuntimeUses>): boolean {
           }
         }
         if (call.target != 0 && call.target == state.types.graph.collectModule && emitsNode(state, node)) {
-          useCollection(state, addressOf(text), ptrRead(factsAt(state.types, call.target, call.declaration)).annotation);
+          useCollection(state, addressOf(text), ptrRead(factsAt(state.types, call.target, call.declaration)).annotation, false);
         }
         if (call.target == 0 && call.intrinsic == 0 && typeAt(state.types, facts(state, syntax.callee).annotation).kind != 19) {
           report(state, node, "unsupported_c_call", "call is outside this C emitter slice"); return false;
@@ -521,7 +537,7 @@ fn validateModule(state: Emitter, textRuntime: Ptr<RuntimeUses>): boolean {
       } else if (syntax.kind == "new") {
         if (emitsNode(state, node)) {
           text.objects = true;
-          useCollection(state, addressOf(text), id);
+          useCollection(state, addressOf(text), id, false);
         }
       } else if (syntax.kind == "member") {
         const kind = typeAt(state.types, facts(state, syntax.base).annotation).kind;
@@ -938,8 +954,9 @@ fn emitCollectionStorage(state: Emitter, id: usize): void {
   unsafe(() => {
     const collection = nativeCollectionTypes(state.types, id);
     if (collection.value == 0 && (collection.key == 5 || collection.key == 6 || collection.key == 7)) {
-      // u8, u32 and i32 fit in one bucket without a separate hash word.
-      std.print("XTS_DEFINE_SET32("); collectionStorageName(state.types, id);
+      if (byteBitmap(state, id)) { std.print("XTS_DEFINE_SET8("); }
+      else { std.print("XTS_DEFINE_SET32("); }
+      collectionStorageName(state.types, id);
       std.print(", "); emitType(state, collection.key); std.print(")\n");
       return;
     }
@@ -2431,7 +2448,10 @@ fn emitCall(state: Emitter, node: usize, inner: usize, callee: usize, first: usi
       emitCollectionVisit(state, owner, receiver, linkAt(state.file, first).node, span);
       return;
     }
-    if (!ptrIsNull(state.trace.report) && (intrinsic == 17 || intrinsic == 22)) {
+    const bitmap = intrinsic == 22 && byteBitmap(state, owner);
+    if (bitmap) {
+      note(state.trace, inner, "collection-write", "inline", "none", "none", "Insertion sets a bit in the existing byte set.");
+    } else if (!ptrIsNull(state.trace.report) && (intrinsic == 17 || intrinsic == 22)) {
       if (bindingStorage(state, local) != 1) { gcReject(state.trace.gc, state.module, inner, 1); }
       if (scopedCollectionBinding(state, local)) {
         if (bindingStorage(state, local) == 2) {
@@ -2446,7 +2466,7 @@ fn emitCall(state: Emitter, node: usize, inner: usize, callee: usize, first: usi
         "Insertion may grow the managed table.");
       }
     }
-    if ((intrinsic == 17 || intrinsic == 22) && scopedCollectionBinding(state, local)) {
+    if (!bitmap && (intrinsic == 17 || intrinsic == 22) && scopedCollectionBinding(state, local)) {
       collectionStorageName(state.types, owner);
       if (intrinsic == 17) { std.print("_set_in(&"); } else { std.print("_add_in(&"); }
       temp(receiver); std.print("->xts_map, ");
@@ -3630,12 +3650,16 @@ fn emitStatementBody(state: Emitter, node: usize): void {
         return;
       }
       if (scopedCollectionBinding(state, node + 1)) {
-        noteAllocating(state.trace, node, "collection", "local", "conditional", "scope", "The table stays local. Growing buckets may allocate until scope exit.");
         const id = facts(state, syntax.initializer - 1).annotation;
         std.print("struct xts_object_"); typeName(state, id); std.print(" "); scopedCollectionObjectName(node + 1); std.print(" = {0};\n");
-        std.print("xts_scoped_collection "); scopedCollectionName(node + 1);
-        std.print(" __attribute__((cleanup(xts_release_scoped_collection))) = { .table = &");
-        scopedCollectionObjectName(node + 1); std.print(".xts_map };\n");
+        if (byteBitmap(state, id)) {
+          note(state.trace, node, "collection", "stack", "none", "scope", "The local byte set holds all 256 membership bits inline.");
+        } else {
+          noteAllocating(state.trace, node, "collection", "local", "conditional", "scope", "The table stays local. Growing buckets may allocate until scope exit.");
+          std.print("xts_scoped_collection "); scopedCollectionName(node + 1);
+          std.print(" __attribute__((cleanup(xts_release_scoped_collection))) = { .table = &");
+          scopedCollectionObjectName(node + 1); std.print(".xts_map };\n");
+        }
         emitType(state, id); std.print(" "); localName(node + 1); std.print(" = &"); scopedCollectionObjectName(node + 1);
         std.print(";\n(void)"); localName(node + 1); std.print(";\n");
         return;
@@ -4712,7 +4736,7 @@ fn writeProject(types: TypeContext, project: Emitter, entry: usize): void {
       const id = ptrRead(ptrOffset(writers.ids, i));
       if (isBuiltinCollection(types, id)) {
         let text = root.text;
-        useCollection(root, addressOf(text), id);
+        useCollection(root, addressOf(text), id, true);
         text.orderedCollections = true;
         root.text = text;
       }

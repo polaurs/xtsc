@@ -418,6 +418,29 @@ static inline void NAME##_add(NAME *set, KEY key, const char *module, size_t lin
   NAME##_add_in(set, key, NULL, module, line); \
 }
 
+/* A byte has exactly 256 possible values. The compiler selects this layout
+ * only when this Set specialization does not need insertion-order visits. */
+#define XTS_DEFINE_SET8(NAME, KEY) \
+typedef struct { uint64_t words[4]; size_t size; } NAME; \
+static inline bool NAME##_has(const NAME *set, KEY key) { \
+  return (set->words[key >> 6] >> (key & 63)) & 1; \
+} \
+static inline void NAME##_add(NAME *set, KEY key, const char *module, size_t line) { \
+  (void)module; (void)line; \
+  uint64_t *word = &set->words[key >> 6]; \
+  uint64_t mask = UINT64_C(1) << (key & 63); \
+  set->size += (*word & mask) == 0; \
+  *word |= mask; \
+} \
+static inline bool NAME##_delete(NAME *set, KEY key) { \
+  uint64_t *word = &set->words[key >> 6]; \
+  uint64_t mask = UINT64_C(1) << (key & 63); \
+  bool present = (*word & mask) != 0; \
+  set->size -= present; \
+  *word &= ~mask; \
+  return present; \
+}
+
 /* Each nonzero bucket contains a complete 32-bit key. The extra word after
  * the buckets records whether zero is present, leaving zero as the empty
  * bucket marker without losing a key value. */

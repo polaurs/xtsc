@@ -38,7 +38,7 @@ devbox-k3s 的 Linux x86_64 验证以 v95-r1 为引导输入。Linux 自编两�
 | 静态分配说明 | `--explain-alloc` 显示存储、分配条件、释放规则和可定位的未证明引用。可选 `--json`。VS Code 可执行 `XTS: Explain Allocations`。 | [示例](../examples/explain-alloc.xts) · [协议](spec.md#静态分配说明) |
 | 运行时统计 | `prof.memory()` 读取进程 RSS 和本线程托管堆，`prof.gc()` 读取回收与停顿，`prof.resources()` 查询当前入口句柄。`--metrics` 在程序正常返回时向 stderr 写一行 JSON。 | [字段口径](spec.md#运行时统计-prof) · [示例](../examples/prof.xts) · [统计专项](../bootstrap/verify_prof.py) |
 | 原生 Map | 使用 `collect.Map`、`std.collect.Map` 或从 `"collect"` 具名导入。五种键和七种值可组成 35 个具体 Map 类型，`get` 缺键时返回 `null`。字符串键按 UTF-16 内容匹配，赋值和传参共享同一实例。能证明局部使用的实例可在退出作用域时释放桶和键。`forEach` 按插入顺序传入值和键。 | [多类型示例](../examples/typed-map.xts) · [标准库实现](../stdlib/collect.xts) · [集合专项](../bootstrap/verify_collect.py) |
-| 原生 Set | 使用 `collect.Set`、`std.collect.Set` 或从 `"collect"` 具名导入，支持 Map 的五种键类型。重复加入只保留一个元素。`forEach` 按插入顺序访问元素，遍历期间增删会在回调返回时报错。引用别名共享修改，字符串按 UTF-16 内容比较。编译器可提前释放能证明局部使用的字符串和整数 Set。 | [示例](../examples/set.xts) · [集合专项](../bootstrap/verify_collect.py) |
+| 原生 Set | 使用 `collect.Set`、`std.collect.Set` 或从 `"collect"` 具名导入，支持 Map 的五种键类型。重复加入只保留一个元素。`forEach` 按插入顺序访问元素，遍历期间增删会在回调返回时报错。引用别名共享修改，字符串按 UTF-16 内容比较。编译器可提前释放能证明局部使用的字符串和整数 Set。无字节集合遍历时，[`Set<u8>`](../examples/byte-set.xts) 使用内联成员位图。 | [示例](../examples/set.xts) · [集合专项](../bootstrap/verify_collect.py) |
 | 数值与字符串 | 支持 binary64 `number`、`u8`、`u32`、`i32`、`usize`、`boolean` 和 UTF-16 `string`。`as` 提供受检的精确数值转换：`u8`、`u32`、`i32` 可无损转为 `number`，`usize` 仅在不超过 `2^53` 时转为 `number`；整数之间检查符号与范围，`number` 转整数检查有限、整数及目标范围。整数支持位运算与移位，移位量越界时触发 trap。基本类型支持 `.toString()`、字符串 `+` 和模板插值，表达式按源码顺序求值。 | [位运算示例](../examples/bitwise.xts) · [标量生成](../compiler/c_scalar.xts) · [C 生成验收](../bootstrap/verify_codegen.py) |
 | JSON | 原生 `json.stringify` 支持类、记录、标量容器和[字符串键 Map](../examples/map-json.xts)。`parse` 返回判别联合，容器按需访问。 | [JSON 规格](spec.md#25-json-标准模块) · [OC 示例](../examples/json.xts) · [JSON 专项](../bootstrap/verify_json.py) |
 | TCP | `net` 在 macOS arm64 和 Windows x64 提供同步 IPv4 和 IPv6 TCP。支持监听、连接、接受连接、按字节数读写、EOF 和关闭。句柄由同一运行库实例的当前线程入口持有，入口正常返回时清理仍打开的套接字。 | [IPv6 回环](../examples/net-ipv6-loopback.xts) · [IPv4 回环](../examples/net-loopback.xts) · [接口规格](spec.md#28-原生-tcp-标准模块) |
@@ -49,6 +49,7 @@ devbox-k3s 的 Linux x86_64 验证以 v95-r1 为引导输入。Linux 自编两�
 | 异步 TCP | 已建立的 IPv4/IPv6 TCP 流支持 `await net.readAsync` 和 `await net.writeAsync`，以本地固定字节数组为缓冲区。读写均可设截止时间，TCP 就绪和定时器共用单线程事件循环。 | [回环示例](../examples/net-async-loopback.xts) · [规格](spec.md#212-异步-tcp-收发) · [专项](../bootstrap/verify_async_tcp.py) |
 | 异步 TCP 服务端 | 支持 `await net.acceptAsync`、分支和循环体内的 `await`、带截止时间的读取，以及 `os.workers` 的固定连接处理容量。 | [多客户端示例](../examples/net-async-server.xts) · [规格](spec.md#213-异步-tcp-服务端) · [专项](../bootstrap/verify_async_server.py) |
 | HTTP | 官方 `http` 提供方法与路径注册、单段路径参数、UTF-8 正文和文本或 JSON 响应。同步处理函数可接收 `req: Request<Slice<u8>>`。应用可把已验证的正文传给接收 `Request<Body>` 的函数。路由处理 `HEAD`、`404` 和带 `Allow` 的 `405`。底层 HTTP/1.1 服务端支持持久连接、最多 16 KiB 的固定长度或分块正文和读写截止。`await http.fetch` 异步执行 HTTP 或 HTTPS GET，返回状态与最多 1 MiB 的 UTF-8 正文。 | [应用路由](spec.md#http-应用路由) · [路由示例](../examples/http-router-server.xts) · [键值服务](../examples/http-kv-server.xts) · [客户端示例](../examples/http-fetch-async.xts) |
+| 流式 HTTP 请求体 | [`serveStream`](spec.md#流式-http-请求体) 按解码字节限额接收定长和 chunked 请求。每次同步借用最多 512 字节，可暂停或提前响应。响应上限仍为 16 KiB。[上传示例](../examples/http-stream-server.xts) |
 | HTTP 字段 | `headerView`、`queryView` 和 `paramView` 同步借用原始字节，后两者保留转义。整数可用 `headerInt`、`queryInt` 和 `paramInt` 直接解析为 `Result<i32, u8>`。 | [字段规范](spec.md#http-字段借用和请求区) · [整数示例](../examples/http-numbers.xts) |
 | 文本工具 | `strings` 提供查找、裁剪、切片和严格十进制 `parseInt`。字符串位置按 UTF-16 码元计数。`decodeUtf8` 接收整段字节切片或指定字节范围，成功时返回可独立持有的字符串。 | [示例](../examples/strings.xts) · [接口](../stdlib/strings.xts) · [验收](../bootstrap/verify_strings.py) |
 | 通用标准库 | `std` 提供 `print`、`println`、取整、幂、对数、三角函数、欧氏距离和浮点余数。`abs` 有 `number` 和 `i32` 重载，`i32` 最小值触发溢出 trap。 | [标准库](../stdlib/std.xts) · [数学示例](../examples/math.xts) · [数学验收](../bootstrap/verify_std.py) |
@@ -76,6 +77,8 @@ devbox-k3s 的 Linux x86_64 验证以 v95-r1 为引导输入。Linux 自编两�
 
 ## 当前自举包和复现
 
+v105 的[有界整数容器实验](adr/0005-collections.md#v105-有界整数容器实验)使用 v104-r1 生成的哈希表作对照。已完成 14 组负载测量，未向 `collect` 增加公开接口，也未切换自举基线。
+
 Windows x64 的[离线恢复包](../bootstrap/README.md#windows-离线恢复)位于 `dist/xtsc-windows-x64-recovery-v1-r2/xtsc-windows-x64-recovery-kit.zip`。默认 seed 为静态链接 C 运行库的 `seed-windows-x64-v1-r2`。在没有预编译副本的临时目录从 65 份归档源码重建 Rust seed，完整 EXE 摘要与六份基准输出均一致。以固定 seed、incremental-r3 的 stage2 和恢复出的 stage2 分别引导，六份 stage2、stage3 编译器及其 C、头文件和诊断一致。三次引导的 PATH 仅含 Windows 系统目录。本次在同一台 Windows x64 机器上验收，独立宿主与 CI 待验证。[对照记录](../bootstrap/results/2026-12-12-windows-x64-recovery.json)
 
 Windows x64 最近通过原生验收的候选包为 `dist/xtsc-windows-x64-fs-directory.zip`，解压后使用 `stage2/xtsc.exe`。固定 seed 和上一版 stage2 引导时，149 份源码输入一致，四份编译器产物相同。整程序与分模块各构建 60 个示例，核对 25 个输出。VS Code 0.1.64 已验证两种高层目录枚举签名的补全与定义跳转。[复现命令](../bootstrap/README.md#windows-标准库入口和命名) · [验收记录](../work/work-19.md#安全目录枚举)
@@ -98,7 +101,19 @@ Windows x64 最近通过原生验收的候选包为 `dist/xtsc-windows-x64-fs-di
 
 P0 包在 10,104 行样本上分别运行 21 次，关闭缓存与热构建 p95 为 985 和 528 毫秒。热构建的 C/ABI 和目标文件均命中 21 次。旧版 `dist/xtsc-windows-x64` 及其无缓存基线保留作对照。[候选包与命中数据](../bootstrap/README.md#windows-整程序缓存) · [首版基线](../bootstrap/README.md#windows-x64-构建基线)
 
-macOS arm64 当前全局版本为 **v102-r2**，后续从 `work-2-v102-r2-candidate` 引导。v101-r1 和固定种子各生成两代编译器，194 项输入一致，四份编译器 SHA-256 均以 `df8d5e735d5d` 开头。完整验收 88/88，耗时 402.386 秒。Rust 139 项，编辑器 104 项。扩展 0.1.87 已安装，VS Code 1.151.1 隔离宿主验证新接口的签名和跳转。Windows x64 仅交叉编译 31 个 COFF 对象，未原生执行。
+macOS arm64 当前全局版本为 **v104-r1**，后续从 `work-2-v104-r1-candidate` 引导。v103-r1 与固定种子各生成两代编译器，196 个源码输入一致，源码摘要 `20feb8acc306`，四份编译器摘要 `d099bc743ad3`。完整验收 90/90，耗时 496.448 秒。Rust 139 项，编辑器 105 项。沿用扩展 0.1.88，隔离的 VS Code 1.151.1 宿主通过字节去重的 `--no-alloc` 检查。Windows x64 交叉编译 33 个 COFF 对象，本轮未在 Windows 或 Linux 原生运行。[完整数据](../bootstrap/results/2026-12-29-macos-arm64-v104.json)
+
+`Set<u8>` 在不需要该类型的 `forEach` 时使用 32 字节成员位图，仍保留对象字段。两代均验证不可变别名、跨模块布局切换和遍历时修改。仓库外复验全局包和 196 个源文件，[示例](../examples/byte-set.xts)冷热构建均输出 5，累计分配 0 字节。冷构建 `module objects: 0 hit, 3 compiled`，热构建 `module objects: 3 hit, 0 compiled`。
+
+[Release 对照](../bootstrap/README.md#v104-字节集合位图基准)每组预热后交错运行 12 轮，查询循环快 1.69–9.71 倍。8 MiB 分成 8,192 个 1 KiB 块分别去重，循环耗时从 67.68 ms 降到 12.71 ms，进程 CPU 中位数从 69.59 ms 降到 14.75 ms。普通构建中空对象额外占 8 字节。有序对照保持同一份生成 C，未观测到稳定加速。
+
+v103-r1 是 v104 的上一版。v102-r2 与固定种子各生成两代编译器，195 项源码输入一致。与 v102 相比，冻结源码只更新了 `stdlib/http.xts` 和上传示例，四份编译器 SHA-256 仍以 `df8d5e735d5d` 开头。请用包源码摘要 `c44769dce5ac` 识别新版。完整验收 89/89，耗时 375.313 秒。Rust 139 项，编辑器 105 项。扩展 0.1.88 已安装，VS Code 1.151.1 隔离宿主验证补全与跳转。Windows x64 交叉编译 32 个 COFF 对象，本轮未在 Windows 或 Linux 原生执行。[验收与测量数据](../bootstrap/results/2026-12-29-macos-arm64-v103.json)
+
+[流式上传](../examples/http-stream-server.xts)在 stage2 和 stage3 均通过整程序、增量及 ASan/UBSan 回环验收。仓库外核对全局包的 195 个源文件，冷构建编译 8 个模块，热构建全部复用。两次均验证 32,774 字节定长和 chunked 请求及复用。原有 `http-numbers.xts` 仍通过 `--no-gc`。
+
+[接收端测量](../bench/http_stream.py)使用 `--release --no-cache`。两代编译器 × 两种传输 × 1 KiB、16 KiB、1 MiB、8 MiB 各启动一个进程。16 次采样中，`start` 至 `end` 生成响应前的 XTS 累计分配增量均为零，采样时托管堆已用 80 字节，进程峰值 RSS 为 1.47–1.50 MiB。增量不含消费者创建、响应生成和系统分配。上传示例整体需要动态分配，未通过 `--no-gc` 或 `--no-alloc`。
+
+v102-r2 是 v103 的上一版。v101-r1 和固定种子各生成两代编译器，194 项输入一致，四份编译器 SHA-256 均以 `df8d5e735d5d` 开头。完整验收 88/88，耗时 402.386 秒。Rust 139 项，编辑器 104 项。扩展 0.1.87 已安装，VS Code 1.151.1 隔离宿主验证新接口的签名和跳转。Windows x64 仅交叉编译 31 个 COFF 对象，未原生执行。
 
 v102 按调用点验证同步借用的末尾回调。两个 HTTP 字段示例以及 [多层回调转发](../examples/borrowed-callback.xts)通过 `--no-gc`，可变别名和借用切片逃逸仍被拒绝。只保留直接读取整数的版本也通过 `--no-alloc`。两代编译器各通过五组 ASan、UBSan 专项，包括真实 HTTP 回环。使用相同的 v102 标准库和运行库与 v101 对照，92 份原有输入生成的 C 相同，预设越界错误相同。
 
@@ -287,11 +302,11 @@ v32 交付的字符串 Set 支持临时数字键借用及可证明局部使用�
 构造检查采用按 AST 节点压位的内部标记。在 80,042 节点、4 字段的对照模块，标记分配从 80,042 字节降至 10,006 字节。两轮测量均未建立稳定的全进程耗时或峰值 RSS 改善。冻结检查器经过 112 个 ASan/UBSan 正反例。[计时与内存对照](../bootstrap/README.md#构造字段标记) · [跨版本诊断](../target/self-host/work-1-v23-field-marks-independent.json) · [检查器消毒器报告](../target/self-host/work-1-v23-field-marks-sanitized.json)
 
 
-以下是 macOS arm64 的复现命令，需有相应的本地 v102-r2 包和匹配工具链。从仓库根目录执行，使用新的输出目录。Windows 请使用[便携包命令](../bootstrap/README.md#windows-x64)。
+以下是 macOS arm64 的复现命令，需有相应的本地 v104-r1 包和匹配工具链。从仓库根目录执行，使用新的输出目录。Windows 请使用[便携包命令](../bootstrap/README.md#windows-x64)。
 
 ```sh
-python3 bootstrap/self_host.py --from-stage target/self-host/work-2-v102-r2-candidate \
-  --source-root target/self-host/work-2-v102-r2-candidate/sources --output target/self-host/next
+python3 bootstrap/self_host.py --from-stage target/self-host/work-2-v104-r1-candidate \
+  --source-root target/self-host/work-2-v104-r1-candidate/sources --output target/self-host/next
 python3 bootstrap/verify_bundle_resources.py target/self-host/next
 XTSC_TEST_BUNDLE=target/self-host/next python3 bootstrap/test_standard_library.py
 python3 bootstrap/verify_os_context.py --bundle target/self-host/next
@@ -316,6 +331,8 @@ python3 bootstrap/verify_explain_alloc.py --bundle target/self-host/next
 python3 bootstrap/verify_string_borrow.py --bundle target/self-host/next --sanitize
 python3 bootstrap/verify_http_request_pipeline.py --bundle target/self-host/next
 python3 bootstrap/verify_http_fields.py --bundle target/self-host/next --sanitize
+python3 bootstrap/verify_http_stream.py --bundle target/self-host/next --sanitize
+python3 bootstrap/verify_byte_set.py --bundle target/self-host/next --sanitize
 python3 bench/http_fields.py --bundle target/self-host/next --rounds 9
 python3 bootstrap/verify_nogc_contract.py --bundle target/self-host/next --sanitize
 python3 bootstrap/verify_nogc_inference.py --bundle target/self-host/next --sanitize
@@ -362,7 +379,7 @@ macOS 首次引导可使用 `python3 bootstrap/self_host.py --seed seed-v3-switc
 
 近期建议在独立 Windows 宿主和隔离 CI 上复验恢复流程，继续跟踪增量构建的前端、校验和发布耗时。具体依赖和验收见[下一批工作建议](roadmap.md#下一批工作建议)。
 
-- **内存与所有权。** 下一步用流式 HTTP 正文验证背压、断连、未读数据和持久连接复用。可消费资源的跨函数转移及消费后别名诊断仍待完善。`--no-gc` 与 `--no-alloc` 已提供入口级静态保证；严格检查仍会保守拒绝未知长度的字符串拼接、局部 Map 和部分内部调用。
+- **内存与所有权。** 流式请求已验证暂停、断连、未读数据和连接复用。流式响应与下载仍待设计。可消费资源的跨函数转移及消费后别名诊断仍待完善。`--no-gc` 与 `--no-alloc` 已提供入口级静态保证；严格检查仍会保守拒绝未知长度的字符串拼接、局部 Map 和部分内部调用。
 - **构建速度与发布。** 52 模块真实构建使用等效参数比较 Apple Clang 系统入口和直连入口。直连使两轮私有编辑 p95 下降，无改动 p95 的变化方向随轮次翻转。直连结果仍高于无改动 100 ms 和私有编辑 300 ms 的目标。Windows 自举驱动的编辑器检查已支持常驻服务，检查缓存只在当前会话内有效。正式发布还需独立宿主与 CI 验收、完整性能记录、更广的固定 seed 诊断语料和连续发布验证。 [Clang 对照](../work/work-1.md#同一-apple-clang-的两种入口) · [发布门禁](adr/0001-self-hosting.md#发布门禁)
 - **类型与工具链。** 当前接口值支持只读字段访问，以及单基和多基 `extends`。类到接口的转换、动态方法分派、泛型约束和逃逸闭包的细粒度回收待推进。HTTP 请求头、查询参数、路径参数的同步借用及整数解析已落地，守卫继续由普通函数实现。解密用例、装饰器与通用泛型约束见[语言与 HTTP 待办](roadmap.md#语言与-http-待办)。派生暂缓。ECS 反射与存储策略见[讨论提案](roadmap.md#ecs-装饰器提案讨论中)。Formatter 和 lint 已覆盖花括号缩进、行尾空白、行内运算符间距和行尾规则，自动折行与更复杂的续行排版待推进。 [接口协作记录](../work/work-3.md) · [接口验收](../bootstrap/verify_interface.py)
 - **标准库。** 下一步在 Windows x64 原生复验 `fs.stat`、目录联接、文件流和工作池 I/O。本地时区、时区数据库、日期解析与本地化格式、数学常量、随机数、追加写和按偏移读写、递归删除等功能待实现。

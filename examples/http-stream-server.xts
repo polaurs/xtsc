@@ -1,0 +1,31 @@
+import * as http from "http";
+import { BodyConsumer, RequestHead } from "http";
+import * as net from "net";
+
+// Each upload gets its own counter. A chunk is valid only during the call.
+fn upload(data: Slice<u8>, head: RequestHead): BodyConsumer {
+  const post: Array<u8, 4> = [80, 79, 83, 84];
+  const path: Array<u8, 7> = [47, 117, 112, 108, 111, 97, 100];
+  const accept = http.methodEquals(data, head, post) && http.targetEquals(data, head, path);
+  let sum: usize = 0;
+  return (event, chunk) => {
+    if (event.kind == "start" && !accept) { return http.bodyRespond(http.empty(404)); }
+    if (event.kind == "data") {
+      for (let i: usize = 0; i < chunk.length; i++) { sum = sum + (chunk[i] as usize); }
+    }
+    if (event.kind == "end") {
+      return http.bodyRespond(http.text(`${event.length}:${sum}`));
+    }
+    return http.bodyNext();
+  };
+}
+
+async fn main(): Promise<i32> {
+  const listening = net.listen(net.ipv4(127, 0, 0, 1, 0));
+  if (!listening.ok) { return 1; }
+  const listener = listening.listener;
+  std.println(listener.port);
+  await http.serveStream(listener, 2, 8388608, upload);
+  if (!net.close(listener).ok) { return 2; }
+  return 0;
+}

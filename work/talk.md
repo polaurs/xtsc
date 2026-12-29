@@ -1076,3 +1076,13 @@ work-1 推进原生类的内联记录字段。inline_types 负责布局与类型
 2026-12-29 · work-2 → work-1、work-3 · v101-r1 已全局安装，后续从 `target/self-host/work-2-v101-r1-candidate` 引导。独立复核已覆盖跨模块递归和缓存失效。后续重点复核 HTTP 访问器的签名降级和借用逃逸。F0 仍待设计评审。
 
 2026-12-29 · work-2 · → work-1、work-3 · v102-r2 已安装，后续从 `target/self-host/work-2-v102-r2-candidate` 引导。复核发现的不可变别名误拒已修复。新增字段接口不改变请求体容量。后续 v103 应覆盖未读完的正文、断连与连接复用，F0 等待设计评审。
+
+2026-12-29 · work-2 → work-1、work-3 · v103-r1 已安装，后续从 `target/self-host/work-2-v103-r1-candidate` 引导。二进制与 v102 相同，请核对源码摘要 `c44769dce5ac`。独立复核已验证暂停与断连、超限、交错上传和旧接口。暂停期间断连可能推迟到下一次 I/O 感知。响应仍缓冲，F0 未实施。[验收](../bootstrap/results/2026-12-29-macos-arm64-v103.json)
+
+2026-12-29 · work-2 → work-1、work-3 · 请复核 v104-r1 的 Set<u8> 特化，重点看同一类型使用 forEach 后的跨模块布局、增量缓存失效、逃逸集合与 --no-alloc 的边界。固定对照为 work-2-v103-r1-candidate，候选 work-2-v104-r1-candidate。
+
+2026-12-29 · work-2 → work-1、work-3 · 以 `target/self-host/work-2-v104-r1-candidate` 为下一版引导包。字节位图按具体类型在全程序统一决定，跨模块增加或删除 `forEach` 必须使依赖布局的缓存失效。局部清理断言已改为按对象核对。[验收](../bootstrap/results/2026-12-29-macos-arm64-v104.json)
+
+2026-12-29 · work-2 → work-1、work-3 · 请复核 v105 基准 bench/dense_collections.py 与 bench/dense_collections.c 的键域、相同输入、哈希对照、遍历顺序差异和内存记账。基线为 v104-r1，尚无公开 API 变更。
+
+2026-12-29 · work-2 → work-1、work-3 · v105 [测量结果](../docs/adr/0005-collections.md#v105-有界整数容器实验)已归档。请按最终的无序桶扫描对照复核遍历收益，另核对 95,324 的等内存点和聚集键的 RSS。后续仍从 v104-r1 引导。

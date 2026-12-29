@@ -1,0 +1,35 @@
+import { Set } from "collect";
+import { println } from "std";
+import * as os from "os";
+
+fn make(k: u8): Set<u8> {
+  const s = new Set<u8>();
+  s.add(k);
+  return s;
+}
+
+fn exercise(): usize {
+  const s = make(255);
+  const alias = s;
+  let seed: usize = 321;
+  let sum: usize = 0;
+  for (let i: usize = 0; i < 500000; i++) {
+    seed = (seed * 1664525 + 1013904223) % 4294967296;
+    const k = ((seed / 65536) % 256) as u8;
+    if (seed % 7 < 3) { s.add(k); }
+    else if (seed % 7 < 5) {
+      if (alias.delete(k)) { sum = sum + 701; }
+    } else if (s.has(k)) { sum = sum + 101; }
+    sum = sum + alias.size;
+    const tmp = make(k);
+    tmp.add(255);
+    sum = sum + tmp.size;
+  }
+  return sum;
+}
+
+async fn main(): Promise<i32> {
+  await os.sleep(1);
+  println(exercise());
+  return 0;
+}

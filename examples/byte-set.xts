@@ -1,0 +1,15 @@
+import { Set } from "collect";
+import { println } from "std";
+
+fn distinctBytes(data: Slice<u8>): usize {
+  const seen = new Set<u8>();
+  for (let i: usize = 0; i < data.length; i++) {
+    seen.add(data[i]);
+  }
+  return seen.size;
+}
+
+fn main(): void {
+  const data: Array<u8, 8> = [0, 63, 64, 0, 128, 255, 64, 255];
+  println(distinctBytes(data));
+}

@@ -198,6 +198,31 @@
     ],
     "description": "Read one signed decimal query value and handle the parse error"
   },
+  "XTS HTTP streaming body": {
+    "scope": "static-ts",
+    "prefix": "http-stream",
+    "body": [
+      "fn consumeBody(event: std.http.BodyEvent, chunk: Slice<u8>): std.http.BodyAction {",
+      "  if (event.kind == \"data\") {",
+      "    ${1:// Process the borrowed bytes here.}",
+      "  }",
+      "  if (event.kind == \"end\") {",
+      "    return std.http.bodyRespond(std.http.empty(204));",
+      "  }",
+      "  return std.http.bodyNext();",
+      "}",
+      "",
+      "fn openBody(data: Slice<u8>, head: std.http.RequestHead): std.http.BodyConsumer {",
+      "  return consumeBody;",
+      "}",
+      "",
+      "async fn serveUploads(listener: std.net.TcpListener): Promise<void> {",
+      "  await std.http.serveStream(listener, ${2:2}, ${3:1048576}, openBody);",
+      "}",
+      "$0"
+    ],
+    "description": "Stream a bounded HTTP request through a synchronous body consumer"
+  },
   "XTS await HTTP fetch": {
     "scope": "static-ts",
     "prefix": "http-fetch",

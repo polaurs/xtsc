@@ -17,6 +17,7 @@ The XTS compiler can build itself on macOS arm64 and Windows x64. Both hosts can
 - Native `v_object` supports shared identity, mutable own properties, `Object.hasOwn`, and checked extraction from `v_value`. Run `xtsc run examples/v-object.xts`. [Dynamic object semantics](docs/spec.md#216-原生动态对象)
 - Native `Map<K, V>` with integer or UTF-16 string keys and seven scalar value types. `get` returns the stored value or `null`. Run `xtsc run examples/typed-map.xts`. [Typed Map example](examples/typed-map.xts)
 - Native `Set<K>` with the same five key types as Map. Supports `add`, `has`, `delete`, and a read-only `size`. [Set example](examples/set.xts)
+- With no `Set<u8>.forEach` in the emitted program, byte sets use a 32-byte inline membership bitmap. A [local byte counter](examples/byte-set.xts) can run with `xtsc run examples/byte-set.xts --release --no-alloc`. Returning a set can still allocate its object. Visiting a byte set selects ordered storage for all byte sets in that program.
 - Both collections support synchronous `forEach` in insertion order. Map callbacks receive the value and key. Set callbacks receive the element. Inserting or deleting a key during traversal triggers a runtime error. [Traversal example](examples/collection-order.xts)
 - In synchronous functions, local Map and Set instances can share immutable aliases. When all uses stay local and use supported collection methods or `size`, the original binding releases the table on scope exit. [Collection lifetime example](examples/scoped-collections.xts)
 - Explicit JSON serialization and parsing. `json.stringify(oc)` encodes declared fields and `json.parse(text)` returns a tagged result. A `Map<string, V>` becomes a JSON object in insertion order. See the [class round trip](examples/json.xts) and [ordered map example](examples/map-json.xts).
@@ -441,6 +442,22 @@ curl --http1.1 -H 'Transfer-Encoding: chunked' --data-binary 'hello' "http://127
 
 Each connection can serve up to 16 requests in order. The echo route accepts up to 16 KiB of decoded body with `Content-Length` or chunked transfer encoding. [HTTP server example](examples/http-health-server.xts)
 
+For larger uploads, use `await http.serveStream(listener, workers, maxBodyBytes, open)`.
+The [upload example](examples/http-stream-server.xts) accepts up to 8 MiB.
+Run the server, then set `PORT` to the printed port in another terminal.
+
+```sh
+xtsc run examples/http-stream-server.xts --release
+curl --data-binary 'abc' "http://127.0.0.1:$PORT/upload"  # 3:294
+```
+
+`open` returns one synchronous consumer per request. Read each borrowed slice
+during its `data` call. Use `bodyNext()` to continue or `bodyPause(ms)` to
+delay delivery. Return `bodyRespond(response)` on `end` and release any
+application resources on either `end` or `abort`. The two-second read budget
+includes headers and pauses. Responses remain buffered up to 16 KiB.
+[Streaming API and limits](docs/spec.md#流式-http-请求体)
+
 `await http.createServer(listener, workers, handler)` runs a synchronous handler
 after reading the request head. Use `await http.createServerWithBody(listener,
 workers, handler)` to receive up to 16 KiB of decoded body in a read-only slice
@@ -704,7 +721,7 @@ The zero-dependency extension in `editors/vscode` registers `.xts`, highlights n
 ```sh
 code --extensionDevelopmentPath="$PWD/editors/vscode"
 ./editors/vscode/package-vsix.sh
-code --install-extension dist/static-ts-vscode-0.1.87.vsix
+code --install-extension dist/static-ts-vscode-0.1.88.vsix
 ```
 
 Set `staticTs.compilerPath` to the absolute path of the verified `stage2/xtsc`. When the compiler path is left as `xtsc`, the extension selects `xtsc` from `PATH`, then falls back to the workspace release or debug build. On Windows, point the extension at `stage2/xtsc.exe` in the [Windows bundle](bootstrap/README.md#windows-分模块构建). The XTS output channel shows the selected compiler and transport. Set `staticTs.checkServer` to `false` to force one process per check or lint. A packaged `.vsix` can be installed with `code --install-extension <file>.vsix`. Enable VS Code's standard `editor.formatOnSave` setting to format through the registered provider on each save.

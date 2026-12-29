@@ -494,7 +494,13 @@ HTTP 的同步编码函数在返回前已将正文写入独立的字节缓冲区
 | `forEach(visit: (value: K) => void): void` | 按插入顺序同步传入每个元素。 |
 | `readonly size: usize` | 当前元素数量。 |
 
-`Set<i32>`、`Set<u32>` 和 `Set<u8>` 在每个 32 位桶内保存完整键，单独记录零值是否存在。`Set<usize>`、字符串 Set 和 Map 使用连续哈希区及单独的载荷区。字符串按完整 UTF-16 内容匹配，保存的键在集合可访问期间有效。赋值和传参共享同一个 Set，扩容后原有别名继续有效。[原生示例](../examples/set.xts)
+`Set<u8>` 有 256 种键。程序中没有发射 `Set<u8>.forEach` 时，所有模块的该类型都使用四个 64 位字组成的内联位图。第 `k` 个键对应第 `k >> 6` 个字的第 `k & 63` 位，键 `0` 和 `255` 与其他键使用相同的规则。32 字节只计成员位图，大小字段和对象布局另计。重复加入或删除缺失的键不改变 `size`。
+
+同步、局部且不逃逸的字节集合可以完全留在栈上，插入无需扩容。[字节去重示例](../examples/byte-set.xts)可通过 `--no-alloc`。`--explain-alloc` 将该构造和写入报告为 `allocation: none`。跨函数返回或被捕获的集合仍可能分配对象，引用和别名语义不变。
+
+布局按最终程序的具体集合类型统一选择。任何模块发射 `Set<u8>.forEach` 时，全部 `Set<u8>` 都使用原有有序哈希表，保留插入顺序与遍历期间的修改检查。此时不能依赖位图带来的无分配保证。遍历 `Set<u32>` 或 Map 不会触发该回退。增量构建须在引入和移除字节集合遍历时同步更新依赖旧布局的模块。[布局与缓存验收](../bootstrap/verify_byte_set.py)
+
+`Set<i32>`、`Set<u32>` 和需要遍历的 `Set<u8>` 在每个 32 位桶内保存完整键，单独记录零值是否存在。`Set<usize>`、字符串 Set 和 Map 使用连续哈希区及单独的载荷区。字符串按完整 UTF-16 内容匹配，保存的键在集合可访问期间有效。赋值和传参共享同一个 Set，扩容后原有别名继续有效。[原生示例](../examples/set.xts)
 
 #### Map 与 Set 的有序遍历
 
@@ -719,6 +725,33 @@ Header 名按 ASCII 忽略大小写，值去除两端空格和制表符。Query 
 `http.bearerToken(authorization)` 从请求头值解析单个 Bearer 凭据。方案名按 ASCII 大小写无关规则匹配，方案名后允许一个或多个空格，格式无效返回 `null`。`http.bearerUnauthorized(false)` 返回带 `WWW-Authenticate: Bearer` 的 `401`，传入 `true` 时附带 `error="invalid_token"`。`http.bearerForbidden()` 返回带 `error="insufficient_scope"` 的 `403`。直接构造 `Response` 记录时，普通响应设置 `challenge: 0`。 [Bearer 规范](https://www.rfc-editor.org/rfc/rfc6750.html#section-3) · [JWT 路由示例](../examples/http-jwt-server.xts)
 
 路由模式是最长 1 KiB 的 ASCII 原始路径，区分大小写。模式可用末尾的 `/:name` 捕获单个非空路径段。请求的查询串不参与匹配，参数保留 `%HH` 原拼写。相同方法下，匹配的最后一次注册优先。`HEAD` 先查显式路由，再查 `GET`，并只发响应首部。路径无匹配返回 `404`，路径匹配而方法不支持时返回 `405`，`Allow` 由匹配的 `GET`、`HEAD`、`POST`、`PUT`、`PATCH`、`DELETE`、`OPTIONS` 生成。非这七种方法的注册或无效路径模式会使 `serveRoutes` 返回 `false`，并且不会接受连接。路由闭包按注册顺序逆序匹配，比较直接读取请求字节，不为路径匹配创建字符串。[路由验收](../bootstrap/verify_http_router.py)
+
+#### 流式 HTTP 请求体
+
+`await http.serveStream(listener, workers, maxBodyBytes, open)` 支持定长和 chunked 上传。`maxBodyBytes: usize` 限制**解码后的正文字节数**，传 `0` 只接受空正文。`Content-Length` 超限时直接返回 `413`，不调用 `open`。分块上传在读到超出剩余额度的块长度时拒绝该块。请求头上限为 4 KiB，分帧行含 `CRLF` 最多 4 KiB，分帧元数据累计最多 128 KiB。
+
+```xts
+// 每次请求调用一次 open，返回该请求专用的同步消费者。
+open: (data: Slice<u8>, head: RequestHead) => BodyConsumer
+BodyConsumer = (event: BodyEvent, chunk: Slice<u8>) => BodyAction
+```
+
+`data` 只覆盖有效的请求头。消费者可在闭包里保存计数器等独立状态。首部切片和每次回调的 `chunk` 都只在本次同步调用内有效，不允许保存、捕获或跨 `await` 使用。需要保留的字节应在回调内复制。正文直接借用 512 字节的网络读缓冲，单次交付边界与发送端的 HTTP 块、UTF-8 字符或应用记录边界无关。
+
+| `event.kind` | 字段与交付规则 | 返回动作 |
+| --- | --- | --- |
+| `start` | 首部校验通过后一次，空正文也会触发 | 继续、暂停或提前响应 |
+| `data` | 零到多次。`offset` 是这批数据在解码正文中的起始字节偏移，只有此事件的切片非空 | 继续、暂停或提前响应 |
+| `end` | 正文和尾部字段均已消费，`length` 为总字节数 | 必须返回 `http.bodyRespond(response)`，否则返回 `500` |
+| `abort` | `length` 为已交付字节数，`status` 为响应状态，传输失败且无响应时为 `0` | 返回动作被忽略 |
+
+`http.bodyNext()` 继续读取。`http.bodyPause(milliseconds)` 在本次回调结束后暂停该连接的新读取和已缓冲数据的交付，其他连接仍可运行。两秒读取预算从开始等候本次请求头起算，包含正文和暂停时间。暂停最长为剩余预算，不重置计时。断连可能在恢复后的下一次 I/O 才被检测到。回调自身同步执行，耗时工作仍会阻塞事件循环。
+
+每个已启动的消费者恰好收到 `end` 或 `abort` 之一。超限、读取超时、坏帧或正文提前结束分别对应 `413`、`408`、`400`、`400`。在 `start` 或 `data` 提前返回 `http.bodyRespond(response)` 会以实际响应状态触发 `abort` 并关闭连接。只有完整消费后才允许按原规则复用连接，保留下一条请求已到达的字节，每条连接最多 16 次请求。
+
+响应沿用 16 KiB 缓冲和独立的两秒写入预算。流式入口不提供原始 `echo` 或流式响应。`serve`、`serveRoutes` 和 `createServerWithBody` 的缓冲正文上限仍为 16 KiB。
+
+[上传示例](../examples/http-stream-server.xts) · [回环与生命周期验收](../bootstrap/verify_http_stream.py) · [分配与 RSS 测量](../bench/http_stream.py)
 
 #### HTTP 服务端与客户端入口
 

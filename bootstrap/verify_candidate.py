@@ -148,6 +148,10 @@ def bundle_suites(bundle):
         suites = (*suites, "nogc_inference")
     if (bundle / "sources/examples/http-numbers.xts").is_file():
         suites = (*suites, "http_fields")
+    if (bundle / "sources/examples/http-stream-server.xts").is_file():
+        suites = (*suites, "http_stream")
+    if (bundle / "sources/examples/byte-set.xts").is_file():
+        suites = (*suites, "byte_set")
     if (bundle / "sources/examples/no-alloc.xts").is_file():
         suites = (*suites, "no_alloc")
     return suites

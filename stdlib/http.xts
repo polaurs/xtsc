@@ -614,7 +614,11 @@ handler: (data: Slice<u8>, head: RequestHead, body: Slice<u8>) => Response): Pre
   }
   // A successful handler must consume a declared body or terminate reuse.
   if (!withBody && selected.status < 400 && (head.hasChunked || head.contentLength != 0)) { return emptyServerResponse(400); }
-  if (selected.status < 200 || selected.status > 599 || selected.media > 2 || selected.allow > 127
+  return encodeResponse(selected, headOnly, head.connectionClose);
+}
+
+fn encodeResponse(selected: Response, headOnly: boolean, close: boolean): PreparedResponse {
+  if (selected.echo || selected.status < 200 || selected.status > 599 || selected.media > 2 || selected.allow > 127
   || selected.challenge > 3 || (selected.challenge == 3 && selected.status != 403)
   || ((selected.challenge == 1 || selected.challenge == 2) && selected.status != 401)
   || ((selected.status == 204 || selected.status == 205 || selected.status == 304) && selected.body.length != 0)) {
@@ -627,7 +631,7 @@ handler: (data: Slice<u8>, head: RequestHead, body: Slice<u8>) => Response): Pre
   }
   return {
     status: selected.status, length: encodedLength, media: selected.media, echo: false, chunked: false,
-    allow: selected.allow, challenge: selected.challenge, close: head.connectionClose, headOnly: headOnly
+    allow: selected.allow, challenge: selected.challenge, close: close, headOnly: headOnly
   };
 }
 
@@ -645,7 +649,7 @@ fn serverTextByte(length: usize, index: usize): u8 {
   });
 }
 
-fn serverWriteBudget(deadline: usize): u32 {
+fn serverBudget(deadline: usize): u32 {
   const now = time.monotonicNanos();
   if (now >= deadline) { return 0; }
   return ((deadline - now + 999999) / 1000000) as u32;
@@ -665,7 +669,7 @@ allow: u32, challenge: u8, keepAlive: boolean, deadline: usize): Promise<boolean
     }
   }
   while (offset < response.length) {
-    const remaining = serverWriteBudget(deadline);
+    const remaining = serverBudget(deadline);
     if (remaining == 0) { return false; }
     const sent = await net.writeAsync(stream, response, offset, remaining);
     if (!sent.ok || sent.bytesWritten == 0 || time.monotonicNanos() >= deadline) { return false; }
@@ -674,7 +678,49 @@ allow: u32, challenge: u8, keepAlive: boolean, deadline: usize): Promise<boolean
   return true;
 }
 
-async fn serveHttpConnection(stream: TcpStream, withBody: boolean,
+// Open one consumer per accepted request. Header and payload slices are
+// synchronous borrows. Only data carries bytes, at a decoded body offset.
+export type BodyEvent =
+| { readonly kind: "start"; }
+| { readonly kind: "data"; readonly offset: usize; }
+| { readonly kind: "end"; readonly length: usize; }
+| { readonly kind: "abort"; readonly length: usize; readonly status: u32; };
+
+export type BodyAction =
+| { readonly kind: "next"; readonly delayMs: u32; }
+| { readonly kind: "respond"; readonly response: Response; };
+
+export type BodyConsumer = (event: BodyEvent, chunk: Slice<u8>) => BodyAction;
+
+export fn bodyNext(): BodyAction { return { kind: "next", delayMs: 0 }; }
+export fn bodyPause(milliseconds: u32): BodyAction { return { kind: "next", delayMs: milliseconds }; }
+export fn bodyRespond(response: Response): BodyAction { return { kind: "respond", response }; }
+
+fn unusedConsumer(event: BodyEvent, chunk: Slice<u8>): BodyAction { return bodyNext(); }
+
+fn unusedOpen(data: Slice<u8>, head: RequestHead): BodyConsumer { return unusedConsumer; }
+
+fn unusedHandler(data: Slice<u8>, head: RequestHead, body: Slice<u8>): Response { return empty(500); }
+
+fn openConsumer(data: Slice<u8>, head: RequestHead, open: (data: Slice<u8>, head: RequestHead) => BodyConsumer): BodyConsumer {
+  unsafe(() => { return open(httpBodyView(data, head.headerEnd), head); });
+}
+
+fn consumeBody(consumer: BodyConsumer, data: Slice<u8>, start: boolean, cursor: usize, count: usize, total: usize): BodyAction {
+  unsafe(() => {
+    if (start) { return consumer({ kind: "start" }, httpBodyView(data, 0)); }
+    if (count == 0) { return consumer({ kind: "end", length: total }, httpBodyView(data, 0)); }
+    return consumer({ kind: "data", offset: total - count }, httpFieldView(data, cursor - count, cursor));
+  });
+}
+
+fn abortBody(consumer: BodyConsumer, data: Slice<u8>, total: usize, status: u32): void {
+  unsafe(() => { consumer({ kind: "abort", length: total, status }, httpBodyView(data, 0)); });
+}
+
+// All server entry points share the same frame decoder and connection cursor.
+async fn serveHttpConnection(stream: TcpStream, withBody: boolean, streaming: boolean, maxBodyBytes: usize,
+open: (data: Slice<u8>, head: RequestHead) => BodyConsumer,
 handler: (data: Slice<u8>, head: RequestHead, body: Slice<u8>) => Response): Promise<void> {
   let head: Array<u8, 4096>;
   let chunkLine: Array<u8, 4096>;
@@ -732,6 +778,7 @@ handler: (data: Slice<u8>, head: RequestHead, body: Slice<u8>) => Response): Pro
     let challenge: u8 = 0;
     let close = true;
     let headOnly = false;
+    let consumer: BodyConsumer = unusedConsumer;
     if (status == 0) {
       // The handler sees this request's head prefix and a zeroed tail.
       for (let index = used; index < previousHeadLength; index++) { head[index] = 0; }
@@ -742,6 +789,11 @@ handler: (data: Slice<u8>, head: RequestHead, body: Slice<u8>) => Response): Pro
         if (withBody) {
           chunked = parsed.hasChunked;
           length = parsed.contentLength;
+          if (streaming && length <= maxBodyBytes) {
+            consumer = openConsumer(head, parsed, open);
+            close = parsed.connectionClose;
+            headOnly = requestedMethod(head, parsed) == 2;
+          }
         } else {
           const selected = prepareServerResponse(head, parsed, body, 0, false, handler);
           status = selected.status;
@@ -758,19 +810,68 @@ handler: (data: Slice<u8>, head: RequestHead, body: Slice<u8>) => Response): Pro
     }
     let stored: usize = 0;
     const readBody = status == 200 && (withBody || echo);
-    if (readBody && length > body.length) {
+    let limit = body.length;
+    if (streaming) { limit = maxBodyBytes; }
+    if (readBody && length > limit) {
       status = 413;
       length = 0;
-    } else if (readBody && (chunked || length != 0)) {
+    } else if (readBody && (streaming || chunked || length != 0)) {
       // The cursor stays at the first unconsumed byte, including after a body.
-      let done = false;
+      let done = !chunked && length == 0;
+      let starting = streaming;
+      let delivered: usize = 0;
+      let terminal = false;
+      let disconnected = false;
       let pending: usize = 0;
       let terminator: u8 = 0;
       let trailers = false;
       let lineLength: usize = 0;
       let lineCr = false;
       let metadata: usize = 0;
-      while (!done) {
+      while (true) {
+        // Deliver before any refill. A pause also blocks consumption of
+        // already buffered bytes, without blocking the event loop.
+        if (streaming && (starting || delivered != 0 || done)) {
+          const ending = !starting && delivered == 0;
+          if (ending && time.monotonicNanos() >= expires) { status = 408; break; }
+          let delay: u32 = 0;
+          {
+            const action = consumeBody(consumer, chunk, starting, cursor, delivered, stored);
+            if (action.kind == "respond") {
+              // An early response cancels the consumer. Never reinterpret
+              // unread payload, chunk syntax or trailers as another request.
+              if (!ending) { close = true; }
+              const selected = encodeResponse(action.response, headOnly, close);
+              status = selected.status;
+              length = selected.length;
+              media = selected.media;
+              allow = selected.allow;
+              challenge = selected.challenge;
+              close = selected.close;
+              terminal = true;
+              if (!ending) { abortBody(consumer, chunk, stored, status); }
+              break;
+            }
+            if (ending) {
+              terminal = true;
+              status = 500;
+              length = 0;
+              break;
+            }
+            delay = action.delayMs;
+          }
+          starting = false;
+          delivered = 0;
+          if (delay != 0) {
+            const budget = serverBudget(expires);
+            if (budget == 0) { status = 408; break; }
+            if (delay > budget) { delay = budget; }
+            await os.sleep(delay);
+          }
+          if (time.monotonicNanos() >= expires) { status = 408; break; }
+          continue;
+        }
+        if (done) { break; }
         if (cursor == chunkLength) {
           const now = time.monotonicNanos();
           if (now >= expires) { status = 408; break; }
@@ -780,7 +881,7 @@ handler: (data: Slice<u8>, head: RequestHead, body: Slice<u8>) => Response): Pro
             status = 408;
             break;
           }
-          if (read.kind == "error") { return; }
+          if (read.kind == "error") { disconnected = true; status = 0; break; }
           if (read.kind == "eof") { status = 400; break; }
           chunkLength = read.bytesRead;
           cursor = 0;
@@ -791,8 +892,11 @@ handler: (data: Slice<u8>, head: RequestHead, body: Slice<u8>) => Response): Pro
           let available = pending;
           if (!chunked) { available = length - stored; }
           if (count > available) { count = available; }
-          for (let index: usize = 0; index < count; index++) {
-            body[stored + index] = chunk[cursor + index];
+          if (streaming) { delivered = count; }
+          else {
+            for (let index: usize = 0; index < count; index++) {
+              body[stored + index] = chunk[cursor + index];
+            }
           }
           stored = stored + count;
           cursor = cursor + count;
@@ -822,7 +926,7 @@ handler: (data: Slice<u8>, head: RequestHead, body: Slice<u8>) => Response): Pro
             if (lineLength == 0) { done = true; }
             else if (!validTrailer(chunkLine, lineLength)) { status = 400; break; }
           } else {
-            const size = parseChunkSize(chunkLine, lineLength, body.length - stored);
+            const size = parseChunkSize(chunkLine, lineLength, limit - stored);
             if (size.status != 200) { status = size.status; break; }
             pending = size.length;
             trailers = pending == 0;
@@ -836,10 +940,16 @@ handler: (data: Slice<u8>, head: RequestHead, body: Slice<u8>) => Response): Pro
           lineLength++;
         }
       }
-      if (status == 200 && time.monotonicNanos() >= expires) { status = 408; }
-      if (status != 200) { length = 0; }
+      if (!terminal) {
+        if (status == 200 && time.monotonicNanos() >= expires) { status = 408; }
+        if (streaming) { abortBody(consumer, chunk, stored, status); }
+        if (disconnected) { return; }
+        if (status != 200) { length = 0; }
+      }
     }
-    if (withBody && status == 200) {
+    // Release captured request state before suspending on the response.
+    if (streaming) { consumer = unusedConsumer; }
+    if (withBody && !streaming && status == 200) {
       // The original header bytes remain available after chunk decoding.
       const selected = prepareServerResponse(head, parseRequestHead(head, used), body, stored, true, handler);
       status = selected.status;
@@ -873,7 +983,7 @@ handler: (data: Slice<u8>, head: RequestHead, body: Slice<u8>) => Response): Pro
     let offset = body.length;
     if (!headOnly) { offset = body.length - length; }
     while (offset < body.length) {
-      const remaining = serverWriteBudget(writeDeadline);
+      const remaining = serverBudget(writeDeadline);
       if (remaining == 0) { return; }
       const sent = await net.writeAsync(stream, body, offset, remaining);
       if (!sent.ok || sent.bytesWritten == 0 || time.monotonicNanos() >= writeDeadline) { return; }
@@ -883,13 +993,14 @@ handler: (data: Slice<u8>, head: RequestHead, body: Slice<u8>) => Response): Pro
   }
 }
 
-async fn httpWorker(listener: TcpListener, withBody: boolean,
+async fn httpWorker(listener: TcpListener, withBody: boolean, streaming: boolean, maxBodyBytes: usize,
+open: (data: Slice<u8>, head: RequestHead) => BodyConsumer,
 handler: (data: Slice<u8>, head: RequestHead, body: Slice<u8>) => Response): Promise<void> {
   while (true) {
     const accepted = await net.acceptAsync(listener);
     if (!accepted.ok) { return; }
     const stream = accepted.stream;
-    await serveHttpConnection(stream, withBody, handler);
+    await serveHttpConnection(stream, withBody, streaming, maxBodyBytes, open, handler);
     net.close(stream);
   }
 }
@@ -911,17 +1022,24 @@ fn adaptBodyHandler(handler: (data: Slice<u8>, head: RequestHead, body: Slice<u8
 }
 
 export async fn createServer(listener: TcpListener, workers: u32, handler: (data: Slice<u8>, head: RequestHead) => ServerResponse): Promise<void> {
-  await os.workers(workers, httpWorker(listener, false, adaptHeadHandler(handler)));
+  await os.workers(workers, httpWorker(listener, false, false, 0, unusedOpen, adaptHeadHandler(handler)));
 }
 
 export async fn createServerWithBody(listener: TcpListener, workers: u32,
 handler: (data: Slice<u8>, head: RequestHead, body: Slice<u8>) => ServerResponse): Promise<void> {
-  await os.workers(workers, httpWorker(listener, true, adaptBodyHandler(handler)));
+  await os.workers(workers, httpWorker(listener, true, false, 0, unusedOpen, adaptBodyHandler(handler)));
 }
 
 export async fn serve(listener: TcpListener, workers: u32,
 handler: (data: Slice<u8>, head: RequestHead, body: Slice<u8>) => Response): Promise<void> {
-  await os.workers(workers, httpWorker(listener, true, handler));
+  await os.workers(workers, httpWorker(listener, true, false, 0, unusedOpen, handler));
+}
+
+// The limit counts decoded bytes. Zero accepts only an empty payload.
+// End must return bodyRespond. Responding sooner cancels connection reuse.
+export async fn serveStream(listener: TcpListener, workers: u32, maxBodyBytes: usize,
+open: (data: Slice<u8>, head: RequestHead) => BodyConsumer): Promise<void> {
+  await os.workers(workers, httpWorker(listener, true, true, maxBodyBytes, open, unusedHandler));
 }
 
 export type FetchResult =
