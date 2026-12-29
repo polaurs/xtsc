@@ -29,6 +29,7 @@ The XTS compiler can build itself on macOS arm64 and Windows x64. Both hosts can
 - Native declarations and implementations in the same `.xts` module. Calls to native declarations require `unsafe`.
 - `xtsc --check --json` for editor diagnostics and inferred-type hints without running C generation or Clang.
 - `xtsc fmt` for deterministic structural formatting and `xtsc lint --json` for formatter-owned style warnings.
+- `xtsc init [directory]` creates a runnable template project with `main.xts`, `README.md` and `.gitignore`.
 - `boolean`, `number`, `u8`, `u32`, `i32`, `usize` and `string` literals.
 - Fixed `Array<T, N>` locals, read-only `Slice<T>` parameters and `MutSlice<T>` parameters for caller-owned writable buffers. The self-hosted compiler enforces exclusive lexical reborrows of mutable slices.
 - Checked integer arithmetic, checked indexing and compile-time rejection of constant out-of-range indices.
@@ -225,6 +226,10 @@ The command exits with 1 when it reports a warning. `xtsc lint --json` uses the 
 
 The formatter keeps tokens on their original lines and edits structural whitespace and inline gaps. Use `xtsc --check` for syntax, type and ABI diagnostics. Both the Rust CLI and the self-hosted XTS compiler provide `fmt` and `lint`. Syntax error wording can vary between the two compilers.
 
+## Creating a project
+
+`xtsc init` initializes the current empty directory, and `xtsc init <directory>` creates or initializes the named directory. It writes `main.xts`, `README.md` and `.gitignore` with exclusive file creation. Existing non-empty directories and existing files are rejected without modification. Run the generated project with `xtsc run main.xts`.
+
 ## Record composition
 
 Fixed-layout records use object literals for construction. Assignment copies their fields, including nested records. Ordinary functions can take and return the resulting values. See [record copying](examples/value-copy.xts) and [nested components](examples/composition.xts).
@@ -368,6 +373,38 @@ string when the request body is valid UTF-8. `http.jsonResponse(json.stringify(v
 value with `application/json`. Run `xtsc run examples/http-router-server.xts`
 and use the printed port to try `/hello`, `/data`, or `/items/example`.
 [Router example](examples/http-router-server.xts) · [Router contract](docs/spec.md#http-应用路由)
+
+Use [http.headerView and http.queryView](examples/http-views.xts) or
+`http.paramView(req, visit)` to inspect a field as a read-only byte slice
+during a synchronous callback. Path parameters keep the original escapes
+of the final nonempty segment. A unique
+empty value calls the visitor once. Missing or duplicate fields return
+`false` without calling it. Header values exclude surrounding spaces and
+tabs. Query keys are decoded for matching, but values retain the original
+bytes, including `+` and `%HH`. Use the text accessors below for decoded values.
+
+For decimal fields, [read the integer directly](examples/http-numbers.xts).
+`http.paramInt(req)`, `http.headerInt(req, name)` and `http.queryInt(req, name)`
+return `Result<i32, u8>` without constructing an intermediate string.
+Query values use form decoding, so `%2B7` parses as positive seven and
+`+7` starts with a space. Error codes distinguish an empty value or lone
+sign (1), a non-digit (2), overflow (3) and a missing, ambiguous or invalid
+field range (4).
+
+```xts
+if const limit = http.queryInt(req, "limit"); limit.ok {
+  std.println(limit.value);
+}
+```
+
+Run `xtsc run examples/http-numbers.xts --no-gc --release --metrics` to
+print `42`, `7` and `-3`. Both field examples pass `--no-gc` with a proven
+visitor. The stricter `--no-alloc` check still rejects indirect calls.
+
+The server reserves 4 KiB of stack space while preparing a response. Proven
+local text and Buffer results can use it after their inline slots fill.
+Overflow uses scoped storage. The server releases the arena before awaiting
+the socket write. Retained data keeps its original lifetime.
 
 `http.header(req, name)` and `http.query(req, name)` read a single text value
 from a `Request<T>`. They return `null` for missing, duplicate, or invalid
@@ -536,6 +573,52 @@ Use the first command to inspect storage decisions without building or running t
 
 The report covers emitted user code, including functions that may never run. A conditional site may allocate depending on its input. An unknown call has no complete allocation summary. An empty report cannot establish that a program is allocation-free. For a saved file in VS Code, run **XTS: Explain Allocations** from the command palette and open the XTS output channel. [Report format](docs/spec.md#静态分配说明)
 
+## Declare a no-GC contract
+
+```xts
+nogc fn increment(value: i32): i32 {
+  return value + 1;
+}
+
+nogc fn apply(value: i32, visit: nogc (item: i32) => i32): i32 {
+  return visit(value);
+}
+```
+
+Ordinary checks and builds verify every concrete `nogc fn`, even in a library
+without `main`. A callback parameter can require `nogc` even when its caller
+passes an ordinary synchronous function. The compiler follows the selected
+implementation across imports and unannotated `const` aliases. It validates
+the body and checks the cost of creating captures separately.
+
+```xts
+fn step(n: i32): i32 { return n + 1; }
+
+fn main(): void {
+  const next = step;
+  std.println(apply(41, next));
+}
+```
+
+Here `apply` uses the contract above. The ordinary signature of `step` stays
+visible in type hints and wins an exact ordinary overload. A plain function
+annotation, a mutable alias or an unknown callback parameter cannot provide
+evidence of a specific implementation. Use an explicit `nogc` type to carry
+the guarantee through such a boundary. [Run the generic example](examples/nogc-inference.xts)
+with `xtsc run examples/nogc-inference.xts --no-gc --release` to print `42`.
+
+A synchronous helper may borrow and invoke its last required callback
+without declaring a new effect. The compiler verifies each direct caller's
+argument independently, including forwarding through inferred `const`
+aliases. An explicit `nogc fn` must satisfy its promise for every permitted
+argument. Declare its callback type as `nogc` if the body needs that guarantee.
+
+Run [the example](examples/nogc-contract.xts) with
+`xtsc run examples/nogc-contract.xts --no-gc --release` to print `42`.
+The declaration allows scoped allocation. It does not disable the collector
+for unrelated code or prove an indirect call safe under `--no-alloc`.
+[Rules and limitations](docs/spec.md#nogc-函数与回调契约)
+
 ## Build without the tracing collector
 
 ```sh
@@ -545,9 +628,18 @@ xtsc run examples/no-gc.xts --no-gc --release --metrics
 
 The [example](examples/no-gc.xts) borrows a string in a synchronous helper, waits for a timer and prints `7890`. Pass `--no-gc` on the build or run command to enforce the check and omit the tracing collector. The check alone writes no build artifacts and needs no C compiler.
 
-Starting at `main`, the compiler follows direct calls and rejects any reachable operation that may need managed storage or lacks a verified allocation contract. A `no_gc_violation` includes the failing location and a `callChain` of caller locations. In VS Code, run **XTS: Check No GC** on the saved entry and follow the links in Problems.
+Starting at `main`, the compiler follows direct calls and known immutable callback targets and rejects any reachable operation that may need managed storage or lacks a verified allocation contract. A `no_gc_violation` includes the failing location and a `callChain` of caller locations. In VS Code, run **XTS: Check No GC** on the saved entry and follow the links in Problems.
 
 Scoped allocations are allowed. For example, a long string can use heap storage that the compiler releases at scope exit. Use `--metrics` to measure allocations. [Supported commands and limits](docs/spec.md#无追踪-gc-检查)
+
+[Owned text](examples/owned-text.xts) shows how synchronous functions can return trimmed or sliced text directly into the caller's storage. In ordinary and `--no-gc` builds, a proven local result of `strings.substring`, `trim`, `trimStart`, `trimEnd` or `bytes.toUtf8` can grow beyond 64 UTF-16 units. Larger results allocate in the owner's scope and are released on scope exit. No new syntax is needed.
+
+```sh
+xtsc run examples/owned-text.xts --release --no-gc --metrics
+xtsc examples/owned-text.xts --explain-alloc --json
+```
+
+The example prints two 65-unit strings. Its two outputs allocate 260 bytes in total and retain zero bytes in the XTS heap on exit. The same program fails `--no-alloc`.
 
 ## Build without dynamic allocation
 
@@ -561,6 +653,12 @@ xtsc run examples/no-alloc.xts --no-alloc --release --metrics
 The strict check is deliberately conservative. A string join with an unknown length, a mutable or escaping binding still uses a conditional runtime path, so it is rejected. Map and Set creation, dynamic objects, closures that escape, tasks, timers, file and network buffers, JSON, unknown native functions and indirect calls need a proof that this version does not yet derive. Literal strings, `std.println` of scalar values, fixed-size arrays and verified allocation-free internal calls pass. [Runtime contracts and limits](docs/spec.md#无动态分配检查)
 
 Starting with v95, local immutable string templates and joins with a static upper bound of 64 UTF-16 code units, bounded number formatting, fixed arrays of up to 128 bytes passed to `bytes.from`, bounded `bytes.fromUtf8`, `bytes.slice` and `bytes.concat` can also pass when the compiler proves the inline path. The [bounded example](examples/no-alloc-bounded.xts) prints `xitem-7`, `2`, `5`, `4` and reports zero allocated bytes with `--metrics`. Oversized values, unknown parameter lengths, escaping aliases and unverified operations remain rejected. [Bounded proof rules](docs/spec.md#有界内联证明)
+
+In v97, `--no-alloc` can give `strings.substring`, `trim`, `trimStart` and `trimEnd` a local destination for inputs bounded by 64 UTF-16 code units. A local `bytes.toUtf8` result can use the same storage for inputs of at most 64 bytes. The decoder still rejects malformed UTF-8. These limits apply to the static proof only. Ordinary strings and buffers can be longer.
+
+```sh
+xtsc run examples/no-alloc-bounded.xts --release --no-alloc --metrics
+```
 
 ## Runtime metrics
 
@@ -606,7 +704,7 @@ The zero-dependency extension in `editors/vscode` registers `.xts`, highlights n
 ```sh
 code --extensionDevelopmentPath="$PWD/editors/vscode"
 ./editors/vscode/package-vsix.sh
-code --install-extension dist/static-ts-vscode-0.1.81.vsix
+code --install-extension dist/static-ts-vscode-0.1.87.vsix
 ```
 
 Set `staticTs.compilerPath` to the absolute path of the verified `stage2/xtsc`. When the compiler path is left as `xtsc`, the extension selects `xtsc` from `PATH`, then falls back to the workspace release or debug build. On Windows, point the extension at `stage2/xtsc.exe` in the [Windows bundle](bootstrap/README.md#windows-分模块构建). The XTS output channel shows the selected compiler and transport. Set `staticTs.checkServer` to `false` to force one process per check or lint. A packaged `.vsix` can be installed with `code --install-extension <file>.vsix`. Enable VS Code's standard `editor.formatOnSave` setting to format through the registered provider on each save.

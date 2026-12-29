@@ -38,6 +38,20 @@ def verify(bundle, incremental=False, compare_cache=False):
             return result.stdout
 
         for stage in (stage2, stage3):
+            if (examples / "http-views.xts").is_file():
+                run(stage, "run", examples / "http-views.xts", expect=b"3\n7\n0\n")
+            if (examples / "http-numbers.xts").is_file():
+                run(stage, "run", examples / "http-views.xts", "--no-gc", expect=b"3\n7\n0\n")
+                run(stage, "run", examples / "http-numbers.xts", "--no-gc", expect=b"42\n7\n-3\n")
+            if (examples / "nogc-contract.xts").is_file():
+                run(stage, "run", examples / "nogc-contract.xts", "--no-gc", expect=b"42\n")
+            if (examples / "nogc-inference.xts").is_file():
+                run(stage, "run", examples / "nogc-inference.xts", "--no-gc", expect=b"42\n")
+            if (examples / "owned-text.xts").is_file():
+                text = b"0123456789abcdef" * 4
+                run(stage, "run", examples / "owned-text.xts", "--no-gc", expect=text + b"!\n" + text + b"?\n")
+                issue = json.loads(run(stage, examples / "owned-text.xts", "--no-alloc", "--check", "--json", code=1))
+                require(issue["diagnostics"][0]["code"] == "no_alloc_violation", "owned text needs dynamic storage")
             if (examples / "no-gc.xts").is_file():
                 run(stage, "run", examples / "no-gc.xts", "--no-gc", expect=b"7890\n")
                 issue = json.loads(run(stage, examples / "explain-alloc.xts", "--no-gc", "--check", "--json", code=1))

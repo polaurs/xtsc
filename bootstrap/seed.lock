@@ -287,6 +287,18 @@
       "version": "xtsc 0.1.0"
     },
     "seed-v3-switch": {
+      "additionalNativeToolchains": [
+        {
+          "architecture": "arm64",
+          "clang": "Homebrew clang version 23.1.8\nTarget: arm64-apple-darwin27.3.0\nThread model: posix\nInstalledDir: /opt/homebrew/Cellar/llvm/23.1.8/bin\nConfiguration file: /opt/homebrew/Cellar/llvm/23.1.8/etc/clang/arm64-apple-darwin.cfg",
+          "clangSha256": "df41a74d5e0c1c814c8884b6687f5ee1a7227ff8207483578165c8b3634899c1",
+          "developerDir": null,
+          "linkerVersion": "27200",
+          "os": "Darwin",
+          "sdkBuild": "26C57",
+          "target": "arm64-apple-darwin27.3.0"
+        }
+      ],
       "binary": "seeds/seed-v3-switch/xtsc",
       "binarySha256": "f82bfdccbbd5b0cf3a7d0d5abe7243cb8e76986cc3e8d82bbf26ec8e7f7c07ae",
       "buildArgs": [

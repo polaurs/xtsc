@@ -36,6 +36,56 @@ fn main(): void {
   std.println(measure(value));
 }
 '''.replace("LONG", "a" * 65)
+OWNED_TEXT_OUTPUT = b"0123456789abcdef" * 4 + b"!\n" + b"0123456789abcdef" * 4 + b"?\n"
+# Each distinct result is 65 UTF-16 units. Forwarding a result should not
+# make another copy, and the final iteration must not retain a heap block.
+OWNED_TEXT_LOOP = '''import * as strings from "strings";
+import * as bytes from "bytes";
+fn left(s: string): string { return strings.trimStart(s); }
+fn right(s: string): string {
+  const result = strings.trimEnd(s);
+  return result;
+}
+fn take(s: string, end: i32): string { return strings.substring(s, 1, end); }
+fn forward(s: string): string { return take(s, 66); }
+fn main(): void {
+  const b = bytes.fromUtf8("LONG");
+  if (!b.ok) { return; }
+  let total: usize = 0;
+  for (let i: i32 = 0; i < 1000; i++) {
+    const a = left(" LONG");
+    const c = right("LONG ");
+    const d = forward("!LONG?");
+    const utf = bytes.toUtf8(b.value);
+    if (!utf.ok) { return; }
+    total = total + a.length + c.length + d.length + utf.text.length;
+  }
+  std.println(total);
+}
+'''.replace("LONG", "a" * 63 + "🌲")
+ESCAPING_TEXT = '''import * as strings from "strings";
+fn trim(s: string): string { return strings.trim(s); }
+fn main(): void {
+  let outer = "";
+  if (true) {
+    const inner = trim(" LONG ");
+    outer = inner;
+  }
+  std.println(outer.length);
+}
+'''.replace("LONG", "x" * 65)
+ESCAPING_DECODE = '''import * as bytes from "bytes";
+fn main(): void {
+  let outer = "";
+  if (true) {
+    const b = bytes.fromUtf8("LONG");
+    if (!b.ok) { return; }
+    const decoded = bytes.toUtf8(b.value);
+    if (decoded.ok) { outer = decoded.text; }
+  }
+  std.println(outer.length);
+}
+'''.replace("LONG", "x" * 65)
 GENERIC = '''fn pass<T>(value: T, n: i32): i32 { return dangerous(n); }
 fn main(): i32 { return pass<boolean>(true, 1); }
 '''
@@ -92,6 +142,7 @@ def verify(cc, bundle, work, sanitize):
         assert stats["memory"]["heapUsed"] == 0, stats
         if allocated is not None:
             assert stats["memory"]["allocatedBytes"] == allocated, stats
+            assert stats["memory"]["heapCapacity"] == 0, stats
 
     def compile_checked(path, expected, allocated=None):
         run(cc, path, "--no-gc", "--metrics", "--emit=c", "--no-cache", "-o", emitted)
@@ -121,15 +172,37 @@ def verify(cc, bundle, work, sanitize):
     compile_checked(examples / "async-lifetime.xts", b"42\n")
     src.write_text(LONG)
     compile_checked(src, b"65\n", 130)
+    owned = examples / "owned-text.xts"
+    if owned.is_file():
+        check_format(cc, owned, work)
+        src.write_text(OWNED_TEXT_LOOP, encoding="utf8")
+        for path, expected, allocated in (
+            (owned, OWNED_TEXT_OUTPUT, 260),
+            (src, b"260000\n", 1000 * 4 * 65 * 2),
+        ):
+            query(path, True)
+            query(path, False, "--no-alloc", error="no_alloc_violation")
+            compile_checked(path, expected, allocated)
+            run(cc, path, "--release", "--metrics", "--no-cache", "-o", out)
+            execute(out, expected, allocated)
+        for escaping in (ESCAPING_TEXT, ESCAPING_DECODE):
+            src.write_text(escaping)
+            query(src, False)
+            assert run(cc, "run", src, "--release", "--no-cache").stdout == b"65\n"
     src.write_text(SAFE)
     query(src, True)
+    inferred = (examples / "nogc-inference.xts").is_file()
+    alias = 'fn main(): void { const f = () => 42; std.println(f()); }'
+    if inferred:
+        src.write_text(alias)
+        compile_checked(src, b"42\n")
     for program, reason, depth in [
         (NATIVE + "fn main(): i32 { return dangerous(3); }", "native", 1),
         (NATIVE + GENERIC, "native", 2),
         (NATIVE + CLASS, "native", 2),
         (ASYNC, "managed", 1),
         ('fn main(): void { std.println(std.json.stringify(42)); }', "managed", 0),
-        ('fn main(): void { const f = () => 42; std.println(f()); }', "indirect", 0),
+        (alias.replace("const f =", "const f: () => number =") if inferred else alias, "indirect", 0),
     ]:
         src.write_text(program)
         issue = query(src, False)

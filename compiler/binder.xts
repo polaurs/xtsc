@@ -148,7 +148,8 @@ fn sameType(file: ParsedSource, leftIndex: usize, rightIndex: usize): boolean {
     const right = nodeAt(file, rightIndex).syntax;
     if (left.kind == "nullable_type" && right.kind == "nullable_type") { return sameType(file, left.child, right.child); }
     if (left.kind == "function_type" && right.kind == "function_type") {
-      return sameParameters(file, left.parameters, right.parameters) && sameType(file, left.returnType, right.returnType);
+      return left.noGc == right.noGc && sameParameters(file, left.parameters, right.parameters)
+      && sameType(file, left.returnType, right.returnType);
     }
     if (left.kind == "number" && right.kind == "number") { return left.value == right.value; }
     if (left.kind != "type" || right.kind != "type") { return false; }

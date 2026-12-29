@@ -3,6 +3,7 @@ import { TcpListener, TcpStream } from "net";
 import * as os from "os";
 import * as strings from "strings";
 import { DecodeUtf8Result } from "strings";
+import { Result } from "res";
 import * as time from "time";
 
 export type RequestHead = {
@@ -1044,28 +1045,37 @@ fn fieldLineEnd(data: Slice<u8>, start: usize, limit: usize): usize {
   return end;
 }
 
-fn headerValue(data: Slice<u8>, head: RequestHead, name: string): string | null {
-  if (!accessorHead(data, head)) { return null; }
+// A range carries offsets only. A present empty field still has a valid range.
+type FieldRange = { found: boolean; start: usize; end: usize; };
+
+fn missingField(): FieldRange {
+  return { found: false, start: 0, end: 0 };
+}
+
+declare fn httpFieldView(data: Slice<u8>, start: usize, end: usize): Slice<u8>;
+
+fn headerRange(data: Slice<u8>, head: RequestHead, name: string): FieldRange {
+  if (!accessorHead(data, head)) { return missingField(); }
   unsafe(() => {
     let nameBytes: Array<u8, 4096>;
     const encoded = strings.encodeUtf8Into(name, addressOf(nameBytes[0]), nameBytes.length, 0);
     if (!encoded.ok || encoded.bytesWritten == 0
-    || tokenEnd(nameBytes, 0, encoded.bytesWritten) != encoded.bytesWritten) { return null; }
+    || tokenEnd(nameBytes, 0, encoded.bytesWritten) != encoded.bytesWritten) { return missingField(); }
     let cursor = head.targetEnd + 11;
     let found = false;
     let start: usize = 0;
     let end: usize = 0;
     while (cursor < head.headerEnd) {
       const lineEnd = fieldLineEnd(data, cursor, head.headerEnd);
-      if (lineEnd == head.headerEnd) { return null; }
+      if (lineEnd == head.headerEnd) { return missingField(); }
       if (lineEnd == cursor) { break; }
       const colon = tokenEnd(data, cursor, lineEnd);
-      if (colon == cursor || colon == lineEnd || data[colon] != 58) { return null; }
+      if (colon == cursor || colon == lineEnd || data[colon] != 58) { return missingField(); }
       if (colon - cursor == encoded.bytesWritten) {
         let index: usize = 0;
         while (index < encoded.bytesWritten && lower(data[cursor + index]) == lower(nameBytes[index])) { index++; }
         if (index == encoded.bytesWritten) {
-          if (found) { return null; }
+          if (found) { return missingField(); }
           found = true;
           start = skipOws(data, colon + 1, lineEnd);
           end = lineEnd;
@@ -1074,10 +1084,8 @@ fn headerValue(data: Slice<u8>, head: RequestHead, name: string): string | null 
       }
       cursor = lineEnd + 2;
     }
-    if (!found || cursor != head.headerEnd - 2 || !validFieldValue(data, start, end)) { return null; }
-    const value = strings.decodeUtf8(data, start, end);
-    if (!value.ok) { return null; }
-    return value.text;
+    if (!found || cursor != head.headerEnd - 2 || !validFieldValue(data, start, end)) { return missingField(); }
+    return { found: true, start, end };
   });
 }
 
@@ -1105,16 +1113,16 @@ fn queryNameEquals(data: Slice<u8>, start: usize, end: usize, expected: Slice<u8
   return index == end && written == length;
 }
 
-fn queryValue(data: Slice<u8>, head: RequestHead, name: string): string | null {
-  if (!accessorHead(data, head)) { return null; }
+fn queryRange(data: Slice<u8>, head: RequestHead, name: string): FieldRange {
+  if (!accessorHead(data, head)) { return missingField(); }
   let cursor = head.targetStart;
   while (cursor < head.targetEnd && data[cursor] != 63) { cursor++; }
-  if (cursor == head.targetEnd) { return null; }
+  if (cursor == head.targetEnd) { return missingField(); }
   cursor++;
   unsafe(() => {
     let buffer: Array<u8, 4096>;
     const encoded = strings.encodeUtf8Into(name, addressOf(buffer[0]), buffer.length, 0);
-    if (!encoded.ok) { return null; }
+    if (!encoded.ok) { return missingField(); }
     let found = false;
     let start: usize = 0;
     let end: usize = 0;
@@ -1124,7 +1132,7 @@ fn queryValue(data: Slice<u8>, head: RequestHead, name: string): string | null {
       let termEnd = equal;
       while (termEnd < head.targetEnd && data[termEnd] != 38) { termEnd++; }
       if (termEnd > cursor && queryNameEquals(data, cursor, equal, buffer, encoded.bytesWritten)) {
-        if (found) { return null; }
+        if (found) { return missingField(); }
         found = true;
         start = equal;
         if (start < termEnd) { start++; }
@@ -1132,26 +1140,113 @@ fn queryValue(data: Slice<u8>, head: RequestHead, name: string): string | null {
       }
       cursor = termEnd + 1;
     }
-    if (!found) { return null; }
-
-    let written: usize = 0;
-    while (start < end) {
-      buffer[written] = queryByte(data, start);
-      if (data[start] == 37) { start = start + 3; } else { start++; }
-      written++;
-    }
-    const value = strings.decodeUtf8(buffer, 0, written);
-    if (!value.ok) { return null; }
-    return value.text;
+    return { found, start, end };
   });
 }
 
+// The router exposes one nonempty terminal segment. Validate user-built
+// Request records too, before indexing into data or creating a borrowed view.
+fn paramRange(data: Slice<u8>, head: RequestHead, param: PathParam): FieldRange {
+  if (!param.present || !accessorHead(data, head) || param.start <= head.targetStart
+  || param.start >= param.end || param.end > head.targetEnd) { return missingField(); }
+  if (data[param.start - 1] != 47 || (param.end != head.targetEnd && data[param.end] != 63)) { return missingField(); }
+  for (let i = head.targetStart; i < param.end; i++) {
+    if (data[i] == 63 || (i >= param.start && data[i] == 47)) { return missingField(); }
+  }
+  return { found: true, start: param.start, end: param.end };
+}
+
+fn visitField(data: Slice<u8>, field: FieldRange, visit: (value: Slice<u8>) => void): boolean {
+  if (!field.found) { return false; }
+  unsafe(() => { visit(httpFieldView(data, field.start, field.end)); });
+  return true;
+}
+
+// Borrow one header value without surrounding spaces or tabs, only during visit.
+// Missing, invalid or duplicate fields return false without calling visit.
+export fn headerView<T>(req: Request<T>, name: string, visit: (value: Slice<u8>) => void): boolean {
+  return visitField(req.data, headerRange(req.data, req.head, name), visit);
+}
+
+// Match the decoded key, then borrow the original wire bytes during visit.
+// The value keeps '+' and percent escapes. Use query for decoded text.
+export fn queryView<T>(req: Request<T>, name: string, visit: (value: Slice<u8>) => void): boolean {
+  return visitField(req.data, queryRange(req.data, req.head, name), visit);
+}
+
+// Like param(), the terminal route parameter keeps its original escapes.
+export fn paramView<T>(req: Request<T>, visit: (value: Slice<u8>) => void): boolean {
+  return visitField(req.data, paramRange(req.data, req.head, req.param), visit);
+}
+
+// Match strings.parseInt's signed decimal grammar without materializing text.
+// Error 4 extends its error set for a missing, ambiguous or invalid range.
+// The negative accumulator represents INT32_MIN without a positive overflow.
+fn fieldInt(data: Slice<u8>, field: FieldRange, form: boolean): Result<i32, u8> {
+  if (!field.found) { return { ok: false, error: 4 }; }
+  let negative = false;
+  let digits = false;
+  let value: i32 = 0;
+  let index = field.start;
+  while (index < field.end) {
+    const first = index == field.start;
+    let byte = data[index];
+    if (form) {
+      byte = queryByte(data, index);
+      if (data[index] == 37) { index = index + 2; }
+    }
+    index++;
+    if (first && (byte == 43 || byte == 45)) {
+      negative = byte == 45;
+      continue;
+    }
+    if (!digit(byte)) { return { ok: false, error: 2 }; }
+    const next = (byte as i32) - 48;
+    if (value < -214748364 || (value == -214748364 && (next > 8 || (!negative && next > 7)))) {
+      return { ok: false, error: 3 };
+    }
+    value = value * 10 - next;
+    digits = true;
+  }
+  if (!digits) { return { ok: false, error: 1 }; }
+  if (negative) { return { ok: true, value }; }
+  return { ok: true, value: -value };
+}
+
+export fn headerInt<T>(req: Request<T>, name: string): Result<i32, u8> {
+  return fieldInt(req.data, headerRange(req.data, req.head, name), false);
+}
+
+export fn queryInt<T>(req: Request<T>, name: string): Result<i32, u8> {
+  return fieldInt(req.data, queryRange(req.data, req.head, name), true);
+}
+
+export fn paramInt<T>(req: Request<T>): Result<i32, u8> {
+  return fieldInt(req.data, paramRange(req.data, req.head, req.param), false);
+}
+
 export fn header<T>(req: Request<T>, name: string): string | null {
-  return headerValue(req.data, req.head, name);
+  const field = headerRange(req.data, req.head, name);
+  if (!field.found) { return null; }
+  const value = strings.decodeUtf8(req.data, field.start, field.end);
+  if (!value.ok) { return null; }
+  return value.text;
 }
 
 export fn query<T>(req: Request<T>, name: string): string | null {
-  return queryValue(req.data, req.head, name);
+  const field = queryRange(req.data, req.head, name);
+  if (!field.found) { return null; }
+  let buffer: Array<u8, 4096>;
+  let written: usize = 0;
+  let start = field.start;
+  while (start < field.end) {
+    buffer[written] = queryByte(req.data, start);
+    if (req.data[start] == 37) { start = start + 3; } else { start++; }
+    written++;
+  }
+  const value = strings.decodeUtf8(buffer, 0, written);
+  if (!value.ok) { return null; }
+  return value.text;
 }
 
 export fn bearerToken(authorization: string): string | null {

@@ -229,7 +229,10 @@ def locked_seed(name, identity, *, entry=None):
     if WINDOWS:
         if locked["os"] != "Windows" or identity != entry["llvmMingw"]["native"]:
             raise ValueError(f"{name} native toolchain differs from its lock")
-    elif any(identity[key] != locked[key] for key in ("os", "architecture", "clang")):
+    # A host upgrade can replay the unchanged seed with an explicitly
+    # pinned native toolchain. The seed build identity remains unchanged.
+    elif (any(identity[key] != locked[key] for key in ("os", "architecture", "clang"))
+          and identity not in entry.get("additionalNativeToolchains", ())):
         raise ValueError(f"{name} native toolchain differs from its lock")
     binary = checked_path(entry["binary"]).read_bytes()
     if digest(binary) != entry["binarySha256"]:

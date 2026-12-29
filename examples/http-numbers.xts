@@ -1,0 +1,32 @@
+import * as http from "http";
+import { Request } from "http";
+import * as strings from "strings";
+
+nogc fn inspect(req: Request<i32>): i32 {
+  const id = http.paramInt(req);
+  if (!id.ok || id.value != 42) { return 1; }
+  let width: usize = 0;
+  if (!http.paramView(req, (value) => { width = value.length; })) { return 2; }
+  if (width != 2) { return 2; }
+  std.println(id.value);
+  const limit = http.queryInt(req, "limit");
+  if (!limit.ok) { return 3; }
+  std.println(limit.value);
+  const delta = http.headerInt(req, "X-Delta");
+  if (!delta.ok) { return 4; }
+  std.println(delta.value);
+  return 0;
+}
+
+fn main(): i32 {
+  const wire = "GET /items/42?limit=%37 HTTP/1.1\r\nHost: localhost\r\nX-Delta: -3\r\n\r\n";
+  let data: Array<u8, 128>;
+  unsafe(() => {
+    const encoded = strings.encodeUtf8Into(wire, addressOf(data[0]), data.length, 0);
+    if (!encoded.ok) { return 5; }
+    const head = http.parseRequestHead(data, encoded.bytesWritten);
+    // The router normally supplies these offsets for /items/:id.
+    const start = head.targetStart + 7;
+    return inspect({ data, head, body: 0, param: { present: true, start, end: start + 2 } });
+  });
+}

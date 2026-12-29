@@ -3,7 +3,7 @@ import { Bytes, byteAt } from "./buffer.xts";
 import { nameBytes, equalNames } from "./binder.xts";
 import { ParsedSource, builtinTypeKind, firstModuleItem, linkAt, nodeAt, tokenAt } from "./parser.xts";
 import { Graph, moduleAt, isInternalLibrary } from "./loader.xts";
-import { TypeContext, TypeEntry, factsAt, typeAt, fieldAnnotation, aggregateVariants, recordFields, printType, borrowedRecord } from "./check_types.xts";
+import { TypeContext, TypeEntry, isNoGcType, factsAt, typeAt, fieldAnnotation, aggregateVariants, recordFields, printType, borrowedRecord } from "./check_types.xts";
 import { printCType } from "./c_scalar.xts";
 import { putchar, calloc, free, exit } from "./platform.xts";
 
@@ -145,6 +145,9 @@ export fn startTypeNames(types: TypeContext): Ptr<u8> {
     for (let id: usize = 0; id < slots; id++) {
       const type = typeAt(types, id);
       let key = hashByte(basis(), type.kind);
+      // The callback ABI is erased, but generic bodies specialized on its
+      // effect are distinct and must not collide in a split translation unit.
+      if (type.kind == 19 && isNoGcType(types, id)) { key = hashByte(key, 1); }
       if (type.kind >= 13 && type.kind <= 16) {
         key = hashRange(hashModule(key, types.graph, type.module), recordName(types, id), 0);
         if (type.kind == 16) {

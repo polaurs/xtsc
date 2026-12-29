@@ -184,6 +184,20 @@
     "body": ["import * as ${1:http} from \"http\";", "$0"],
     "description": "Import the XTS HTTP module"
   },
+  "XTS HTTP decimal query": {
+    "scope": "static-ts",
+    "prefix": "http-query-int",
+    "body": [
+      "const ${1:limit} = std.http.queryInt(${2:req}, \"${3:limit}\");",
+      "if ($1.ok) {",
+      "  std.println($1.value);",
+      "} else {",
+      "  std.println($1.error);",
+      "}",
+      "$0"
+    ],
+    "description": "Read one signed decimal query value and handle the parse error"
+  },
   "XTS await HTTP fetch": {
     "scope": "static-ts",
     "prefix": "http-fetch",
@@ -199,6 +213,22 @@
       "}"
     ],
     "description": "Define a function in an XTS module"
+  },
+  "XTS nogc function": {
+    "scope": "static-ts",
+    "prefix": "nogc-fn",
+    "body": [
+      "nogc fn ${1:identity}(${2:value}: ${3:i32}): $3 {",
+      "\treturn ${4:$2};",
+      "}"
+    ],
+    "description": "Define a synchronous function with a checked no-GC contract"
+  },
+  "XTS nogc callback type": {
+    "scope": "static-ts",
+    "prefix": "nogc-callback",
+    "body": ["nogc (${1:value}: ${2:i32}) => ${3:i32}"],
+    "description": "Require a callback with a checked no-GC contract"
   },
   "XTS if block": {
     "scope": "static-ts",

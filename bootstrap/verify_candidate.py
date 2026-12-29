@@ -73,6 +73,8 @@ def bundle_suites(bundle):
             suites = (*suites, "http_request_pipeline")
     if (bundle / "sources/examples/if-initializer.xts").is_file():
         suites = (*suites, "if_initializer")
+    if (bundle / "sources/compiler/init.xts").is_file():
+        suites = (*suites, "init")
     if (bundle / "sources/stdlib/os.xts").is_file():
         suites = (*suites, "async")
         if (bundle / "sources/examples/net-async-loopback.xts").is_file():
@@ -140,6 +142,12 @@ def bundle_suites(bundle):
         suites = (*suites, "string_borrow")
     if (bundle / "sources/examples/no-gc.xts").is_file():
         suites = (*suites, "no_gc")
+    if (bundle / "sources/examples/nogc-contract.xts").is_file():
+        suites = (*suites, "nogc_contract")
+    if (bundle / "sources/examples/nogc-inference.xts").is_file():
+        suites = (*suites, "nogc_inference")
+    if (bundle / "sources/examples/http-numbers.xts").is_file():
+        suites = (*suites, "http_fields")
     if (bundle / "sources/examples/no-alloc.xts").is_file():
         suites = (*suites, "no_alloc")
     return suites

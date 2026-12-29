@@ -18,6 +18,44 @@ Import `* as json from "json"` with the v20 self-hosted compiler to complete `js
 
 ## Syntax support and limitations
 
+With the v100 self-hosted compiler, type `nogc-fn` to add a checked
+synchronous function or `nogc-callback` to constrain a callback parameter.
+
+```xts
+nogc fn identity(value: i32): i32 { return value; }
+nogc fn apply(visit: nogc (value: i32) => i32): i32 {
+  return visit(42);
+}
+fn main(): void { std.println(apply(identity)); }
+```
+
+Ordinary checks validate declared contracts, including callbacks used inside
+a `nogc` body. Use **XTS: Check No GC** to check the whole entry point.
+A `nogc` function may still allocate scoped storage. Use **XTS: Check No
+Alloc** when you also require a proof that the program cannot allocate.
+
+Starting in v101, the compiler can also prove the contract when a callback
+argument names an ordinary synchronous function or an inferred `const` alias.
+For example, keep the `apply` definition above and try the following code.
+
+```xts
+fn step(value: i32): i32 { return value + 1; }
+fn main(): void {
+  const alias = step;
+  std.println(apply(step));
+  std.println(apply(alias));
+}
+```
+
+Completions still show `step(value: i32): i32` and the alias keeps its ordinary
+function type. If the implementation changes to require managed storage,
+checking the caller reports `no_gc_violation` at the failing operation.
+An explicit ordinary annotation such as
+`const plain: (value: i32) => i32 = step;` drops the proof. Passing `plain`
+to `apply` then fails the argument check. Keep an explicit `nogc fn` declaration
+for a public guarantee that must hold even when nobody passes the function
+as a callback.
+
 The grammar recognizes `v_object`, `v_value`, and `undefined`. Use
 `v-object` to insert a dynamic object and a checked property read.
 The compiler reports `v_value` in inlay hints for dynamic property reads.
@@ -269,6 +307,55 @@ for both `decodeUtf8` overloads. Completion and Go to Definition use the
 standard library modules shipped with the selected `xtsc`.
 Use `http-fetch` inside an async function to insert a call to `await http.fetch(...)`.
 
+With v99, complete `std.http.headerView` or `std.http.queryView` to inspect a
+field without making a string. Go to Definition opens the declaration in
+`http.xts`.
+
+```ts
+fn showSize(value: Slice<u8>): void { std.println(value.length); }
+
+fn inspect(req: std.http.Request<Slice<u8>>): void {
+  std.http.headerView(req, "X-Tag", showSize);
+  std.http.queryView(req, "q", showSize);
+}
+```
+
+The synchronous callback borrows a read-only slice for the duration of the
+call. A unique empty value calls the visitor with a zero-length slice.
+Missing or duplicate fields return `false` without calling it. Header names
+ignore ASCII case and the view excludes surrounding spaces and tabs. Query
+names are decoded for matching, while values keep their original encoding.
+For `?q=a+b%20c`, the view contains seven bytes. Use `std.http.query` for the
+decoded text `a b c`.
+
+With v102, use `std.http.paramView(req, showSize)` to borrow the raw bytes
+of a matched path parameter. All three view functions accept ordinary
+callbacks. When checking a strict call, the compiler must prove the effect
+of the actual visitor. An arbitrary function value can still fail this check.
+
+Use `http-query-int` inside a request handler to insert a checked decimal
+query lookup. Completion also offers `std.http.headerInt(req, "X-Limit")`
+and `std.http.paramInt(req)` for a matched route parameter. Go to Definition
+opens each declaration in `http.xts`.
+
+```xts
+fn showLimit(req: std.http.Request<i32>): void {
+  const limit = std.http.queryInt(req, "limit");
+  if (limit.ok) {
+    std.println(limit.value);
+  } else {
+    std.println(limit.error);
+  }
+}
+```
+
+These functions return `Result<i32, u8>`. Error 1 means the value is empty
+or contains just a sign, 2 indicates a non-digit, 3 means the value exceeds
+the signed 32-bit range and 4 means no unique valid field range was found.
+Query values are form-decoded byte by byte. For example, `?limit=%2B42`
+decodes to `+42`, while a literal `+` decodes to a space. Path parameters
+keep their original bytes, so `%34%32` in a path does not become `42`.
+
 With the current self-hosted compiler, type `std.` without an import to list
 functions and child modules. Try `std.json.pa` or use the `import-std-group`
 snippet to insert `import { collect, json, res, strings } from "std";` and type
@@ -435,7 +522,7 @@ run from the workspace folder.
 ## Commands
 
 - `XTS: Check No GC` runs `xtsc --no-gc --check --json` on the saved executable entry with the configured standard library. Requires v93. The Problems view shows the failing site and links to callers from `main`. Run `XTS: Check Current File` to return to normal diagnostics. Automatic checks keep their default behavior. To enforce the contract when building an executable, pass `--no-gc` to the build or run command.
-- `XTS: Check No Alloc` runs `xtsc --no-alloc --check --json` on the saved executable entry with the configured standard library. Requires v94; v95 adds static proofs for bounded inline strings and Buffer operations. It is stricter than the no-GC check: conditional, dynamic and unknown allocations are rejected, while proven stack-only operations and verified allocation-free standard-library calls pass. The Problems view shows the failing site and links to callers from `main`. Run `XTS: Check Current File` to return to normal diagnostics. Automatic checks keep their default behavior. To enforce the contract when building an executable, pass `--no-alloc` to the build or run command.
+- `XTS: Check No Alloc` runs `xtsc --no-alloc --check --json` on the saved executable entry with the configured standard library. Requires v94 or newer. The check rejects conditional, dynamic and unknown allocations. Since v95 it can prove that bounded strings and buffers fit inline. The Problems view shows the failing site and links to callers from `main`. Run `XTS: Check Current File` to return to normal diagnostics. Automatic checks keep their default behavior. To enforce the contract when building an executable, pass `--no-alloc` to the build or run command.
 - `XTS: Explain Allocations` runs `xtsc --explain-alloc` on the saved file and displays source locations, storage choices and release rules in XTS Output. It uses the configured compiler and `--std` path. It runs only on request and never launches the program. Requires v91 or newer. From v92, `string-borrow -> borrowed` means a checked synchronous parameter only reads the string during the call. This site covers argument passing. Check the producer separately (`string-result` or `string-join`) and run with `--metrics` for actual allocations.
 
 - `XTS: Check Current File` runs an immediate JSON check.
@@ -474,6 +561,60 @@ The formatter currently owns brace indentation, line trivia, and inline binary
 operator and assignment spacing. It preserves template text and block-comment
 lines, keeps generic brackets and unary operators unchanged, and does not
 reflow code. Run `xtsc --check --json` for syntax, type and ABI errors.
+
+### Checking bounded text
+
+With v97, save this entry and run `XTS: Check No Alloc`. The compiler can
+use fixed local storage for `strings.trim`, `trimStart`, `trimEnd` and
+`substring` with input bounded by 64 UTF-16 code units. For `bytes.toUtf8`,
+the input limit for this proof is 64 **bytes**. Keep the result local
+and immutable, and check `decoded.ok` before accessing its text.
+
+```xts
+import * as strings from "strings";
+import * as bytes from "bytes";
+fn main(): void {
+  const trimmed = strings.trim(" XTS ");
+  const prefix = strings.substring("上海", 0, 1);
+  const data: Array<u8, 3> = [88, 84, 83];
+  const buffer = bytes.from(data);
+  const decoded = bytes.toUtf8(buffer);
+  std.println(trimmed.length);
+  std.println(prefix.length);
+  if (decoded.ok) { std.println(decoded.text.length); }
+}
+```
+
+If `strings.trim` receives a parameter with no proven length bound,
+the same command reports `no_alloc_violation`. A short argument at one
+call site alone does not prove that the parameter always fits. These
+limits apply to the strict check. Ordinary builds still accept dynamic
+input lengths.
+
+### Checking dynamically sized text
+
+With v98, try the following saved entry with **XTS: Check No GC**.
+The compiler can forward the result of `strings.trim`, `trimStart`,
+`trimEnd` or `substring` through a named synchronous function to a
+local `const` in the caller.
+
+```xts
+import * as strings from "strings";
+fn clean(input: string): string {
+  return strings.trim(input);
+}
+fn main(): void {
+  const text = clean("  abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789abcdef  ");
+  std.println(text.length);
+}
+```
+
+**XTS: Explain Allocations** reports `string-result -> caller` for the
+forwarded result and `string-result -> local` for the receiving call.
+Long results can allocate storage that the caller releases automatically.
+**XTS: Check No Alloc** rejects this example because the parameter has
+no proven upper bound. Run **XTS: Check No GC** again to clear that
+diagnostic and check the lifetime guarantee.
 
 ## Example
 

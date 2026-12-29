@@ -1,0 +1,300 @@
+{
+  "date": "2026-12-29",
+  "scope": "local macOS arm64 candidate validation",
+  "versions": {
+    "v97": {
+      "seed": {
+        "name": "seed-v3-switch",
+        "sha256": "f82bfdccbbd5b0cf3a7d0d5abe7243cb8e76986cc3e8d82bbf26ec8e7f7c07ae",
+        "sourceSha256": "46188bfa45fa8d02f3eb9d4892e911919dd2bcc2d796c5e2aa0da7f89d6a3445"
+      },
+      "toolchain": {
+        "architecture": "arm64",
+        "clang": "Homebrew clang version 23.1.8\nTarget: arm64-apple-darwin27.3.0\nThread model: posix\nInstalledDir: /opt/homebrew/Cellar/llvm/23.1.8/bin\nConfiguration file: /opt/homebrew/Cellar/llvm/23.1.8/etc/clang/arm64-apple-darwin.cfg",
+        "clangSha256": "df41a74d5e0c1c814c8884b6687f5ee1a7227ff8207483578165c8b3634899c1",
+        "developerDir": null,
+        "linkerVersion": "27200",
+        "os": "Darwin",
+        "sdkBuild": "26C57",
+        "target": "arm64-apple-darwin27.3.0"
+      },
+      "sourceTreeSha256": "6940439c6b30010db39fcf7e012a90ee54baa681e2cb2bf2f432434739f050b3",
+      "runtimeSha256": "2c2e5697dbef0c36f2843e900d25d8ead17fa1e519dbabcbea20d580afa17c33",
+      "artifacts": {
+        "stage2": {
+          "check.json": "05c9c13a991706c8c2af618d03d6522d7730565c8d179a9f04886cde1177f85b",
+          "driver.c": "c769b1df29d509edb1b0e6f2d9c573d5897fd238c2344e877cba5dc1f8179038",
+          "driver.h": "007b6479b72c795480c9e17723cb4b7c888c5607e9f8fb8935391839ae9466bb",
+          "invalid.check.json": "3e50c02ed971ca119fb30099238078b58300f5d794525339506cf7a4eed19e56",
+          "xtsc": "59ba9df7202511f834e760eec833c6117dbe0990b6b74a64f02119f51beaec6b",
+          "xtsc.h": "007b6479b72c795480c9e17723cb4b7c888c5607e9f8fb8935391839ae9466bb"
+        },
+        "stage3": {
+          "check.json": "05c9c13a991706c8c2af618d03d6522d7730565c8d179a9f04886cde1177f85b",
+          "driver.c": "c769b1df29d509edb1b0e6f2d9c573d5897fd238c2344e877cba5dc1f8179038",
+          "driver.h": "007b6479b72c795480c9e17723cb4b7c888c5607e9f8fb8935391839ae9466bb",
+          "invalid.check.json": "3e50c02ed971ca119fb30099238078b58300f5d794525339506cf7a4eed19e56",
+          "xtsc": "59ba9df7202511f834e760eec833c6117dbe0990b6b74a64f02119f51beaec6b",
+          "xtsc.h": "007b6479b72c795480c9e17723cb4b7c888c5607e9f8fb8935391839ae9466bb"
+        }
+      },
+      "verificationScriptSha256": "3e280b477b9556180f733e04176a8ab493091d95b6d4dbfefdfac3ef3c192041",
+      "bundleReportSha256": {
+        "candidate": "4b34f763138e5d312d670502ef62e0d381ebce2ab686fc9a48cd4b175bd3924d",
+        "previous": "fcfbae55d639133823b88ff302e48965334df4c70d417eaa2e0ab713abd85976",
+        "recovery": "9297b9685b0f2a3241f6df79cd33ece60aa3a5fb6e5be8e5f2fc64e09a5518c6"
+      },
+      "referenceSha256": "0df708040e87c8464bc9f20d986ebfb357971555578a1c708ab5afd91c36bac8",
+      "wallSeconds": 403.647,
+      "mode": "full",
+      "jobs": 4,
+      "previous": "v96-init-r2 replayed from the same 188 frozen files with Clang 23.1.8",
+      "previousSourceTreeSha256": "f6ab5500bd81acfc9cfd31fe53f1569bcb273271128a45cfcc5a1e4b3c600c1c",
+      "sourceFiles": 188,
+      "passedSuites": [
+        "bundle_resources",
+        "abi",
+        "classes",
+        "collect",
+        "determinism",
+        "driver",
+        "format",
+        "fs",
+        "functions",
+        "interface",
+        "io",
+        "ipv6",
+        "json",
+        "net",
+        "nullable",
+        "process",
+        "std",
+        "switch",
+        "time",
+        "udp",
+        "udp_ipv6",
+        "borrowed_records",
+        "callable_records",
+        "generics",
+        "generic_functions",
+        "http_request_pipeline",
+        "if_initializer",
+        "init",
+        "async",
+        "async_tcp",
+        "async_connect",
+        "async_server",
+        "http_health",
+        "http_kv",
+        "http_kv_snapshot",
+        "http_router",
+        "jwt",
+        "http_fetch",
+        "strings",
+        "gc",
+        "task_scheduler",
+        "task_spawn",
+        "v_object",
+        "http_soak",
+        "bytes",
+        "path",
+        "collection_order",
+        "check_server",
+        "standard_registry",
+        "os_context",
+        "fs_paths",
+        "fs_directory",
+        "fs_text",
+        "fs_bytes",
+        "fs_stat",
+        "fs_stream",
+        "task_io",
+        "file_lifetime",
+        "prof",
+        "string_return",
+        "scoped_storage",
+        "buffer_return",
+        "record_return",
+        "local_closure",
+        "callback_borrow",
+        "callback_return",
+        "async_lifetime",
+        "explain_alloc",
+        "string_borrow",
+        "no_gc",
+        "no_alloc",
+        "standard_library",
+        "stage2_binder",
+        "stage2_codegen",
+        "stage2_lexer",
+        "stage2_loader",
+        "stage2_parser",
+        "stage2_typecheck",
+        "stage3_binder",
+        "stage3_codegen",
+        "stage3_lexer",
+        "stage3_loader",
+        "stage3_parser",
+        "stage3_typecheck",
+        "editor"
+      ],
+      "rust": {
+        "tests": 139,
+        "fmt": true,
+        "clippy": true
+      },
+      "bootstrapUnitTests": 4,
+      "editor": {
+        "tests": 99,
+        "skipped": 0,
+        "vsixSha256": "9f96f9cbcae264e16042058752dec015061a72d50dd3609284740b9bd90b8cab",
+        "vscode": "1.151.1",
+        "extension": "0.1.82",
+        "boundedText": "accepted",
+        "unboundedText": "no_alloc_violation"
+      },
+      "sanitized": [
+        "verify_no_alloc stage2 ASan + UBSan",
+        "verify_no_alloc stage3 ASan + UBSan"
+      ],
+      "comparison": {
+        "ordinaryCIdentical": 88,
+        "expectedBoundsRejection": 1,
+        "allocationReportsIdentical": 89,
+        "strictStage2Stage3Identical": 89,
+        "strictResults": {
+          "no_alloc_violation": 70,
+          "invalid_entry": 4,
+          "pass": 14,
+          "invalid_index": 1
+        },
+        "strictNewlyAccepted": [
+          "examples/no-alloc-bounded.xts"
+        ]
+      },
+      "windows": {
+        "nativeRun": false,
+        "coffX64": [
+          "no-alloc.xts",
+          "no-alloc-bounded.xts",
+          "no-gc.xts",
+          "string-borrow.xts",
+          "explain-alloc.xts",
+          "async-lifetime.xts",
+          "callback-return.xts",
+          "borrowed-callback.xts",
+          "last-use.xts",
+          "local-closure.xts",
+          "record-return.xts",
+          "buffer-return.xts",
+          "scoped-collections.xts",
+          "string-return.xts",
+          "prof.xts",
+          "file.xts",
+          "task-tcp.xts",
+          "fs-stream.xts",
+          "task-io.xts",
+          "fs-stat.xts",
+          "copy-bytes.xts",
+          "file-ops.xts",
+          "list-directory.xts",
+          "driver.xts"
+        ],
+        "note": "Release emitter on Darwin. For the driver input an unoptimized cross-emitter exhausted the default stack. With a 32 MiB stack it reproduced the Release C output."
+      },
+      "installed": {
+        "compiler": "59ba9df7202511f834e760eec833c6117dbe0990b6b74a64f02119f51beaec6b",
+        "extension": "0.1.82",
+        "sourceFilesVerified": 188,
+        "rejected": "no_alloc_violation",
+        "quietAfterToggle": true,
+        "collectorRemoved": true,
+        "boundedExample": {
+          "result": "xitem-7\n2\n5\n4\n",
+          "metrics": {
+            "memory": {
+              "rss": 1441792,
+              "peakRss": 1441792,
+              "heapUsed": 0,
+              "heapCapacity": 0,
+              "allocatedBytes": 0,
+              "objectAllocations": 0
+            },
+            "gc": {
+              "cycles": 0,
+              "reclaimedBytes": 0,
+              "pauseNanos": 0
+            },
+            "resources": {
+              "openFiles": 0,
+              "openSockets": 0,
+              "pendingFileTransfers": 0
+            }
+          }
+        },
+        "copy": {
+          "bytes": 16777475,
+          "sha256": "b7c44248ad7090db8833c607861b257239a2795e069f8fc3587a455d49b26576",
+          "metrics": {
+            "memory": {
+              "rss": 1687552,
+              "peakRss": 1720320,
+              "heapUsed": 152,
+              "heapCapacity": 2048,
+              "allocatedBytes": 16777628,
+              "objectAllocations": 0
+            },
+            "gc": {
+              "cycles": 0,
+              "reclaimedBytes": 0,
+              "pauseNanos": 0
+            },
+            "resources": {
+              "openFiles": 0,
+              "openSockets": 0,
+              "pendingFileTransfers": 0
+            }
+          }
+        }
+      },
+      "metricsExperiment": {
+        "workload": [
+          "import * as std from \"std\";",
+          "import * as strings from \"strings\";",
+          "import * as bytes from \"bytes\";",
+          "",
+          "fn main(): void {",
+          "  let sum: usize = 0;",
+          "  const raw: Array<u8, 7> = [228, 184, 173, 240, 159, 140, 178];",
+          "  const input = bytes.from(raw);",
+          "  for (let i: i32 = 0; i < 100000; i++) {",
+          "    const first = strings.trim(\"   abcdefg   \");",
+          "    const part = strings.substring(first, i % 3, 6);",
+          "    const decoded = bytes.toUtf8(input);",
+          "    if (!decoded.ok) { return; }",
+          "    sum = sum + part.length + decoded.text.length;",
+          "  }",
+          "  std.println(sum);",
+          "}"
+        ],
+        "method": "macOS arm64 stage2 --release --metrics --no-cache, strict additionally uses --no-alloc. Alternate order across 17 measured process pairs after one warm-up pair. Each prints 800001. Median of each metric, CPU user + system and max RSS from wait4. Includes process startup. Binary sizes before strip.",
+        "medians": {
+          "default": {
+            "elapsedMs": 9.2037,
+            "cpuMs": 5.327,
+            "peakRssBytes": 5505024,
+            "allocatedBytes": 3000002,
+            "binaryBytes": 50984
+          },
+          "strict": {
+            "elapsedMs": 9.1922,
+            "cpuMs": 4.64,
+            "peakRssBytes": 1474560,
+            "allocatedBytes": 0,
+            "binaryBytes": 50872
+          }
+        }
+      }
+    }
+  }
+}

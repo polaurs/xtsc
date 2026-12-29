@@ -1,0 +1,27 @@
+import * as http from "http";
+import { Request } from "http";
+import * as strings from "strings";
+
+fn printLength(value: Slice<u8>): void {
+  std.println(value.length);
+}
+
+fn inspect(req: Request<i32>): i32 {
+  // Views visit the original bytes. These print 3, 7 and 0.
+  if (!http.headerView(req, "x-tag", printLength)) { return 1; }
+  if (!http.queryView(req, "q", printLength)) { return 2; }
+  if (!http.queryView(req, "empty", printLength)) { return 3; }
+  if (http.queryView(req, "missing", printLength)) { return 4; }
+  return 0;
+}
+
+fn main(): i32 {
+  const wire = "GET /?q=a+b%2Bc&empty= HTTP/1.1\r\nHost: localhost\r\nX-Tag: XTS \t\r\n\r\n";
+  let data: Array<u8, 128>;
+  unsafe(() => {
+    const encoded = strings.encodeUtf8Into(wire, addressOf(data[0]), data.length, 0);
+    if (!encoded.ok) { return 5; }
+    const head = http.parseRequestHead(data, encoded.bytesWritten);
+    return inspect({ data, head, body: 0, param: { present: false, start: 0, end: 0 } });
+  });
+}

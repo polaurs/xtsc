@@ -27,10 +27,10 @@ export type Syntax =
   | { kind: "field"; name: usize; value: usize; readonly: boolean; initializer: usize; }
   | { kind: "module"; items: usize; }
   | { kind: "import"; namespace: usize; bindings: usize; path: usize; }
-  | { kind: "function"; name: usize; exported: boolean; parameters: usize; returnType: usize; body: usize; linkName: usize; asynchronous: boolean; typeParameters: usize; templateStart: usize; templateLinks: usize; }
+  | { kind: "function"; name: usize; exported: boolean; parameters: usize; returnType: usize; body: usize; linkName: usize; asynchronous: boolean; noGc: boolean; typeParameters: usize; templateStart: usize; templateLinks: usize; }
   | { kind: "parameter"; name: usize; typeNode: usize; optional: boolean; }
   | { kind: "nullable_type"; child: usize; }
-  | { kind: "function_type"; parameters: usize; returnType: usize; }
+  | { kind: "function_type"; parameters: usize; returnType: usize; noGc: boolean; }
   | { kind: "type"; name: usize; qualifier: usize; arguments: usize; }
   | { kind: "type_declaration"; name: usize; exported: boolean; variants: usize; typeParameters: usize; templateStart: usize; }
   | { kind: "type_alias"; name: usize; exported: boolean; target: usize; }
@@ -60,7 +60,7 @@ type Nodes = { data: Ptr<Node>; length: usize; capacity: usize; };
 export type NodeLink = { node: usize; next: usize; };
 type NodeLinks = { data: Ptr<NodeLink>; length: usize; capacity: usize; };
 type NodeList = { head: usize; tail: usize; };
-type Parser = { source: Ptr<u8>; tokens: Tokens; offset: usize; nodes: Nodes; links: NodeLinks; error: i32; receiver: boolean; arrowDepth: usize; asyncBody: boolean; };
+type Parser = { source: Ptr<u8>; tokens: Tokens; offset: usize; nodes: Nodes; links: NodeLinks; error: i32; receiver: boolean; arrowDepth: usize; asyncBody: boolean; hasNoGc: boolean; };
 type Parsed = { parser: Parser; index: usize; span: Span; };
 type AstExtensions = { nodes: Nodes; links: NodeLinks; };
 export type ParsedSource = { lexer: Lexer; ast: Parsed; status: i32; extensions: Ptr<AstExtensions>; };
@@ -174,7 +174,7 @@ fn specializeSyntax(syntax: Syntax, nodes: usize, links: usize): Syntax {
   if (syntax.kind == "function") {
     return { kind: "function", name: syntax.name, exported: false, parameters: shiftedHandle(syntax.parameters, links),
       returnType: shiftedHandle(syntax.returnType, nodes), body: shiftedHandle(syntax.body, nodes), linkName: 0,
-      asynchronous: false, typeParameters: 0, templateStart: 0, templateLinks: 0 };
+      asynchronous: false, noGc: syntax.noGc, typeParameters: 0, templateStart: 0, templateLinks: 0 };
   }
   if (syntax.kind == "parameter") {
     let annotation = syntax.typeNode;
@@ -183,7 +183,7 @@ fn specializeSyntax(syntax: Syntax, nodes: usize, links: usize): Syntax {
   }
   if (syntax.kind == "nullable_type") { return { kind: "nullable_type", child: syntax.child + nodes }; }
   if (syntax.kind == "function_type") {
-    return { kind: "function_type", parameters: shiftedHandle(syntax.parameters, links), returnType: syntax.returnType + nodes };
+    return { kind: "function_type", parameters: shiftedHandle(syntax.parameters, links), returnType: syntax.returnType + nodes, noGc: syntax.noGc };
   }
   if (syntax.kind == "type") { return { kind: "type", name: syntax.name, qualifier: shiftedHandle(syntax.qualifier, nodes), arguments: shiftedHandle(syntax.arguments, links) }; }
   if (syntax.kind == "block") { return { kind: "block", statements: shiftedHandle(syntax.statements, links) }; }
@@ -1034,12 +1034,19 @@ export fn qualifierRoot(file: ParsedSource, qualifier: usize): Span {
   });
 }
 
+fn isNoGcWord(parser: Parser): boolean {
+  const word: Array<u8, 4> = [110, 111, 103, 99];
+  unsafe(() => { return wordIs(parser.source, current(parser), word); });
+}
+
 fn parseTypeName(parser: Parser, depth: usize): Parsed {
   unsafe(() => {
     const token = current(parser);
     if (depth > 128) { return fail(parser, token.span, 23); }
     let base: Parsed = { parser: parser, index: 0, span: token.span };
-    if (token.kind == 5) { base = parseFunctionType(parser, depth); }
+    // Keep nogc available as an ordinary name outside a function type.
+    const noGc = isNoGcWord(parser) && tokenAt(parser.tokens, parser.offset + 1).kind == 5;
+    if (token.kind == 5 || noGc) { base = parseFunctionType(parser, depth, noGc); }
     else { base = parseNamedType(parser, depth); }
     if (base.parser.error != 0 || current(base.parser).kind != 39) { return base; }
     let next = base.parser;
@@ -1051,10 +1058,11 @@ fn parseTypeName(parser: Parser, depth: usize): Parsed {
   });
 }
 
-fn parseFunctionType(parser: Parser, depth: usize): Parsed {
+fn parseFunctionType(parser: Parser, depth: usize, noGc: boolean): Parsed {
   unsafe(() => {
     const opening = current(parser);
     let next = parser;
+    if (noGc) { next.hasNoGc = true; next.offset++; }
     next.offset++;
     let parameters: NodeList = { head: 0, tail: 0 };
     const list = parseParameters(next, addressOf(parameters), 3, depth + 1);
@@ -1066,7 +1074,7 @@ fn parseFunctionType(parser: Parser, depth: usize): Parsed {
     const result = parseTypeName(next, depth + 1);
     if (result.parser.error != 0) { return result; }
     return appendNode(result.parser, { span: spanThrough(opening.span, result.span),
-      syntax: { kind: "function_type", parameters: parameters.head, returnType: result.index } });
+      syntax: { kind: "function_type", parameters: parameters.head, returnType: result.index, noGc: noGc } });
   });
 }
 
@@ -1585,9 +1593,10 @@ fn parseAsyncReturn(parser: Parser): Parsed {
   });
 }
 
-fn parseFunction(parser: Parser, start: Span, exported: boolean, external: boolean, signatureOnly: boolean, asynchronous: boolean): Parsed {
+fn parseFunction(parser: Parser, start: Span, exported: boolean, external: boolean, signatureOnly: boolean, asynchronous: boolean, noGc: boolean): Parsed {
   unsafe(() => {
     let next = parser;
+    if (noGc) { next.hasNoGc = true; }
     const fnWord: Array<u8, 2> = [102, 110];
     const keyword = current(next);
     if (!wordIs(parser.source, keyword, fnWord)) {
@@ -1642,7 +1651,7 @@ fn parseFunction(parser: Parser, start: Span, exported: boolean, external: boole
       }
       return finishStatement(next, start, {
         kind: "function", name: nameIndex, exported: exported, parameters: parameters.head,
-        returnType: returnType, body: 0, linkName: linkName, asynchronous: false,
+        returnType: returnType, body: 0, linkName: linkName, asynchronous: false, noGc: false,
         typeParameters: 0, templateStart: 0, templateLinks: 0,
       }, true);
     }
@@ -1651,7 +1660,7 @@ fn parseFunction(parser: Parser, start: Span, exported: boolean, external: boole
       if (opening.kind != 3) { return fail(next, opening.span, 16); }
       return finishStatement(next, start, {
         kind: "function", name: nameIndex, exported: exported, parameters: parameters.head,
-        returnType: returnType, body: 0, linkName: 0, asynchronous: asynchronous,
+        returnType: returnType, body: 0, linkName: 0, asynchronous: asynchronous, noGc: noGc,
         typeParameters: typeParameters.head, templateStart: templateStart, templateLinks: templateLinks,
       }, false);
     }
@@ -1664,7 +1673,7 @@ fn parseFunction(parser: Parser, start: Span, exported: boolean, external: boole
       span: spanThrough(start, body.span),
       syntax: {
         kind: "function", name: nameIndex, exported: exported, parameters: parameters.head,
-        returnType: returnType, body: body.index + 1, linkName: 0, asynchronous: asynchronous,
+        returnType: returnType, body: body.index + 1, linkName: 0, asynchronous: asynchronous, noGc: noGc,
         typeParameters: typeParameters.head, templateStart: templateStart, templateLinks: templateLinks,
       },
     });
@@ -1857,7 +1866,7 @@ fn parseMemberFunction(parser: Parser, start: Span, nameIndex: usize, signature:
     return appendNode(next, {
       span: spanThrough(start, end),
       syntax: { kind: "function", name: nameIndex, exported: false, parameters: parameters.head,
-        returnType: returnType, body: body, linkName: 0, asynchronous: false,
+        returnType: returnType, body: body, linkName: 0, asynchronous: false, noGc: false,
         typeParameters: 0, templateStart: 0, templateLinks: 0 },
     });
   });
@@ -1995,8 +2004,9 @@ fn parseDeclaration(parser: Parser): Parsed {
     const external = wordIs(parser.source, keyword, declareWord);
     const asyncWord: Array<u8, 5> = [97, 115, 121, 110, 99];
     const asynchronous = wordIs(parser.source, keyword, asyncWord);
-    if (external || asynchronous) { next.offset++; }
-    return parseFunction(next, start.span, exported, external, false, asynchronous);
+    const noGc = isNoGcWord(next);
+    if (external || asynchronous || noGc) { next.offset++; }
+    return parseFunction(next, start.span, exported, external, false, asynchronous, noGc);
   });
 }
 
@@ -2116,6 +2126,7 @@ fn printNode(source: Bytes, node: Node, parser: Parser): void {
       printName(source, name);
       std.print(",\"exported\":"); std.print(syntax.exported);
       if (syntax.asynchronous) { std.print(",\"asynchronous\":true"); }
+      if (syntax.noGc) { std.print(",\"noGc\":true"); }
       if (syntax.typeParameters != 0) {
         std.print(",\"typeParameters\":"); printLinks(parser.links, syntax.typeParameters);
       }
@@ -2128,6 +2139,7 @@ fn printNode(source: Bytes, node: Node, parser: Parser): void {
     } else if (syntax.kind == "nullable_type") {
       std.print(",\"child\":"); std.print(syntax.child);
     } else if (syntax.kind == "function_type") {
+      if (syntax.noGc) { std.print(",\"noGc\":true"); }
       std.print(",\"parameters\":"); printLinks(parser.links, syntax.parameters);
       std.print(",\"returnType\":"); std.print(syntax.returnType);
     } else if (syntax.kind == "parameter") {
@@ -2312,7 +2324,7 @@ fn emptyParser(state: Lexer): Parser {
   unsafe(() => {
     const nodes: Nodes = { data: nullPtr() as Ptr<Node>, length: 0, capacity: 0 };
     const links: NodeLinks = { data: nullPtr() as Ptr<NodeLink>, length: 0, capacity: 0 };
-    return { source: state.source.data, tokens: state.tokens, offset: 0, nodes: nodes, links: links, error: 0, receiver: false, arrowDepth: 0, asyncBody: false };
+    return { source: state.source.data, tokens: state.tokens, offset: 0, nodes: nodes, links: links, error: 0, receiver: false, arrowDepth: 0, asyncBody: false, hasNoGc: false };
   });
 }
 
@@ -2483,9 +2495,10 @@ export fn parseExportSignatures(source: Bytes): ParsedSource {
         parser.offset++;
         const external = wordIs(parser.source, current(parser), declareWord);
         const asynchronous = wordIs(parser.source, current(parser), asyncWord);
-        if (external || asynchronous) { parser.offset++; }
+        const noGc = isNoGcWord(parser);
+        if (external || asynchronous || noGc) { parser.offset++; }
         if (wordIs(parser.source, current(parser), fnWord)) {
-          parsed = parseFunction(parser, token.span, true, external, true, asynchronous);
+          parsed = parseFunction(parser, token.span, true, external, true, asynchronous, noGc);
           if (parsed.parser.error != 0) { return resultSource(state, parsed, 1); }
           parser = appendLink(parsed.parser, parsed.index, addressOf(items));
           if (parser.error != 0) {

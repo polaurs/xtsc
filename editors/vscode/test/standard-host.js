@@ -5,6 +5,24 @@ const assert = require("node:assert/strict");
 const fs = require("node:fs");
 const path = require("node:path");
 const vscode = require("vscode");
+const noAllocCases = require("./no-alloc-cases");
+const inference = require("./nogc-inference-cases");
+
+// Saving starts an asynchronous check. Only accept hints for this saved
+// version, and fail on a wrong label instead of retrying a mismatched result.
+async function hintAfterSave(doc, line) {
+  const version = doc.version;
+  const deadline = Date.now() + 5000;
+  do {
+    const hints = await vscode.commands.executeCommand("vscode.executeInlayHintProvider",
+      doc.uri, doc.lineAt(line).range);
+    assert.equal(doc.version, version);
+    const found = hints.find(hint => hint.position.line === line);
+    if (found) return found.label;
+    await new Promise(resolve => setTimeout(resolve, 25));
+  } while (Date.now() < deadline);
+  assert.fail(`No inlay hint at line ${line + 1} after checking document version ${version}`);
+}
 
 exports.run = async function () {
   const folder = vscode.workspace.workspaceFolders[0].uri.fsPath;
@@ -111,6 +129,15 @@ exports.run = async function () {
       "  const twice = await pendingByte;",
       "  return twice;",
       "}",
+      "fn visitField(value: Slice<u8>): void { std.println(value.length); }",
+      "fn fields(req: std.http.Request<Slice<u8>>): void {",
+      '  std.http.headerView(req, "X-Tag", visitField);',
+      '  std.http.queryView(req, "q", visitField);',
+      "  std.http.paramView(req, visitField);",
+      '  std.http.headerInt(req, "X-Limit");',
+      '  std.http.queryInt(req, "limit");',
+      "  std.http.paramInt(req);",
+      "}",
       "fn tables(): void {",
       "  const scores = new std.collect.Map<i32, i32>();",
       "  const alias = scores;",
@@ -174,9 +201,7 @@ exports.run = async function () {
     assert.equal((localTarget.targetUri || localTarget.uri).fsPath, doc.uri.fsPath);
     result.closureFunction = doc.getText(localTarget.targetSelectionRange || localTarget.range);
     assert.equal(result.closureFunction, "localRead");
-    const hints = await vscode.commands.executeCommand("vscode.executeInlayHintProvider",
-      doc.uri, doc.lineAt(arrowLine).range);
-    result.closureHint = hints.find(h => h.position.line === arrowLine)?.label;
+    result.closureHint = await hintAfterSave(doc, arrowLine);
     assert.equal(result.closureHint, ": () => usize");
     const lines = source.split("\n");
     const pendingLine = lines.findIndex(line => line.includes("const pendingByte ="));
@@ -202,6 +227,28 @@ exports.run = async function () {
     const lastUse = lines.findIndex(line => line.includes("return view.length;"));
     result.lastUse = (await member(lastUse, "  return view.", "length")).detail;
     assert.equal(result.lastUse, "length: usize");
+    const httpPrefix = "  std.http.";
+    const namedView = "(req: Request<T>, name: string, visit: (value: Slice<u8>) => void): boolean";
+    const namedInt = "(req: Request<T>, name: string): Result<i32, u8>";
+    const fieldSignatures = {
+      headerView: namedView,
+      queryView: namedView,
+      paramView: "(req: Request<T>, visit: (value: Slice<u8>) => void): boolean",
+      headerInt: namedInt,
+      queryInt: namedInt,
+      paramInt: "(req: Request<T>): Result<i32, u8>",
+    };
+    for (const [name, signature] of Object.entries(fieldSignatures)) {
+      const line = lines.findIndex(row => row.startsWith(httpPrefix + name));
+      result[name] = (await member(line, httpPrefix, name)).detail;
+      assert.equal(result[name], `${name}<T>${signature}`);
+      const [target] = await vscode.commands.executeCommand("vscode.executeDefinitionProvider", doc.uri,
+        new vscode.Position(line, httpPrefix.length + 1));
+      const uri = target.targetUri || target.uri;
+      assert.equal(path.basename(uri.fsPath), "http.xts");
+      const declaration = await vscode.workspace.openTextDocument(uri);
+      assert.equal(declaration.getText(target.targetSelectionRange || target.range), name);
+    }
     const callLine = doc.lineCount - 1;
     const row = source.split("\n").findIndex(line => line.includes("const row = makeLabel("));
     const [labelTarget] = await vscode.commands.executeCommand("vscode.executeDefinitionProvider", doc.uri,
@@ -350,10 +397,99 @@ exports.run = async function () {
     result.stringBorrow = "string-borrow -> borrowed";
     assert.equal(await vscode.commands.executeCommand("staticTs.checkNoGc"), true);
     const noAllocPath = path.join(root, "无分配.xts");
-    fs.writeFileSync(noAllocPath, "import * as std from \"std\";\nfn main(): void { std.println(42); }\n");
+    fs.writeFileSync(noAllocPath, noAllocCases.bounded);
     const noAllocDoc = await vscode.workspace.openTextDocument(noAllocPath);
     await vscode.window.showTextDocument(noAllocDoc);
     assert.equal(await vscode.commands.executeCommand("staticTs.checkNoAlloc"), true);
+    const unknownPath = path.join(root, "未知长度.xts");
+    fs.writeFileSync(unknownPath, noAllocCases.unknown);
+    const unknown = await vscode.workspace.openTextDocument(unknownPath);
+    await vscode.window.showTextDocument(unknown);
+    assert.equal(await vscode.commands.executeCommand("staticTs.checkNoAlloc"), false);
+    const unknownIssue = vscode.languages.getDiagnostics(unknown.uri).find(d => d.code === "no_alloc_violation");
+    assert.ok(unknownIssue);
+    assert.equal(unknownIssue.range.start.line, 2);
+    assert.equal(unknownIssue.relatedInformation[0].location.range.start.line, 5);
+    result.boundedText = "accepted";
+    result.unboundedText = unknownIssue.code;
+    await vscode.commands.executeCommand("staticTs.checkFile");
+    const ownedPath = path.join(root, "动态 文本.xts");
+    fs.writeFileSync(ownedPath, noAllocCases.owned());
+    const owned = await vscode.workspace.openTextDocument(ownedPath);
+    await vscode.window.showTextDocument(owned);
+    const ownedReport = await vscode.commands.executeCommand("staticTs.explainAllocations");
+    assert.match(ownedReport, /string-result -> caller/);
+    assert.match(ownedReport, /string-result -> local/);
+    assert.equal(await vscode.commands.executeCommand("staticTs.checkNoAlloc"), false);
+    const ownedIssue = vscode.languages.getDiagnostics(owned.uri).find(d => d.code === "no_alloc_violation");
+    assert.ok(ownedIssue);
+    assert.equal(await vscode.commands.executeCommand("staticTs.checkNoGc"), true);
+    assert.ok(!vscode.languages.getDiagnostics(owned.uri).some(d => d.code === "no_alloc_violation"));
+    result.ownedText = { noGc: "accepted", noAlloc: ownedIssue.code, destinations: ["caller", "local"] };
+    const contractPath = path.join(root, "回调契约.xts");
+    fs.writeFileSync(contractPath, [
+      "nogc fn identity(value: i32): i32 { return value; }",
+      "nogc fn apply(visit: nogc (value: i32) => i32): i32 { return visit(42); }",
+      "fn main(): void { std.println(apply(identity)); }", "",
+    ].join("\n"));
+    const contract = await vscode.workspace.openTextDocument(contractPath);
+    await vscode.window.showTextDocument(contract);
+    assert.equal(await vscode.commands.executeCommand("staticTs.checkNoGc"), true);
+    const [identity] = await vscode.commands.executeCommand("vscode.executeDefinitionProvider", contract.uri,
+      new vscode.Position(2, contract.lineAt(2).text.indexOf("identity") + 1));
+    const identityRange = identity.targetSelectionRange || identity.range;
+    assert.equal(identityRange.start.line, 0);
+    result.nogcDefinition = contract.getText(identityRange);
+    assert.equal(result.nogcDefinition, "identity");
+
+    const opsPath = path.join(root, "ops.xts");
+    const inferencePath = path.join(root, "推导契约.xts");
+    fs.writeFileSync(opsPath, inference.safe);
+    fs.writeFileSync(inferencePath, inference.accepted);
+    const usage = await vscode.workspace.openTextDocument(inferencePath);
+    await vscode.window.showTextDocument(usage);
+    assert.equal(await vscode.commands.executeCommand("staticTs.checkNoGc"), true);
+    const aliasHint = await hintAfterSave(usage, 3);
+    assert.equal(aliasHint, ": (arg1: i32) => i32");
+    const members = await vscode.commands.executeCommand("vscode.executeCompletionItemProvider", usage.uri,
+      new vscode.Position(3, "  const alias = ops.".length), ".");
+    const signature = members.items.find(i => i.label === "step" && i.detail)?.detail;
+    assert.equal(signature, "step(value: i32): i32");
+
+    // Recheck the unchanged caller after a dependency-only edit, then repair it.
+    const opsUri = vscode.Uri.file(opsPath);
+    fs.writeFileSync(opsPath, inference.unsafe);
+    await vscode.commands.executeCommand("staticTs.checkFile");
+    const badBody = vscode.languages.getDiagnostics(opsUri).find(d => d.code === "no_gc_violation");
+    assert.ok(badBody);
+    fs.writeFileSync(opsPath, inference.safe);
+    await vscode.commands.executeCommand("staticTs.checkFile");
+    assert.ok(!vscode.languages.getDiagnostics(opsUri).some(d => d.code === "no_gc_violation"));
+    assert.equal(await hintAfterSave(usage, 3), aliasHint);
+
+    const erasedPath = path.join(root, "显式降级.xts");
+    fs.writeFileSync(erasedPath, inference.erased);
+    const erased = await vscode.workspace.openTextDocument(erasedPath);
+    await vscode.window.showTextDocument(erased);
+    await vscode.commands.executeCommand("staticTs.checkFile");
+    const badArgument = vscode.languages.getDiagnostics(erased.uri).find(d => d.code === "argument_type");
+    assert.ok(badArgument);
+    assert.equal(badArgument.range.start.line, 4);
+    result.nogcInference = { signature, aliasHint, invalid: badBody.code, erased: badArgument.code };
+
+    const violationPath = path.join(root, "普通检查契约.xts");
+    fs.writeFileSync(violationPath, [
+      "nogc fn invoke(cb: () => void): void { cb(); }",
+      "fn main(): void {}", "",
+    ].join("\n"));
+    const violation = await vscode.workspace.openTextDocument(violationPath);
+    await vscode.window.showTextDocument(violation);
+    await vscode.commands.executeCommand("staticTs.checkFile");
+    const indirect = vscode.languages.getDiagnostics(violation.uri).find(d => d.code === "no_gc_violation");
+    assert.ok(indirect);
+    assert.equal(indirect.range.start.line, 0);
+    result.nogcContract = indirect.code;
+
     const rejectedPath = path.join(root, "保留.xts");
     fs.writeFileSync(rejectedPath, [
       'fn retain(n: i32): void { std.println("value-" + n); }',

@@ -182,13 +182,14 @@ fn markerName(file: ParsedSource, token: usize, expected: Slice<u8>): boolean {
   });
 }
 
-export fn isHttpBodyView(file: ParsedSource, node: usize): boolean {
+export fn isHttpView(file: ParsedSource, node: usize): boolean {
   unsafe(() => {
     const signature = nodeAt(file, node).syntax;
     if (signature.kind != "function" || signature.exported || signature.asynchronous || signature.body != 0
         || signature.linkName != 0) { return false; }
-    const name: Array<u8, 12> = [104, 116, 116, 112, 66, 111, 100, 121, 86, 105, 101, 119];
-    return markerName(file, signature.name, name);
+    const name = tokenAt(file.lexer.tokens, signature.name).span;
+    const bytes: Bytes = { data: ptrOffset(file.lexer.source.data, name.start), length: name.end - name.start, capacity: 0 };
+    return matches(bytes, "httpBodyView") || matches(bytes, "httpFieldView");
   });
 }
 

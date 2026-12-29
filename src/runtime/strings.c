@@ -14,9 +14,38 @@ typedef struct {
   xts_string_block *block;
 } xts_string_scope;
 
+#ifdef XTS_HTTP_REQUEST_ARENA
+// Only synchronous, compiler-proven local destinations may borrow this
+// storage. The entry scope and coroutine frames keep their own lifetimes.
+typedef struct xts_request_arena {
+  struct xts_request_arena *previous;
+  size_t used;
+  uint16_t data[2048];
+} xts_request_arena;
+
+#ifdef XTS_SPLIT_RUNTIME_STATE
+__attribute__((visibility("hidden"))) extern _Thread_local xts_request_arena *xts_active_request_arena;
+#else
+static _Thread_local xts_request_arena *xts_active_request_arena;
+#endif
+
+static void xts_enter_request_arena(xts_request_arena *arena) {
+  arena->previous = xts_active_request_arena;
+  arena->used = 0;
+  xts_active_request_arena = arena;
+}
+
+static void xts_leave_request_arena(xts_request_arena *arena) {
+  xts_active_request_arena = arena->previous;
+}
+#endif
+
 typedef struct {
   xts_string_scope scope;
   uint16_t buffer[64];
+#ifdef XTS_HTTP_REQUEST_ARENA
+  xts_request_arena *request;
+#endif
 } xts_local_string;
 
 #if defined(XTS_SPLIT_RUNTIME_STATE)
@@ -111,6 +140,26 @@ static uint16_t *xts_alloc_string(size_t length, const char *file, int line) {
   return xts_alloc_string_in(xts_active_string_scope, length, file, line);
 }
 
+static uint16_t *xts_string_target(xts_local_string *local, size_t units, const char *file, int line) {
+  if (local == NULL) return xts_alloc_string(units, file, line);
+  if (units <= sizeof(local->buffer) / sizeof(*local->buffer)) return local->buffer;
+#ifdef XTS_NO_ALLOC
+  xts_trap("inline text capacity exceeded", file, line);
+#else
+#ifdef XTS_HTTP_REQUEST_ARENA
+  // Use the owner's arena, not the current handler's. A caller may pass
+  // a destination through a nested synchronous request.
+  xts_request_arena *arena = local->request;
+  if (arena && units <= sizeof(arena->data) / sizeof(*arena->data) - arena->used) {
+    uint16_t *data = arena->data + arena->used;
+    arena->used += units;
+    return data;
+  }
+#endif
+  return xts_alloc_string_in(&local->scope, units, file, line);
+#endif
+}
+
 static xts_string xts_join_strings_in(const xts_string *parts, size_t count,
                                       xts_local_string *local, const char *file, int line) {
   size_t length = 0;
@@ -119,10 +168,7 @@ static xts_string xts_join_strings_in(const xts_string *parts, size_t count,
     length += parts[index].len;
   }
   if (length == 0) return (xts_string){0};
-  uint16_t *result;
-  if (local == NULL) result = xts_alloc_string(length, file, line);
-  else if (length <= sizeof(local->buffer) / sizeof(*local->buffer)) result = local->buffer;
-  else result = xts_alloc_string_in(&local->scope, length, file, line);
+  uint16_t *result = xts_string_target(local, length, file, line);
   size_t offset = 0;
   for (size_t index = 0; index < count; ++index) {
     xts_string part = parts[index];

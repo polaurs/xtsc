@@ -15,7 +15,7 @@ static bool xts_bytes_valid(xts_string storage, size_t length) {
 }
 
 #ifdef XTS_STRING_SCOPE
-// Keep the base pointer in a managed string, including for slices of other
+// Keep the base pointer in a string slot, including for slices of other
 // buffers. The final unused byte must never expose uninitialized storage.
 static uint8_t *xts_bytes_alloc_in(xts_local_string *local, size_t length, xts_string *out) {
   if (length == 0) {
@@ -23,10 +23,7 @@ static uint8_t *xts_bytes_alloc_in(xts_local_string *local, size_t length, xts_s
     return NULL;
   }
   const size_t units = length / 2 + length % 2;
-  uint16_t *storage;
-  if (!local) storage = xts_alloc_string(units, "bytes.Buffer", 0);
-  else if (units <= sizeof(local->buffer) / sizeof(*local->buffer)) storage = local->buffer;
-  else storage = xts_alloc_string_in(&local->scope, units, "bytes.Buffer", 0);
+  uint16_t *storage = xts_string_target(local, units, "bytes.Buffer", 0);
   if (length % 2 != 0) storage[units - 1] = 0;
   *out = (xts_string){.data = storage, .len = units};
   return (uint8_t *)storage;

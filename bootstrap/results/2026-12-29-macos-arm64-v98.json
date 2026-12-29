@@ -1,0 +1,437 @@
+{
+  "date": "2026-12-29",
+  "scope": "local macOS arm64 candidate validation",
+  "versions": {
+    "v98": {
+      "seed": {
+        "name": "seed-v3-switch",
+        "sha256": "f82bfdccbbd5b0cf3a7d0d5abe7243cb8e76986cc3e8d82bbf26ec8e7f7c07ae",
+        "sourceSha256": "46188bfa45fa8d02f3eb9d4892e911919dd2bcc2d796c5e2aa0da7f89d6a3445"
+      },
+      "toolchain": {
+        "architecture": "arm64",
+        "clang": "Homebrew clang version 23.1.8\nTarget: arm64-apple-darwin27.3.0\nThread model: posix\nInstalledDir: /opt/homebrew/Cellar/llvm/23.1.8/bin\nConfiguration file: /opt/homebrew/Cellar/llvm/23.1.8/etc/clang/arm64-apple-darwin.cfg",
+        "clangSha256": "df41a74d5e0c1c814c8884b6687f5ee1a7227ff8207483578165c8b3634899c1",
+        "developerDir": null,
+        "linkerVersion": "27200",
+        "os": "Darwin",
+        "sdkBuild": "26C57",
+        "target": "arm64-apple-darwin27.3.0"
+      },
+      "sourceTreeSha256": "101c0353f207d5feb579bbbfabd522f5423e7a70a165cac74d7f0f566ab78b49",
+      "runtimeSha256": "8dd28949414a4e7b89218e6ba298fec338eace9e22aade3faefaf6f735c484e0",
+      "artifacts": {
+        "stage2": {
+          "check.json": "d4ddcf28a345897bcc5a2ef1d6da0b3834a6bad6bc055063ccf628decfede765",
+          "driver.c": "1c9df8727cca02810f2de3d1921dab1fee96748506e93bed6c3ee5bbdd18bf31",
+          "driver.h": "007b6479b72c795480c9e17723cb4b7c888c5607e9f8fb8935391839ae9466bb",
+          "invalid.check.json": "3e50c02ed971ca119fb30099238078b58300f5d794525339506cf7a4eed19e56",
+          "xtsc": "bc198c3456c95eeae88f25617abd568b7575672d5d48a4f8458b151f729deb51",
+          "xtsc.h": "007b6479b72c795480c9e17723cb4b7c888c5607e9f8fb8935391839ae9466bb"
+        },
+        "stage3": {
+          "check.json": "d4ddcf28a345897bcc5a2ef1d6da0b3834a6bad6bc055063ccf628decfede765",
+          "driver.c": "1c9df8727cca02810f2de3d1921dab1fee96748506e93bed6c3ee5bbdd18bf31",
+          "driver.h": "007b6479b72c795480c9e17723cb4b7c888c5607e9f8fb8935391839ae9466bb",
+          "invalid.check.json": "3e50c02ed971ca119fb30099238078b58300f5d794525339506cf7a4eed19e56",
+          "xtsc": "bc198c3456c95eeae88f25617abd568b7575672d5d48a4f8458b151f729deb51",
+          "xtsc.h": "007b6479b72c795480c9e17723cb4b7c888c5607e9f8fb8935391839ae9466bb"
+        }
+      },
+      "verificationScriptSha256": "3e280b477b9556180f733e04176a8ab493091d95b6d4dbfefdfac3ef3c192041",
+      "bundleReportSha256": {
+        "candidate": "ea9fad910b7fc698b1d15d9f4386a873ecf7aeee63acb4ec61d3ef35176602f8",
+        "previous": "4b34f763138e5d312d670502ef62e0d381ebce2ab686fc9a48cd4b175bd3924d",
+        "recovery": "92bdff4184c070ff7fd88822debf22c7b1559df13bcf13bd0f75cc0cd0841340"
+      },
+      "referenceSha256": "0df708040e87c8464bc9f20d986ebfb357971555578a1c708ab5afd91c36bac8",
+      "wallSeconds": 407.665,
+      "mode": "full",
+      "jobs": 4,
+      "previous": "v97-r2",
+      "previousSourceTreeSha256": "6940439c6b30010db39fcf7e012a90ee54baa681e2cb2bf2f432434739f050b3",
+      "sourceFiles": 189,
+      "passedSuites": [
+        "bundle_resources",
+        "abi",
+        "classes",
+        "collect",
+        "determinism",
+        "driver",
+        "format",
+        "fs",
+        "functions",
+        "interface",
+        "io",
+        "ipv6",
+        "json",
+        "net",
+        "nullable",
+        "process",
+        "std",
+        "switch",
+        "time",
+        "udp",
+        "udp_ipv6",
+        "borrowed_records",
+        "callable_records",
+        "generics",
+        "generic_functions",
+        "http_request_pipeline",
+        "if_initializer",
+        "init",
+        "async",
+        "async_tcp",
+        "async_connect",
+        "async_server",
+        "http_health",
+        "http_kv",
+        "http_kv_snapshot",
+        "http_router",
+        "jwt",
+        "http_fetch",
+        "strings",
+        "gc",
+        "task_scheduler",
+        "task_spawn",
+        "v_object",
+        "http_soak",
+        "bytes",
+        "path",
+        "collection_order",
+        "check_server",
+        "standard_registry",
+        "os_context",
+        "fs_paths",
+        "fs_directory",
+        "fs_text",
+        "fs_bytes",
+        "fs_stat",
+        "fs_stream",
+        "task_io",
+        "file_lifetime",
+        "prof",
+        "string_return",
+        "scoped_storage",
+        "buffer_return",
+        "record_return",
+        "local_closure",
+        "callback_borrow",
+        "callback_return",
+        "async_lifetime",
+        "explain_alloc",
+        "string_borrow",
+        "no_gc",
+        "no_alloc",
+        "standard_library",
+        "stage2_binder",
+        "stage2_codegen",
+        "stage2_lexer",
+        "stage2_loader",
+        "stage2_parser",
+        "stage2_typecheck",
+        "stage3_binder",
+        "stage3_codegen",
+        "stage3_lexer",
+        "stage3_loader",
+        "stage3_parser",
+        "stage3_typecheck",
+        "editor"
+      ],
+      "rust": {
+        "tests": 139,
+        "fmt": true,
+        "clippy": true
+      },
+      "editor": {
+        "tests": 100,
+        "skipped": 0,
+        "vsixSha256": "ee99c921d7a2c4fc60e3f521fbe3a3c05453770461f88236479d6bc7c29ac8e1",
+        "vscode": "1.151.1",
+        "extension": "0.1.83",
+        "ownedText": {
+          "noGc": "accepted",
+          "noAlloc": "no_alloc_violation",
+          "destinations": [
+            "caller",
+            "local"
+          ]
+        },
+        "boundedText": "accepted",
+        "unboundedText": "no_alloc_violation"
+      },
+      "sanitized": [
+        "verify_no_gc stage2 and stage3 ASan + UBSan",
+        "verify_no_alloc stage2 and stage3 ASan + UBSan"
+      ],
+      "comparison": {
+        "inputs": 90,
+        "matchingStage2AndStage3": [
+          "--no-gc --check --json",
+          "--no-alloc --check --json",
+          "--explain-alloc --json"
+        ],
+        "noAllocStatusChanges": 0,
+        "noGcNewlyAccepted": [
+          "examples/no-alloc-bounded.xts",
+          "examples/owned-text.xts"
+        ]
+      },
+      "windows": {
+        "nativeRun": false,
+        "coffX64": [
+          "no-alloc.xts",
+          "no-alloc-bounded.xts",
+          "no-gc.xts",
+          "owned-text.xts",
+          "string-borrow.xts",
+          "explain-alloc.xts",
+          "async-lifetime.xts",
+          "callback-return.xts",
+          "borrowed-callback.xts",
+          "last-use.xts",
+          "local-closure.xts",
+          "record-return.xts",
+          "buffer-return.xts",
+          "scoped-collections.xts",
+          "string-return.xts",
+          "prof.xts",
+          "file.xts",
+          "task-tcp.xts",
+          "fs-stream.xts",
+          "task-io.xts",
+          "fs-stat.xts",
+          "copy-bytes.xts",
+          "file-ops.xts",
+          "list-directory.xts",
+          "driver.xts"
+        ]
+      },
+      "installed": {
+        "compiler": "bc198c3456c95eeae88f25617abd568b7575672d5d48a4f8458b151f729deb51",
+        "extension": "0.1.83",
+        "sourceFilesVerified": 189,
+        "destinations": [
+          [
+            "string-result",
+            "caller"
+          ],
+          [
+            "string-result",
+            "caller"
+          ],
+          [
+            "string-result",
+            "local"
+          ],
+          [
+            "buffer-result",
+            "local"
+          ],
+          [
+            "decode-result",
+            "local"
+          ],
+          [
+            "library-call",
+            "unknown"
+          ],
+          [
+            "library-call",
+            "unknown"
+          ]
+        ],
+        "quietAfterToggle": true,
+        "collectorRemoved": true,
+        "boundedExample": {
+          "result": "xitem-7\n2\n5\n4\n",
+          "metrics": {
+            "memory": {
+              "rss": 1441792,
+              "peakRss": 1441792,
+              "heapUsed": 0,
+              "heapCapacity": 0,
+              "allocatedBytes": 0,
+              "objectAllocations": 0
+            },
+            "gc": {
+              "cycles": 0,
+              "reclaimedBytes": 0,
+              "pauseNanos": 0
+            },
+            "resources": {
+              "openFiles": 0,
+              "openSockets": 0,
+              "pendingFileTransfers": 0
+            }
+          }
+        },
+        "copy": {
+          "bytes": 16777475,
+          "sha256": "b7c44248ad7090db8833c607861b257239a2795e069f8fc3587a455d49b26576",
+          "metrics": {
+            "memory": {
+              "rss": 1622016,
+              "peakRss": 1654784,
+              "heapUsed": 152,
+              "heapCapacity": 2048,
+              "allocatedBytes": 16777628,
+              "objectAllocations": 0
+            },
+            "gc": {
+              "cycles": 0,
+              "reclaimedBytes": 0,
+              "pauseNanos": 0
+            },
+            "resources": {
+              "openFiles": 0,
+              "openSockets": 0,
+              "pendingFileTransfers": 0
+            }
+          }
+        },
+        "cold": {
+          "result": "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef!\n0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef?\n",
+          "metrics": {
+            "memory": {
+              "rss": 1441792,
+              "peakRss": 1441792,
+              "heapUsed": 0,
+              "heapCapacity": 0,
+              "allocatedBytes": 260,
+              "objectAllocations": 0
+            },
+            "gc": {
+              "cycles": 0,
+              "reclaimedBytes": 0,
+              "pauseNanos": 0
+            },
+            "resources": {
+              "openFiles": 0,
+              "openSockets": 0,
+              "pendingFileTransfers": 0
+            }
+          },
+          "cache": "xtsc: module objects: 0 hit, 5 compiled"
+        },
+        "warm": {
+          "result": "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef!\n0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef?\n",
+          "metrics": {
+            "memory": {
+              "rss": 1441792,
+              "peakRss": 1441792,
+              "heapUsed": 0,
+              "heapCapacity": 0,
+              "allocatedBytes": 260,
+              "objectAllocations": 0
+            },
+            "gc": {
+              "cycles": 0,
+              "reclaimedBytes": 0,
+              "pauseNanos": 0
+            },
+            "resources": {
+              "openFiles": 0,
+              "openSockets": 0,
+              "pendingFileTransfers": 0
+            }
+          },
+          "cache": "xtsc: module objects: 5 hit, 0 compiled"
+        }
+      },
+      "metricsExperiment": {
+        "workloads": {
+          "long": [
+            "import * as std from \"std\";",
+            "import * as strings from \"strings\";",
+            "fn clean(input: string): string { return strings.trim(input); }",
+            "fn forward(input: string): string {",
+            "  const result = clean(input);",
+            "  return result;",
+            "}",
+            "fn main(): void {",
+            "  let sum: usize = 0;",
+            "  for (let i: i32 = 0; i < 100000; i++) {",
+            "    const s = forward(\"  abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789abcdef  \");",
+            "    sum = sum + s.length;",
+            "  }",
+            "  std.println(sum);",
+            "}"
+          ],
+          "short": [
+            "import * as std from \"std\";",
+            "import * as strings from \"strings\";",
+            "fn clean(input: string): string { return strings.trim(input); }",
+            "fn forward(input: string): string {",
+            "  const result = clean(input);",
+            "  return result;",
+            "}",
+            "fn main(): void {",
+            "  let sum: usize = 0;",
+            "  for (let i: i32 = 0; i < 100000; i++) {",
+            "    const s = forward(\"  abcd  \");",
+            "    sum = sum + s.length;",
+            "  }",
+            "  std.println(sum);",
+            "}"
+          ]
+        },
+        "method": "macOS arm64 stage2 --release --metrics --no-cache. Compare default builds in v97 and v98 and v98 with --no-gc. Run all six orders once for warmup and three more times for measurement (18 processes per mode per workload). Medians of CPU user + system, elapsed time including startup, and peak RSS from wait4. XTS heap sampled before process exit. Binary sizes before strip.",
+        "medians": {
+          "long": {
+            "v97": {
+              "elapsedMs": 9.807,
+              "cpuMs": 6.402,
+              "peakRssBytes": 19759104.0,
+              "heapUsed": 13600000.0,
+              "allocatedBytes": 13600000.0,
+              "binaryBytes": 50952.0
+            },
+            "v98": {
+              "elapsedMs": 9.7226,
+              "cpuMs": 6.0515,
+              "peakRssBytes": 1507328.0,
+              "heapUsed": 0.0,
+              "allocatedBytes": 13600000.0,
+              "binaryBytes": 50952.0
+            },
+            "v98-no-gc": {
+              "elapsedMs": 9.333,
+              "cpuMs": 5.9935,
+              "peakRssBytes": 1490944.0,
+              "heapUsed": 0.0,
+              "allocatedBytes": 13600000.0,
+              "binaryBytes": 50952.0
+            }
+          },
+          "short": {
+            "v97": {
+              "elapsedMs": 5.9475,
+              "cpuMs": 2.6165,
+              "peakRssBytes": 2539520.0,
+              "heapUsed": 800000.0,
+              "allocatedBytes": 800000.0,
+              "binaryBytes": 50824.0
+            },
+            "v98": {
+              "elapsedMs": 5.0916,
+              "cpuMs": 2.1975,
+              "peakRssBytes": 1474560.0,
+              "heapUsed": 0.0,
+              "allocatedBytes": 0.0,
+              "binaryBytes": 50696.0
+            },
+            "v98-no-gc": {
+              "elapsedMs": 5.1449,
+              "cpuMs": 2.238,
+              "peakRssBytes": 1474560.0,
+              "heapUsed": 0.0,
+              "allocatedBytes": 0.0,
+              "binaryBytes": 50696.0
+            }
+          }
+        }
+      }
+    }
+  }
+}

@@ -31,7 +31,7 @@ fn main() {
 fn run() -> Result<i32, String> {
     let mut argv = std::env::args_os().skip(1).peekable();
     let subcommand = match argv.peek().and_then(|argument| argument.to_str()) {
-        Some("run" | "fmt" | "lint" | "check-server") => argv
+        Some("run" | "fmt" | "lint" | "check-server" | "init") => argv
             .next()
             .expect("peeked subcommand")
             .into_string()
@@ -51,6 +51,16 @@ fn run() -> Result<i32, String> {
         } else {
             run_lint(&arguments)
         };
+    }
+    if subcommand == "init" {
+        let arguments = argv
+            .map(|argument| {
+                argument
+                    .into_string()
+                    .map_err(|_| "compiler arguments must be valid UTF-8".to_owned())
+            })
+            .collect::<Result<Vec<_>, _>>()?;
+        return run_init(&arguments);
     }
     if subcommand == "check-server" {
         let arguments = argv
@@ -166,7 +176,7 @@ fn run() -> Result<i32, String> {
         let usage = if launch {
             "usage: xtsc run <input.xts> [build options] [-- <program args>...]"
         } else {
-            "usage: xtsc <input.xts> [-o output] [--emit=exe|obj|dylib|c|decl] [--release] [--check] [--json] [--no-cache]\n       xtsc fmt [--check | --stdin] <input.xts>\n       xtsc lint [--json] <input.xts>"
+            "usage: xtsc <input.xts> [-o output] [--emit=exe|obj|dylib|c|decl] [--release] [--check] [--json] [--no-cache]\n       xtsc fmt [--check | --stdin] <input.xts>\n       xtsc lint [--json] <input.xts>\n       xtsc init [directory]"
         };
         return Err(usage.to_owned());
     };
@@ -246,6 +256,47 @@ fn run() -> Result<i32, String> {
     if let Some(header) = result.header {
         println!("header {}", header.display());
     }
+    Ok(0)
+}
+
+fn print_init_help() {
+    println!(
+        "xtsc init - create an XTS project\n\n\
+         Usage: xtsc init [directory]\n\n\
+         Creates main.xts, README.md and .gitignore in an empty directory.\n\
+         The current directory is initialized when no directory is given."
+    );
+}
+
+fn run_init(arguments: &[String]) -> Result<i32, String> {
+    let mut target: Option<&str> = None;
+    for argument in arguments {
+        match argument.as_str() {
+            "-h" | "--help" => {
+                print_init_help();
+                return Ok(0);
+            }
+            value if value.starts_with('-') => {
+                return Err(format!(
+                    "usage: xtsc init [directory]\nunknown `init` option `{value}`"
+                ));
+            }
+            "" => {
+                return Err(
+                    "usage: xtsc init [directory]\nproject directory must not be empty".to_owned(),
+                );
+            }
+            value if target.is_some() => {
+                return Err(format!(
+                    "usage: xtsc init [directory]\nunexpected extra input `{value}`"
+                ));
+            }
+            value => target = Some(value),
+        }
+    }
+    let target = target.unwrap_or(".");
+    xtsc::init::initialize(Path::new(target)).map_err(|error| format!("error: {error}"))?;
+    println!("Initialized XTS project in {target}");
     Ok(0)
 }
 
@@ -851,6 +902,7 @@ fn print_help() {
         "xtsc - XTS native compiler\n\n\
          Usage: xtsc <input.xts> [options]\n\
                 xtsc run <input.xts> [build options] [-- <program args>...]\n\
+                xtsc init [directory]\n\
                 xtsc fmt [--check | --stdin] <input.xts>\n\
                 xtsc lint [--json] <input.xts>\n\
                 xtsc check-server\n\n\

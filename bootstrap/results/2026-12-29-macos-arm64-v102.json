@@ -1,0 +1,660 @@
+{
+  "date": "2026-12-29",
+  "scope": "local macOS arm64 candidate validation",
+  "versions": {
+    "v102": {
+      "seed": {
+        "name": "seed-v3-switch",
+        "sha256": "f82bfdccbbd5b0cf3a7d0d5abe7243cb8e76986cc3e8d82bbf26ec8e7f7c07ae",
+        "sourceSha256": "46188bfa45fa8d02f3eb9d4892e911919dd2bcc2d796c5e2aa0da7f89d6a3445"
+      },
+      "toolchain": {
+        "architecture": "arm64",
+        "clang": "Homebrew clang version 23.1.8\nTarget: arm64-apple-darwin27.3.0\nThread model: posix\nInstalledDir: /opt/homebrew/Cellar/llvm/23.1.8/bin\nConfiguration file: /opt/homebrew/Cellar/llvm/23.1.8/etc/clang/arm64-apple-darwin.cfg",
+        "clangSha256": "df41a74d5e0c1c814c8884b6687f5ee1a7227ff8207483578165c8b3634899c1",
+        "developerDir": null,
+        "linkerVersion": "27200",
+        "os": "Darwin",
+        "sdkBuild": "26C57",
+        "target": "arm64-apple-darwin27.3.0"
+      },
+      "sourceTreeSha256": "8c68fd442ee164c22f5b913ce229aaf668b89e15751837d3bd75d0389daddcff",
+      "runtimeSha256": "422b42c6fcd8aaa2583cdf0cd99e9c0285cd5454e5b6c34fc490cf7f624bda84",
+      "artifacts": {
+        "stage2": {
+          "check.json": "0d4f0bbb6ef7fafa88ccc87e2f6de014fe9afd4cdb12e643323a5bde3537fd31",
+          "driver.c": "bf4cc3ec1b729e77639632be5480eb1b1f085356588cf76f87d717b1a2cb1469",
+          "driver.h": "e600371b1b7ff7ed50edc736b9029fd0a8d43294db4d2c058e4656b4fc9d1db0",
+          "invalid.check.json": "3e50c02ed971ca119fb30099238078b58300f5d794525339506cf7a4eed19e56",
+          "xtsc": "df8d5e735d5d4569823e2003efe03b3bdbc35159c7e9082a5ec766d0f0ba9e06",
+          "xtsc.h": "e600371b1b7ff7ed50edc736b9029fd0a8d43294db4d2c058e4656b4fc9d1db0"
+        },
+        "stage3": {
+          "check.json": "0d4f0bbb6ef7fafa88ccc87e2f6de014fe9afd4cdb12e643323a5bde3537fd31",
+          "driver.c": "bf4cc3ec1b729e77639632be5480eb1b1f085356588cf76f87d717b1a2cb1469",
+          "driver.h": "e600371b1b7ff7ed50edc736b9029fd0a8d43294db4d2c058e4656b4fc9d1db0",
+          "invalid.check.json": "3e50c02ed971ca119fb30099238078b58300f5d794525339506cf7a4eed19e56",
+          "xtsc": "df8d5e735d5d4569823e2003efe03b3bdbc35159c7e9082a5ec766d0f0ba9e06",
+          "xtsc.h": "e600371b1b7ff7ed50edc736b9029fd0a8d43294db4d2c058e4656b4fc9d1db0"
+        }
+      },
+      "verificationScriptSha256": "f75a1915641ce72b2545b2fe25bdd76b8fde9a47d3863bcaeffce6d336b6a3e9",
+      "bundleReportSha256": {
+        "candidate": "e96f3a18c4367d3f528c4e0220885b6989b01fce69c37fd8d11169fd7ea92097",
+        "previous": "842eeaf15e3ff622b486e64be00b599c825099a73072e0d8e98d7ce8eeaa1a51",
+        "recovery": "f386eefadd9d720d39578220a84911f3349724754f7c8f1c493b4d6541d570e7"
+      },
+      "referenceSha256": "0df708040e87c8464bc9f20d986ebfb357971555578a1c708ab5afd91c36bac8",
+      "wallSeconds": 402.386,
+      "mode": "full",
+      "jobs": 4,
+      "previous": "v101-r1",
+      "previousSourceTreeSha256": "daf9ad3743697f0a7f14e5198f4e4af587c714071ba6382f5bc7137cb2b8856e",
+      "sourceFiles": 194,
+      "passedSuites": [
+        "bundle_resources",
+        "abi",
+        "classes",
+        "collect",
+        "determinism",
+        "driver",
+        "format",
+        "fs",
+        "functions",
+        "interface",
+        "io",
+        "ipv6",
+        "json",
+        "net",
+        "nullable",
+        "process",
+        "std",
+        "switch",
+        "time",
+        "udp",
+        "udp_ipv6",
+        "borrowed_records",
+        "callable_records",
+        "generics",
+        "generic_functions",
+        "http_request_pipeline",
+        "if_initializer",
+        "init",
+        "async",
+        "async_tcp",
+        "async_connect",
+        "async_server",
+        "http_health",
+        "http_kv",
+        "http_kv_snapshot",
+        "http_router",
+        "jwt",
+        "http_fetch",
+        "strings",
+        "gc",
+        "task_scheduler",
+        "task_spawn",
+        "v_object",
+        "http_soak",
+        "bytes",
+        "path",
+        "collection_order",
+        "check_server",
+        "standard_registry",
+        "os_context",
+        "fs_paths",
+        "fs_directory",
+        "fs_text",
+        "fs_bytes",
+        "fs_stat",
+        "fs_stream",
+        "task_io",
+        "file_lifetime",
+        "prof",
+        "string_return",
+        "scoped_storage",
+        "buffer_return",
+        "record_return",
+        "local_closure",
+        "callback_borrow",
+        "callback_return",
+        "async_lifetime",
+        "explain_alloc",
+        "string_borrow",
+        "no_gc",
+        "nogc_contract",
+        "nogc_inference",
+        "http_fields",
+        "no_alloc",
+        "standard_library",
+        "stage2_binder",
+        "stage2_codegen",
+        "stage2_lexer",
+        "stage2_loader",
+        "stage2_parser",
+        "stage2_typecheck",
+        "stage3_binder",
+        "stage3_codegen",
+        "stage3_lexer",
+        "stage3_loader",
+        "stage3_parser",
+        "stage3_typecheck",
+        "editor"
+      ],
+      "rust": {
+        "tests": 139,
+        "fmt": true,
+        "clippy": true
+      },
+      "editor": {
+        "tests": 104,
+        "skipped": 0,
+        "vsixSha256": "8d71af5b9cf60418ef9a994571c88cb538083d83d0c100f696ee01aa37c54f9a",
+        "vscode": "1.151.1",
+        "extension": "0.1.87",
+        "nogcDefinition": "identity",
+        "nogcContract": "no_gc_violation",
+        "nogcInference": {
+          "signature": "step(value: i32): i32",
+          "aliasHint": ": (arg1: i32) => i32",
+          "invalid": "no_gc_violation",
+          "erased": "argument_type"
+        },
+        "closureHint": ": () => usize",
+        "paramView": "paramView<T>(req: Request<T>, visit: (value: Slice<u8>) => void): boolean",
+        "headerInt": "headerInt<T>(req: Request<T>, name: string): Result<i32, u8>",
+        "queryInt": "queryInt<T>(req: Request<T>, name: string): Result<i32, u8>",
+        "paramInt": "paramInt<T>(req: Request<T>): Result<i32, u8>"
+      },
+      "sanitized": [
+        "verify_http_fields stage2 and stage3 ASan + UBSan including loopback",
+        "verify_nogc_inference stage2 and stage3 ASan + UBSan",
+        "verify_nogc_contract stage2 and stage3 ASan + UBSan for erased callback and static generic",
+        "verify_no_gc stage2 and stage3 ASan + UBSan",
+        "verify_no_alloc stage2 and stage3 ASan + UBSan",
+        "Compiler built from stage2 C with ASan and UBSan matched 157 callback cases and 88 incremental checks"
+      ],
+      "comparison": {
+        "previousInputs": 93,
+        "matchingCFiles": 92,
+        "matchingNegative": {
+          "examples/bounds.xts": "invalid_index"
+        },
+        "matchingStage2AndStage3": [
+          "--no-gc --check --json",
+          "--no-alloc --check --json",
+          "--explain-alloc --json"
+        ],
+        "newExample": {
+          "--no-gc": "pass",
+          "--no-alloc": "no_alloc_violation",
+          "--explain-alloc": 11
+        },
+        "commonInputs": "Use the same candidate sources, standard library and runtime for ordinary C generation, excluding the new example.",
+        "changedExistingStrictCheck": {
+          "examples/borrowed-callback.xts": [
+            "no_gc_violation",
+            "pass"
+          ],
+          "examples/http-views.xts": [
+            "no_gc_violation",
+            "pass"
+          ]
+        },
+        "scope": "Compare strict mode with each compiler using its own standard library. The previous library lacks the new APIs used by http-numbers and http-typed-pipeline.",
+        "checkedInputs": 94
+      },
+      "windows": {
+        "nativeRun": false,
+        "coffX64": [
+          "no-alloc.xts",
+          "no-alloc-bounded.xts",
+          "no-gc.xts",
+          "nogc-inference.xts",
+          "nogc-contract.xts",
+          "http-views.xts",
+          "http-numbers.xts",
+          "http-typed-pipeline.xts",
+          "http-alloc-server.xts",
+          "owned-text.xts",
+          "string-borrow.xts",
+          "explain-alloc.xts",
+          "async-lifetime.xts",
+          "callback-return.xts",
+          "borrowed-callback.xts",
+          "last-use.xts",
+          "local-closure.xts",
+          "record-return.xts",
+          "buffer-return.xts",
+          "scoped-collections.xts",
+          "string-return.xts",
+          "prof.xts",
+          "file.xts",
+          "task-tcp.xts",
+          "fs-stream.xts",
+          "task-io.xts",
+          "fs-stat.xts",
+          "copy-bytes.xts",
+          "file-ops.xts",
+          "list-directory.xts",
+          "driver.xts"
+        ]
+      },
+      "installed": {
+        "compiler": "df8d5e735d5d4569823e2003efe03b3bdbc35159c7e9082a5ec766d0f0ba9e06",
+        "extension": "0.1.87",
+        "sourceFilesVerified": 194,
+        "contractViolation": "no_gc_violation",
+        "quietAfterToggle": true,
+        "collectorRemoved": true,
+        "boundedExample": {
+          "result": "xitem-7\n2\n5\n4\n",
+          "metrics": {
+            "memory": {
+              "rss": 1441792,
+              "peakRss": 1441792,
+              "heapUsed": 0,
+              "heapCapacity": 0,
+              "allocatedBytes": 0,
+              "objectAllocations": 0
+            },
+            "gc": {
+              "cycles": 0,
+              "reclaimedBytes": 0,
+              "pauseNanos": 0
+            },
+            "resources": {
+              "openFiles": 0,
+              "openSockets": 0,
+              "pendingFileTransfers": 0
+            }
+          }
+        },
+        "copy": {
+          "bytes": 16777475,
+          "sha256": "b7c44248ad7090db8833c607861b257239a2795e069f8fc3587a455d49b26576",
+          "metrics": {
+            "memory": {
+              "rss": 1703936,
+              "peakRss": 1736704,
+              "heapUsed": 154,
+              "heapCapacity": 2048,
+              "allocatedBytes": 16777630,
+              "objectAllocations": 0
+            },
+            "gc": {
+              "cycles": 0,
+              "reclaimedBytes": 0,
+              "pauseNanos": 0
+            },
+            "resources": {
+              "openFiles": 0,
+              "openSockets": 0,
+              "pendingFileTransfers": 0
+            }
+          }
+        },
+        "viewChecks": {
+          "noGc": "pass",
+          "noAlloc": "no_alloc_violation"
+        },
+        "cold": {
+          "result": "42\n7\n-3\n",
+          "metrics": {
+            "memory": {
+              "rss": 1458176,
+              "peakRss": 1458176,
+              "heapUsed": 0,
+              "heapCapacity": 0,
+              "allocatedBytes": 0,
+              "objectAllocations": 0
+            },
+            "gc": {
+              "cycles": 0,
+              "reclaimedBytes": 0,
+              "pauseNanos": 0
+            },
+            "resources": {
+              "openFiles": 0,
+              "openSockets": 0,
+              "pendingFileTransfers": 0
+            }
+          },
+          "cache": "xtsc: module objects: 0 hit, 8 compiled"
+        },
+        "warm": {
+          "result": "42\n7\n-3\n",
+          "metrics": {
+            "memory": {
+              "rss": 1458176,
+              "peakRss": 1458176,
+              "heapUsed": 0,
+              "heapCapacity": 0,
+              "allocatedBytes": 0,
+              "objectAllocations": 0
+            },
+            "gc": {
+              "cycles": 0,
+              "reclaimedBytes": 0,
+              "pauseNanos": 0
+            },
+            "resources": {
+              "openFiles": 0,
+              "openSockets": 0,
+              "pendingFileTransfers": 0
+            }
+          },
+          "cache": "xtsc: module objects: 8 hit, 0 compiled"
+        }
+      },
+      "runtime": {
+        "http-views": {
+          "flags": "run --no-gc --metrics --release --no-cache",
+          "output": "3\n7\n0\n",
+          "metrics": {
+            "stage2": {
+              "memory": {
+                "rss": 1458176,
+                "peakRss": 1458176,
+                "heapUsed": 0,
+                "heapCapacity": 0,
+                "allocatedBytes": 0,
+                "objectAllocations": 0
+              },
+              "gc": {
+                "cycles": 0,
+                "reclaimedBytes": 0,
+                "pauseNanos": 0
+              },
+              "resources": {
+                "openFiles": 0,
+                "openSockets": 0,
+                "pendingFileTransfers": 0
+              }
+            },
+            "stage3": {
+              "memory": {
+                "rss": 1458176,
+                "peakRss": 1458176,
+                "heapUsed": 0,
+                "heapCapacity": 0,
+                "allocatedBytes": 0,
+                "objectAllocations": 0
+              },
+              "gc": {
+                "cycles": 0,
+                "reclaimedBytes": 0,
+                "pauseNanos": 0
+              },
+              "resources": {
+                "openFiles": 0,
+                "openSockets": 0,
+                "pendingFileTransfers": 0
+              }
+            }
+          }
+        },
+        "http-numbers": {
+          "flags": "run --no-gc --metrics --release --no-cache",
+          "output": "42\n7\n-3\n",
+          "metrics": {
+            "stage2": {
+              "memory": {
+                "rss": 1441792,
+                "peakRss": 1441792,
+                "heapUsed": 0,
+                "heapCapacity": 0,
+                "allocatedBytes": 0,
+                "objectAllocations": 0
+              },
+              "gc": {
+                "cycles": 0,
+                "reclaimedBytes": 0,
+                "pauseNanos": 0
+              },
+              "resources": {
+                "openFiles": 0,
+                "openSockets": 0,
+                "pendingFileTransfers": 0
+              }
+            },
+            "stage3": {
+              "memory": {
+                "rss": 1458176,
+                "peakRss": 1458176,
+                "heapUsed": 0,
+                "heapCapacity": 0,
+                "allocatedBytes": 0,
+                "objectAllocations": 0
+              },
+              "gc": {
+                "cycles": 0,
+                "reclaimedBytes": 0,
+                "pauseNanos": 0
+              },
+              "resources": {
+                "openFiles": 0,
+                "openSockets": 0,
+                "pendingFileTransfers": 0
+              }
+            }
+          }
+        }
+      },
+      "extraChecks": {
+        "callbackProbes": 157,
+        "checkServerResponsesCompared": 88,
+        "reusedEffects": 267,
+        "decimalInputs": 7010,
+        "decimalResultsPerStage": 21030,
+        "decimalSeed": 102
+      },
+      "directOnly": {
+        "scope": "examples/http-numbers.xts with width and paramView removed",
+        "flags": "run --no-alloc --metrics --release --no-cache",
+        "stage2": {
+          "memory": {
+            "rss": 1458176,
+            "peakRss": 1458176,
+            "heapUsed": 0,
+            "heapCapacity": 0,
+            "allocatedBytes": 0,
+            "objectAllocations": 0
+          },
+          "gc": {
+            "cycles": 0,
+            "reclaimedBytes": 0,
+            "pauseNanos": 0
+          },
+          "resources": {
+            "openFiles": 0,
+            "openSockets": 0,
+            "pendingFileTransfers": 0
+          }
+        },
+        "stage3": {
+          "memory": {
+            "rss": 1458176,
+            "peakRss": 1458176,
+            "heapUsed": 0,
+            "heapCapacity": 0,
+            "allocatedBytes": 0,
+            "objectAllocations": 0
+          },
+          "gc": {
+            "cycles": 0,
+            "reclaimedBytes": 0,
+            "pauseNanos": 0
+          },
+          "resources": {
+            "openFiles": 0,
+            "openSockets": 0,
+            "pendingFileTransfers": 0
+          }
+        }
+      },
+      "queryBenchmark": {
+        "script": "bench/http_fields.py",
+        "scriptSha256": "d0aef278b8538fe97ac428d1ceb447914bd55ce2fba8302bb73952dd63a48409",
+        "scope": "Same compiler and wire input. Each process reads two query keys 100000 times each. One warmup per executable followed by alternating order. CPU and wall time include process launch and exit, not compilation or network I/O.",
+        "compiler": "df8d5e735d5d4569823e2003efe03b3bdbc35159c7e9082a5ec766d0f0ba9e06",
+        "flags": [
+          "--release",
+          "--metrics",
+          "--no-cache"
+        ],
+        "lookupsPerProcess": 200000,
+        "rounds": 9,
+        "sum": 8500000,
+        "median": {
+          "text": {
+            "cpuMs": 37.16,
+            "wallMs": 42.689,
+            "allocatedBytes": 800000,
+            "heapUsed": 800000,
+            "gcCycles": 0
+          },
+          "direct": {
+            "cpuMs": 22.094,
+            "wallMs": 28.547,
+            "allocatedBytes": 0,
+            "heapUsed": 0,
+            "gcCycles": 0
+          }
+        },
+        "samples": {
+          "text": [
+            {
+              "cpuMs": 34.788,
+              "wallMs": 53.427,
+              "allocatedBytes": 800000,
+              "heapUsed": 800000,
+              "gcCycles": 0
+            },
+            {
+              "cpuMs": 33.23,
+              "wallMs": 38.89,
+              "allocatedBytes": 800000,
+              "heapUsed": 800000,
+              "gcCycles": 0
+            },
+            {
+              "cpuMs": 40.291,
+              "wallMs": 46.01,
+              "allocatedBytes": 800000,
+              "heapUsed": 800000,
+              "gcCycles": 0
+            },
+            {
+              "cpuMs": 37.16,
+              "wallMs": 41.64,
+              "allocatedBytes": 800000,
+              "heapUsed": 800000,
+              "gcCycles": 0
+            },
+            {
+              "cpuMs": 33.266,
+              "wallMs": 38.231,
+              "allocatedBytes": 800000,
+              "heapUsed": 800000,
+              "gcCycles": 0
+            },
+            {
+              "cpuMs": 40.236,
+              "wallMs": 47.361,
+              "allocatedBytes": 800000,
+              "heapUsed": 800000,
+              "gcCycles": 0
+            },
+            {
+              "cpuMs": 33.391,
+              "wallMs": 38.122,
+              "allocatedBytes": 800000,
+              "heapUsed": 800000,
+              "gcCycles": 0
+            },
+            {
+              "cpuMs": 37.929,
+              "wallMs": 42.689,
+              "allocatedBytes": 800000,
+              "heapUsed": 800000,
+              "gcCycles": 0
+            },
+            {
+              "cpuMs": 40.285,
+              "wallMs": 46.241,
+              "allocatedBytes": 800000,
+              "heapUsed": 800000,
+              "gcCycles": 0
+            }
+          ],
+          "direct": [
+            {
+              "cpuMs": 21.919,
+              "wallMs": 30.719,
+              "allocatedBytes": 0,
+              "heapUsed": 0,
+              "gcCycles": 0
+            },
+            {
+              "cpuMs": 23.938,
+              "wallMs": 42.502,
+              "allocatedBytes": 0,
+              "heapUsed": 0,
+              "gcCycles": 0
+            },
+            {
+              "cpuMs": 23.206,
+              "wallMs": 29.504,
+              "allocatedBytes": 0,
+              "heapUsed": 0,
+              "gcCycles": 0
+            },
+            {
+              "cpuMs": 22.265,
+              "wallMs": 28.547,
+              "allocatedBytes": 0,
+              "heapUsed": 0,
+              "gcCycles": 0
+            },
+            {
+              "cpuMs": 21.081,
+              "wallMs": 27.318,
+              "allocatedBytes": 0,
+              "heapUsed": 0,
+              "gcCycles": 0
+            },
+            {
+              "cpuMs": 20.146,
+              "wallMs": 24.755,
+              "allocatedBytes": 0,
+              "heapUsed": 0,
+              "gcCycles": 0
+            },
+            {
+              "cpuMs": 21.252,
+              "wallMs": 28.129,
+              "allocatedBytes": 0,
+              "heapUsed": 0,
+              "gcCycles": 0
+            },
+            {
+              "cpuMs": 22.615,
+              "wallMs": 28.458,
+              "allocatedBytes": 0,
+              "heapUsed": 0,
+              "gcCycles": 0
+            },
+            {
+              "cpuMs": 22.094,
+              "wallMs": 29.81,
+              "allocatedBytes": 0,
+              "heapUsed": 0,
+              "gcCycles": 0
+            }
+          ]
+        }
+      }
+    }
+  }
+}

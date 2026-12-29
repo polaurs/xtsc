@@ -113,6 +113,7 @@ fn printType(file: ParsedSource, node: usize): void {
       printType(file, syntax.child);
       std.print(" | null");
     } else if (syntax.kind == "function_type") {
+      if (syntax.noGc) { std.print("nogc "); }
       std.print("("); printParameters(file, syntax.parameters, false); std.print(") => ");
       printType(file, syntax.returnType);
     } else if (syntax.kind == "type") {
@@ -168,7 +169,9 @@ fn printSignature(file: ParsedSource, node: usize, lifted: boolean, promise: boo
       return;
     }
     if (syntax.kind != "function") { return; }
-    std.print("\""); printIdentifier(file, syntax.name);
+    std.print("\"");
+    if (syntax.noGc) { std.print("nogc "); }
+    printIdentifier(file, syntax.name);
     let typeParameter = syntax.typeParameters;
     if (typeParameter != 0) {
       std.print("<");

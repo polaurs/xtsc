@@ -8,6 +8,18 @@ import self_host
 
 
 class BundleTests(unittest.TestCase):
+    @unittest.skipIf(self_host.WINDOWS, "macOS seed replay")
+    def test_additional_toolchain_requires_exact_identity_and_original_seed(self):
+        entry = self_host.verify("seed-v3-switch", check_tools=False)
+        extra = entry["additionalNativeToolchains"][0]
+        original = self_host.locked_seed("seed-v3-switch", entry["toolchain"], entry=entry)
+        self.assertEqual(self_host.locked_seed("seed-v3-switch", extra, entry=entry), original)
+        for field in extra:
+            with self.subTest(field=field), self.assertRaisesRegex(ValueError, "native toolchain"):
+                self_host.locked_seed("seed-v3-switch", {**extra, field: "changed"}, entry=entry)
+        with self.assertRaisesRegex(ValueError, "compiler changed"):
+            self_host.locked_seed("seed-v3-switch", extra, entry={**entry, "binarySha256": "changed"})
+
     def test_previous_stage_rejects_changed_artifacts_runtime_and_toolchain(self):
         with tempfile.TemporaryDirectory() as temporary:
             bundle = Path(temporary)

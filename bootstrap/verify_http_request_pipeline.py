@@ -4,9 +4,11 @@
 import argparse
 from contextlib import closing
 import http.client
+import json
 import os
 from pathlib import Path
 import re
+import subprocess
 import tempfile
 
 from bootstrap import ROOT
@@ -58,6 +60,182 @@ fn main(): i32 {
   return verify({ data, head, body: 42, param: { present: false, start: 0, end: 0 } });
 }
 """
+
+
+VIEW_INPUT = (b"GET /?bare&empty=&va%6Cue=raw+%26%3D%2B&dup=a&%64up=b&invalid=%FF HTTP/1.1\r\n"
+              b"Host: localhost\r\nX-Field:\t A\tB \t\r\nX-Empty: \t\r\nX-Raw: \xff\r\n"
+              b"X-Dup: a\r\nx-dUp: b\r\n\r\n")
+VIEW_PROBE = """import * as http from "http";
+import { Request } from "http";
+
+fn show(value: Slice<u8>): void {
+  std.println(value.length);
+  for (let i: usize = 0; i < value.length; i++) { std.println(value[i]); }
+}
+
+fn rejects(req: Request<i32>): boolean {
+  return !http.headerView(req, "Host", show) && !http.queryView(req, "value", show);
+}
+
+fn verify(req: Request<i32>): i32 {
+  if (req.head.status != 200) { return 1; }
+  if (!http.headerView(req, "x-FiElD", show)) { return 2; }
+  if (!http.headerView(req, "X-Raw", show)) { return 3; }
+  if (!http.queryView(req, "value", show)) { return 4; }
+  if (!http.queryView(req, "invalid", show)) { return 5; }
+  if (!http.headerView(req, "x-empty", show)) { return 6; }
+  if (!http.queryView(req, "empty", show) || !http.queryView(req, "bare", show)) { return 7; }
+  if (http.headerView(req, "x-dup", show) || http.queryView(req, "dup", show)) { return 8; }
+  if (http.headerView(req, "missing", show) || http.queryView(req, "Value", show)) { return 9; }
+  if (http.headerView(req, "X Field", show) || http.headerView(req, "", show)) { return 10; }
+  let invalid = req.head;
+  invalid.headerEnd = req.data.length + 1;
+  if (!rejects({ data: req.data, head: invalid, body: 0, param: req.param })) { return 11; }
+  invalid = req.head;
+  invalid.targetEnd = req.data.length + 1;
+  if (!rejects({ data: req.data, head: invalid, body: 0, param: req.param })) { return 12; }
+  invalid = req.head;
+  invalid.targetStart = invalid.targetEnd;
+  if (!rejects({ data: req.data, head: invalid, body: 0, param: req.param })) { return 13; }
+  return 0;
+}
+
+fn main(): i32 {
+  let data: Array<u8, @LENGTH@> = [@BYTES@];
+  const head = http.parseRequestHead(data, data.length);
+  const checked = verify({ data, head, body: 0, param: { present: false, start: 0, end: 0 } });
+  if (checked != 0) { return checked; }
+  // Reuse the old offsets after corrupting a field line and a percent escape.
+  data[@COLON@] = 32;
+  data[@HEX@] = 90;
+  if (!rejects({ data, head, body: 0, param: { present: false, start: 0, end: 0 } })) { return 14; }
+  return 0;
+}
+"""
+
+VIEW_SERVER = """import * as http from "http";
+import * as net from "net";
+import { Request, Response } from "http";
+
+fn inspect(req: Request<Slice<u8>>): Response {
+  let size: usize = 0;
+  const visit: (value: Slice<u8>) => void = (value) => { size = size + value.length; };
+  if (!http.headerView(req, "X-Field", visit)) { return http.empty(400); }
+  if (!http.queryView(req, "value", visit)) { return http.empty(400); }
+  const decoded = http.query(req, "value");
+  if (decoded == null) { return http.empty(400); }
+  return http.text(`${size}:${decoded}`);
+}
+
+async fn main(): Promise<i32> {
+  const listening = net.listen(net.ipv4(127, 0, 0, 1, 0));
+  if (!listening.ok) { return 1; }
+  const listener = listening.listener;
+  const app = http.route(http.router(), "GET", "/views", inspect);
+  std.println(listener.port);
+  const served = await http.serveRoutes(listener, 2, app);
+  if (!net.close(listener).ok) { return 2; }
+  if (!served) { return 3; }
+  return 0;
+}
+"""
+
+
+def verify_views(compiler, work, resources, cc):
+    source = work / "views.xts"
+    probe = (VIEW_PROBE.replace("@LENGTH@", str(len(VIEW_INPUT)))
+             .replace("@BYTES@", ", ".join(map(str, VIEW_INPUT)))
+             .replace("@COLON@", str(VIEW_INPUT.index(b":")))
+             .replace("@HEX@", str(VIEW_INPUT.index(b"%6C") + 1)))
+    source.write_text(probe, encoding="utf-8")
+    # The complete sequence detects extra callbacks even for empty/missing fields.
+    values = (b"A\tB", b"\xff", b"raw+%26%3D%2B", b"%FF", b"", b"", b"")
+    expected = [item for value in values for item in (len(value), *value)]
+    for flags in (("--no-cache",), ("--incremental", "--cache-dir", work / "view-cache")):
+        result = run([compiler, "run", source, "--release", "--metrics", "--cc", cc, *flags, *resources], work)
+        assert list(map(int, result.stdout.splitlines())) == expected, result.stdout
+        metrics = json.loads(result.stderr)
+        assert all(metrics["memory"][key] == 0 for key in ("allocatedBytes", "heapUsed", "objectAllocations")), metrics
+        assert not any(metrics["gc"].values()), metrics
+
+    for statement, code in (("value[0] = 42;", "invalid_assignment"),
+                            ("const later: () => usize = () => value.length;", "unsupported_capture")):
+        source.write_text(probe.replace("std.println(value.length);", statement), encoding="utf-8")
+        failure = subprocess.run([compiler, source, "--check", "--json", *resources], cwd=work,
+                                 capture_output=True, timeout=40)
+        assert failure.returncode == 1, failure
+        assert json.loads(failure.stdout)["diagnostics"][0]["code"] == code, failure.stdout
+
+    source.write_text(VIEW_SERVER, encoding="utf-8")
+    server = work / "view-server"
+    run([compiler, source, "--release", "--no-cache", "--cc", cc, *resources, "-o", server], work)
+    with running_server(server, work) as port, closing(http.client.HTTPConnection("127.0.0.1", port, timeout=5)) as client:
+        exchange(client, "GET", "/views?va%6Cue=a+b%26c", 200, expected=b"10:a b&c", headers={"X-Field": "\tabc  "})
+        peer = client.sock
+        assert peer is not None
+        exchange(client, "GET", "/views?value=", 200, expected=b"0:", headers={"X-Field": "  "})
+        assert client.sock is peer
+        exchange(client, "GET", "/views?value=1&%76alue=2", 400, headers={"X-Field": "abc"})
+
+
+ARENA_SERVER = """import * as http from "http";
+import * as net from "net";
+import * as prof from "prof";
+import { Request, Response } from "http";
+
+fn fillArena(): boolean {
+  const before = prof.memory();
+  const medium = "@A@" + "@A@";
+  const large = "@B@" + "@B@";
+  if (prof.memory().allocatedBytes != before.allocatedBytes) { return false; }
+  const overflow = "@C@" + "@C@";
+  const during = prof.memory();
+  if (during.allocatedBytes != before.allocatedBytes + 512) { return false; }
+  if (during.heapUsed != before.heapUsed + 512) { return false; }
+  return medium.length == 256 && large.length == 1792 && overflow.length == 256;
+}
+
+fn inspect(req: Request<Slice<u8>>): Response {
+  const before = prof.memory();
+  const cycles = prof.gc().cycles;
+  if (!fillArena()) { return http.text("allocation mismatch"); }
+  const after = prof.memory();
+  if (before.heapUsed != after.heapUsed || before.heapCapacity != after.heapCapacity) {
+    return http.text("retained overflow");
+  }
+  if (prof.gc().cycles != cycles) { return http.text("unexpected GC"); }
+  return http.text("ok");
+}
+
+async fn main(): Promise<i32> {
+  const listening = net.listen(net.ipv4(127, 0, 0, 1, 0));
+  if (!listening.ok) { return 1; }
+  const listener = listening.listener;
+  const app = http.route(http.router(), "GET", "/arena", inspect);
+  std.println(listener.port);
+  const served = await http.serveRoutes(listener, 2, app);
+  if (!net.close(listener).ok) { return 2; }
+  if (!served) { return 3; }
+  return 0;
+}
+"""
+
+
+def verify_request_arena(compiler, work, resources, cc):
+    # Fill 2048 UTF-16 units exactly, then force a 256-unit scoped heap fallback.
+    source = work / "arena.xts"
+    source.write_text(ARENA_SERVER.replace("@A@", "a" * 128).replace("@B@", "b" * 896)
+                      .replace("@C@", "c" * 128), encoding="utf-8")
+    server = work / "arena-server"
+    for flags in (("--no-cache",), ("--incremental", "--cache-dir", work / "arena-cache")):
+        run([compiler, source, "--release", "--cc", cc, *flags, *resources, "-o", server], work)
+        with running_server(server, work) as port, closing(http.client.HTTPConnection("127.0.0.1", port, timeout=5)) as client:
+            client.connect()
+            peer = client.sock
+            assert peer is not None
+            for _ in range(8):
+                exchange(client, "GET", "/arena", 200, expected=b"ok")
+                assert client.sock is peer
 
 
 def verify_accessors(compiler, work, resources, cc):
@@ -116,6 +294,9 @@ def verify_requests(port):
 
 def verify(compiler, sources, work, resources, cc):
     verify_accessors(compiler, work, resources, cc)
+    if (sources / "examples/http-views.xts").is_file():
+        verify_views(compiler, work, resources, cc)
+        verify_request_arena(compiler, work, resources, cc)
     example = sources / "examples/http-typed-pipeline.xts"
     run([compiler, "fmt", "--check", example], work)
     for mode in ("whole", "incremental"):

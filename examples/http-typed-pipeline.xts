@@ -53,11 +53,8 @@ fn guard(req: Request<Slice<u8>>): Result<Principal, InputError> {
 }
 
 fn readLimit(req: Request<Slice<u8>>): Result<i32, InputError> {
-  const raw = http.query(req, "limit");
-  if (raw != null) {
-    if const parsed = strings.parseInt(raw); parsed.ok {
-      if (parsed.value >= 1 && parsed.value <= 1000) { return { ok: true, value: parsed.value }; }
-    }
+  if const parsed = http.queryInt(req, "limit"); parsed.ok {
+    if (parsed.value >= 1 && parsed.value <= 1000) { return { ok: true, value: parsed.value }; }
   }
   return { ok: false, error: { status: 400, message: "expected a single limit between 1 and 1000" } };
 }

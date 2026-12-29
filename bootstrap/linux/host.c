@@ -1,4 +1,5 @@
 #include <errno.h>
+#include <dirent.h>
 #include <limits.h>
 #include <openssl/sha.h>
 #include <pthread.h>
@@ -9,6 +10,7 @@
 #include <stdio.h>
 #include <stdio_ext.h>
 #include <stdlib.h>
+#include <string.h>
 #include <sys/stat.h>
 #include <unistd.h>
 
@@ -42,6 +44,27 @@ int32_t xts_linux_file_mode(const uint8_t *path) {
   struct stat entry;
   if (stat((const char *)path, &entry) != 0) return -1;
   return entry.st_mode & 07777;
+}
+
+void *xts_linux_create_init_file(const char *path) {
+  return fopen(path, "wbx");
+}
+
+int32_t xts_linux_prepare_init_directory(const char *path) {
+  if (mkdir(path, 0755) == 0) return 2;
+  if (errno != EEXIST) return -1;
+  DIR *directory = opendir(path);
+  if (!directory) return errno == ENOTDIR ? -2 : -1;
+  int result = 1;
+  struct dirent *entry;
+  while ((entry = readdir(directory)) != NULL) {
+    if (strcmp(entry->d_name, ".") != 0 && strcmp(entry->d_name, "..") != 0) {
+      result = 0;
+      break;
+    }
+  }
+  closedir(directory);
+  return result;
 }
 
 int32_t *xts_linux_errno(void) { return &errno; }

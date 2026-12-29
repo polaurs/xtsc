@@ -190,6 +190,10 @@
       "name": "storage.type.function.arrow.static-ts",
       "match": "=>"
     },
+    "nogc-modifier": {
+      "name": "storage.modifier.nogc.static-ts",
+      "match": "(?<![\\w$.])nogc(?=\\s+fn\\b|\\s*\\(\\s*(?:[A-Za-z_$][\\w$]*\\s*:|\\)\\s*=>|$))"
+    },
     "generic-function-call": {
       "begin": "(?<![\\w$])([A-Za-z_$][A-Za-z0-9_$]*)(<)(?=[ \\t]*[A-Za-z_$(][A-Za-z_$0-9 \\t,<>()|:=]*>[ \\t]*\\()",
       "end": "(?<!=)>|(?=[;{}])",
@@ -207,6 +211,7 @@
     "type-arguments": {
       "patterns": [
         { "include": "#comments" },
+        { "include": "#nogc-modifier" },
         { "include": "#function-arrow" },
         { "include": "#types" },
         { "include": "#constants" },
@@ -239,6 +244,7 @@
     },
     "keywords": {
       "patterns": [
+        { "include": "#nogc-modifier" },
         {
           "name": "storage.modifier.async.static-ts",
           "match": "\\basync\\b(?=\\s+fn\\b)"

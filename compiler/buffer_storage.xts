@@ -331,3 +331,96 @@ export fn planBuffers(types: TypeContext, unused: Ptr<Ptr<u8>>): void {
     }
   });
 }
+
+// For both scoped and bounded results, prove the native writer consumes the first
+// parameter unchanged and its output reaches only the returned value.
+// Keep the wrapper (and check its other effects) even for a custom --std.
+fn planTextWriter(s: Scan, declaration: usize, body: usize, decode: boolean): void {
+  unsafe(() => {
+    let writer: usize = 0;
+    let output: usize = 0;
+    let returned: usize = 0;
+    let reads: usize = 0;
+    for (let i = s.first + 1; i < body; i++) {
+      const syntax = nodeAt(s.file, i).syntax;
+      if (syntax.kind == "arrow" || syntax.kind == "while" || syntax.kind == "for" || syntax.kind == "assignment") { return; }
+      if (syntax.kind == "switch" || (syntax.kind == "if" && !decode)) { return; }
+      if (known(s, i).local == s.first + 1) { reads++; }
+      if (syntax.kind == "return" && syntax.value != 0) {
+        let value = syntax.value;
+        if (decode) {
+          const record = nodeAt(s.file, value - 1).syntax;
+          if (record.kind != "record") { return; }
+          value = 0;
+          for (let it = record.fields; it != 0; it = linkAt(s.file, it).next) {
+            const field = nodeAt(s.file, linkAt(s.file, it).node).syntax;
+            if (field.kind != "field") { return; }
+            if (matches(nameBytes(s.file, tokenAt(s.file.lexer.tokens, field.name).span), "text")) { value = field.value + 1; }
+          }
+        }
+        if (value == 0) { continue; }
+        if (returned != 0 || nodeAt(s.file, value - 1).syntax.kind != "identifier") { return; }
+        returned = value;
+      }
+      if (syntax.kind != "call" || known(s, i).intrinsic == 7) { continue; }
+      const call = known(s, i);
+      if (writer != 0 || call.intrinsic != 0 || call.target != s.module || syntax.arguments == 0) { return; }
+      const target = nodeAt(s.file, call.declaration).syntax;
+      if (target.kind != "function" || target.body != 0 || target.linkName == 0) { return; }
+      const symbol = nodeAt(s.file, target.linkName - 1).syntax;
+      if (symbol.kind != "string") { return; }
+      const name = tokenAt(s.file.lexer.tokens, symbol.token).text;
+      const first = linkAt(s.file, syntax.arguments);
+      let position: usize = 2;
+      if (decode) {
+        if (!matches(name, "xts_bytes_to_utf8") || first.next == 0) { return; }
+        const data = nodeAt(s.file, first.node).syntax;
+        const length = nodeAt(s.file, linkAt(s.file, first.next).node).syntax;
+        if (data.kind != "member" || length.kind != "member") { return; }
+        if (!matches(nameBytes(s.file, data.name), "storage") || !matches(nameBytes(s.file, length.name), "length")) { return; }
+        if (known(s, data.base).local != s.first + 1 || known(s, length.base).local != s.first + 1) { return; }
+        position = 3;
+      } else {
+        if (known(s, first.node).local != s.first + 1 || known(s, first.node).annotation != 4) { return; }
+        if (matches(name, "xts_text_substring")) { position = 4; }
+        else if (!matches(name, "xts_text_trim") && !matches(name, "xts_text_trim_start") && !matches(name, "xts_text_trim_end")) { return; }
+      }
+      writer = i + 1;
+      output = writerOutput(s, syntax.arguments, position);
+    }
+    if (output == 0 || returned <= writer || (!decode && reads != 1) || (decode && reads != 2)) { return; }
+    const local = known(s, output - 1).local;
+    if (local <= s.first || known(s, returned - 1).local != local || known(s, local - 1).boxed
+    || nodeAt(s.file, local - 1).syntax.kind != "binding") { return; }
+    for (let i = s.first; i < body; i++) {
+      if (known(s, i).local == local && i + 1 != output && i + 1 != returned) { return; }
+    }
+    // A skipped writer must never expose an unrelated, longer value.
+    const binding = nodeAt(s.file, local - 1).syntax;
+    if (binding.kind != "binding" || binding.initializer == 0) { return; }
+    const initial = nodeAt(s.file, binding.initializer - 1).syntax;
+    if (initial.kind != "string" || tokenAt(s.file.lexer.tokens, initial.token).text.length != 0) { return; }
+    const slot = factsAt(s.types, s.module, declaration);
+    let result = ptrRead(slot);
+    if (result.recordMask != 0 || result.bufferResult || result.stringResult) { return; }
+    result.textWriter = 1;
+    if (decode) { result.textWriter = 2; }
+    ptrWrite(slot, result);
+    publishMode(s, writer - 1, 3);
+  });
+}
+
+export fn planTextWriters(types: TypeContext, module: usize): void {
+  unsafe(() => {
+    if (module == 0) { return; }
+    const file = moduleAt(types.graph, module).file;
+    for (let it = firstModuleItem(file); it != 0; it = linkAt(file, it).next) {
+      const node = linkAt(file, it).node;
+      const decl = nodeAt(file, node).syntax;
+      if (decl.kind != "function" || decl.body == 0 || decl.parameters == 0 || decl.asynchronous || decl.typeParameters != 0) { continue; }
+      const first = linkAt(file, decl.parameters).node;
+      const s: Scan = { types: types, module: module, file: file, first: first, uses: nullPtr() as Ptr<Use> };
+      planTextWriter(s, node, decl.body - 1, module == types.graph.bytesModule);
+    }
+  });
+}

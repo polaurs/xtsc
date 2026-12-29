@@ -193,3 +193,13 @@ v59 r2 为 XTS 和 Rust 参考编译器增加 `true`、`false` 判别字段。�
 候选从 v58 r2 引导，恢复包从固定 seed 引导。87 个源码的源码树 SHA-256 为 `fe79170e3d0368f1c363e1f44dcfc57301085f226ed09eb829495693ae647131`。四份 stage2/stage3 的 SHA-256 为 `a279fe74d8d0e2bb14e2bd1a29a7e03fecd260042ed212b3a6d7e946b49366dc`。[候选](../target/self-host/work-3-v59-ok-if-r2-candidate/report.json) · [恢复包](../target/self-host/work-3-v59-ok-if-r2-recovery/report.json)
 
 冻结门禁 39/39、编辑器 59/59、Rust 134 项测试和 Clippy 通过。门禁使用同套脚本的并行副本。最终 VSIX 补齐了布尔 `switch` 帮助，扩展代码与冻结门禁一致，重打包后在真实宿主重验。已全局安装 v59 r2 和 VS Code 0.1.45。仓库外普通和增量运行文件示例均输出 `written=6 size=6`，成功和失败收窄、两种 `if` 格式化及异步 HTTP 示例复验通过。[门禁](../target/self-host/work-3-v59-ok-if-r2-acceptance.json) · [装机验收](../target/self-host/work-3-v59-ok-if-r2-installed.json)
+
+## 2026-12-28 · xtsc init 项目模板
+
+Rust 参考 CLI 与 XTS 自举驱动都新增 `xtsc init [directory]`。无参数时初始化当前空目录，指定目录不存在时创建单层目录；目标必须是空目录。命令以独占创建方式写入 `main.xts`、`README.md` 和 `.gitignore`，拒绝覆盖已有文件或非空目录，并在写入失败时只清理本次创建的文件与新建空目录。成功输出 `Initialized XTS project in <target>`。
+
+Windows 使用 `xtsc_prepare_init_directory` 与 `xtsc_create_init_file`，空目录的 `FindFirstFileW` 返回 `ERROR_FILE_NOT_FOUND` 时正确视为空；Linux 使用对应的 glibc 实现。两套实现生成逐字节相同的模板，任意位置的 `-h`/`--help` 返回帮助和退出码 0，未知参数、空路径和多余参数返回 2。
+
+独立复核覆盖了非空目录与已有文件保护、只读目录失败清理、Unicode/空格路径、符号链接目录和帮助参数。固定 `seed-v3-switch` 引导恢复包，再由恢复包 stage2 自举生成候选包。两包各含 188 个源码文件，源码树 SHA-256 为 `f6ab5500bd81acfc9cfd31fe53f1569bcb273271128a45cfcc5a1e4b3c600c1c`，四份 stage2/stage3 的 SHA-256 均为 `e7671bc83568abe03759be557c52f17e234a13f5fefe7e243712e34ddf0a0ac5`。完整候选门禁 85/85，Rust 139 项测试、格式检查和 Clippy 通过。[候选](../target/self-host/work-3-v96-init-r2-candidate/report.json) · [恢复包](../target/self-host/work-3-v96-init-r2-recovery/report.json) · [验收](../target/self-host/work-3-v96-init-r2-acceptance.json)
+
+已全局安装 v96 r2。仓库外验证 `xtsc init` 生成模板、`xtsc run main.xts` 输出 `Hello, XTS!`、帮助输出及非空目录保护。[装机记录](../target/self-host/work-3-v96-init-r2-installed.json)

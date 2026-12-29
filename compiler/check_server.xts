@@ -4,6 +4,8 @@ import { Bytes, emptyBytes, appendByte, byteAt, matches, appendAscii } from "./b
 import { validUTF8, readSource } from "./lexer.xts";
 import { Graph, emptyGraph, reloadProject, acceptProject, moduleAt, disposeGraph, resolveInput } from "./loader.xts";
 import { CheckPass, FunctionCache, emptyCache, disposeCache, compareProjects } from "./check_reuse.xts";
+import { Effects, EffectPass, emptyEffects, disposeEffects } from "./effect_reuse.xts";
+import { hasGcContracts, checkEditorContracts } from "./codegen.xts";
 import { runEditorCheck } from "./typecheck.xts";
 import { lintJson } from "./format.xts";
 import { report, decimal, traceCache } from "./driver_common.xts";
@@ -16,7 +18,7 @@ declare fn read(descriptor: i32, data: Ptr<u8>, length: usize): usize;
 declare fn write(descriptor: i32, data: Ptr<u8>, length: usize): usize;
 
 type Request = { valid: boolean; lint: boolean; id: usize; path: Bytes; error: string; };
-type Session = { graph: Graph; functions: FunctionCache; payload: Bytes; debug: boolean; };
+type Session = { effects: Effects; debugEffects: boolean; graph: Graph; functions: FunctionCache; payload: Bytes; debug: boolean; };
 
 fn hexValue(byte: u8): i32 {
   if (byte >= 48 && byte <= 57) { return (byte as i32) - 48; }
@@ -174,12 +176,30 @@ fn respond(request: Request, session: Ptr<Session>, standard: Bytes, stream: Ptr
         return sendFrame(output, request.id, state.payload);
       }
       let pass: CheckPass = { previous: state.graph, saved: emptyCache(), next: emptyCache(), hits: 0 };
-      if (level == 1) { pass.saved = state.functions; }
-      const ok = project.status == 0 && runEditorCheck(project.graph, addressOf(pass)) == 0;
+      let effects: EffectPass = { previous: state.graph, saved: emptyEffects(), next: emptyEffects(), cursor: 0, hits: 0, checked: 0 };
+      if (level == 1) { pass.saved = state.functions; effects.saved = state.effects; }
+      // Hint rows cannot prove effects. Contracts use fresh types, fresh
+      // storage plans and an independent cache of scalar call summaries.
+      let ok = false;
+      if (project.status == 0) {
+        if (hasGcContracts(project.graph)) {
+          ok = checkEditorContracts(project.graph, addressOf(effects)) == 0;
+          if (state.debugEffects) {
+            let message = decimal(appendAscii(emptyBytes(), "effects: reused "), effects.hits);
+            message = decimal(appendAscii(message, ", checked "), effects.checked);
+            message = appendByte(message, 10);
+            sendBytes(2, message);
+            disposeBytes(message);
+          }
+        }
+        else { ok = runEditorCheck(project.graph, addressOf(pass)) == 0; }
+      }
       if (state.debug) { traceRequest(request.id, project.graph, false, pass.hits); }
       if (ok) {
         disposeCache(state.functions);
         state.functions = pass.next;
+        disposeEffects(state.effects);
+        state.effects = effects.next;
         acceptProject(addressOf(state.graph), project.graph);
         disposeBytes(state.payload);
         state.payload = takeResponse(stream);
@@ -187,6 +207,7 @@ fn respond(request: Request, session: Ptr<Session>, standard: Bytes, stream: Ptr
         return sendFrame(output, request.id, state.payload);
       }
       disposeCache(pass.next);
+      disposeEffects(effects.next);
       disposeGraph(project.graph);
     }
     const payload = takeResponse(stream);
@@ -235,9 +256,11 @@ export fn runCheckServer(standard: Bytes): i32 {
     const redirected = dup2(scratch, 1);
     close(scratch);
     if (redirected < 0) { close(output); return 74; }
-    let session: Session = { graph: emptyGraph(), functions: emptyCache(), payload: emptyBytes(), debug: !ptrIsNull(environment("XTSC_CHECK_DEBUG").data) };
+    let session: Session = { effects: emptyEffects(), debugEffects: !ptrIsNull(environment("XTSC_EFFECT_DEBUG").data),
+      graph: emptyGraph(), functions: emptyCache(), payload: emptyBytes(), debug: !ptrIsNull(environment("XTSC_CHECK_DEBUG").data) };
     const status = serve(addressOf(session), standard, stream, output);
     disposeCache(session.functions);
+    disposeEffects(session.effects);
     disposeGraph(session.graph);
     disposeBytes(session.payload);
     const restored = dup2(output, 1);

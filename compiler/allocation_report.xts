@@ -2,7 +2,7 @@
 // Labels and reasons are static ASCII literals. Locations belong to the
 // loaded graph and are resolved only once the emitter has restored stdout.
 import * as std from "std";
-import { GcCheck, gcAllocate, gcReject } from "./no_gc.xts";
+import { GcCheck, gcAllocate, gcReject, gcDestination } from "./no_gc.xts";
 import { Graph, moduleAt, writePath, isInternalLibrary } from "./loader.xts";
 import { nodeAt } from "./parser.xts";
 import { printDiagnosticSpan } from "./lexer.xts";
@@ -98,6 +98,9 @@ release: string, reason: string, managed: boolean): void {
 export fn noteResult(trace: Trace, node: usize, kind: string, storage: i32): void {
   unsafe(() => {
     if (ptrIsNull(trace.report)) { return; }
+    if (storage == 2 || storage == 3 || storage >= 6) {
+      gcDestination(trace.gc, trace.module, node);
+    }
     if (storage == 0) {
       noteManaged(trace, node, kind, "conditional",
       "No local destination was selected. Owned data uses the managed scope.");

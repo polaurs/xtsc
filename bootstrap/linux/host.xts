@@ -7,6 +7,8 @@ export declare fn realpath(path: Ptr<u8>, resolved: Ptr<u8>): Ptr<u8>;
 export declare fn stdoutStream(): Ptr<u8> from "xts_linux_stdout";
 export declare fn isRegularFile(path: Ptr<u8>): boolean from "xts_linux_regular_file";
 export declare fn fileLength(path: Ptr<u8>): usize from "xts_linux_file_length";
+export declare fn createInitFile(path: Ptr<u8>): Ptr<u8> from "xts_linux_create_init_file";
+export declare fn prepareInitDirectory(path: Ptr<u8>): i32 from "xts_linux_prepare_init_directory";
 declare fn tmpfile(): Ptr<u8>;
 export declare fn fileno(stream: Ptr<u8>): i32;
 export declare fn seekResponse(fd: i32, offset: usize, origin: i32): usize from "lseek";

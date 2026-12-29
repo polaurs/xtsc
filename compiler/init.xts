@@ -1,0 +1,165 @@
+import { Bytes, emptyBytes, appendByte, appendAscii, byteAt, matches } from "./buffer.xts";
+import { cBytes, appendRange, pathSeparator } from "./loader.xts";
+import { ascii, disposeBytes, terminate } from "./driver_bytes.xts";
+import { fflush, fclose } from "./platform.xts";
+import { unlink, rmdir } from "./driver_posix.xts";
+import { prepareInitDirectory, createInitFile } from "./host.xts";
+
+declare fn fwrite(data: Ptr<u8>, size: usize, count: usize, stream: Ptr<u8>): usize;
+declare fn write(descriptor: i32, data: Ptr<u8>, length: usize): usize;
+
+type NewFile = { created: boolean; written: boolean; };
+
+fn outputText(text: string): void {
+  unsafe(() => {
+    const value = ascii(text);
+    write(1, value.data, value.length);
+    disposeBytes(value);
+  });
+}
+
+fn outputBytes(value: Bytes): void {
+  unsafe(() => { write(1, value.data, value.length); });
+}
+
+fn errorText(text: string): void {
+  unsafe(() => {
+    const value = ascii(text);
+    write(2, value.data, value.length);
+    disposeBytes(value);
+  });
+}
+
+fn errorBytes(value: Bytes): void {
+  unsafe(() => { write(2, value.data, value.length); });
+}
+
+fn mainTemplate(): Bytes {
+  unsafe(() => {
+    return ascii("import * as std from \"std\";\n\nfn main(): i32 {\n  std.println(\"Hello, XTS!\");\n  return 0;\n}\n");
+  });
+}
+
+fn readmeTemplate(): Bytes {
+  unsafe(() => {
+    return ascii("# XTS project\n\nRun the project with:\n\n```sh\nxtsc run main.xts\n```\n");
+  });
+}
+
+fn ignoreTemplate(): Bytes {
+  unsafe(() => {
+    return ascii("/main\n*.o\n*.dylib\n*.so\n*.dll\n*.exe\n");
+  });
+}
+
+fn childPath(directory: Bytes, name: string): Bytes {
+  unsafe(() => {
+    let result = appendRange(emptyBytes(), directory, 0, directory.length);
+    if (result.length != 0 && !pathSeparator(byteAt(result, result.length - 1))) {
+      result = appendByte(result, 47);
+    }
+    result = appendAscii(result, name);
+    return terminate(result);
+  });
+}
+
+fn writeNewFile(path: Ptr<u8>, content: Bytes): NewFile {
+  unsafe(() => {
+    const stream = createInitFile(path);
+    if (ptrIsNull(stream)) { return { created: false, written: false }; }
+    const written = content.length == 0 || fwrite(content.data, 1, content.length, stream) == content.length;
+    const flushed = fflush(stream) == 0;
+    const closed = fclose(stream) == 0;
+    return { created: true, written: written && flushed && closed };
+  });
+}
+
+fn reportInitError(message: string, target: Bytes): i32 {
+  unsafe(() => {
+    errorText("error: ");
+    errorText(message);
+    errorText(": ");
+    errorBytes(target);
+    errorText("\n");
+    return 1;
+  });
+}
+
+export fn runInitCommand(): i32 {
+  unsafe(() => {
+    const count = argumentCount();
+    let target = ascii(".");
+    for (let index: usize = 2; index < count; index++) {
+      const value = cBytes(argument(index));
+      if (matches(value, "-h") || matches(value, "--help")) {
+        outputText("xtsc init - create an XTS project template\n\nUsage: xtsc init [directory]\n");
+        disposeBytes(target);
+        return 0;
+      }
+    }
+    if (count > 3) {
+      errorText("usage: xtsc init [directory]\n");
+      disposeBytes(target);
+      return 2;
+    }
+    if (count == 3) {
+      const value = cBytes(argument(2));
+      if (value.length == 0 || byteAt(value, 0) == 45) {
+        errorText("usage: xtsc init [directory]\n");
+        disposeBytes(target);
+        return 2;
+      }
+      disposeBytes(target);
+      target = value;
+    }
+    const status = prepareInitDirectory(target.data);
+    if (status == 0) {
+      const result = reportInitError("target directory is not empty", target);
+      disposeBytes(target);
+      return result;
+    }
+    if (status == -2) {
+      const result = reportInitError("target is not a directory", target);
+      disposeBytes(target);
+      return result;
+    }
+    if (status != 1 && status != 2) {
+      const result = reportInitError("cannot create or inspect target directory", target);
+      disposeBytes(target);
+      return result;
+    }
+
+    const mainPath = childPath(target, "main.xts");
+    const readmePath = childPath(target, "README.md");
+    const ignorePath = childPath(target, ".gitignore");
+    const mainData = mainTemplate();
+    const readmeData = readmeTemplate();
+    const ignoreData = ignoreTemplate();
+    const mainResult = writeNewFile(mainPath.data, mainData);
+    const readmeResult = writeNewFile(readmePath.data, readmeData);
+    const ignoreResult = writeNewFile(ignorePath.data, ignoreData);
+    const complete = mainResult.written && readmeResult.written && ignoreResult.written;
+    if (!complete) {
+      if (mainResult.created) { unlink(mainPath.data); }
+      if (readmeResult.created) { unlink(readmePath.data); }
+      if (ignoreResult.created) { unlink(ignorePath.data); }
+      if (status == 2) { rmdir(target.data); }
+      errorText("error: cannot write project template files: ");
+      errorBytes(target);
+      errorText("\n");
+    } else {
+      outputText("Initialized XTS project in ");
+      outputBytes(target);
+      outputText("\n");
+    }
+    disposeBytes(mainData);
+    disposeBytes(readmeData);
+    disposeBytes(ignoreData);
+    disposeBytes(mainPath);
+    disposeBytes(readmePath);
+    disposeBytes(ignorePath);
+    disposeBytes(target);
+    if (complete) { return 0; }
+    return 1;
+  });
+}

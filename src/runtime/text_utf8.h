@@ -36,8 +36,12 @@ static bool xts_text_encode_utf8(xts_string text, uint8_t *output, size_t capaci
 #ifdef XTS_STRING_SCOPE
 #include "utf8.h"
 
-static void xts_text_decode_utf8_range(const uint8_t *bytes, size_t length,
-                                       size_t start, size_t end, xts_string *out, bool *valid) {
+static uint16_t *xts_text_target(xts_local_string *destination, size_t units, const char *operation) {
+  return xts_string_target(destination, units, operation, 0);
+}
+
+static void xts_text_decode_utf8_range_in(xts_local_string *destination, const uint8_t *bytes, size_t length,
+                                          size_t start, size_t end, xts_string *out, bool *valid) {
   *valid = false;
   if (start > end || end > length) return;
   if (start == end) {
@@ -47,10 +51,15 @@ static void xts_text_decode_utf8_range(const uint8_t *bytes, size_t length,
   }
   size_t units;
   if (!xts_decode_utf8(bytes + start, end - start, NULL, &units)) return;
-  uint16_t *storage = xts_alloc_string(units, "strings.decodeUtf8", 0);
+  uint16_t *storage = xts_text_target(destination, units, "strings.decodeUtf8");
   if (!xts_decode_utf8(bytes + start, end - start, storage, &units)) return;
   *out = (xts_string){.data = storage, .len = units};
   *valid = true;
+}
+
+static void xts_text_decode_utf8_range(const uint8_t *bytes, size_t length,
+                                       size_t start, size_t end, xts_string *out, bool *valid) {
+  xts_text_decode_utf8_range_in(NULL, bytes, length, start, end, out, valid);
 }
 #endif
 

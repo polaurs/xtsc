@@ -1,0 +1,21 @@
+import * as bytes from "bytes";
+import * as strings from "strings";
+
+fn clean(input: string): string {
+  return strings.trim(input);
+}
+
+fn label(input: string): string {
+  const text = clean(input);
+  return text;
+}
+
+fn main(): void {
+  const text = label("  0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef!  ");
+  const encoded = bytes.fromUtf8("0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef?");
+  if (!encoded.ok) { return; }
+  const decoded = bytes.toUtf8(encoded.value);
+  if (!decoded.ok) { return; }
+  std.println(text);
+  std.println(decoded.text);
+}

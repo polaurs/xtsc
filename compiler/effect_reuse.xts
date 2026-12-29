@@ -1,0 +1,136 @@
+// Editor only. Keep the local effect of a checked scalar body, never the
+// transitive verdict. Replaying its direct calls into a fresh graph lets a
+// changed callee invalidate every caller, including a whole recursive group.
+import { Graph, moduleAt, isInternalLibrary } from "./loader.xts";
+import { nodeAt } from "./parser.xts";
+import { TypeContext, factsAt } from "./check_types.xts";
+import { GcCheck, gcCall } from "./no_gc.xts";
+import { free, realloc, memcmp, exit } from "./platform.xts";
+
+// A header (module, function, end) precedes its ordered (target module,
+// declaration, site) rows. No pointers or interned type IDs survive a check.
+type Row = { module: usize; node: usize; index: usize; };
+export type Effects = { rows: Ptr<Row>; length: usize; capacity: usize; };
+export type EffectPass = {
+  previous: Graph; saved: Effects; next: Effects; cursor: usize; hits: usize; checked: usize;
+};
+
+export fn emptyEffects(): Effects {
+  unsafe(() => { return { rows: nullPtr() as Ptr<Row>, length: 0, capacity: 0 }; });
+}
+
+export fn disposeEffects(cache: Effects): void {
+  unsafe(() => { free(cache.rows as Ptr<u8>); });
+}
+
+fn append(cache: Ptr<Effects>, row: Row): void {
+  unsafe(() => {
+    let state = ptrRead(cache);
+    if (state.length == state.capacity) {
+      state.capacity = state.capacity * 2 + 32;
+      state.rows = realloc(state.rows as Ptr<u8>, state.capacity * sizeOf(row)) as Ptr<Row>;
+      if (ptrIsNull(state.rows)) { exit(70); }
+    }
+    ptrWrite(ptrOffset(state.rows, state.length), row);
+    state.length++;
+    ptrWrite(cache, state);
+  });
+}
+
+// compareProjects already verified module identities, import edges, signatures
+// and declaration indices. This cache is separate from the inlay-hint rows.
+export fn restoreEffects(pass: Ptr<EffectPass>, types: TypeContext, module: usize, node: usize, check: Ptr<GcCheck>): boolean {
+  unsafe(() => {
+    let state = ptrRead(pass);
+    state.checked++;
+    ptrWrite(pass, state);
+    if (state.cursor >= state.saved.length) { return false; }
+    const first = state.cursor;
+    const head = ptrRead(ptrOffset(state.saved.rows, first));
+    if (head.node != node || (head.module != module && head.module != 0)) { return false; }
+    state.cursor = head.index;
+    ptrWrite(pass, state);
+    if (head.module == 0) { return false; }
+    const current = moduleAt(types.graph, module);
+    if (!current.borrowed) {
+      const before = moduleAt(state.previous, module).file.lexer.source;
+      const span = nodeAt(current.file, node).span;
+      if (memcmp(ptrOffset(before.data, span.start), ptrOffset(current.file.lexer.source.data, span.start),
+      span.end - span.start) != 0) { return false; }
+    }
+    for (let i = first + 1; i < head.index; i++) {
+      const row = ptrRead(ptrOffset(state.saved.rows, i));
+      const call = ptrRead(factsAt(types, module, row.index));
+      if (call.target != row.module || call.declaration != row.node || call.intrinsic != 0) { return false; }
+    }
+    const end = state.next.length + (head.index - first);
+    append(addressOf(state.next), { module: module, node: node, index: end });
+    for (let i = first + 1; i < head.index; i++) {
+      const row = ptrRead(ptrOffset(state.saved.rows, i));
+      gcCall(check, module, row.index, row.module, row.node);
+      append(addressOf(state.next), row);
+    }
+    state.hits++;
+    state.checked--;
+    ptrWrite(pass, state);
+    return true;
+  });
+}
+
+// Restrict reuse to non-generic scalar bodies with no storage, captures,
+// adapters, intrinsics or implicit dependencies on another function's plan.
+fn scalarBody(types: TypeContext, module: usize, node: usize): boolean {
+  unsafe(() => {
+    const file = moduleAt(types.graph, module).file;
+    const start = nodeAt(file, node).span.start;
+    let i = node;
+    while (i != 0) {
+      i--;
+      const item = nodeAt(file, i);
+      if (item.span.start < start) { break; }
+      const value = ptrRead(factsAt(types, module, i));
+      if (value.annotation == 4 || value.annotation >= 9 || value.conversion != 0
+      || value.inferred == 4 || value.inferred >= 9 || value.intrinsic != 0 || value.boxed) { return false; }
+      const syntax = item.syntax;
+      if (syntax.kind == "call") {
+        if (value.target == 0 || isInternalLibrary(types.graph, value.target)) { return false; }
+        const target = moduleAt(types.graph, value.target).file;
+        if (value.declaration >= target.ast.parser.nodes.length) { return false; }
+        const callee = nodeAt(target, value.declaration).syntax;
+        if (callee.kind != "function" || callee.asynchronous || callee.body == 0 || callee.typeParameters != 0) { return false; }
+      } else if (syntax.kind != "type" && syntax.kind != "parameter" && syntax.kind != "identifier"
+      && syntax.kind != "block" && syntax.kind != "return" && syntax.kind != "group"
+      && syntax.kind != "if" && syntax.kind != "binding" && syntax.kind != "number"
+      && syntax.kind != "boolean" && syntax.kind != "unary" && syntax.kind != "binary") { return false; }
+    }
+    return true;
+  });
+}
+
+export fn saveEffects(pass: Ptr<EffectPass>, types: TypeContext, module: usize, node: usize, plan: GcCheck): void {
+  unsafe(() => {
+    let state = ptrRead(pass);
+    const first = state.next.length;
+    append(addressOf(state.next), { module: module, node: node, index: 0 });
+    const body = ptrRead(ptrOffset(plan.bodies, plan.current));
+    let usable = !body.destination && scalarBody(types, module, node);
+    let edge = body.first;
+    while (usable && edge != 0) {
+      const link = ptrRead(ptrOffset(plan.edges, edge - 1));
+      if (link.issue != 0 || link.module != module) { usable = false; break; }
+      const call = ptrRead(factsAt(types, module, link.node));
+      if (call.target == 0 || ptrRead(ptrOffset(plan.offsets, call.target)) + call.declaration != link.target) {
+        usable = false;
+        break;
+      }
+      append(addressOf(state.next), { module: call.target, node: call.declaration, index: link.node });
+      edge = link.next;
+    }
+    const head = ptrOffset(state.next.rows, first);
+    if (!usable) {
+      state.next.length = first + 1;
+      ptrWrite(head, { module: 0, node: node, index: state.next.length });
+    } else { ptrWrite(head, { module: module, node: node, index: state.next.length }); }
+    ptrWrite(pass, state);
+  });
+}

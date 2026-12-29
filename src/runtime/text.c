@@ -65,11 +65,11 @@ static bool xts_text_encode_utf8_into(xts_string text, uint8_t *output, size_t c
 #define xts_text_decode_utf8(bytes, start, end, out, valid) \
   xts_text_decode_utf8_range((bytes).data, (bytes).length, start, end, out, valid)
 
-static xts_string xts_text_slice(xts_string text, size_t start, size_t end) {
+static xts_string xts_text_slice(xts_string text, size_t start, size_t end, xts_local_string *destination) {
   size_t length = end - start;
   if (length == 0) return (xts_string){0};
-  uint16_t *data = xts_alloc_string(length, "strings.substring", 0);
-  memcpy(data, text.data + start, length * sizeof(uint16_t));
+  uint16_t *data = xts_text_target(destination, length, "strings.substring");
+  memmove(data, text.data + start, length * sizeof(uint16_t));
   return (xts_string){.data = data, .len = length};
 }
 
@@ -79,7 +79,8 @@ static size_t xts_text_bound(int32_t value, size_t length) {
   return (size_t)value;
 }
 
-static void xts_text_substring(xts_string text, int32_t start, int32_t end, xts_string *out) {
+static void xts_text_substring_in(xts_local_string *destination, xts_string text, int32_t start, int32_t end,
+                                  xts_string *out) {
   size_t from = xts_text_bound(start, text.len);
   size_t to = xts_text_bound(end, text.len);
   if (from > to) {
@@ -87,7 +88,11 @@ static void xts_text_substring(xts_string text, int32_t start, int32_t end, xts_
     from = to;
     to = swap;
   }
-  *out = xts_text_slice(text, from, to);
+  *out = xts_text_slice(text, from, to, destination);
+}
+
+static void xts_text_substring(xts_string text, int32_t start, int32_t end, xts_string *out) {
+  xts_text_substring_in(NULL, text, start, end, out);
 }
 
 static bool xts_text_space(uint16_t unit) {
@@ -97,7 +102,8 @@ static bool xts_text_space(uint16_t unit) {
       || unit == 0x202F || unit == 0x205F || unit == 0x3000 || unit == 0xFEFF;
 }
 
-static void xts_text_trim_range(xts_string text, bool start, bool end, xts_string *out) {
+static void xts_text_trim_range(xts_string text, bool start, bool end, xts_string *out,
+                                xts_local_string *destination) {
   size_t from = 0;
   size_t to = text.len;
   if (start) {
@@ -106,19 +112,31 @@ static void xts_text_trim_range(xts_string text, bool start, bool end, xts_strin
   if (end) {
     while (to > from && xts_text_space(text.data[to - 1])) to--;
   }
-  *out = xts_text_slice(text, from, to);
+  *out = xts_text_slice(text, from, to, destination);
+}
+
+static void xts_text_trim_in(xts_local_string *destination, xts_string text, xts_string *out) {
+  xts_text_trim_range(text, true, true, out, destination);
+}
+
+static void xts_text_trim_start_in(xts_local_string *destination, xts_string text, xts_string *out) {
+  xts_text_trim_range(text, true, false, out, destination);
+}
+
+static void xts_text_trim_end_in(xts_local_string *destination, xts_string text, xts_string *out) {
+  xts_text_trim_range(text, false, true, out, destination);
 }
 
 static void xts_text_trim(xts_string text, xts_string *out) {
-  xts_text_trim_range(text, true, true, out);
+  xts_text_trim_in(NULL, text, out);
 }
 
 static void xts_text_trim_start(xts_string text, xts_string *out) {
-  xts_text_trim_range(text, true, false, out);
+  xts_text_trim_start_in(NULL, text, out);
 }
 
 static void xts_text_trim_end(xts_string text, xts_string *out) {
-  xts_text_trim_range(text, false, true, out);
+  xts_text_trim_end_in(NULL, text, out);
 }
 #endif
 

@@ -1,0 +1,12 @@
+nogc fn increment(value: i32): i32 {
+  return value + 1;
+}
+
+nogc fn apply(value: i32, visit: nogc (item: i32) => i32): i32 {
+  return visit(value);
+}
+
+fn main(): void {
+  const first = apply(40, increment);
+  std.println(apply(first, (value) => value + 1));
+}

@@ -68,13 +68,91 @@ fn bindingLimit(bounds: Bounds, local: usize, depth: usize, buffer: boolean): Li
   });
 }
 
+fn argumentField(bounds: Bounds, node: usize, param: usize, name: string): boolean {
+  unsafe(() => {
+    const access = nodeAt(bounds.file, node).syntax;
+    return access.kind == "member" && matches(nameBytes(bounds.file, access.name), name)
+    && ptrRead(factsAt(bounds.types, bounds.module, access.base)).local == param;
+  });
+}
+
+// A custom bytes module can keep the public names while changing the
+// primitive or the data it consumes. Follow only a verified writer whose
+// storage and length come from the parameters used by the bound.
+fn bufferForwarder(b: Bounds, parameters: usize, body: usize, name: Bytes): boolean {
+  unsafe(() => {
+    if (parameters == 0) { return false; }
+    const first = linkAt(b.file, parameters);
+    const left = first.node + 1;
+    let right: usize = 0;
+    if (first.next != 0) { right = linkAt(b.file, first.next).node + 1; }
+    let writer: usize = 0;
+    let length: usize = 0;
+    for (let i = left; i < body; i++) {
+      const expr = nodeAt(b.file, i).syntax;
+      const fact = ptrRead(factsAt(b.types, b.module, i));
+      if (expr.kind == "assignment" && expr.value + 1 != writer) { return false; }
+      if (expr.kind == "inc_dec" || expr.kind == "switch" || (expr.kind == "if" && !matches(name, "fromUtf8"))) { return false; }
+      if (expr.kind == "return" && expr.value != 0 && nodeAt(b.file, expr.value - 1).syntax.kind != "record") { return false; }
+      if (expr.kind == "field" && matches(nameBytes(b.file, tokenAt(b.file.lexer.tokens, expr.name).span), "length")) {
+        if (length != 0) { return false; }
+        length = expr.value + 1;
+      }
+      if (expr.kind != "call" || fact.intrinsic == 7) { continue; }
+      if (writer != 0 || fact.bufferMode != 3 || fact.target != b.module || expr.arguments == 0) { return false; }
+      const target = nodeAt(b.file, fact.declaration).syntax;
+      if (target.kind != "function" || target.linkName == 0) { return false; }
+      const link = nodeAt(b.file, target.linkName - 1).syntax;
+      if (link.kind != "string") { return false; }
+      const symbol = tokenAt(b.file.lexer.tokens, link.token).text;
+      const input = linkAt(b.file, expr.arguments);
+      if (matches(name, "from") || matches(name, "fromUtf8")) {
+        if (matches(name, "from") && !matches(symbol, "xts_bytes_from")) { return false; }
+        if (matches(name, "fromUtf8") && !matches(symbol, "xts_bytes_from_utf8")) { return false; }
+        if (ptrRead(factsAt(b.types, b.module, input.node)).local != left) { return false; }
+      } else {
+        if (!argumentField(b, input.node, left, "storage") || input.next == 0) { return false; }
+        const size = linkAt(b.file, input.next);
+        if (!argumentField(b, size.node, left, "length")) { return false; }
+        if (matches(name, "slice")) {
+          if (!matches(symbol, "xts_bytes_slice")) { return false; }
+        } else {
+          if (!matches(symbol, "xts_bytes_concat") || right == 0 || size.next == 0) { return false; }
+          const data = linkAt(b.file, size.next);
+          if (!argumentField(b, data.node, right, "storage") || data.next == 0
+          || !argumentField(b, linkAt(b.file, data.next).node, right, "length")) { return false; }
+        }
+      }
+      writer = i + 1;
+    }
+    if (writer == 0 || length == 0) { return false; }
+    if (matches(name, "from")) { return argumentField(b, length - 1, left, "length"); }
+    if (matches(name, "concat")) {
+      const sum = nodeAt(b.file, length - 1).syntax;
+      return sum.kind == "binary" && matches(nameBytes(b.file, sum.operator), "+")
+      && argumentField(b, sum.left, left, "length") && argumentField(b, sum.right, right, "length");
+    }
+    // slice and fromUtf8 publish the length written by their last argument.
+    const call = nodeAt(b.file, writer - 1).syntax;
+    if (call.kind != "call") { return false; }
+    let last = linkAt(b.file, call.arguments);
+    while (last.next != 0) { last = linkAt(b.file, last.next); }
+    const address = nodeAt(b.file, last.node).syntax;
+    if (address.kind != "call" || address.arguments == 0 || ptrRead(factsAt(b.types, b.module, last.node)).intrinsic != 7) { return false; }
+    const local = ptrRead(factsAt(b.types, b.module, length - 1)).local;
+    return local != 0 && local == ptrRead(factsAt(b.types, b.module, linkAt(b.file, address.arguments).node)).local;
+  });
+}
+
 fn trustedBytes(bounds: Bounds, target: usize, declaration: usize, name: string): boolean {
   unsafe(() => {
     if (target == 0 || target != bounds.types.graph.bytesModule || !isInternalLibrary(bounds.types.graph, target)) { return false; }
     const file = moduleAt(bounds.types.graph, target).file;
     const function = nodeAt(file, declaration).syntax;
     if (function.kind != "function" || function.body == 0) { return false; }
-    return matches(nameBytes(file, tokenAt(file.lexer.tokens, function.name).span), name);
+    if (!matches(nameBytes(file, tokenAt(file.lexer.tokens, function.name).span), name)) { return false; }
+    const child: Bounds = { types: bounds.types, module: target, file: file };
+    return bufferForwarder(child, function.parameters, function.body - 1, nameBytes(file, tokenAt(file.lexer.tokens, function.name).span));
   });
 }
 
@@ -166,6 +244,13 @@ export fn textLimit(bounds: Bounds, node: usize, depth: usize): Limit {
         return numberLimit(operandId);
       }
       if (call.intrinsic == 0 && call.target != 0) {
+        if (ptrRead(factsAt(bounds.types, call.target, call.declaration)).textWriter == 1 && syntax.arguments != 0) {
+          // Trimming and substring cannot increase the UTF-16 length.
+          // A cut can split a surrogate pair, so budget three bytes per unit.
+          const input = textLimit(bounds, linkAt(bounds.file, syntax.arguments).node, depth - 1);
+          if (!input.known || input.units > 64) { return unknownLimit(); }
+          return boundedLimit(input.units, input.units * 3);
+        }
         const file = moduleAt(bounds.types.graph, call.target).file;
         const target = nodeAt(file, call.declaration).syntax;
         if (target.kind == "function" && target.body != 0 && target.returnType != 0) {

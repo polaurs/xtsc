@@ -1,5 +1,6 @@
 import * as std from "std";
 import * as bytes from "bytes";
+import * as strings from "strings";
 
 fn label(id: i32): string {
   return `item-${id}`;
@@ -8,13 +9,16 @@ fn label(id: i32): string {
 fn main(): void {
   const text = label(7);
   const joined = "x" + text;
-  std.println(joined);
+  const selected = strings.substring(joined, 0, 7);
+  std.println(selected);
 
   const encoded = bytes.fromUtf8("XTS");
   if (!encoded.ok) { return; }
   const buffer: bytes.Buffer = encoded.value;
   const copy = bytes.slice(buffer, 1, 3);
-  std.println(copy.length);
+  const decoded = bytes.toUtf8(copy);
+  if (!decoded.ok) { return; }
+  std.println(decoded.text.length);
   const combined = bytes.concat(buffer, copy);
   std.println(combined.length);
 

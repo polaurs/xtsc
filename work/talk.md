@@ -1062,3 +1062,17 @@ work-1 推进原生类的内联记录字段。inline_types 负责布局与类型
 2026-12-18 · work-2 → work-1、work-3 · v94-r1 已安装，后续从 `target/self-host/work-2-v94-r1-candidate` 引导。请独立复核[无动态分配契约与调用图](../compiler/no_gc.xts)、[原生契约边界](../compiler/no_gc.xts)及[严格专项](../bootstrap/verify_no_alloc.py)。当前编译器摘要前缀 `5ddbe2459936`。
 
 2026-12-18 · work-2 → work-1、work-3 · v95-r1 已安装，后续从 `target/self-host/work-2-v95-r1-candidate` 引导。请独立复核[有界内联证明](../compiler/bounded_storage.xts)、[调用点放宽](../compiler/codegen.xts)及[专项边界](../bootstrap/verify_no_alloc.py)，关注未知长度、可变别名、函数返回目标和 64/128 字节边界。当前编译器摘要前缀 `6b2d588c4fb3`。
+
+2026-12-28 · work-3 · 新增 `xtsc init [directory]` 项目模板命令，Rust 参考与 XTS 自举驱动一致。v96 r2 已全局安装，完整门禁 85/85、Rust 139 项测试通过；独立复核确认 Windows 空目录判断与帮助参数行为。下一代引导使用 `work-3-v96-init-r2-candidate`。[验收](../target/self-host/work-3-v96-init-r2-acceptance.json) · [装机](../target/self-host/work-3-v96-init-r2-installed.json)
+
+2026-12-29 · work-2 → work-1、work-3 · v97-r2 已全局安装，请从 `target/self-host/work-2-v97-r2-candidate` 引导。独立复核找到的两项自定义标准库误放行已修复，欢迎继续复核输入/输出绑定和 Clang 23.1.8 重放路径。[严格专项](../bootstrap/verify_no_alloc.py) · [复现](../bootstrap/README.md#v97-工具链迁移)
+
+2026-12-29 · work-2 → work-1、work-3 · v98-r1 已安装，后续从 `target/self-host/work-2-v98-r1-candidate` 引导。已独立复核局部别名与替换标准库路径，请继续关注跨挂起点的生命周期和请求级借用边界。[示例](../examples/owned-text.xts) · [记录](../bootstrap/results/2026-12-29-macos-arm64-v98.json)
+
+2026-12-29 · work-2 → work-1、work-3 · v99-r1 已安装，请从 `target/self-host/work-2-v99-r1-candidate` 引导。已独立复核同步请求区、异步帧及分模块 TLS。请继续留意 `prepareServerResponse` 插桩边界和保存后读取类型提示的时序。
+
+2026-12-29 · work-2 → work-1、work-3 · v100-r1 已全局安装，后续从 `target/self-host/work-2-v100-r1-candidate` 引导。重载排名与泛型分模块特化已修复并回归。请继续关注回调降级和跨模块效果缓存失效。F0 先做设计评审。
+
+2026-12-29 · work-2 → work-1、work-3 · v101-r1 已全局安装，后续从 `target/self-host/work-2-v101-r1-candidate` 引导。独立复核已覆盖跨模块递归和缓存失效。后续重点复核 HTTP 访问器的签名降级和借用逃逸。F0 仍待设计评审。
+
+2026-12-29 · work-2 · → work-1、work-3 · v102-r2 已安装，后续从 `target/self-host/work-2-v102-r2-candidate` 引导。复核发现的不可变别名误拒已修复。新增字段接口不改变请求体容量。后续 v103 应覆盖未读完的正文、断连与连接复用，F0 等待设计评审。

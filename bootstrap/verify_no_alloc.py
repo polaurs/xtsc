@@ -4,6 +4,7 @@ import argparse
 import json
 import os
 from pathlib import Path
+import shutil
 import subprocess
 import tempfile
 
@@ -75,6 +76,91 @@ SUBSTRING = '''import * as std from "std";
 import * as strings from "strings";
 fn main(): void { std.println(strings.substring("abc", 0, 1)); }
 '''
+TEXT_IMPORTS = '''import * as std from "std";
+import * as strings from "strings";
+import * as bytes from "bytes";
+'''
+# Keep several results live at once. An astral character occupies two UTF-16
+# units but four bytes, so the two limits must be checked independently.
+TEXT_TARGETS = TEXT_IMPORTS + '''fn main(): void {
+  const source = "BOUNDARY";
+  const entire = strings.substring(source, 99, -1);
+  const emoji = strings.substring(source, 62, 64);
+  const empty = strings.substring(source, 2, 2);
+  const both = strings.trim("　中🌲 ");
+  const left = strings.trimStart("  X ");
+  const right = strings.trimEnd(" X  ");
+  const blank = strings.trim("  ");
+  const encoded = bytes.fromUtf8("ASCII");
+  if (!encoded.ok) { return; }
+  const decoded = bytes.toUtf8(encoded.value);
+  if (!decoded.ok) { return; }
+  const data: Array<u8, 7> = [228, 184, 173, 240, 159, 140, 178];
+  const buffer = bytes.from(data);
+  const utf = bytes.toUtf8(buffer);
+  if (!utf.ok) { return; }
+  const truncated = bytes.slice(buffer, 0, 6);
+  const invalid = bytes.toUtf8(truncated);
+  const zero = bytes.slice(buffer, 0, 0);
+  const none = bytes.toUtf8(zero);
+  if (!none.ok) { return; }
+  std.println(entire.length);
+  std.println(emoji);
+  std.println(empty.length);
+  std.println(both);
+  std.println(left);
+  std.println(right);
+  std.println(blank.length);
+  std.println(decoded.text.length);
+  std.println(utf.text);
+  std.println(invalid.ok);
+  std.println(none.text.length);
+}
+'''.replace("BOUNDARY", "a" * 62 + "🌲").replace("ASCII", "x" * 64)
+TEXT_OUTPUT = "64\n🌲\n0\n中🌲\nX \n X\n0\n64\n中🌲\nfalse\n0\n".encode()
+
+
+def rejected_text_targets():
+    # Even when the result happens to be short, the input bound must be proven.
+    for name in ("substring", "trim", "trimStart", "trimEnd"):
+        extra = ", 0, 1" if name == "substring" else ""
+        body = f'const s = strings.{name}(input{extra}); std.println(s);'
+        yield TEXT_IMPORTS + 'fn main(): void { const input = "' + "a" * 63 + '🌲"; ' + body + ' }'
+        yield TEXT_IMPORTS + 'fn use(input: string): void { ' + body + ' }\nfn main(): void { use("x"); }'
+    yield TEXT_IMPORTS + 'fn main(): void { let s = strings.trim(" a "); std.println(s); }'
+    yield TEXT_IMPORTS + 'fn main(): void { let input = " a "; const s = strings.trim(input); std.println(s); }'
+    yield TEXT_IMPORTS + '''fn main(): void {
+  let escaped = "";
+  if (true) { const s = strings.trim(" a "); escaped = s; }
+  std.println(escaped);
+}'''
+    yield TEXT_IMPORTS + '''fn main(): void {
+  const encoded = bytes.fromUtf8("TOO_LONG");
+  if (!encoded.ok) { return; }
+  const result = bytes.toUtf8(encoded.value);
+  std.println(result.ok);
+}'''.replace("TOO_LONG", "x" * 61 + "🌲")
+    yield TEXT_IMPORTS + '''fn decode(input: bytes.Buffer): void {
+  const result = bytes.toUtf8(input);
+  std.println(result.ok);
+}
+fn main(): void {
+  const a: Array<u8, 1> = [97];
+  const b = bytes.from(a);
+  decode(b);
+}'''
+    yield TEXT_IMPORTS + '''fn main(): void {
+  let escaped = "";
+  if (true) {
+    const a: Array<u8, 1> = [97];
+    const b = bytes.from(a);
+    const result = bytes.toUtf8(b);
+    if (result.ok) { escaped = result.text; }
+  }
+  std.println(escaped);
+}'''
+
+
 UTF8 = '''import * as std from "std";
 import * as strings from "strings";
 fn main(): i32 {
@@ -92,6 +178,28 @@ ASYNC_OK = '''import * as std from "std";
 async fn main(): Promise<void> { std.println(1); }
 '''
 COLLECTOR = (b"#define XTS_GC_COLLECTOR", b"runtime/gc.c", b"xts_gc_begin(", b"xts_gc_end(")
+
+
+def verify_replaced_writers(bundle, work, src, query):
+    # The proof depends on the actual writer and its input, not the API name.
+    library = work / "stdlib"
+    shutil.copytree(bundle / "sources/stdlib", library)
+    trim_call = "unsafe(() => { nativeTrim(text, addressOf(result)); });"
+    variants = [
+        ("strings.xts", 'const s = strings.trim(" x "); std.println(s);',
+         'let result: string = "";\n  ' + trim_call,
+         'let result: string = "' + "x" * 65 + '";\n  if (false) { ' + trim_call + ' }'),
+        ("bytes.xts", 'const e = bytes.fromUtf8("x"); std.println(e.ok);',
+         "nativeFromUtf8(text,", 'nativeFromUtf8("' + "x" * 130 + '",'),
+    ]
+    for filename, body, before, after in variants:
+        api = library / filename
+        original = api.read_text(encoding="utf8")
+        assert original.count(before) == 1, filename
+        src.write_text(TEXT_IMPORTS + "fn main(): void { " + body + " }\n", encoding="utf8")
+        for text, accepted in ((original, True), (original.replace(before, after), False), (original, True)):
+            api.write_text(text, encoding="utf8")
+            query(src, accepted, "--std", library / "std.xts")
 
 
 def verify(cc, bundle, work, sanitize):
@@ -160,9 +268,22 @@ def verify(cc, bundle, work, sanitize):
     assert run(cc, "run", good, "--no-alloc", "--release", "--no-cache").stdout == GOOD.encode()
     compile_checked(examples / "bitwise.xts", b"8\n6\n14\n240\n16\n-2\n", False)
     compile_checked(examples / "nullable.xts", b"(missing)\n(missing)\n\npresent\n0\n7\n", False)
-    bounded = (examples / "no-alloc-bounded.xts").is_file()
+    bounded_example = examples / "no-alloc-bounded.xts"
+    bounded = bounded_example.is_file()
+    text_targets = bounded and "bytes.toUtf8(" in bounded_example.read_text(encoding="utf8")
     if bounded:
-        compile_checked(examples / "no-alloc-bounded.xts", b"xitem-7\n2\n5\n4\n", sanitize)
+        check_format(cc, bounded_example, work)
+        compile_checked(bounded_example, b"xitem-7\n2\n5\n4\n", sanitize)
+        if text_targets:
+            src.write_text(SUBSTRING)
+            compile_checked(src, b"a\n")
+            src.write_text(TEXT_TARGETS, encoding="utf8")
+            query(src, True)
+            compile_checked(src, TEXT_OUTPUT)
+            for program in rejected_text_targets():
+                src.write_text(program, encoding="utf8")
+                query(src, False)
+            verify_replaced_writers(bundle, work, src, query)
         query(examples / "string-borrow.xts", True)
         query(examples / "local-storage.xts", True)
         src.write_text('''import * as std from "std";
@@ -193,8 +314,9 @@ fn main(): void { const e = bytes.fromUtf8("abcdef"); if (!e.ok) { return; } con
         (INDIRECT, "indirect", 0),
         (NATIVE, "native", 0),
         (BYTES_UNBOUNDED if bounded else BYTES, "dynamic", 0),
-        (SUBSTRING, "native", 1),
     ]
+    if not text_targets:
+        cases.append((SUBSTRING, "native", 1))
     if bounded:
         cases.extend([
             ('import * as std from "std";\nfn main(): void { const s = "' + "a" * 65 + '" + "b"; std.println(s.length); }\n', "dynamic", 0),

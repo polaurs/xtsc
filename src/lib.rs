@@ -5,6 +5,7 @@ pub mod completion;
 pub mod diagnostic;
 pub mod driver;
 pub mod format;
+pub mod init;
 pub mod lex_protocol;
 pub mod lexer;
 pub mod loader;

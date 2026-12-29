@@ -17,6 +17,8 @@ const hasHttpRouter = bundle && fs.existsSync(path.resolve(bundle, "sources/exam
 const hasJwt = bundle && fs.existsSync(path.resolve(bundle, "sources/stdlib/jwt.xts"));
 const httpModule = bundle && path.resolve(bundle, "sources/stdlib/http.xts");
 const hasRequestLookups = hasHttpRouter && fs.readFileSync(httpModule, "utf8").includes("export fn header<T>(");
+const hasHttpViews = bundle && fs.existsSync(path.resolve(bundle, "sources/examples/http-views.xts"));
+const hasHttpNumbers = bundle && fs.existsSync(path.resolve(bundle, "sources/examples/http-numbers.xts"));
 const hasBorrowedRecords = bundle && fs.existsSync(path.resolve(bundle, "sources/examples/borrowed-request.xts"));
 const hasGenericRequests = bundle && fs.existsSync(path.resolve(bundle, "sources/examples/generic-results.xts"));
 const hasKvSnapshot = bundle && fs.existsSync(path.resolve(bundle, "sources/examples/http-kv-snapshot.xts"));
@@ -272,6 +274,23 @@ if (bundle && fs.existsSync(path.resolve(bundle, "sources/src/runtime/http_fetch
         if (hasRequestLookups) {
           assert.deepEqual(items.get("header"), ["header<T>(req: Request<T>, name: string): string | null"]);
           assert.deepEqual(items.get("query"), ["query<T>(req: Request<T>, name: string): string | null"]);
+          if (hasHttpViews) {
+            for (const name of ["headerView", "queryView"]) {
+              assert.deepEqual(items.get(name), [
+                `${name}<T>(req: Request<T>, name: string, visit: (value: Slice<u8>) => void): boolean`,
+              ]);
+            }
+            if (hasHttpNumbers) {
+              assert.deepEqual(items.get("paramView"), [
+                "paramView<T>(req: Request<T>, visit: (value: Slice<u8>) => void): boolean",
+              ]);
+              for (const name of ["headerInt", "queryInt"]) {
+                assert.deepEqual(items.get(name), [`${name}<T>(req: Request<T>, name: string): Result<i32, u8>`]);
+              }
+              assert.deepEqual(items.get("paramInt"), ["paramInt<T>(req: Request<T>): Result<i32, u8>"]);
+            }
+            assert.equal(items.has("httpFieldView"), false);
+          }
         }
         assert.match(items.get("route")[0], /^route\(routes: .*handler: .*param: PathParam\) => Response\)/);
         if (hasBorrowedRecords) {
@@ -280,6 +299,41 @@ if (bundle && fs.existsSync(path.resolve(bundle, "sources/src/runtime/http_fetch
             : /^route\(routes: .*handler: \(req: Request\) => Response\)/);
         }
         assert.match(items.get("serveRoutes")[0], /^serveRoutes\(listener: TcpListener, workers: u32, routes: .*: Promise<boolean>$/);
+      }
+    }
+  });
+}
+
+if (hasHttpNumbers) {
+  test("HTTP numeric accessors check with the shipped decimal query snippet", t => {
+    const snippets = JSON.parse(fs.readFileSync(path.join(__dirname, "../snippets/static-ts.code-snippets"), "utf8"));
+    const snippet = snippets["XTS HTTP decimal query"];
+    assert.equal(snippet.prefix, "http-query-int");
+    const defaults = { 0: "" };
+    const body = snippet.body.join("\n")
+      .replace(/\$\{(\d+):([^}]+)\}/g, (_, index, value) => (defaults[index] = value))
+      .replace(/\$(\d+)/g, (_, index) => defaults[index]);
+    assert.ok(body.startsWith('const limit = std.http.queryInt(req, "limit");'));
+    const directory = fs.mkdtempSync(path.join(os.tmpdir(), "xts-editor-http-numbers-"));
+    t.after(() => fs.rmSync(directory, { recursive: true, force: true }));
+    const input = path.join(directory, "fields.xts");
+    fs.writeFileSync(input, [
+      "fn inspect(req: std.http.Request<i32>): void {",
+      body,
+      '  std.http.headerInt(req, "X-Limit");',
+      "  std.http.paramInt(req);",
+      "  std.http.paramView(req, visit);",
+      "}",
+      "fn visit(value: Slice<u8>): void { std.println(value.length); }", "",
+    ].join("\n"));
+    for (const stage of ["stage2", "stage3"]) {
+      const compiler = path.resolve(bundle, stage, "xtsc");
+      for (const source of [input, path.resolve(bundle, "sources/examples/http-numbers.xts")]) {
+        const run = spawnSync(compiler, ["--check", "--json", source],
+          { cwd: directory, encoding: "utf8", timeout: 10000 });
+        assert.ifError(run.error);
+        assert.equal(run.status, 0, run.stderr || run.stdout);
+        assert.deepEqual(JSON.parse(run.stdout).diagnostics, []);
       }
     }
   });

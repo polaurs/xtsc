@@ -2,18 +2,18 @@ import * as std from "std";
 import { Bytes, byteAt, emptyBytes, matches } from "./buffer.xts";
 import { Span, printSpan, printDiagnosticSpan, quoteBytes } from "./lexer.xts";
 import { ParsedSource, nodeAt, nodeCount, linkAt, tokenAt, firstModuleItem, hasParameterType, builtinTypeKind } from "./parser.xts";
-import { Graph, moduleAt, loadFromArguments, loadProjectOverlay, disposeGraph, beginDiagnostic, endDiagnostic, printMessage, printlnScalar, isJsonStringifyDeclaration, asyncIntrinsicDeclaration, isHttpBodyView, isTaskSpawnDeclaration, asyncSuspension, statementSuspends, writePath } from "./loader.xts";
+import { Graph, moduleAt, loadFromArguments, loadProjectOverlay, disposeGraph, beginDiagnostic, endDiagnostic, printMessage, printlnScalar, isJsonStringifyDeclaration, asyncIntrinsicDeclaration, isHttpView, isTaskSpawnDeclaration, asyncSuspension, statementSuspends, writePath } from "./loader.xts";
 import { Resolution, bindProject, disposeBindings, nameBytes, equalNames, sameParameters, nextTypeTemplate } from "./binder.xts";
-import { TypeContext, TypeEntry, TypeMember, AliasIssue, FunctionInstance, startTypes, disposeTypes, factsAt, addCapture, bindingAt, declarationAt, typeAt, aggregateVariants, aggregateType, recordFields, annotationType, fieldAnnotation, compositeType, functionType, functionParameter, orderLayouts, checkTypeAliases, containsPointer, borrowedRecord, printType, CollectionTypes, nativeCollectionTypes, isJsonValue, interfaceMemberAt, appendInterfaceMember, linkInterfaceMember, setInterfaceShape, interfaceFieldNamed, instantiateFunction, functionInstanceAt, functionInstanceFor, activateFunctionInstance } from "./check_types.xts";
+import { TypeContext, TypeEntry, TypeMember, AliasIssue, FunctionInstance, startTypes, disposeTypes, factsAt, addCapture, bindingAt, declarationAt, typeAt, aggregateVariants, aggregateType, recordFields, annotationType, fieldAnnotation, compositeType, functionType, functionParameter, isNoGcType, callbackLayout, orderLayouts, checkTypeAliases, containsPointer, borrowedRecord, printType, CollectionTypes, nativeCollectionTypes, isJsonValue, interfaceMemberAt, appendInterfaceMember, linkInterfaceMember, setInterfaceShape, interfaceFieldNamed, instantiateFunction, functionInstanceAt, functionInstanceFor, activateFunctionInstance } from "./check_types.xts";
 import { malloc, calloc, realloc, free, exit } from "./platform.xts";
 import { CheckPass, restoreFunction, saveFunction, canCacheFunctions } from "./check_reuse.xts";
 
 // Forms: ordinary value, numeric literal, writable local and read-only local.
 type Checked = {
   typeId: usize; form: i32; value: number; error: i32; site: usize; want: usize; got: usize; argument: usize;
-  local: usize; tagUnion: usize; place: i32; unwrap: boolean;
+  local: usize; provider: usize; tagUnion: usize; place: i32; unwrap: boolean;
 };
-type Local = { name: Bytes; typeId: usize; mutable: boolean; declaration: usize; borrowedFrom: usize; };
+type Local = { name: Bytes; typeId: usize; mutable: boolean; declaration: usize; borrowedFrom: usize; provider: usize; };
 type LocalBinding = { value: Local; arrow: usize; };
 type Refinement = { local: usize; variant: usize; matches: boolean; };
 type Checker = {
@@ -27,7 +27,7 @@ type Checker = {
 
 fn accepted(typeId: usize): Checked {
   return { typeId: typeId, form: 0, value: 0, error: 0, site: 0, want: 0, got: 0, argument: 0,
-    local: 0, tagUnion: 0, place: 0, unwrap: false };
+    local: 0, provider: 0, tagUnion: 0, place: 0, unwrap: false };
 }
 
 fn rejected(code: i32, site: usize): Checked {
@@ -443,11 +443,21 @@ fn interfaceHasMethod(types: TypeContext, id: usize, name: Bytes): boolean {
   });
 }
 
+// A caller may forget an outer nogc guarantee. Parameter and result types
+// remain invariant, including their own callback contracts.
+fn forgetsNoGc(types: TypeContext, actual: usize, expected: usize): boolean {
+  unsafe(() => { return actual != expected && callbackLayout(types, actual) == expected; });
+}
+
 // Rank exact matches first, then ordinary conversions, then lifting a value to a nullable type.
 fn conversionRank(types: Ptr<TypeContext>, value: Checked, want: usize): u8 {
   unsafe(() => {
     if (value.typeId == want) { return 0; }
     const to = typeAt(ptrRead(types), want);
+    if (to.kind == 19 && forgetsNoGc(ptrRead(types), value.typeId, want)) { return 1; }
+    // A checkable implementation is a possible conversion, never an exact
+    // signature match. Only the selected overload publishes an obligation.
+    if (to.kind == 19 && value.provider != 0 && forgetsNoGc(ptrRead(types), want, value.typeId)) { return 1; }
     if (to.kind == 21) {
       const from = typeAt(ptrRead(types), value.typeId).kind;
       if ((from >= 2 && from <= 7) || from == 18 || from == 20) { return 3; }
@@ -523,7 +533,7 @@ fn lookupLocal(checker: Checker, name: Bytes): Local {
       const local = ptrRead(ptrOffset(checker.locals, index));
       if (equalNames(name, local.name)) { return local; }
     }
-    return { name: name, typeId: 0, mutable: false, declaration: 0, borrowedFrom: 0 };
+    return { name: name, typeId: 0, mutable: false, declaration: 0, borrowedFrom: 0, provider: 0 };
   });
 }
 
@@ -618,6 +628,27 @@ fn publishCoercion(state: Checker, node: usize, value: Checked, result: Checked)
   unsafe(() => {
     const types = ptrRead(state.types);
     const target = typeAt(types, result.typeId);
+    // At this expression the implementation or the pre-coercion guarantee
+    // can discharge a borrowed visitor call. This fact is not a new type.
+    if (target.kind == 19 && !isNoGcType(types, result.typeId)) {
+      const slot = factsAt(types, state.module, node);
+      let known = ptrRead(slot);
+      known.checkedCallback = isNoGcType(types, value.typeId);
+      if (value.provider != 0) { known.callbackSource = value.provider; }
+      ptrWrite(slot, known);
+    }
+    if (value.provider != 0 && value.typeId != result.typeId && isNoGcType(types, result.typeId)) {
+      // provider is the 1-based source expression in this module, not the
+      // alias or its current spelling. Resolve imports to their actual body.
+      const origin = value.provider - 1;
+      const source = ptrRead(factsAt(types, state.module, origin));
+      let obligation = factsAt(types, state.module, origin);
+      if (source.target != 0) { obligation = factsAt(types, source.target, source.declaration); }
+      else if (nodeAt(state.file, origin).syntax.kind != "arrow") { exit(70); }
+      let provider = ptrRead(obligation);
+      provider.requiresNoGc = true;
+      ptrWrite(obligation, provider);
+    }
     if (value.typeId != result.typeId && target.kind == 17) {
       const syntax = nodeAt(state.file, ungroupIndex(state.file, node)).syntax;
       if (syntax.kind == "null") { publishValue(state, node, result.typeId, result.local); }
@@ -1299,6 +1330,7 @@ fn expression(context: Ptr<Checker>, node: usize, want: usize, depth: usize, pub
       result.form = 3;
       result.place = 1;
       result.local = local.declaration;
+      result.provider = local.provider;
       if (local.mutable) { result.form = 2; result.place = 2; }
       else if (state.refinementCount != 0 && local.typeId >= 9) {
         const ty = typeAt(ptrRead(state.types), local.typeId);
@@ -1480,7 +1512,7 @@ fn declaredFunctionType(types: Ptr<TypeContext>, file: ParsedSource, module: usi
       ptrWrite(ptrOffset(arguments, i), id);
       cursor = link.next;
     }
-    return functionType(types, result, arguments, count);
+    return functionType(types, result, arguments, count, signature.noGc);
   });
 }
 
@@ -1512,7 +1544,8 @@ fn checkFunctionValue(state: Checker, node: usize, resolved: Resolution, want: u
       const id = declaredFunctionType(state.types, file, resolved.origin, decl.node);
       if (id != 0) {
         usable = true;
-        if (want == 0 || want == id) {
+        if (want == 0 || want == id || forgetsNoGc(ptrRead(state.types), id, want)
+        || forgetsNoGc(ptrRead(state.types), want, id)) {
           matches++;
           selected = decl.node;
           signature = id;
@@ -1530,7 +1563,9 @@ fn checkFunctionValue(state: Checker, node: usize, resolved: Resolution, want: u
       facts.declaration = selected;
       ptrWrite(slot, facts);
     }
-    return accepted(signature);
+    let result = accepted(signature);
+    result.provider = node + 1;
+    return result;
   });
 }
 
@@ -1552,7 +1587,7 @@ fn addArrowParameters(context: Ptr<Checker>, first: usize, signature: usize, arg
       if (!functionParameterLegal(state.types, id)) { return rejected(103, link.node); }
       const span = tokenAt(state.file.lexer.tokens, parameter.name).span;
       const name = nameBytes(state.file, span);
-      if (!addLocal(context, { name: name, typeId: id, mutable: false, declaration: link.node + 1, borrowedFrom: 0 })) {
+      if (!addLocal(context, { name: name, typeId: id, mutable: false, declaration: link.node + 1, borrowedFrom: 0, provider: 0 })) {
         return rejected(18, link.node);
       }
       if (publish) { publishValue(state, link.node, id, link.node + 1); }
@@ -1612,7 +1647,9 @@ fn checkArrow(context: Ptr<Checker>, node: usize, parameters: usize, returnNode:
       free(arguments as Ptr<u8>);
       return checked;
     }
-    return accepted(functionType(state.types, checked.typeId, arguments, count));
+    let value = accepted(functionType(state.types, checked.typeId, arguments, count, isNoGcType(ptrRead(state.types), want)));
+    value.provider = node + 1;
+    return value;
   });
 }
 
@@ -2374,8 +2411,17 @@ fn ranksFor(context: Ptr<Checker>, trials: Trials, row: usize, origin: usize,
       const want = parameterType(types, origin, file, param);
       let rank: u8 = 0;
       if (argument.contextual) {
-        const trial = checkExpr(context, argument.node, want, depth + 1, false);
         const kind = typeAt(ptrRead(types), want).kind;
+        let trial = accepted(0);
+        if (kind == 19 && depth < 256) {
+          // Keep the pre-coercion signature so a named function and its
+          // local alias both prefer an exact effect over erasing nogc.
+          const inner = ungroupIndex(ptrRead(context).file, argument.node);
+          const actual = expression(context, inner, want, depth + 1, false);
+          trial = coerce(types, actual, want, argument.node);
+          if (trial.error == 0 && (actual.typeId != want
+          || (nodeAt(ptrRead(context).file, inner).syntax.kind == "arrow" && isNoGcType(ptrRead(types), want)))) { rank = 1; }
+        } else { trial = checkExpr(context, argument.node, want, depth + 1, false); }
         if (kind == 17) { rank = 2; }
         if (kind == 21) { rank = 3; }
         // An unsupported check cannot prove that the candidate loses.
@@ -2955,7 +3001,7 @@ fn collectionArgument(types: Ptr<TypeContext>, kind: i32, collection: Collection
     const parameters = allocateParameters(count);
     if (count == 2) { ptrWrite(parameters, collection.value); }
     ptrWrite(ptrOffset(parameters, count - 1), collection.key);
-    return functionType(types, 1, parameters, count);
+    return functionType(types, 1, parameters, count, false);
   });
 }
 
@@ -3040,6 +3086,13 @@ fn checkIndirectCall(context: Ptr<Checker>, node: usize, callee: usize, args: us
   unsafe(() => {
     const value = checkExpr(context, callee, 0, depth + 1, publish);
     if (value.error != 0) { return value; }
+    if (publish && value.provider != 0) {
+      const state = ptrRead(context);
+      const slot = factsAt(ptrRead(state.types), state.module, node);
+      let facts = ptrRead(slot);
+      facts.callbackSource = value.provider;
+      ptrWrite(slot, facts);
+    }
     return checkCallableArguments(context, node, callee, args, value.typeId, depth, publish);
   });
 }
@@ -3226,6 +3279,7 @@ fn checkBinding(context: Ptr<Checker>, index: usize, name: usize, annotation: us
     const state = ptrRead(context);
     let id: usize = 0;
     let borrowedFrom: usize = 0;
+    let provider: usize = 0;
     if (annotation != 0) { id = annotationType(state.types, state.module, annotation - 1); }
     if (initializer != 0) {
       let value = checkTaskSpawn(context, initializer - 1, annotation == 0 && !mutable);
@@ -3234,6 +3288,8 @@ fn checkBinding(context: Ptr<Checker>, index: usize, name: usize, annotation: us
       }
       if (value.error != 0) { return value; }
       id = value.typeId;
+      // Explicit types erase provenance. Mutable bindings may be reassigned.
+      if (annotation == 0 && !mutable) { provider = value.provider; }
       if (id >= 9 && typeAt(ptrRead(state.types), id).kind == 11) { borrowedFrom = value.local; }
     }
     if (id == 0) { return rejected(16, index); }
@@ -3249,7 +3305,7 @@ fn checkBinding(context: Ptr<Checker>, index: usize, name: usize, annotation: us
     if (asyncBody && !asyncLocalType(state.types, id)) { return rejected(110, index); }
     const nameSpan = tokenAt(state.file.lexer.tokens, name).span;
     const local: Local = { typeId: id, name: nameBytes(state.file, nameSpan), mutable: mutable, declaration: index + 1,
-      borrowedFrom: borrowedFrom };
+      borrowedFrom: borrowedFrom, provider: provider };
     if (!addLocal(context, local)) { return rejected(18, index); }
     if (annotation == 0) {
       const slot = factsAt(ptrRead(state.types), state.module, index);
@@ -3992,17 +4048,18 @@ fn checkFunction(context: Ptr<Checker>, index: usize, constructorBody: boolean):
     }
     const returnLayout = typeAt(ptrRead(state.types), signatureReturn);
     const returnKind = returnLayout.kind;
-    if (state.module == ptrRead(state.types).graph.httpModule && isHttpBodyView(state.file, index)) {
+    if (state.module == ptrRead(state.types).graph.httpModule && isHttpView(state.file, index)) {
       const first = syntax.parameters;
       if (first == 0 || returnKind != 10 || returnLayout.element != 5) { return rejected(27, index); }
       const second = linkAt(state.file, first).next;
-      if (second == 0 || linkAt(state.file, second).next != 0
-          || parameterType(state.types, state.module, state.file, first) != signatureReturn
-          || parameterType(state.types, state.module, state.file, second) != 8) { return rejected(27, index); }
-      const data = nodeAt(state.file, linkAt(state.file, first).node).syntax;
-      const length = nodeAt(state.file, linkAt(state.file, second).node).syntax;
-      if (data.kind != "parameter" || data.optional || length.kind != "parameter" || length.optional) {
-        return rejected(27, index);
+      if (second == 0 || parameterType(state.types, state.module, state.file, first) != signatureReturn) { return rejected(27, index); }
+      const field = matches(nameBytes(state.file, tokenAt(state.file.lexer.tokens, syntax.name).span), "httpFieldView");
+      const third = linkAt(state.file, second).next;
+      if (field != (third != 0) || (third != 0 && linkAt(state.file, third).next != 0)) { return rejected(27, index); }
+      for (let it = first; it != 0; it = linkAt(state.file, it).next) {
+        const param = nodeAt(state.file, linkAt(state.file, it).node).syntax;
+        if (param.kind != "parameter" || param.optional) { return rejected(27, index); }
+        if (it != first && parameterType(state.types, state.module, state.file, it) != 8) { return rejected(27, index); }
       }
       return accepted(1);
     }
@@ -4033,7 +4090,7 @@ fn checkFunction(context: Ptr<Checker>, index: usize, constructorBody: boolean):
         if (syntax.body == 0 && (kind == 16 || typeAt(ptrRead(state.types), id).containsClass)) { return rejected(90, link.node); }
         if (id == 1 || typeAt(ptrRead(state.types), id).kind == 12) { return rejected(27, link.node); }
         const name = nameBytes(state.file, tokenAt(state.file.lexer.tokens, param.name).span);
-        if (!addLocal(context, { typeId: id, name: name, mutable: false, declaration: link.node + 1, borrowedFrom: 0 })) {
+        if (!addLocal(context, { typeId: id, name: name, mutable: false, declaration: link.node + 1, borrowedFrom: 0, provider: 0 })) {
           return rejected(18, link.node);
         }
       }
@@ -4324,7 +4381,9 @@ fn writeTypeError(types: TypeContext, module: usize, value: Checked): void {
     if (syntax.kind == "non_null" && value.error == 98) { span = syntax.operator; }
     beginDiagnostic(loaded.path, errorCode(value.error));
     std.print(","); printDiagnosticSpan(loaded.file.lexer.source, span);
-    printMessage(errorMessage(value.error));
+    if (isNoGcType(types, value.want) && forgetsNoGc(types, value.want, value.got)) {
+      printMessage("callback requires a nogc contract. Pass a known implementation or keep the nogc guarantee on the callback type.");
+    } else { printMessage(errorMessage(value.error)); }
     if (value.want != 0) { std.print(",\"expected\":\""); printType(types, value.want); std.print("\""); }
     let actual = value.got;
     if (value.error == 93 && typeAt(types, actual).jsonField != 0) {

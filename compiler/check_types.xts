@@ -26,8 +26,9 @@ export type NodeFacts = {
   tagOperand: boolean; conversion: usize; nullOperand: usize; unwrap: boolean;
   boxed: boolean; resolvingAlias: boolean; parallelWorker: boolean; stringResult: boolean;
   scopedChunk: boolean; borrowsBuffer: boolean; bufferResult: boolean; bufferMode: u8; recordMask: u8; recordSlot: u8;
-  sourceSlot: u8; passesFields: boolean; tailFields: boolean; borrowsText: boolean;
-  stackClosure: boolean; stackCell: boolean; borrowsCallback: boolean; captures: usize;
+  sourceSlot: u8; passesFields: boolean; tailFields: boolean; borrowsText: boolean; textWriter: u8;
+  requiresNoGc: boolean; callbackSource: usize;
+  stackClosure: boolean; stackCell: boolean; borrowsCallback: boolean; callsCallback: boolean; checkedCallback: boolean; captures: usize;
 };
 type FactPage = { start: usize; end: usize; instance: usize; nodes: Ptr<NodeFacts>; };
 type ModuleFacts = { nodes: Ptr<NodeFacts>; length: usize; pages: Ptr<FactPage>; pageCount: usize; pageCapacity: usize; };
@@ -59,8 +60,9 @@ export fn startTypes(graph: Graph, bindings: BoundProject): TypeContext {
       variant: 0, tagOperand: false, conversion: 0, nullOperand: 0, unwrap: false,
       boxed: false, resolvingAlias: false, parallelWorker: false, stringResult: false,
       scopedChunk: false, borrowsBuffer: false, bufferResult: false, bufferMode: 0, recordMask: 0, recordSlot: 0,
-      sourceSlot: 0, passesFields: false, tailFields: false, borrowsText: false,
-      stackClosure: false, stackCell: false, borrowsCallback: false, captures: 0,
+      sourceSlot: 0, passesFields: false, tailFields: false, borrowsText: false, textWriter: 0,
+      requiresNoGc: false, callbackSource: 0,
+      stackClosure: false, stackCell: false, borrowsCallback: false, callsCallback: false, checkedCallback: false, captures: 0,
     };
     if (ptrIsNull(modules)) { exit(70); }
     for (let index: usize = 0; index < graph.moduleCount; index++) {
@@ -457,11 +459,43 @@ export fn compositeType(ctx: Ptr<TypeContext>, kind: usize, element: usize, leng
 }
 
 // The type table takes ownership of the ordered parameter IDs.
-export fn functionType(ctx: Ptr<TypeContext>, result: usize, parameters: Ptr<usize>, count: usize): usize {
+// For kind 19 the node key records the effect instead of a declaration.
+// It participates in interning, including nested signatures and aliases.
+export fn functionType(ctx: Ptr<TypeContext>, result: usize, parameters: Ptr<usize>, count: usize, noGc: boolean): usize {
   unsafe(() => {
-    return intern(ctx, { kind: 19, element: result, length: count, module: 0, node: 0,
+    let effect: usize = 0;
+    let layout: usize = 0;
+    if (noGc) {
+      // Keep an independently owned copy for the erased C signature. In
+      // function entries instanceStart holds the ordinary signature's ID.
+      let ordinary = nullPtr() as Ptr<usize>;
+      if (count != 0) {
+        ordinary = calloc(count, sizeOf(count)) as Ptr<usize>;
+        if (ptrIsNull(ordinary)) { exit(70); return 0; }
+        for (let i: usize = 0; i < count; i++) {
+          ptrWrite(ptrOffset(ordinary, i), ptrRead(ptrOffset(parameters, i)));
+        }
+      }
+      layout = functionType(ctx, result, ordinary, count, false);
+      effect = 1;
+    }
+    return intern(ctx, { kind: 19, element: result, length: count, module: 0, node: effect,
       pointerState: 0, layoutState: 0, containsNullable: false, containsFunction: false, containsClass: false, borrowed: false, jsonField: 0, interfaceState: 0, interfaceDepth: 0,
-      fields: 0, methods: 0, parameters: parameters, instanceStart: 0, instanceTypes: nullPtr() as Ptr<usize> });
+      fields: 0, methods: 0, parameters: parameters, instanceStart: layout, instanceTypes: nullPtr() as Ptr<usize> });
+  });
+}
+
+export fn isNoGcType(ctx: TypeContext, id: usize): boolean {
+  unsafe(() => {
+    const ty = typeAt(ctx, id);
+    return ty.kind == 19 && ty.node == 1;
+  });
+}
+
+export fn callbackLayout(ctx: TypeContext, id: usize): usize {
+  unsafe(() => {
+    if (isNoGcType(ctx, id)) { return typeAt(ctx, id).instanceStart; }
+    return id;
   });
 }
 
@@ -700,7 +734,7 @@ fn resolveAnnotation(ctx: Ptr<TypeContext>, module: usize, node: usize, depth: u
       }
       const result = resolveAnnotationType(ctx, module, syntax.returnType, depth + 1, owner);
       if (result == 0) { free(parameters as Ptr<u8>); return 0; }
-      return functionType(ctx, result, parameters, count);
+      return functionType(ctx, result, parameters, count, syntax.noGc);
     }
     if (syntax.kind == "nullable_type") {
       const child = resolveAnnotationType(ctx, module, syntax.child, depth + 1, owner);
@@ -1077,6 +1111,7 @@ export fn printType(ctx: TypeContext, id: usize): void {
       if (ty.kind == 18) { std.print("null"); return; }
       if (ty.kind == 17) { printType(ctx, ty.element); std.print(" | null"); return; }
       if (ty.kind == 19) {
+        if (isNoGcType(ctx, id)) { std.print("nogc "); }
         std.print("(");
         for (let i: usize = 0; i < ty.length; i++) {
           if (i != 0) { std.print(", "); }

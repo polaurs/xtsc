@@ -168,6 +168,73 @@ int xtsc_create_file(const char *path, uint32_t mode) {
   return fd;
 }
 
+void *xtsc_create_init_file(const char *path) {
+  const int descriptor = xtsc_create_file(path, 0);
+  if (descriptor < 0) return NULL;
+  FILE *file = _fdopen(descriptor, "wb");
+  if (!file) _close(descriptor);
+  return file;
+}
+
+static int directory_empty(const wchar_t *path) {
+  const size_t length = wcslen(path);
+  wchar_t *pattern = malloc((length + 3) * sizeof(*pattern));
+  if (!pattern) return -1;
+  wcscpy(pattern, path);
+  size_t end = length;
+  while (end > 0 && (pattern[end - 1] == L'\\' || pattern[end - 1] == L'/')) --end;
+  pattern[end++] = L'\\';
+  pattern[end++] = L'*';
+  pattern[end] = 0;
+  WIN32_FIND_DATAW entry;
+  HANDLE search = FindFirstFileW(pattern, &entry);
+  free(pattern);
+  if (search == INVALID_HANDLE_VALUE) {
+    return GetLastError() == ERROR_FILE_NOT_FOUND ? 1 : -1;
+  }
+  int result = 1;
+  do {
+    if (wcscmp(entry.cFileName, L".") != 0 && wcscmp(entry.cFileName, L"..") != 0) {
+      result = 0;
+      break;
+    }
+  } while (FindNextFileW(search, &entry));
+  FindClose(search);
+  return result;
+}
+
+int32_t xtsc_prepare_init_directory(const char *path) {
+  wchar_t *wide = wide_string(path);
+  if (!wide) return -1;
+  DWORD attributes = GetFileAttributesW(wide);
+  if (attributes != INVALID_FILE_ATTRIBUTES && !(attributes & FILE_ATTRIBUTE_DIRECTORY)) {
+    free(wide);
+    return -2;
+  }
+  if (attributes == INVALID_FILE_ATTRIBUTES) {
+    if (CreateDirectoryW(wide, NULL)) {
+      free(wide);
+      return 2;
+    }
+    if (GetLastError() != ERROR_ALREADY_EXISTS) {
+      free(wide);
+      return -1;
+    }
+    attributes = GetFileAttributesW(wide);
+  }
+  if (attributes == INVALID_FILE_ATTRIBUTES) {
+    free(wide);
+    return -1;
+  }
+  if (!(attributes & FILE_ATTRIBUTE_DIRECTORY)) {
+    free(wide);
+    return -2;
+  }
+  const int result = directory_empty(wide);
+  free(wide);
+  return result;
+}
+
 int xtsc_unlink(const char *path) {
   wchar_t *wide = wide_string(path);
   BOOL ok = wide && DeleteFileW(wide);

@@ -6,12 +6,15 @@ import { moduleAt } from "./loader.xts";
 import { TypeContext, NodeFacts, typeAt, factsAt, captureAt, synchronousParameters } from "./check_types.xts";
 import { calloc, free, exit } from "./platform.xts";
 
-type Use = { called: boolean; retained: boolean; pinned: boolean; };
+type Use = { invoked: boolean; called: boolean; retained: boolean; pinned: boolean; };
 
-fn markCalled(uses: Ptr<Use>, node: usize): void {
+fn markCalled(uses: Ptr<Use>, node: usize, invoked: boolean): void {
   unsafe(() => {
     const slot = ptrOffset(uses, node);
-    let use = ptrRead(slot); use.called = true; ptrWrite(slot, use);
+    let use = ptrRead(slot);
+    use.called = true;
+    if (invoked) { use.invoked = true; }
+    ptrWrite(slot, use);
   });
 }
 
@@ -32,8 +35,9 @@ fn borrowArguments(types: TypeContext, file: ParsedSource, uses: Ptr<Use>, call:
     const target = moduleAt(types.graph, call.target).file;
     for (let it = args; it != 0 && parameter != 0; it = linkAt(file, it).next) {
       const entry = linkAt(target, parameter);
-      if (ptrRead(factsAt(types, call.target, entry.node)).borrowsCallback) {
-        markCalled(uses, linkAt(file, it).node);
+      const formal = ptrRead(factsAt(types, call.target, entry.node));
+      if (formal.borrowsCallback) {
+        markCalled(uses, linkAt(file, it).node, formal.callsCallback);
       }
       parameter = entry.next;
     }
@@ -45,7 +49,7 @@ fn scanModule(types: TypeContext, module: usize, file: ParsedSource): boolean {
     let changed = false;
     const count = nodeCount(file);
     if (count == 0) { return false; }
-    const empty: Use = { called: false, retained: false, pinned: false };
+    const empty: Use = { invoked: false, called: false, retained: false, pinned: false };
     const uses = calloc(count, sizeOf(empty)) as Ptr<Use>;
     if (ptrIsNull(uses)) { exit(70); }
     for (let cursor = count; cursor != 0; cursor--) {
@@ -56,7 +60,7 @@ fn scanModule(types: TypeContext, module: usize, file: ParsedSource): boolean {
       const use = ptrRead(ptrOffset(uses, i));
       if (expr.kind == "call") {
         if (fact.target == 0 && fact.intrinsic == 0) {
-          markCalled(uses, expr.callee);
+          markCalled(uses, expr.callee, true);
         } else if (fact.target != 0 && fact.intrinsic == 0 && expr.arguments != 0) {
           borrowArguments(types, file, uses, fact, expr.arguments);
         } else if (fact.intrinsic == 7) {
@@ -69,20 +73,24 @@ fn scanModule(types: TypeContext, module: usize, file: ParsedSource): boolean {
       } else if (expr.kind == "identifier" || expr.kind == "group") {
         // The checker can attach the local to the outermost group.
         if (use.called && fact.conversion == 0) {
-          if (expr.kind == "group") { markCalled(uses, expr.child); }
+          if (expr.kind == "group") { markCalled(uses, expr.child, use.invoked); }
+          if (use.invoked && fact.local != 0) { markCalled(uses, fact.local - 1, true); }
         } else if (fact.local != 0) {
           const target = ptrOffset(uses, fact.local - 1);
           let binding = ptrRead(target); binding.retained = true; ptrWrite(target, binding);
         }
       } else if (expr.kind == "binding") {
         if (!expr.mutable && !fact.boxed && !use.retained && expr.initializer != 0) {
-          markCalled(uses, expr.initializer - 1);
+          markCalled(uses, expr.initializer - 1, use.invoked);
         }
       } else if (expr.kind == "parameter" && !fact.boxed && !use.retained && !fact.borrowsCallback) {
         if (hasParameterType(expr.typeNode)) {
           const id = ptrRead(factsAt(types, module, expr.typeNode)).annotation;
           if (id >= 9 && typeAt(types, id).kind == 19) {
-            fact.borrowsCallback = true; ptrWrite(slot, fact); changed = true;
+            fact.borrowsCallback = true;
+            fact.callsCallback = use.invoked;
+            ptrWrite(slot, fact);
+            changed = true;
           }
         }
       } else if (expr.kind == "arrow" && fact.captures != 0) {

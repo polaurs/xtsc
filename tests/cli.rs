@@ -3727,3 +3727,135 @@ fn custom_link_inputs_disable_cache_reuse() {
     assert_eq!(String::from_utf8_lossy(&second_run.stdout), "2\n");
     fs::remove_dir_all(directory).unwrap();
 }
+
+const INIT_MAIN: &str = "import * as std from \"std\";\n\nfn main(): i32 {\n  std.println(\"Hello, XTS!\");\n  return 0;\n}\n";
+const INIT_README: &str =
+    "# XTS project\n\nRun the project with:\n\n```sh\nxtsc run main.xts\n```\n";
+const INIT_GITIGNORE: &str = "/main\n*.o\n*.dylib\n*.so\n*.dll\n*.exe\n";
+
+fn assert_init_files(directory: &Path) {
+    assert_eq!(
+        fs::read_to_string(directory.join("main.xts")).unwrap(),
+        INIT_MAIN
+    );
+    assert_eq!(
+        fs::read_to_string(directory.join("README.md")).unwrap(),
+        INIT_README
+    );
+    assert_eq!(
+        fs::read_to_string(directory.join(".gitignore")).unwrap(),
+        INIT_GITIGNORE
+    );
+}
+
+#[test]
+fn init_creates_a_runnable_template_project() {
+    let directory = temporary_directory("init-explicit");
+    let project = directory.join("hello");
+    let result = Command::new(compiler())
+        .arg("init")
+        .arg(&project)
+        .output()
+        .unwrap();
+    assert_success(&result);
+    assert_eq!(
+        String::from_utf8_lossy(&result.stdout),
+        format!("Initialized XTS project in {}\n", project.display())
+    );
+    assert!(result.stderr.is_empty());
+    assert_init_files(&project);
+
+    let run = Command::new(compiler())
+        .arg("run")
+        .arg(project.join("main.xts"))
+        .current_dir(&directory)
+        .output()
+        .unwrap();
+    assert_success(&run);
+    assert_eq!(String::from_utf8_lossy(&run.stdout), "Hello, XTS!\n");
+    fs::remove_dir_all(directory).unwrap();
+}
+
+#[test]
+fn init_uses_the_current_directory_when_no_path_is_given() {
+    let directory = temporary_directory("init-current");
+    let result = Command::new(compiler())
+        .arg("init")
+        .current_dir(&directory)
+        .output()
+        .unwrap();
+    assert_success(&result);
+    assert_eq!(
+        String::from_utf8_lossy(&result.stdout),
+        "Initialized XTS project in .\n"
+    );
+    assert_init_files(&directory);
+    fs::remove_dir_all(directory).unwrap();
+}
+
+#[test]
+fn init_rejects_non_empty_directories_without_modifying_them() {
+    let directory = temporary_directory("init-non-empty");
+    let sentinel = directory.join("keep.txt");
+    fs::write(&sentinel, "keep\n").unwrap();
+    let result = Command::new(compiler())
+        .arg("init")
+        .arg(&directory)
+        .output()
+        .unwrap();
+    assert_eq!(result.status.code(), Some(1));
+    assert!(result.stdout.is_empty());
+    let stderr = String::from_utf8_lossy(&result.stderr);
+    assert!(stderr.contains("not empty"), "{stderr}");
+    assert_eq!(fs::read_to_string(&sentinel).unwrap(), "keep\n");
+    assert!(!directory.join("main.xts").exists());
+    fs::remove_dir_all(directory).unwrap();
+}
+
+#[test]
+fn init_rejects_files_and_invalid_arguments() {
+    let directory = temporary_directory("init-invalid");
+    let file = directory.join("existing.xts");
+    fs::write(&file, "keep\n").unwrap();
+    let file_target = Command::new(compiler())
+        .arg("init")
+        .arg(&file)
+        .output()
+        .unwrap();
+    assert_eq!(file_target.status.code(), Some(1));
+    assert_eq!(fs::read_to_string(&file).unwrap(), "keep\n");
+
+    let unknown = Command::new(compiler())
+        .args(["init", "--unknown"])
+        .output()
+        .unwrap();
+    assert_eq!(unknown.status.code(), Some(2));
+    assert!(String::from_utf8_lossy(&unknown.stderr).contains("unknown `init` option"));
+
+    let extra = Command::new(compiler())
+        .args(["init", "one", "two"])
+        .output()
+        .unwrap();
+    assert_eq!(extra.status.code(), Some(2));
+    assert!(String::from_utf8_lossy(&extra.stderr).contains("unexpected extra input"));
+
+    let empty = Command::new(compiler())
+        .args(["init", ""])
+        .output()
+        .unwrap();
+    assert_eq!(empty.status.code(), Some(2));
+    assert!(String::from_utf8_lossy(&empty.stderr).contains("must not be empty"));
+
+    let help = Command::new(compiler())
+        .args(["init", "--help"])
+        .output()
+        .unwrap();
+    assert_success(&help);
+    assert!(String::from_utf8_lossy(&help.stdout).contains("Usage: xtsc init [directory]"));
+    for arguments in [["init", "--help", "extra"], ["init", "dir", "--help"]] {
+        let help = Command::new(compiler()).args(arguments).output().unwrap();
+        assert_success(&help);
+        assert!(String::from_utf8_lossy(&help.stdout).contains("Usage: xtsc init [directory]"));
+    }
+    fs::remove_dir_all(directory).unwrap();
+}

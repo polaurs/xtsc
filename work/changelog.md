@@ -465,3 +465,23 @@ work-19 完成 Windows 安全目录枚举、集合结果类型检查与 VS Code 
 2026-12-18 · work-2 · v95-r1 已全局安装。为 `--no-alloc` 增加有界内联证明：局部不可变字符串模板/拼接（<=64 UTF-16 码元）、固定数组（<=128 字节）、有界 `bytes.fromUtf8`/`slice`/`concat` 和直接有界函数返回可通过并运行时零分配；超长、未知参数、逃逸和未证明路径仍拒绝。完整门禁 84/84，编辑器 98/98，Rust 135/135，双路径 187 项输入与四份编译器一致。Windows 仅交叉编译。[记录](../bootstrap/results/2026-12-18-macos-arm64-v95.json)
 
 2026-12-18 · work-2 · 将内存所有权与嵌入式 profile 规划记录到 [路线图](../docs/roadmap.md#ownership-profiles) 和 [协作计划](../work/plan.md#内存所有权与特化-profile-规划)：明确 `--no-alloc` 为可选特化 profile，动态字符串/`v_object` 走 `--no-gc` + Arena/所有权，HTTP 增加借用视图、请求级 Arena 和流式 body，嵌入式目标单独验收。
+
+### 2026-12-28 · work-3 · 项目模板初始化
+
+v96 新增 `xtsc init [directory]`，在空目录独占创建 `main.xts`、`README.md` 和 `.gitignore`，拒绝覆盖已有文件或非空目录。Rust 参考 CLI 与 XTS 自举驱动行为一致。完整门禁 85/85，Rust 139 项测试通过，已全局安装并从仓库外验证模板可运行。[工作记录](work-3.md#2026-12-28--xtsc-init-项目模板) · [验收](../target/self-host/work-3-v96-init-r2-acceptance.json) · [装机](../target/self-host/work-3-v96-init-r2-installed.json)
+
+2026-12-29 · work-2 · v97-r2 已全局安装。`--no-alloc` 增加有界 substring、trim 系列与 bytes.toUtf8，替换标准库重新验证输入和目标。Clang 23.1.8 重新引导，85/85 门禁和 99/99 编辑器测试通过，扩展 0.1.82。[验收与测量](../bootstrap/results/2026-12-29-macos-arm64-v97.json)
+
+2026-12-29 · work-2 · 已安装 v98-r1 和扩展 0.1.83。动态文本可沿同步返回链使用调用方目标，局部 UTF-8 解码支持作用域释放。85/85 完整门禁，100/100 编辑器测试。[验收](../bootstrap/results/2026-12-29-macos-arm64-v98.json)
+
+2026-12-29 · work-2 · v99-r1 已安装。新增 HTTP Header/Query 同步只读视图及 4 KiB 同步请求区。完整验收 85/85，扩展 0.1.84 已安装。回环样例 8192 次请求后累计动态分配从 19,019,628 降至 24 字节，CPU 未见改善。
+
+2026-12-29 · work-2 · 更新 v100–v107 排期和 G0–G6 独立计算路线，明确算子、推理、训练与替代 PyTorch 的分项验收条件。仅文档。[计算路线图](../docs/roadmap.md#compute-roadmap)
+
+2026-12-29 · work-2 · [轻量 FaaS](../docs/roadmap.md#faas-lite) 恢复设计。F0 与 v100 并行，明确调用身份、挂起恢复、一次终态和资源收尾。共享池密度与不互信代码分开验收。本轮仅更新设计与排期。
+
+2026-12-29 · work-2 · v100-r1 和扩展 0.1.85 已安装。同步 nogc 函数、回调约束和上下文箭头均可通过普通模式检查。完整验收 86/86，F0 未启动。
+
+2026-12-29 · work-2 · v101-r1 按需推导 `nogc` 与跨模块标量函数摘要已验收并安装。完整 87/87，编辑器 103/103，VSIX 0.1.86，Windows 仅交叉编译。[数据](../bootstrap/results/2026-12-29-macos-arm64-v101.json)
+
+2026-12-29 · work-2 · v102-r2 HTTP 字段借用与整数读取已安装，保留普通回调，按调用点验证同步访问者。完整 88/88、编辑器 104/104、扩展 0.1.87。[数据](../bootstrap/results/2026-12-29-macos-arm64-v102.json)

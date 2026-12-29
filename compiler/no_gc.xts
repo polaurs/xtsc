@@ -7,15 +7,15 @@ import { nodeCount, nodeAt } from "./parser.xts";
 import { printDiagnosticSpan } from "./lexer.xts";
 import { calloc, realloc, free, exit } from "./platform.xts";
 
-type Body = { emitted: boolean; seen: boolean; first: usize; last: usize; via: usize; };
+type Body = { visitor: usize; destination: boolean; contract: boolean; emitted: boolean; seen: boolean; first: usize; last: usize; via: usize; };
 type Edge = { owner: usize; module: usize; node: usize; target: usize; issue: i32; next: usize; };
 export type GcCheck = {
   offsets: Ptr<usize>; bodies: Ptr<Body>; length: usize; current: usize;
   edges: Ptr<Edge>; count: usize; capacity: usize;
-  noAlloc: boolean;
+  noAlloc: boolean; contractsOnly: boolean;
 };
 
-export fn startGcCheck(graph: Graph, noAlloc: boolean): GcCheck {
+export fn startGcCheck(graph: Graph, noAlloc: boolean, contractsOnly: boolean): GcCheck {
   unsafe(() => {
     let total: usize = 1;
     const offsets = calloc(graph.moduleCount + 1, sizeOf(total)) as Ptr<usize>;
@@ -24,11 +24,11 @@ export fn startGcCheck(graph: Graph, noAlloc: boolean): GcCheck {
       ptrWrite(ptrOffset(offsets, module), total);
       total = total + nodeCount(moduleAt(graph, module).file);
     }
-    const empty: Body = { emitted: false, seen: false, first: 0, last: 0, via: 0 };
+    const empty: Body = { visitor: 0, destination: false, contract: false, emitted: false, seen: false, first: 0, last: 0, via: 0 };
     const bodies = calloc(total, sizeOf(empty)) as Ptr<Body>;
     if (ptrIsNull(bodies)) { exit(70); }
     return { offsets: offsets, bodies: bodies, length: total, current: 0,
-      edges: nullPtr() as Ptr<Edge>, count: 0, capacity: 0, noAlloc: noAlloc };
+      edges: nullPtr() as Ptr<Edge>, count: 0, capacity: 0, noAlloc: noAlloc, contractsOnly: contractsOnly };
   });
 }
 
@@ -56,6 +56,61 @@ export fn gcBody(check: Ptr<GcCheck>, module: usize, node: usize): void {
     body.emitted = true;
     ptrWrite(slot, body);
     ptrWrite(check, plan);
+  });
+}
+
+// Contract roots include unused declarations and contextually typed arrows.
+// A callback must also work when its caller supplies no result destination.
+export fn gcContract(check: Ptr<GcCheck>): void {
+  unsafe(() => {
+    if (ptrIsNull(check)) { return; }
+    const plan = ptrRead(check);
+    const slot = ptrOffset(plan.bodies, plan.current);
+    let body = ptrRead(slot);
+    body.contract = true;
+    ptrWrite(slot, body);
+  });
+}
+
+// A borrowed callback parameter supplies a conditional guarantee only on
+// direct edges that prove that particular argument. Contract roots remain
+// unconditional: their ordinary parameters must be treated as unknown.
+export fn gcVisitor(check: Ptr<GcCheck>, parameter: usize): void {
+  unsafe(() => {
+    const plan = ptrRead(check);
+    const slot = ptrOffset(plan.bodies, plan.current);
+    let body = ptrRead(slot);
+    if (!body.contract) {
+      body.visitor = parameter;
+      ptrWrite(slot, body);
+    }
+  });
+}
+
+export fn gcVisitorLocal(check: Ptr<GcCheck>): usize {
+  unsafe(() => {
+    const plan = ptrRead(check);
+    return ptrRead(ptrOffset(plan.bodies, plan.current)).visitor;
+  });
+}
+
+export fn gcVisitorCall(check: Ptr<GcCheck>, module: usize, node: usize, target: usize, declaration: usize): void {
+  unsafe(() => {
+    appendEdge(check, module, node, bodyId(ptrRead(check), target, declaration), -2);
+  });
+}
+
+// Direct calls can supply optional destination slots. Indirect calls must be
+// safe even through an adapter with no such slots, including in a recursive group.
+export fn gcDestination(check: Ptr<GcCheck>, module: usize, node: usize): void {
+  unsafe(() => {
+    if (ptrIsNull(check)) { return; }
+    const plan = ptrRead(check);
+    const slot = ptrOffset(plan.bodies, plan.current);
+    let body = ptrRead(slot);
+    body.destination = true;
+    ptrWrite(slot, body);
+    if (body.contract) { gcReject(check, module, node, 7); }
   });
 }
 
@@ -95,6 +150,14 @@ export fn gcCall(check: Ptr<GcCheck>, module: usize, node: usize, target: usize,
     if (ptrIsNull(check)) { return; }
     if (target == 0) { appendEdge(check, module, node, 0, 2); return; }
     appendEdge(check, module, node, bodyId(ptrRead(check), target, declaration), 0);
+  });
+}
+
+// A known indirect call needs the stronger, destination-independent summary.
+// Store it as an edge, not a root. An unrelated unchecked caller stays ordinary.
+export fn gcCallback(check: Ptr<GcCheck>, module: usize, node: usize, target: usize, declaration: usize): void {
+  unsafe(() => {
+    appendEdge(check, module, node, bodyId(ptrRead(check), target, declaration), -1);
   });
 }
 
@@ -156,10 +219,11 @@ fn reject(graph: Graph, plan: GcCheck, edge: Edge, scratch: Ptr<usize>): i32 {
       else { printMessage("--no-alloc: no checked implementation for this call."); }
     } else {
       if (edge.issue == 1) { printMessage("--no-gc: this value may require managed storage. Use a local owner or a proven borrow."); }
-      else if (edge.issue == 2) { printMessage("--no-gc: indirect call has no proven target. Call a checked function directly."); }
+      else if (edge.issue == 2) { printMessage("--no-gc: indirect call has no proven target. Require a nogc callback or call a checked function directly."); }
       else if (edge.issue == 3) { printMessage("--no-gc: native call has no verified allocation contract."); }
       else if (edge.issue == 4) { printMessage("--no-gc: this operation has no verified allocation contract."); }
       else if (edge.issue == 5) { printMessage("--no-gc: some returned fields may lack caller-owned storage."); }
+      else if (edge.issue == 7) { printMessage("nogc: this result may use managed storage when called without a destination."); }
       else { printMessage("--no-gc: no checked implementation for this call."); }
     }
     let count: usize = 0;
@@ -187,26 +251,42 @@ fn reject(graph: Graph, plan: GcCheck, edge: Edge, scratch: Ptr<usize>): i32 {
   });
 }
 
-// The root is the executable entry. Visit each reachable body once, even
-// under mutual recursion, and report a shortest path to the first failure.
+// Seed one breadth-first walk with every contract and, for a whole-program
+// check, main. Shared helpers and recursive groups are each visited once.
 fn visit(graph: Graph, plan: GcCheck, entry: usize, queue: Ptr<usize>): i32 {
   unsafe(() => {
-    const root = bodyId(plan, 1, entry);
-    let mainBody = ptrRead(ptrOffset(plan.bodies, root));
-    if (!mainBody.emitted) { exit(70); }
-    mainBody.seen = true;
-    ptrWrite(ptrOffset(plan.bodies, root), mainBody);
-    ptrWrite(queue, root);
-    let count: usize = 1;
+    let count: usize = 0;
+    let mainId: usize = 0;
+    if (!plan.contractsOnly) { mainId = bodyId(plan, 1, entry - 1); }
+    for (let id: usize = 1; id < plan.length; id++) {
+      const slot = ptrOffset(plan.bodies, id);
+      let body = ptrRead(slot);
+      if (id != mainId && (!body.contract || plan.noAlloc)) { continue; }
+      if (!body.emitted) { exit(70); }
+      body.seen = true;
+      ptrWrite(slot, body);
+      ptrWrite(ptrOffset(queue, count), id);
+      count++;
+    }
     for (let index: usize = 0; index < count; index++) {
       const owner = ptrRead(ptrOffset(queue, index));
       let it = ptrRead(ptrOffset(plan.bodies, owner)).first;
       while (it != 0) {
-        const edge = ptrRead(ptrOffset(plan.edges, it - 1));
-        if (edge.issue != 0) { return reject(graph, plan, edge, queue); }
+        let edge = ptrRead(ptrOffset(plan.edges, it - 1));
+        if (edge.issue > 0) { return reject(graph, plan, edge, queue); }
         const slot = ptrOffset(plan.bodies, edge.target);
         let child = ptrRead(slot);
         if (!child.emitted) { return reject(graph, plan, edge, queue); }
+        // Check each incoming edge, even after another caller proved its
+        // own visitor. A shared instance never inherits that caller's proof.
+        if (child.visitor != 0 && edge.issue != -2) {
+          edge.issue = 2;
+          return reject(graph, plan, edge, queue);
+        }
+        if (edge.issue == -1 && child.destination) {
+          edge.issue = 7;
+          return reject(graph, plan, edge, queue);
+        }
         if (!child.seen) {
           child.seen = true;
           child.via = it;

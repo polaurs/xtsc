@@ -1,0 +1,785 @@
+{
+  "date": "2026-12-29",
+  "scope": "local macOS arm64 candidate validation",
+  "versions": {
+    "v99": {
+      "seed": {
+        "name": "seed-v3-switch",
+        "sha256": "f82bfdccbbd5b0cf3a7d0d5abe7243cb8e76986cc3e8d82bbf26ec8e7f7c07ae",
+        "sourceSha256": "46188bfa45fa8d02f3eb9d4892e911919dd2bcc2d796c5e2aa0da7f89d6a3445"
+      },
+      "toolchain": {
+        "architecture": "arm64",
+        "clang": "Homebrew clang version 23.1.8\nTarget: arm64-apple-darwin27.3.0\nThread model: posix\nInstalledDir: /opt/homebrew/Cellar/llvm/23.1.8/bin\nConfiguration file: /opt/homebrew/Cellar/llvm/23.1.8/etc/clang/arm64-apple-darwin.cfg",
+        "clangSha256": "df41a74d5e0c1c814c8884b6687f5ee1a7227ff8207483578165c8b3634899c1",
+        "developerDir": null,
+        "linkerVersion": "27200",
+        "os": "Darwin",
+        "sdkBuild": "26C57",
+        "target": "arm64-apple-darwin27.3.0"
+      },
+      "sourceTreeSha256": "e4973da8edaa88eb85a3bb9d14ef88ddce86cb7bb14cb366e2dc6c7b0b211870",
+      "runtimeSha256": "476ee34d670d8f99a7fbf3be9b0e2200854c805b4421c3c47eaa93abe4d6c4fe",
+      "artifacts": {
+        "stage2": {
+          "check.json": "ca6c12e2d3de81cafef459f5d80e2be4b1b5e637e8c62821d58aed9c57634a35",
+          "driver.c": "3442388fb52d076143f0b97236f7a8866355adf15e3d66ce73c5a8a79f525701",
+          "driver.h": "007b6479b72c795480c9e17723cb4b7c888c5607e9f8fb8935391839ae9466bb",
+          "invalid.check.json": "3e50c02ed971ca119fb30099238078b58300f5d794525339506cf7a4eed19e56",
+          "xtsc": "63e62b2a841a782a97da5848e472713c1d2659c68455f696a3d4e7a5d4c641c9",
+          "xtsc.h": "007b6479b72c795480c9e17723cb4b7c888c5607e9f8fb8935391839ae9466bb"
+        },
+        "stage3": {
+          "check.json": "ca6c12e2d3de81cafef459f5d80e2be4b1b5e637e8c62821d58aed9c57634a35",
+          "driver.c": "3442388fb52d076143f0b97236f7a8866355adf15e3d66ce73c5a8a79f525701",
+          "driver.h": "007b6479b72c795480c9e17723cb4b7c888c5607e9f8fb8935391839ae9466bb",
+          "invalid.check.json": "3e50c02ed971ca119fb30099238078b58300f5d794525339506cf7a4eed19e56",
+          "xtsc": "63e62b2a841a782a97da5848e472713c1d2659c68455f696a3d4e7a5d4c641c9",
+          "xtsc.h": "007b6479b72c795480c9e17723cb4b7c888c5607e9f8fb8935391839ae9466bb"
+        }
+      },
+      "verificationScriptSha256": "3e280b477b9556180f733e04176a8ab493091d95b6d4dbfefdfac3ef3c192041",
+      "bundleReportSha256": {
+        "candidate": "d1ff108c5913982db60bdfc9240482ba54832e8a905904b03c5e04b1c75587bc",
+        "previous": "ea9fad910b7fc698b1d15d9f4386a873ecf7aeee63acb4ec61d3ef35176602f8",
+        "recovery": "6fd53246fe5afcddf5ae69faaa2f3275f9885767cac8e9f73e680d27947a4d77"
+      },
+      "referenceSha256": "0df708040e87c8464bc9f20d986ebfb357971555578a1c708ab5afd91c36bac8",
+      "wallSeconds": 473.35,
+      "mode": "full",
+      "jobs": 4,
+      "previous": "v98-r1",
+      "previousSourceTreeSha256": "101c0353f207d5feb579bbbfabd522f5423e7a70a165cac74d7f0f566ab78b49",
+      "sourceFiles": 190,
+      "passedSuites": [
+        "bundle_resources",
+        "abi",
+        "classes",
+        "collect",
+        "determinism",
+        "driver",
+        "format",
+        "fs",
+        "functions",
+        "interface",
+        "io",
+        "ipv6",
+        "json",
+        "net",
+        "nullable",
+        "process",
+        "std",
+        "switch",
+        "time",
+        "udp",
+        "udp_ipv6",
+        "borrowed_records",
+        "callable_records",
+        "generics",
+        "generic_functions",
+        "http_request_pipeline",
+        "if_initializer",
+        "init",
+        "async",
+        "async_tcp",
+        "async_connect",
+        "async_server",
+        "http_health",
+        "http_kv",
+        "http_kv_snapshot",
+        "http_router",
+        "jwt",
+        "http_fetch",
+        "strings",
+        "gc",
+        "task_scheduler",
+        "task_spawn",
+        "v_object",
+        "http_soak",
+        "bytes",
+        "path",
+        "collection_order",
+        "check_server",
+        "standard_registry",
+        "os_context",
+        "fs_paths",
+        "fs_directory",
+        "fs_text",
+        "fs_bytes",
+        "fs_stat",
+        "fs_stream",
+        "task_io",
+        "file_lifetime",
+        "prof",
+        "string_return",
+        "scoped_storage",
+        "buffer_return",
+        "record_return",
+        "local_closure",
+        "callback_borrow",
+        "callback_return",
+        "async_lifetime",
+        "explain_alloc",
+        "string_borrow",
+        "no_gc",
+        "no_alloc",
+        "standard_library",
+        "stage2_binder",
+        "stage2_codegen",
+        "stage2_lexer",
+        "stage2_loader",
+        "stage2_parser",
+        "stage2_typecheck",
+        "stage3_binder",
+        "stage3_codegen",
+        "stage3_lexer",
+        "stage3_loader",
+        "stage3_parser",
+        "stage3_typecheck",
+        "editor"
+      ],
+      "rust": {
+        "tests": 139,
+        "fmt": true,
+        "clippy": true
+      },
+      "editor": {
+        "oneShotRecheck": "Same document version, closure hint observed after asynchronous save check. Initial immediate read was early. HTTP completion and definitions passed.",
+        "tests": 100,
+        "skipped": 0,
+        "vsixSha256": "5b4d45a480884c1a288bbce910ec8398df59de7c9cd4d004c797a9684bc0d27a",
+        "vscode": "1.151.1",
+        "extension": "0.1.84",
+        "headerView": "headerView<T>(req: Request<T>, name: string, visit: (value: Slice<u8>) => void): boolean",
+        "queryView": "queryView<T>(req: Request<T>, name: string, visit: (value: Slice<u8>) => void): boolean",
+        "ownedText": {
+          "noGc": "accepted",
+          "noAlloc": "no_alloc_violation",
+          "destinations": [
+            "caller",
+            "local"
+          ]
+        },
+        "boundedText": "accepted",
+        "unboundedText": "no_alloc_violation"
+      },
+      "sanitized": [
+        "HTTP accessors, views and request arena, stage2 and stage3 ASan + UBSan (whole-program, separate incremental gate without sanitizers)",
+        "verify_no_gc stage2 and stage3 ASan + UBSan",
+        "verify_no_alloc stage2 and stage3 ASan + UBSan"
+      ],
+      "comparison": {
+        "inputs": 91,
+        "matchingStage2AndStage3": [
+          "--no-gc --check --json",
+          "--no-alloc --check --json",
+          "--explain-alloc --json"
+        ],
+        "onlyChangedStatusOrSiteCount": "examples/http-views.xts"
+      },
+      "windows": {
+        "nativeRun": false,
+        "coffX64": [
+          "no-alloc.xts",
+          "no-alloc-bounded.xts",
+          "no-gc.xts",
+          "http-views.xts",
+          "http-alloc-server.xts",
+          "owned-text.xts",
+          "string-borrow.xts",
+          "explain-alloc.xts",
+          "async-lifetime.xts",
+          "callback-return.xts",
+          "borrowed-callback.xts",
+          "last-use.xts",
+          "local-closure.xts",
+          "record-return.xts",
+          "buffer-return.xts",
+          "scoped-collections.xts",
+          "string-return.xts",
+          "prof.xts",
+          "file.xts",
+          "task-tcp.xts",
+          "fs-stream.xts",
+          "task-io.xts",
+          "fs-stat.xts",
+          "copy-bytes.xts",
+          "file-ops.xts",
+          "list-directory.xts",
+          "driver.xts"
+        ]
+      },
+      "installed": {
+        "compiler": "63e62b2a841a782a97da5848e472713c1d2659c68455f696a3d4e7a5d4c641c9",
+        "extension": "0.1.84",
+        "sourceFilesVerified": 190,
+        "destinations": [
+          [
+            "string-result",
+            "caller"
+          ],
+          [
+            "string-result",
+            "caller"
+          ],
+          [
+            "string-result",
+            "local"
+          ],
+          [
+            "buffer-result",
+            "local"
+          ],
+          [
+            "decode-result",
+            "local"
+          ],
+          [
+            "library-call",
+            "unknown"
+          ],
+          [
+            "library-call",
+            "unknown"
+          ]
+        ],
+        "quietAfterToggle": true,
+        "collectorRemoved": true,
+        "boundedExample": {
+          "result": "xitem-7\n2\n5\n4\n",
+          "metrics": {
+            "memory": {
+              "rss": 1441792,
+              "peakRss": 1441792,
+              "heapUsed": 0,
+              "heapCapacity": 0,
+              "allocatedBytes": 0,
+              "objectAllocations": 0
+            },
+            "gc": {
+              "cycles": 0,
+              "reclaimedBytes": 0,
+              "pauseNanos": 0
+            },
+            "resources": {
+              "openFiles": 0,
+              "openSockets": 0,
+              "pendingFileTransfers": 0
+            }
+          }
+        },
+        "copy": {
+          "bytes": 16777475,
+          "sha256": "b7c44248ad7090db8833c607861b257239a2795e069f8fc3587a455d49b26576",
+          "metrics": {
+            "memory": {
+              "rss": 1703936,
+              "peakRss": 1736704,
+              "heapUsed": 152,
+              "heapCapacity": 2048,
+              "allocatedBytes": 16777628,
+              "objectAllocations": 0
+            },
+            "gc": {
+              "cycles": 0,
+              "reclaimedBytes": 0,
+              "pauseNanos": 0
+            },
+            "resources": {
+              "openFiles": 0,
+              "openSockets": 0,
+              "pendingFileTransfers": 0
+            }
+          }
+        },
+        "cold": {
+          "result": "3\n7\n0\n",
+          "metrics": {
+            "memory": {
+              "rss": 1441792,
+              "peakRss": 1441792,
+              "heapUsed": 0,
+              "heapCapacity": 0,
+              "allocatedBytes": 0,
+              "objectAllocations": 0
+            },
+            "gc": {
+              "cycles": 0,
+              "reclaimedBytes": 0,
+              "pauseNanos": 0
+            },
+            "resources": {
+              "openFiles": 0,
+              "openSockets": 0,
+              "pendingFileTransfers": 0
+            }
+          },
+          "cache": "xtsc: module objects: 0 hit, 8 compiled"
+        },
+        "warm": {
+          "result": "3\n7\n0\n",
+          "metrics": {
+            "memory": {
+              "rss": 1458176,
+              "peakRss": 1458176,
+              "heapUsed": 0,
+              "heapCapacity": 0,
+              "allocatedBytes": 0,
+              "objectAllocations": 0
+            },
+            "gc": {
+              "cycles": 0,
+              "reclaimedBytes": 0,
+              "pauseNanos": 0
+            },
+            "resources": {
+              "openFiles": 0,
+              "openSockets": 0,
+              "pendingFileTransfers": 0
+            }
+          },
+          "cache": "xtsc: module objects: 8 hit, 0 compiled"
+        }
+      },
+      "metricsExperiment": {
+        "method": "bench/callback_http.py --rounds 3, Release. Three alternating uninstrumented runs per version, one prof run and one retention run each.",
+        "requestsPerRun": 8193,
+        "sampleBeforeRequest": true,
+        "rounds": 3,
+        "sourceSha256": "84f61382adee9bab92ca6e51eb5fa42dc92981dcf9c41ead8a32a461fed2e76d",
+        "callback": {
+          "previous": {
+            "binaryBytes": 50680,
+            "metrics": {
+              "memory": {
+                "rss": 1425408,
+                "peakRss": 1425408,
+                "heapUsed": 0,
+                "heapCapacity": 0,
+                "allocatedBytes": 0,
+                "objectAllocations": 0
+              },
+              "gc": {
+                "cycles": 0,
+                "reclaimedBytes": 0,
+                "pauseNanos": 0
+              },
+              "resources": {
+                "openFiles": 0,
+                "openSockets": 0,
+                "pendingFileTransfers": 0
+              }
+            },
+            "median": {
+              "cpuMs": 5.247,
+              "userMs": 3.86,
+              "systemMs": 1.387,
+              "elapsedMs": 11.56708,
+              "peakRssMiB": 1.35938
+            },
+            "range": {
+              "cpuMs": [
+                5.209,
+                5.422
+              ],
+              "elapsedMs": [
+                8.33483,
+                12.27921
+              ],
+              "peakRssMiB": [
+                1.35938,
+                1.35938
+              ]
+            }
+          },
+          "candidate": {
+            "binaryBytes": 50680,
+            "metrics": {
+              "memory": {
+                "rss": 1441792,
+                "peakRss": 1441792,
+                "heapUsed": 0,
+                "heapCapacity": 0,
+                "allocatedBytes": 0,
+                "objectAllocations": 0
+              },
+              "gc": {
+                "cycles": 0,
+                "reclaimedBytes": 0,
+                "pauseNanos": 0
+              },
+              "resources": {
+                "openFiles": 0,
+                "openSockets": 0,
+                "pendingFileTransfers": 0
+              }
+            },
+            "median": {
+              "cpuMs": 5.296,
+              "userMs": 3.882,
+              "systemMs": 1.427,
+              "elapsedMs": 12.48083,
+              "peakRssMiB": 1.35938
+            },
+            "range": {
+              "cpuMs": [
+                5.291,
+                5.5
+              ],
+              "elapsedMs": [
+                10.70892,
+                15.86433
+              ],
+              "peakRssMiB": [
+                1.35938,
+                1.35938
+              ]
+            }
+          }
+        },
+        "previous": {
+          "compiler": "bc198c3456c95eeae88f25617abd568b7575672d5d48a4f8458b151f729deb51",
+          "runs": [
+            {
+              "serverCpuMs": 250.478,
+              "peakRss": 1589248,
+              "elapsedMs": 1421.004
+            },
+            {
+              "serverCpuMs": 243.715,
+              "peakRss": 1605632,
+              "elapsedMs": 1236.909
+            },
+            {
+              "serverCpuMs": 229.511,
+              "peakRss": 1589248,
+              "elapsedMs": 1293.88
+            }
+          ],
+          "median": {
+            "serverCpuMs": 243.715,
+            "peakRss": 1589248,
+            "elapsedMs": 1293.88
+          },
+          "prof": [
+            {
+              "completed": 0,
+              "heapUsed": 24,
+              "allocatedBytes": 24,
+              "cycles": 0,
+              "pauseNanos": 0,
+              "rss": 1572864
+            },
+            {
+              "completed": 512,
+              "heapUsed": 24,
+              "allocatedBytes": 1187644,
+              "cycles": 0,
+              "pauseNanos": 0,
+              "rss": 1622016
+            },
+            {
+              "completed": 1024,
+              "heapUsed": 24,
+              "allocatedBytes": 2375532,
+              "cycles": 0,
+              "pauseNanos": 0,
+              "rss": 1622016
+            },
+            {
+              "completed": 1536,
+              "heapUsed": 24,
+              "allocatedBytes": 3564396,
+              "cycles": 0,
+              "pauseNanos": 0,
+              "rss": 1622016
+            },
+            {
+              "completed": 2048,
+              "heapUsed": 24,
+              "allocatedBytes": 4753260,
+              "cycles": 0,
+              "pauseNanos": 0,
+              "rss": 1622016
+            },
+            {
+              "completed": 2560,
+              "heapUsed": 24,
+              "allocatedBytes": 5942124,
+              "cycles": 0,
+              "pauseNanos": 0,
+              "rss": 1622016
+            },
+            {
+              "completed": 3072,
+              "heapUsed": 24,
+              "allocatedBytes": 7130988,
+              "cycles": 0,
+              "pauseNanos": 0,
+              "rss": 1622016
+            },
+            {
+              "completed": 3584,
+              "heapUsed": 24,
+              "allocatedBytes": 8319852,
+              "cycles": 0,
+              "pauseNanos": 0,
+              "rss": 1622016
+            },
+            {
+              "completed": 4096,
+              "heapUsed": 24,
+              "allocatedBytes": 9508716,
+              "cycles": 0,
+              "pauseNanos": 0,
+              "rss": 1622016
+            },
+            {
+              "completed": 4608,
+              "heapUsed": 24,
+              "allocatedBytes": 10697580,
+              "cycles": 0,
+              "pauseNanos": 0,
+              "rss": 1622016
+            },
+            {
+              "completed": 5120,
+              "heapUsed": 24,
+              "allocatedBytes": 11886444,
+              "cycles": 0,
+              "pauseNanos": 0,
+              "rss": 1622016
+            },
+            {
+              "completed": 5632,
+              "heapUsed": 24,
+              "allocatedBytes": 13075308,
+              "cycles": 0,
+              "pauseNanos": 0,
+              "rss": 1622016
+            },
+            {
+              "completed": 6144,
+              "heapUsed": 24,
+              "allocatedBytes": 14264172,
+              "cycles": 0,
+              "pauseNanos": 0,
+              "rss": 1622016
+            },
+            {
+              "completed": 6656,
+              "heapUsed": 24,
+              "allocatedBytes": 15453036,
+              "cycles": 0,
+              "pauseNanos": 0,
+              "rss": 1622016
+            },
+            {
+              "completed": 7168,
+              "heapUsed": 24,
+              "allocatedBytes": 16641900,
+              "cycles": 0,
+              "pauseNanos": 0,
+              "rss": 1622016
+            },
+            {
+              "completed": 7680,
+              "heapUsed": 24,
+              "allocatedBytes": 17830764,
+              "cycles": 0,
+              "pauseNanos": 0,
+              "rss": 1622016
+            },
+            {
+              "completed": 8192,
+              "heapUsed": 24,
+              "allocatedBytes": 19019628,
+              "cycles": 0,
+              "pauseNanos": 0,
+              "rss": 1622016
+            }
+          ],
+          "retention": {
+            "completed": 8192,
+            "heapUsed": 402912,
+            "allocatedBytes": 19019652,
+            "cycles": 4,
+            "pauseNanos": 2181000,
+            "rss": 7258112
+          }
+        },
+        "candidate": {
+          "compiler": "63e62b2a841a782a97da5848e472713c1d2659c68455f696a3d4e7a5d4c641c9",
+          "runs": [
+            {
+              "serverCpuMs": 245.96,
+              "peakRss": 1589248,
+              "elapsedMs": 1407.708
+            },
+            {
+              "serverCpuMs": 259.867,
+              "peakRss": 1572864,
+              "elapsedMs": 1344.954
+            },
+            {
+              "serverCpuMs": 235.529,
+              "peakRss": 1572864,
+              "elapsedMs": 1380.75
+            }
+          ],
+          "median": {
+            "serverCpuMs": 245.96,
+            "peakRss": 1572864,
+            "elapsedMs": 1380.75
+          },
+          "prof": [
+            {
+              "completed": 0,
+              "heapUsed": 24,
+              "allocatedBytes": 24,
+              "cycles": 0,
+              "pauseNanos": 0,
+              "rss": 1572864
+            },
+            {
+              "completed": 512,
+              "heapUsed": 24,
+              "allocatedBytes": 24,
+              "cycles": 0,
+              "pauseNanos": 0,
+              "rss": 1589248
+            },
+            {
+              "completed": 1024,
+              "heapUsed": 24,
+              "allocatedBytes": 24,
+              "cycles": 0,
+              "pauseNanos": 0,
+              "rss": 1589248
+            },
+            {
+              "completed": 1536,
+              "heapUsed": 24,
+              "allocatedBytes": 24,
+              "cycles": 0,
+              "pauseNanos": 0,
+              "rss": 1589248
+            },
+            {
+              "completed": 2048,
+              "heapUsed": 24,
+              "allocatedBytes": 24,
+              "cycles": 0,
+              "pauseNanos": 0,
+              "rss": 1589248
+            },
+            {
+              "completed": 2560,
+              "heapUsed": 24,
+              "allocatedBytes": 24,
+              "cycles": 0,
+              "pauseNanos": 0,
+              "rss": 1589248
+            },
+            {
+              "completed": 3072,
+              "heapUsed": 24,
+              "allocatedBytes": 24,
+              "cycles": 0,
+              "pauseNanos": 0,
+              "rss": 1589248
+            },
+            {
+              "completed": 3584,
+              "heapUsed": 24,
+              "allocatedBytes": 24,
+              "cycles": 0,
+              "pauseNanos": 0,
+              "rss": 1589248
+            },
+            {
+              "completed": 4096,
+              "heapUsed": 24,
+              "allocatedBytes": 24,
+              "cycles": 0,
+              "pauseNanos": 0,
+              "rss": 1589248
+            },
+            {
+              "completed": 4608,
+              "heapUsed": 24,
+              "allocatedBytes": 24,
+              "cycles": 0,
+              "pauseNanos": 0,
+              "rss": 1589248
+            },
+            {
+              "completed": 5120,
+              "heapUsed": 24,
+              "allocatedBytes": 24,
+              "cycles": 0,
+              "pauseNanos": 0,
+              "rss": 1589248
+            },
+            {
+              "completed": 5632,
+              "heapUsed": 24,
+              "allocatedBytes": 24,
+              "cycles": 0,
+              "pauseNanos": 0,
+              "rss": 1589248
+            },
+            {
+              "completed": 6144,
+              "heapUsed": 24,
+              "allocatedBytes": 24,
+              "cycles": 0,
+              "pauseNanos": 0,
+              "rss": 1589248
+            },
+            {
+              "completed": 6656,
+              "heapUsed": 24,
+              "allocatedBytes": 24,
+              "cycles": 0,
+              "pauseNanos": 0,
+              "rss": 1589248
+            },
+            {
+              "completed": 7168,
+              "heapUsed": 24,
+              "allocatedBytes": 24,
+              "cycles": 0,
+              "pauseNanos": 0,
+              "rss": 1589248
+            },
+            {
+              "completed": 7680,
+              "heapUsed": 24,
+              "allocatedBytes": 24,
+              "cycles": 0,
+              "pauseNanos": 0,
+              "rss": 1589248
+            },
+            {
+              "completed": 8192,
+              "heapUsed": 24,
+              "allocatedBytes": 24,
+              "cycles": 0,
+              "pauseNanos": 0,
+              "rss": 1589248
+            }
+          ],
+          "retention": {
+            "completed": 8192,
+            "heapUsed": 402912,
+            "allocatedBytes": 16922500,
+            "cycles": 4,
+            "pauseNanos": 2355000,
+            "rss": 7307264
+          }
+        }
+      }
+    }
+  }
+}

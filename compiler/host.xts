@@ -1,4 +1,4 @@
-import { copyBytes, dup, fclose } from "./platform.xts";
+import { copyBytes, dup, fclose, fopen } from "./platform.xts";
 
 export fn isWindows(): boolean { return false; }
 export declare fn executableLocation(path: Ptr<u8>, size: Ptr<u32>): i32 from "_NSGetExecutablePath";
@@ -22,6 +22,47 @@ declare fn getattrlist(path: Ptr<u8>, attributes: Ptr<u8>, result: Ptr<u8>, byte
 declare fn dlopen(path: Ptr<u8>, mode: i32): Ptr<u8>;
 declare fn dlsym(handle: Ptr<u8>, name: Ptr<u8>): Ptr<u8>;
 declare fn dlclose(handle: Ptr<u8>): i32;
+declare fn mkdir(path: Ptr<u8>, mode: u32): i32;
+declare fn opendir(path: Ptr<u8>): Ptr<u8>;
+declare fn readdir(directory: Ptr<u8>): Ptr<u8>;
+declare fn closedir(directory: Ptr<u8>): i32;
+declare fn errorAddress(): Ptr<i32> from "__error";
+
+export fn createInitFile(path: Ptr<u8>): Ptr<u8> {
+  unsafe(() => {
+    let mode: Array<u8, 4> = [119, 98, 120, 0];
+    return fopen(path, addressOf(mode[0]));
+  });
+}
+
+fn initEntryName(entry: Ptr<u8>): Ptr<u8> {
+  unsafe(() => { return ptrOffset(entry, 21); });
+}
+
+export fn prepareInitDirectory(path: Ptr<u8>): i32 {
+  unsafe(() => {
+    if (mkdir(path, 493) == 0) { return 2; }
+    if (ptrRead(errorAddress()) != 17) { return -1; }
+    const directory = opendir(path);
+    if (ptrIsNull(directory)) {
+      if (ptrRead(errorAddress()) == 20) { return -2; }
+      return -1;
+    }
+    let empty = true;
+    let entry = readdir(directory);
+    while (!ptrIsNull(entry)) {
+      const name = initEntryName(entry);
+      const first = ptrRead(name);
+      const second = ptrRead(ptrOffset(name, 1));
+      const dot = first == 46 && (second == 0 || (second == 46 && ptrRead(ptrOffset(name, 2)) == 0));
+      if (!dot) { empty = false; break; }
+      entry = readdir(directory);
+    }
+    closedir(directory);
+    if (!empty) { return 0; }
+    return 1;
+  });
+}
 
 export fn stdoutStream(): Ptr<u8> {
   unsafe(() => {

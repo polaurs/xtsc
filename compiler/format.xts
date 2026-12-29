@@ -187,8 +187,12 @@ fn markSyntaxEdges(file: ParsedSource, edges: Ptr<u8>): void {
     for (let index: usize = 0; index < file.ast.parser.nodes.length; index++) {
       const node = nodeAt(file, index);
       const syntax = node.syntax;
-      if (syntax.kind == "function" && syntax.asynchronous) {
-        ptrWrite(ptrOffset(edges, syntax.name - 2), 3); // async, fn, name
+      if (syntax.kind == "function" && (syntax.asynchronous || syntax.noGc)) {
+        ptrWrite(ptrOffset(edges, syntax.name - 2), 3); // modifier, fn, name
+        continue;
+      }
+      if (syntax.kind == "function_type" && syntax.noGc) {
+        ptrWrite(ptrOffset(edges, tokenAtOrAfter(tokens, node.span.start)), 3);
         continue;
       }
       if (syntax.kind == "block" && syntax.statements != 0 && byteAt(file.lexer.source, node.span.start) == 105) {

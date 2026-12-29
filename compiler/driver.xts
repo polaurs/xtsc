@@ -2,12 +2,13 @@ import * as std from "std";
 import { Bytes, emptyBytes, byteAt, appendByte, stringView, asciiByte, appendAscii, matches } from "./buffer.xts";
 import { Graph, cBytes, appendRange, loadProject, disposeGraph, moduleAt, pathSeparator } from "./loader.xts";
 import { Options, Stage, emptyNativeEnvironment, report, reportProcess } from "./driver_common.xts";
-import { explainAllocations, checkNoGc, checkNoAlloc } from "./codegen.xts";
+import { hasGcContracts, checkContracts, explainAllocations, checkNoGc, checkNoAlloc } from "./codegen.xts";
 import { buildStaged } from "./driver_build.xts";
 import { runChecker, runDefinition } from "./typecheck.xts";
 import { complete } from "./completion.xts";
 import { runFormatCommand, runLintCommand } from "./format.xts";
 import { runCheckServer } from "./check_server.xts";
+import { runInitCommand } from "./init.xts";
 import { readStdin, validUTF8 } from "./lexer.xts";
 import { calloc, free, close, memcmp, fopen, fgetc, fclose, exit } from "./platform.xts";
 import { isWindows, isRegularFile, realpath, executableLocation } from "./host.xts";
@@ -169,6 +170,7 @@ fn printUsage(): void {
   std.print("       xtsc run --source=ts <input.ts> [--project tsconfig.json] [-- <program args>...]\n");
   std.print("       xtsc fmt [--check | --stdin] <input.xts>\n");
   std.print("       xtsc lint [--json] <input.xts>\n");
+  std.print("       xtsc init [directory]\n");
   std.print("       resource options: --std <file> --runtime-dir <directory>\n");
   std.print("       link options: --cc <clang> --link <artifact>\n");
   if (isWindows()) { std.print("       Windows x64: LLVM-MinGW, --emit=dll, --incremental --cache-dir <directory> --no-cache --verbose\n"); }
@@ -586,6 +588,7 @@ fn main(): i32 {
       const command = cBytes(argument(1));
       if (matches(command, "fmt")) { return runFormatCommand(); }
       if (matches(command, "lint")) { return runLintCommand(); }
+      if (matches(command, "init")) { return runInitCommand(); }
       if (matches(command, "check-server")) {
         let server = emptyOptions();
         server.check = true;
@@ -622,6 +625,7 @@ fn main(): i32 {
           else { report(options.input, "allocation_output", "could not redirect compiler output for --no-gc"); }
         }
       }
+      else if (options.check && hasGcContracts(project.graph)) { status = checkContracts(project.graph, true); }
       else if (options.check) { status = runChecker(project.graph); }
       else {
         if (!options.noCache && options.cacheDir.length == 0) { options.cacheDir = environment("XTSC_CACHE_DIR"); }

@@ -26,8 +26,13 @@ static bool xts_bytes_from_utf8_in(xts_local_string *local, xts_string text, xts
   return xts_text_encode_utf8(text, storage, *length, length);
 }
 
+static void xts_bytes_to_utf8_in(xts_local_string *destination, xts_string storage, size_t length,
+                                 xts_string *out, bool *valid) {
+  xts_text_decode_utf8_range_in(destination, xts_bytes_data(storage, length), length, 0, length, out, valid);
+}
+
 static void xts_bytes_to_utf8(xts_string storage, size_t length, xts_string *out, bool *valid) {
-  xts_text_decode_utf8_range(xts_bytes_data(storage, length), length, 0, length, out, valid);
+  xts_bytes_to_utf8_in(NULL, storage, length, out, valid);
 }
 
 static void xts_bytes_slice_in(xts_local_string *local, xts_string storage, size_t length, size_t start, size_t end,

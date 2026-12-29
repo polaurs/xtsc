@@ -1,0 +1,13 @@
+fn increment(value: i32): i32 {
+  return value + 1;
+}
+
+fn apply<T>(value: T, visit: nogc (item: T) => T): T {
+  return visit(value);
+}
+
+fn main(): void {
+  const step = increment;
+  const next = (n: i32) => n + 1;
+  std.println(apply<i32>(apply<i32>(40, step), next));
+}

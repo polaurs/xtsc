@@ -1,0 +1,579 @@
+{
+  "date": "2026-12-29",
+  "scope": "local macOS arm64 candidate validation",
+  "versions": {
+    "v101": {
+      "seed": {
+        "name": "seed-v3-switch",
+        "sha256": "f82bfdccbbd5b0cf3a7d0d5abe7243cb8e76986cc3e8d82bbf26ec8e7f7c07ae",
+        "sourceSha256": "46188bfa45fa8d02f3eb9d4892e911919dd2bcc2d796c5e2aa0da7f89d6a3445"
+      },
+      "toolchain": {
+        "architecture": "arm64",
+        "clang": "Homebrew clang version 23.1.8\nTarget: arm64-apple-darwin27.3.0\nThread model: posix\nInstalledDir: /opt/homebrew/Cellar/llvm/23.1.8/bin\nConfiguration file: /opt/homebrew/Cellar/llvm/23.1.8/etc/clang/arm64-apple-darwin.cfg",
+        "clangSha256": "df41a74d5e0c1c814c8884b6687f5ee1a7227ff8207483578165c8b3634899c1",
+        "developerDir": null,
+        "linkerVersion": "27200",
+        "os": "Darwin",
+        "sdkBuild": "26C57",
+        "target": "arm64-apple-darwin27.3.0"
+      },
+      "sourceTreeSha256": "daf9ad3743697f0a7f14e5198f4e4af587c714071ba6382f5bc7137cb2b8856e",
+      "runtimeSha256": "476ee34d670d8f99a7fbf3be9b0e2200854c805b4421c3c47eaa93abe4d6c4fe",
+      "artifacts": {
+        "stage2": {
+          "check.json": "3a5803e10653600b4e0133b97c02299b505baad37598e6d1de53d73a7e7975d7",
+          "driver.c": "11b2025cbda225e5b056420bd29e6cc4cc10809b2e83d902f5050e68424e1a89",
+          "driver.h": "6ba8c2910ddc49363e8a53b409b1dc5801f068715de3138b16a4ca5db4a6e6ba",
+          "invalid.check.json": "3e50c02ed971ca119fb30099238078b58300f5d794525339506cf7a4eed19e56",
+          "xtsc": "bd164606740db60c68828950d82882fd34dcaf033aa8b27f6d0eeb9046d742b4",
+          "xtsc.h": "6ba8c2910ddc49363e8a53b409b1dc5801f068715de3138b16a4ca5db4a6e6ba"
+        },
+        "stage3": {
+          "check.json": "3a5803e10653600b4e0133b97c02299b505baad37598e6d1de53d73a7e7975d7",
+          "driver.c": "11b2025cbda225e5b056420bd29e6cc4cc10809b2e83d902f5050e68424e1a89",
+          "driver.h": "6ba8c2910ddc49363e8a53b409b1dc5801f068715de3138b16a4ca5db4a6e6ba",
+          "invalid.check.json": "3e50c02ed971ca119fb30099238078b58300f5d794525339506cf7a4eed19e56",
+          "xtsc": "bd164606740db60c68828950d82882fd34dcaf033aa8b27f6d0eeb9046d742b4",
+          "xtsc.h": "6ba8c2910ddc49363e8a53b409b1dc5801f068715de3138b16a4ca5db4a6e6ba"
+        }
+      },
+      "verificationScriptSha256": "87e4bf577430dbdae196211e11fd76130fd8f6f325ce378c793f915377e600f7",
+      "bundleReportSha256": {
+        "candidate": "842eeaf15e3ff622b486e64be00b599c825099a73072e0d8e98d7ce8eeaa1a51",
+        "previous": "dd0934ef921881898efb879bea7ab5a57f4cb60305dbfbaab1b6171632c8e188",
+        "recovery": "e1fdec127f0a5dbc2be7a0d7d2f2f1d272483e72ad571cb0ba6c0432d13400f8"
+      },
+      "referenceSha256": "0df708040e87c8464bc9f20d986ebfb357971555578a1c708ab5afd91c36bac8",
+      "wallSeconds": 454.992,
+      "mode": "full",
+      "jobs": 4,
+      "previous": "v100-r1",
+      "previousSourceTreeSha256": "b7cb1ab1f186fb3384e5727259f664b27d69326972718a18e458932681766fcd",
+      "sourceFiles": 193,
+      "passedSuites": [
+        "bundle_resources",
+        "abi",
+        "classes",
+        "collect",
+        "determinism",
+        "driver",
+        "format",
+        "fs",
+        "functions",
+        "interface",
+        "io",
+        "ipv6",
+        "json",
+        "net",
+        "nullable",
+        "process",
+        "std",
+        "switch",
+        "time",
+        "udp",
+        "udp_ipv6",
+        "borrowed_records",
+        "callable_records",
+        "generics",
+        "generic_functions",
+        "http_request_pipeline",
+        "if_initializer",
+        "init",
+        "async",
+        "async_tcp",
+        "async_connect",
+        "async_server",
+        "http_health",
+        "http_kv",
+        "http_kv_snapshot",
+        "http_router",
+        "jwt",
+        "http_fetch",
+        "strings",
+        "gc",
+        "task_scheduler",
+        "task_spawn",
+        "v_object",
+        "http_soak",
+        "bytes",
+        "path",
+        "collection_order",
+        "check_server",
+        "standard_registry",
+        "os_context",
+        "fs_paths",
+        "fs_directory",
+        "fs_text",
+        "fs_bytes",
+        "fs_stat",
+        "fs_stream",
+        "task_io",
+        "file_lifetime",
+        "prof",
+        "string_return",
+        "scoped_storage",
+        "buffer_return",
+        "record_return",
+        "local_closure",
+        "callback_borrow",
+        "callback_return",
+        "async_lifetime",
+        "explain_alloc",
+        "string_borrow",
+        "no_gc",
+        "nogc_contract",
+        "nogc_inference",
+        "no_alloc",
+        "standard_library",
+        "stage2_binder",
+        "stage2_codegen",
+        "stage2_lexer",
+        "stage2_loader",
+        "stage2_parser",
+        "stage2_typecheck",
+        "stage3_binder",
+        "stage3_codegen",
+        "stage3_lexer",
+        "stage3_loader",
+        "stage3_parser",
+        "stage3_typecheck",
+        "editor"
+      ],
+      "rust": {
+        "tests": 139,
+        "fmt": true,
+        "clippy": true
+      },
+      "editor": {
+        "tests": 103,
+        "skipped": 0,
+        "vsixSha256": "2ce4c72648b8ccf0e279cae927ec1c3b2af17bc5a226a521bd287f0233d8f125",
+        "vscode": "1.151.1",
+        "extension": "0.1.86",
+        "nogcDefinition": "identity",
+        "nogcContract": "no_gc_violation",
+        "nogcInference": {
+          "signature": "step(value: i32): i32",
+          "aliasHint": ": (arg1: i32) => i32",
+          "invalid": "no_gc_violation",
+          "erased": "argument_type"
+        },
+        "closureHint": ": () => usize"
+      },
+      "sanitized": [
+        "verify_nogc_inference stage2 and stage3 ASan + UBSan",
+        "verify_nogc_contract stage2 and stage3 ASan + UBSan for erased callback and static generic",
+        "verify_no_gc stage2 and stage3 ASan + UBSan",
+        "verify_no_alloc stage2 and stage3 ASan + UBSan",
+        "stage2 compiler C with ASan and UBSan, 90 incremental responses matched one-shot"
+      ],
+      "comparison": {
+        "previousInputs": 92,
+        "matchingCFiles": 91,
+        "matchingNegative": {
+          "examples/bounds.xts": "invalid_index"
+        },
+        "matchingStage2AndStage3": [
+          "--no-gc --check --json",
+          "--no-alloc --check --json",
+          "--explain-alloc --json"
+        ],
+        "newExample": {
+          "--no-gc": "pass",
+          "--no-alloc": "no_alloc_violation",
+          "--explain-alloc": 2
+        },
+        "changedExistingStrictCheck": {
+          "examples/local-closure.xts": [
+            "no_gc_violation",
+            "pass"
+          ]
+        }
+      },
+      "windows": {
+        "nativeRun": false,
+        "coffX64": [
+          "no-alloc.xts",
+          "no-alloc-bounded.xts",
+          "no-gc.xts",
+          "nogc-inference.xts",
+          "nogc-contract.xts",
+          "http-views.xts",
+          "http-alloc-server.xts",
+          "owned-text.xts",
+          "string-borrow.xts",
+          "explain-alloc.xts",
+          "async-lifetime.xts",
+          "callback-return.xts",
+          "borrowed-callback.xts",
+          "last-use.xts",
+          "local-closure.xts",
+          "record-return.xts",
+          "buffer-return.xts",
+          "scoped-collections.xts",
+          "string-return.xts",
+          "prof.xts",
+          "file.xts",
+          "task-tcp.xts",
+          "fs-stream.xts",
+          "task-io.xts",
+          "fs-stat.xts",
+          "copy-bytes.xts",
+          "file-ops.xts",
+          "list-directory.xts",
+          "driver.xts"
+        ]
+      },
+      "installed": {
+        "compiler": "bd164606740db60c68828950d82882fd34dcaf033aa8b27f6d0eeb9046d742b4",
+        "extension": "0.1.86",
+        "sourceFilesVerified": 193,
+        "contractViolation": "no_gc_violation",
+        "quietAfterToggle": true,
+        "collectorRemoved": true,
+        "boundedExample": {
+          "result": "xitem-7\n2\n5\n4\n",
+          "metrics": {
+            "memory": {
+              "rss": 1458176,
+              "peakRss": 1458176,
+              "heapUsed": 0,
+              "heapCapacity": 0,
+              "allocatedBytes": 0,
+              "objectAllocations": 0
+            },
+            "gc": {
+              "cycles": 0,
+              "reclaimedBytes": 0,
+              "pauseNanos": 0
+            },
+            "resources": {
+              "openFiles": 0,
+              "openSockets": 0,
+              "pendingFileTransfers": 0
+            }
+          }
+        },
+        "copy": {
+          "bytes": 16777475,
+          "sha256": "b7c44248ad7090db8833c607861b257239a2795e069f8fc3587a455d49b26576",
+          "metrics": {
+            "memory": {
+              "rss": 1687552,
+              "peakRss": 1720320,
+              "heapUsed": 154,
+              "heapCapacity": 2048,
+              "allocatedBytes": 16777630,
+              "objectAllocations": 0
+            },
+            "gc": {
+              "cycles": 0,
+              "reclaimedBytes": 0,
+              "pauseNanos": 0
+            },
+            "resources": {
+              "openFiles": 0,
+              "openSockets": 0,
+              "pendingFileTransfers": 0
+            }
+          }
+        },
+        "cold": {
+          "result": "42\n",
+          "metrics": {
+            "memory": {
+              "rss": 1425408,
+              "peakRss": 1425408,
+              "heapUsed": 0,
+              "heapCapacity": 0,
+              "allocatedBytes": 0,
+              "objectAllocations": 0
+            },
+            "gc": {
+              "cycles": 0,
+              "reclaimedBytes": 0,
+              "pauseNanos": 0
+            },
+            "resources": {
+              "openFiles": 0,
+              "openSockets": 0,
+              "pendingFileTransfers": 0
+            }
+          },
+          "cache": "xtsc: module objects: 0 hit, 2 compiled"
+        },
+        "warm": {
+          "result": "42\n",
+          "metrics": {
+            "memory": {
+              "rss": 1425408,
+              "peakRss": 1425408,
+              "heapUsed": 0,
+              "heapCapacity": 0,
+              "allocatedBytes": 0,
+              "objectAllocations": 0
+            },
+            "gc": {
+              "cycles": 0,
+              "reclaimedBytes": 0,
+              "pauseNanos": 0
+            },
+            "resources": {
+              "openFiles": 0,
+              "openSockets": 0,
+              "pendingFileTransfers": 0
+            }
+          },
+          "cache": "xtsc: module objects: 2 hit, 0 compiled"
+        }
+      },
+      "scopedCallback": {
+        "mode": "stage2 run --no-gc --release --metrics --no-cache",
+        "source": [
+          "fn measure(text: string): usize {",
+          "  const local = text + \"!\";",
+          "  return local.length;",
+          "}",
+          "",
+          "nogc fn via(text: string, visit: nogc (input: string) => usize): usize {",
+          "  return visit(text);",
+          "}",
+          "",
+          "fn main(): void {",
+          "  let count: usize = 0;",
+          "  for (let i: i32 = 0; i < 10000; i++) {",
+          "    count = count + via(\"0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef\", measure);",
+          "  }",
+          "  std.println(count);",
+          "}"
+        ],
+        "output": 650000,
+        "metrics": {
+          "memory": {
+            "rss": 1458176,
+            "peakRss": 1458176,
+            "heapUsed": 0,
+            "heapCapacity": 0,
+            "allocatedBytes": 1300000,
+            "objectAllocations": 0
+          },
+          "gc": {
+            "cycles": 0,
+            "reclaimedBytes": 0,
+            "pauseNanos": 0
+          },
+          "resources": {
+            "openFiles": 0,
+            "openSockets": 0,
+            "pendingFileTransfers": 0
+          }
+        }
+      },
+      "effectReuse": {
+        "scope": "Extra check-server vs one-shot byte comparisons on a three-module program with mutually recursive functions. Repeated 30 edit sequences on stage2. Includes changed private callee, aliases, switching entry, failed and restored checks.",
+        "responses": 662,
+        "success": 482,
+        "noGcViolation": 120,
+        "parseError": 30,
+        "notExported": 30,
+        "summariesReused": 1320,
+        "bodiesChecked": 3641,
+        "exactResponsesReused": 91
+      },
+      "runtime": {
+        "local-closure": {
+          "flags": "run --no-gc --metrics --release --no-cache",
+          "result": "124999750000",
+          "metrics": {
+            "stage2": {
+              "memory": {
+                "rss": 1441792,
+                "peakRss": 1458176,
+                "heapUsed": 0,
+                "heapCapacity": 0,
+                "allocatedBytes": 0,
+                "objectAllocations": 0
+              },
+              "gc": {
+                "cycles": 0,
+                "reclaimedBytes": 0,
+                "pauseNanos": 0
+              },
+              "resources": {
+                "openFiles": 0,
+                "openSockets": 0,
+                "pendingFileTransfers": 0
+              }
+            },
+            "stage3": {
+              "memory": {
+                "rss": 1441792,
+                "peakRss": 1458176,
+                "heapUsed": 0,
+                "heapCapacity": 0,
+                "allocatedBytes": 0,
+                "objectAllocations": 0
+              },
+              "gc": {
+                "cycles": 0,
+                "reclaimedBytes": 0,
+                "pauseNanos": 0
+              },
+              "resources": {
+                "openFiles": 0,
+                "openSockets": 0,
+                "pendingFileTransfers": 0
+              }
+            }
+          }
+        },
+        "nogc-inference": {
+          "flags": "run --no-gc --metrics --release --no-cache",
+          "result": "42",
+          "metrics": {
+            "stage2": {
+              "memory": {
+                "rss": 1441792,
+                "peakRss": 1458176,
+                "heapUsed": 0,
+                "heapCapacity": 0,
+                "allocatedBytes": 0,
+                "objectAllocations": 0
+              },
+              "gc": {
+                "cycles": 0,
+                "reclaimedBytes": 0,
+                "pauseNanos": 0
+              },
+              "resources": {
+                "openFiles": 0,
+                "openSockets": 0,
+                "pendingFileTransfers": 0
+              }
+            },
+            "stage3": {
+              "memory": {
+                "rss": 1425408,
+                "peakRss": 1441792,
+                "heapUsed": 0,
+                "heapCapacity": 0,
+                "allocatedBytes": 0,
+                "objectAllocations": 0
+              },
+              "gc": {
+                "cycles": 0,
+                "reclaimedBytes": 0,
+                "pauseNanos": 0
+              },
+              "resources": {
+                "openFiles": 0,
+                "openSockets": 0,
+                "pendingFileTransfers": 0
+              }
+            }
+          }
+        }
+      },
+      "checkTiming": {
+        "scope": "Stage2 check-server round trip, two modules, explicit nogc root and N scalar helpers. Alternate a digit in the leaf body and reverse version order each round. Exclude file writes and four warmups. All response pairs byte-identical. Five runs of 41 measured pairs per size, no excluded runs. Pooled p50 and p95 values in milliseconds. Machine load not controlled.",
+        "compilers": {
+          "previous": "541ab7928b4dbddd51087135d7bc745b2e18d4a5b92adbc56000b7962b52d92e",
+          "candidate": "bd164606740db60c68828950d82882fd34dcaf033aa8b27f6d0eeb9046d742b4"
+        },
+        "runs": 5,
+        "pairsPerRun": 41,
+        "measurements": [
+          {
+            "helpers": 8,
+            "previous": {
+              "count": 205,
+              "p50Ms": 4.322958,
+              "p95Ms": 19.083791,
+              "maxMs": 49.759041,
+              "runMediansMs": [
+                7.098291,
+                7.475167,
+                2.79475,
+                3.838083,
+                3.240875
+              ],
+              "runP95Ms": [
+                23.323167,
+                26.372667,
+                10.059417,
+                10.134583,
+                8.25775
+              ]
+            },
+            "candidate": {
+              "count": 205,
+              "p50Ms": 4.329375,
+              "p95Ms": 14.36025,
+              "maxMs": 49.341625,
+              "runMediansMs": [
+                7.300833,
+                5.540209,
+                2.812959,
+                4.164875,
+                3.603917
+              ],
+              "runP95Ms": [
+                18.812542,
+                16.793416,
+                7.581708,
+                10.702375,
+                11.26475
+              ]
+            }
+          },
+          {
+            "helpers": 500,
+            "previous": {
+              "count": 205,
+              "p50Ms": 16.1785,
+              "p95Ms": 28.5735,
+              "maxMs": 72.825917,
+              "runMediansMs": [
+                16.1785,
+                17.970083,
+                17.702,
+                17.410833,
+                15.785
+              ],
+              "runP95Ms": [
+                25.424125,
+                28.481833,
+                29.214125,
+                28.647166,
+                26.902084
+              ]
+            },
+            "candidate": {
+              "count": 205,
+              "p50Ms": 15.87375,
+              "p95Ms": 27.024208,
+              "maxMs": 62.186459,
+              "runMediansMs": [
+                16.638209,
+                16.653375,
+                15.451708,
+                16.032791,
+                14.334375
+              ],
+              "runP95Ms": [
+                27.024208,
+                24.922917,
+                32.211625,
+                20.272125,
+                19.962625
+              ]
+            }
+          }
+        ],
+        "script": "bench/effect_check.py",
+        "scriptSha256": "76a7c93bd084c3664b66f1353c5ebb6452ec5ee9b1480f04a1da285b2d519b8e"
+      }
+    }
+  }
+}
