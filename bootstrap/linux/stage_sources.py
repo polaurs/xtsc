@@ -23,7 +23,8 @@ def stage(source, destination):
     for folder in ("compiler", "stdlib", "examples", "src"):
         shutil.copytree(source / folder, destination / folder)
     compiler = destination / "compiler"
-    shutil.copyfile(HERE / "host.xts", compiler / "host.xts")
+    for name in ("host.xts", "target.xts"):
+        shutil.copyfile(HERE / name, compiler / name)
     replace(compiler / "driver_posix.xts", [
         ('// Darwin arm64 process and filesystem bindings', '// Linux x86_64 process and filesystem bindings'),
         ('from "_NSGetEnviron"', 'from "xts_linux_environ"'),

@@ -1,0 +1,269 @@
+{
+  "phase": "v106-v108 local Windows candidate",
+  "date": "2027-01-01",
+  "device": "AMD Ryzen 9 9955HX",
+  "osVersion": "Windows 11 x64 10.0.26300",
+  "python": "3.11.9",
+  "baseRevision": "36c0cef422b04e545e73726583697d811170a3d7",
+  "scope": "Working tree on one Windows host. Includes current-user installation. No publication or other OS runtime verification.",
+  "build": {
+    "seed": {
+      "name": "seed-windows-x64-v1-r2",
+      "sha256": "9d6643b267bebf283c3bccf791bd61bb63353707db3b53bba2dd4ea84dbe4eaf",
+      "sourceSha256": "b8be25a38c0881cbb6d84fb2fc7c28d899125d740816a03ca37fa846627f0dfc"
+    },
+    "previousBundle": "xtsc-windows-x64-v104",
+    "previousInput": {
+      "kind": "stage2",
+      "reportSha256": "940989cfaba1246559eb6f771fa68ae8b22350c2cc4af918bfb21427cc3de805",
+      "sha256": "1256cf00ffe53748b63980da6a6152bc0d7c894cc17272c443c2fa59a83c67c6"
+    },
+    "toolchain": {
+      "architecture": "x86_64",
+      "clang": "clang version 23.1.7 (https://github.com/llvm/llvm-project.git 6532c21545b74e8dbc62183785d397da73e2442e)\nTarget: x86_64-w64-windows-gnu\nThread model: posix\nInstalledDir: <bin>\nConfiguration file: <bin>/x86_64-w64-windows-gnu.cfg",
+      "clangDriverSha256": "83a3524b62e5f210a755bbb602c46302bbd46677372ef09e44bc9de86c9dcacb",
+      "clangSha256": "52d71f40514a420c7f3aca15cd8ab9e3f61a31e7b942e82fcf0378fa1d3dea58",
+      "linkerSha256": "71158e1b8e266ed2c6b80701495584cb34f55b222b16e23902270d663838f9cf",
+      "linkerVersion": "LLD 23.1.7 (https://github.com/llvm/llvm-project.git 6532c21545b74e8dbc62183785d397da73e2442e) (compatible with GNU linkers)",
+      "os": "Windows",
+      "target": "x86_64-w64-windows-gnu"
+    },
+    "sourceFiles": 205,
+    "sourceTreeSha256": "22cf950dcdc58465f7ca45525f5048221e58cad6e25b544ae2a4758c1ca432a3",
+    "runtimeSha256": "5c851e807a2e1fe313c50cd40bb7017d32aee62b87991c003fbb03f82a93fbb5",
+    "matchedStages": [
+      "seed/stage2",
+      "seed/stage3",
+      "previous/stage2",
+      "previous/stage3"
+    ],
+    "artifacts": {
+      "check.json": "1c4a7f483f0515d2bea51833c6f3dda9dd1c532f7cbd8360b9a8377541f2d8fb",
+      "driver.c": "0057a527570105d7b395c9e516fa58809b3ae117deb42ac1a398bcd320480a1b",
+      "driver.h": "63f0e77c40868a8293e2b4291f648a3addff73af0c65fee6169409a2581b09c0",
+      "invalid.check.json": "767029174b6fd1e1151e29f7772ec22d180e6cdb4cd83d055eee50266260a34c",
+      "xtsc.exe": "be2c55afc5f8568c1d1a113b9e5ba6e5c493daf52e8435060510b3d89f41ae10",
+      "xtsc.h": "63f0e77c40868a8293e2b4291f648a3addff73af0c65fee6169409a2581b09c0"
+    }
+  },
+  "portable": {
+    "file": "xtsc-windows-x64-v108.zip",
+    "bytes": 196850276,
+    "entries": 9290,
+    "sha256": "25ec862dfd479a5de71e36aa6a4ec6794d3a8f1bfee8a97abfb42ed608a9c3b2"
+  },
+  "vsix": {
+    "file": "static-ts-vscode-0.1.89.vsix",
+    "bytes": 44236,
+    "entries": 16,
+    "sha256": "40dee8b709ed30d2cbd39abaea014ddad78fb1f46e3b3d78c1631de3455794fc"
+  },
+  "verification": {
+    "windows": {
+      "modes": [
+        "whole",
+        "incremental"
+      ],
+      "examplesPerMode": 90,
+      "outputsPerMode": 46,
+      "incrementalPeMatchedCleanColdWarm": 90,
+      "extras": [
+        "UTF-8 paths",
+        "diagnostics",
+        "formatting",
+        "arguments",
+        "failed publication",
+        "C",
+        "object",
+        "header",
+        "declaration",
+        "callable DLL"
+      ]
+    },
+    "verifyScripts": [
+      "async_connect",
+      "async_server",
+      "buffer_return",
+      "byte_set",
+      "bytes",
+      "callback_borrow",
+      "callback_return",
+      "check_server",
+      "collection_order",
+      "file_lifetime",
+      "fs_bytes",
+      "fs_directory",
+      "fs_paths",
+      "fs_stat",
+      "fs_stream",
+      "fs_text",
+      "graphics_math",
+      "http_fields",
+      "http_kv_snapshot",
+      "http_stream",
+      "json",
+      "local_closure",
+      "no_alloc",
+      "no_gc",
+      "nogc_contract",
+      "nogc_inference",
+      "os_context",
+      "path",
+      "prof",
+      "record_return",
+      "scoped_storage",
+      "standard_registry",
+      "string_return",
+      "strings",
+      "task_io",
+      "when",
+      "window",
+      "windows_cache"
+    ],
+    "asanAndUbsan": [
+      "async_connect",
+      "async_server",
+      "byte_set",
+      "collection_order",
+      "fs_directory",
+      "fs_stream",
+      "graphics_math",
+      "http_fields",
+      "http_stream",
+      "no_alloc",
+      "no_gc",
+      "nogc_contract",
+      "nogc_inference",
+      "scoped_storage",
+      "task_io",
+      "window"
+    ],
+    "when": [
+      "inactive imports",
+      "nested and malformed conditions",
+      "debug and release",
+      "noGc and noAlloc",
+      "case-sensitive repeated features",
+      "module cache reuse and ABI changes",
+      "UTF-8 ranges and editor protocol parity"
+    ],
+    "math": [
+      "binary32 rounding and conversion traps",
+      "overloads and generic instantiations",
+      "40 Map specializations",
+      "8 JSON map value types",
+      "C and generated XTS callers",
+      "Vec3 layout",
+      "no-allocation vectors, transforms and projections"
+    ],
+    "window": [
+      "real HWNDs",
+      "non-activating show and hide checked by IsWindowVisible",
+      "Unicode title",
+      "client resize",
+      "synthetic keyboard, text, focus, mouse, wheel and close messages to owned windows",
+      "frame edges and event overflow",
+      "multiple windows",
+      "stale and cross-thread handles",
+      "WM_QUIT forwarding"
+    ],
+    "limitations": [
+      "No physical input or GPU rendering test",
+      "Windows x64 only",
+      "Linux source staging only",
+      "No independent CI host"
+    ],
+    "portableSmoke": {
+      "location": "Outside workspace, Chinese characters and spaces, system PATH only, no XTS overrides",
+      "stages": [
+        "stage2",
+        "stage3"
+      ],
+      "examples": [
+        "byte-set --no-alloc",
+        "nogc-inference --no-gc --incremental",
+        "task-tcp",
+        "when --feature trace",
+        "graphics-math --no-alloc --incremental",
+        "window --feature smoke"
+      ]
+    },
+    "rust": {
+      "passed": 117
+    },
+    "python": {
+      "passed": 39,
+      "skipped": [
+        "macOS codesigning",
+        "macOS seed replay"
+      ]
+    },
+    "node": {
+      "passed": 109,
+      "skipped": 0
+    },
+    "editor": {
+      "vscode": "1.151.1",
+      "extension": "0.1.89",
+      "test": "editors/vscode/test/standard-host.js",
+      "isolatedWorkspace": true,
+      "runs": [
+        "candidate compiler and isolated VSIX installation",
+        "installed user command symlink and installed VSIX files"
+      ],
+      "profiles": [
+        {
+          "enabled": false,
+          "hint": ": number",
+          "line": 5
+        },
+        {
+          "enabled": true,
+          "hint": ": f32",
+          "line": 3
+        },
+        {
+          "enabled": false,
+          "hint": ": number",
+          "line": 5
+        }
+      ],
+      "graphics": "f32, math, window, predicates and formatting",
+      "checks": [
+        "definition",
+        "type hints",
+        "feature selection",
+        "formatting",
+        "nogcContract",
+        "nogcInference",
+        "noGc",
+        "noAlloc",
+        "serveStream"
+      ]
+    },
+    "userInstallation": {
+      "version": "xtsc-windows-x64-v108-22cf950dcdc5",
+      "command": "~/.local/bin/xtsc.exe",
+      "pathEdited": false,
+      "sourcesMatched": 205,
+      "extensionFilesMatched": 11,
+      "extension": "static-ts.static-ts-vscode@0.1.89",
+      "smoke": [
+        "when",
+        "when --feature trace",
+        "when --feature trace --release",
+        "graphics-math --no-alloc --incremental",
+        "window --feature smoke"
+      ],
+      "interactiveExample": {
+        "build": "examples/window.xts --release --incremental --no-cache",
+        "input": "Posted mouse and key messages only to the sample process in a Windows desktop session",
+        "titlesAfterLeftClick": [
+          "XTS · x=123, y=45",
+          "XTS · x=638, y=294"
+        ],
+        "exitCodeAfterEscape": 0
+      }
+    }
+  }
+}

@@ -240,7 +240,7 @@
     },
     "types": {
       "name": "support.type.primitive.static-ts",
-      "match": "\\b(?:boolean|number|string|u8|u32|i32|usize|Ptr|Slice|MutSlice|Array|void|v_object|v_value)\\b"
+      "match": "\\b(?:boolean|number|f32|string|u8|u32|i32|usize|Ptr|Slice|MutSlice|Array|void|v_object|v_value)\\b"
     },
     "keywords": {
       "patterns": [
@@ -252,6 +252,14 @@
         {
           "name": "keyword.control.await.static-ts",
           "match": "(?<![\\w$.])\\bawait\\b(?=\\s|\\()"
+        },
+        {
+          "name": "keyword.control.when.static-ts",
+          "match": "(?<![\\w$.])\\bwhen\\b(?=\\s*\\([^;{}]*\\)\\s*\\{)"
+        },
+        {
+          "name": "constant.language.predicate.static-ts",
+          "match": "(?<![\\w$.])\\b(?:target\\.(?:windows|macos|linux|x64|arm64|wasm32)|build\\.(?:debug|release|noGc|noAlloc)|feature\\.[A-Za-z_][A-Za-z0-9_]*)\\b"
         },
         {
           "name": "keyword.control.switch.static-ts",

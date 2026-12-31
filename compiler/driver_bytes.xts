@@ -1,6 +1,6 @@
 import { Bytes, emptyBytes, appendByte, byteAt, appendAscii } from "./buffer.xts";
 import { cBytes, appendRange, pathSeparator } from "./loader.xts";
-import { isWindows } from "./host.xts";
+import { isWindows } from "./target.xts";
 import { free } from "./platform.xts";
 import { getenv } from "./driver_posix.xts";
 

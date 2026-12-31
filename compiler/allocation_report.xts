@@ -6,7 +6,8 @@ import { GcCheck, gcAllocate, gcReject, gcDestination } from "./no_gc.xts";
 import { Graph, moduleAt, writePath, isInternalLibrary } from "./loader.xts";
 import { nodeAt } from "./parser.xts";
 import { printDiagnosticSpan } from "./lexer.xts";
-import { isWindows, fileno } from "./host.xts";
+import { isWindows } from "./target.xts";
+import { fileno } from "./host.xts";
 import { fopen, fclose, dup, realloc, free, exit } from "./platform.xts";
 
 type Site = {

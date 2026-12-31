@@ -6,7 +6,7 @@ const { spawn } = require("node:child_process");
 const { readFile } = require("node:fs/promises");
 const vscode = require("vscode");
 const { CheckClient, CheckServerUnavailable } = require("./check-client");
-const { standardLibraryArguments, buildCompletionArguments, buildEditorQueryArguments, memberRange, parseCompletionItems, standardImportEdit } = require("./completions");
+const { queryOptions, standardLibraryArguments, buildCompletionArguments, buildEditorQueryArguments, memberRange, parseCompletionItems, standardImportEdit } = require("./completions");
 const { definitionRange, parseDefinitionTargets } = require("./definitions");
 
 const {
@@ -16,6 +16,7 @@ const {
   buildFormatArguments,
   buildLintArguments,
   formatCommand,
+  inactiveOffsets,
   parseCheckOutput,
   pathsEqual,
   resolveCheckPath,
@@ -30,6 +31,7 @@ let diagnosticCollection;
 let lintDiagnosticCollection;
 let outputChannel;
 let inlayHintsChanged;
+let inactiveDecoration;
 let checkClient;
 let nextCheckId = 0;
 let nextLintId = 0;
@@ -46,8 +48,16 @@ function activate(context) {
     vscode.window.createOutputChannel(OUTPUT_CHANNEL_NAME);
   inlayHintsChanged = new vscode.EventEmitter();
   checkClient = new CheckClient();
+  inactiveDecoration = vscode.window.createTextEditorDecorationType({ opacity: "0.55" });
 
   context.subscriptions.push(
+    inactiveDecoration,
+    vscode.window.onDidChangeVisibleTextEditors((editors) => {
+      for (const editor of editors) refreshInactive(editor);
+    }),
+    vscode.workspace.onDidChangeTextDocument(({ document }) => {
+      if (isStaticTsDocument(document)) refreshDocumentInactive(document);
+    }),
     diagnosticCollection,
     lintDiagnosticCollection,
     outputChannel,
@@ -105,6 +115,13 @@ function activate(context) {
       }
     }),
     vscode.workspace.onDidChangeConfiguration((event) => {
+      if (["staticTs.features", "staticTs.extraArgs", "staticTs.compilerPath"].some((key) => event.affectsConfiguration(key))) {
+        checkClient.dispose();
+        checkClient = new CheckClient();
+        for (const document of vscode.workspace.textDocuments) {
+          if (isStaticTsDocument(document) && !document.isDirty) void checkDocument(document, "configuration");
+        }
+      }
       if (event.affectsConfiguration("staticTs.inlayHints")) {
         inlayHintsChanged.fire();
       }
@@ -176,7 +193,8 @@ async function explainAllocations() {
   const config = getConfiguration(document);
   const workspace = workspaceForDocument(document);
   const compiler = resolveCompilerPath(config.compilerPath, workspace.folderPath);
-  const args = ["--explain-alloc", document.uri.fsPath, ...standardLibraryArguments(config.extraArgs)];
+  const args = ["--explain-alloc", document.uri.fsPath, ...standardLibraryArguments(config.extraArgs)
+    .filter((flag) => flag !== "--no-gc" && flag !== "--no-alloc")];
   outputChannel.show(true);
   outputChannel.appendLine(`[alloc] ${formatCommand(compiler.command, args)}`);
   try {
@@ -264,7 +282,7 @@ async function provideDocumentFormattingEdits(document, _options, token) {
   try {
     result = await runCompiler(
       compiler.command,
-      buildFormatArguments(),
+      [...buildFormatArguments(), ...configuration.conditions],
       workspace.cwd,
       { input: source, token },
     );
@@ -350,6 +368,7 @@ async function checkDocument(document, trigger, revealOutputOnError = false) {
     diagnosticUris: new Set(),
   };
   checksByDocument.set(documentKey, state);
+  refreshDocumentInactive(document);
   inlayHintsChanged.fire();
 
   if (document.uri.scheme !== "file") {
@@ -385,12 +404,13 @@ async function checkDocument(document, trigger, revealOutputOnError = false) {
   const startedAt = performance.now();
   let result;
   let transport = "one-shot";
-  if (!restricted && configuration.checkServer && configuration.extraArgs.length === 0) {
+  if (!restricted && configuration.checkServer && configuration.extraArgs.length === configuration.conditions.length) {
     try {
       result = await checkClient.check({
         command: compiler.command,
         cwd: workspace.cwd,
         filePath: document.uri.fsPath,
+        conditions: configuration.conditions,
       });
       transport = "server";
     } catch (error) {
@@ -470,6 +490,11 @@ async function checkDocument(document, trigger, revealOutputOnError = false) {
 
   state.checkedVersion = checkedVersion;
   state.hints = parsed.hints;
+  if (!document.isDirty && parsed.inactive?.length) {
+    state.inactive = inactiveOffsets(document.getText(), parsed.inactive).map(({ start, end }) =>
+      new vscode.Range(document.positionAt(start), document.positionAt(end)));
+  }
+  refreshDocumentInactive(document);
   state.diagnosticUris = applyDiagnostics(
     parsed.diagnostics,
     workspace.cwd,
@@ -516,7 +541,7 @@ async function lintDocument(document, trigger, revealOutputOnError = false) {
     configuration.compilerPath,
     workspace.folderPath,
   );
-  const argumentsList = buildLintArguments(document.uri.fsPath);
+  const argumentsList = [...buildLintArguments(document.uri.fsPath), ...configuration.conditions];
   outputChannel.appendLine(
     `[lint:${trigger}] ${formatCommand(compiler.command, argumentsList)}`,
   );
@@ -530,6 +555,7 @@ async function lintDocument(document, trigger, revealOutputOnError = false) {
         command: compiler.command,
         cwd: workspace.cwd,
         filePath: document.uri.fsPath,
+        conditions: configuration.conditions,
       });
       transport = "server";
     } catch (error) {
@@ -884,6 +910,20 @@ function clearPreviousDiagnostics(state) {
   }
 }
 
+function refreshInactive(editor) {
+  const { document } = editor;
+  if (!isStaticTsDocument(document)) return;
+  const state = checksByDocument.get(document.uri.toString());
+  const ranges = state?.checkedVersion === document.version && !document.isDirty ? state.inactive : [];
+  editor.setDecorations(inactiveDecoration, ranges || []);
+}
+
+function refreshDocumentInactive(document) {
+  for (const editor of vscode.window.visibleTextEditors) {
+    if (editor.document === document) refreshInactive(editor);
+  }
+}
+
 function forgetDocument(document) {
   const documentKey = document.uri.toString();
   const state = checksByDocument.get(documentKey);
@@ -908,13 +948,21 @@ function getConfiguration(document) {
     document.uri,
   );
 
+  const features = configuration.get("features", []);
+  const extraArgs = [
+    ...(Array.isArray(features) ? features.flatMap((name) => ["--feature", name]) : []),
+    ...configuration.get("extraArgs", []),
+  ];
   return {
     compilerPath: configuration.get("compilerPath", "xtsc"),
     checkOnSave: configuration.get("checkOnSave", true),
     lintOnSave: configuration.get("lintOnSave", true),
-    checkServer: configuration.get("checkServer", true),
+    // Allocation checks require the one-shot driver's whole-program analysis.
+    checkServer: configuration.get("checkServer", true)
+      && !extraArgs.some((arg) => arg === "--no-gc" || arg === "--no-alloc"),
     inlayHints: configuration.get("inlayHints", true),
-    extraArgs: configuration.get("extraArgs", []),
+    extraArgs,
+    conditions: queryOptions(extraArgs).conditions,
   };
 }
 

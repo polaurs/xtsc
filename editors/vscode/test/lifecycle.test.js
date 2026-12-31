@@ -377,6 +377,9 @@ if (mode === "definition") {
       },
       window: {
         activeTextEditor: undefined,
+        visibleTextEditors: [],
+        createTextEditorDecorationType() { return disposable(); },
+        onDidChangeVisibleTextEditors() { return disposable(); },
         createOutputChannel() {
           return outputChannel;
         },
@@ -385,6 +388,7 @@ if (mode === "definition") {
       },
       workspace: {
         textDocuments: [],
+        onDidChangeTextDocument() { return disposable(); },
         onDidOpenTextDocument() {
           return disposable();
         },
@@ -465,10 +469,12 @@ if (mode === "definition") {
         delete process.env.XTSC_DEFINITION_RESPONSE;
         vscode.workspace.textDocuments = [];
         settings.compilerPath = compilers.format;
+        settings.features = [];
         settings.extraArgs = [];
       });
 
       settings.compilerPath = compilers.definition;
+      settings.features = ["trace", "gpu"];
       settings.extraArgs = ["--release", "--std", "standard library/std.xts"];
       response([makeTarget(fs.realpathSync(entry.uri.fsPath), source.slice(0, name), "target")]);
       const local = await definitionProvider.provideDefinition(entry, cursor, cancellationToken());
@@ -476,7 +482,7 @@ if (mode === "definition") {
       assert.deepEqual(JSON.parse(fs.readFileSync(stdinLog, "utf8")), {
         input: source,
         args: ["--definition", String(Buffer.byteLength(source.slice(0, offset))), "--json", entry.uri.fsPath,
-          "--std", "standard library/std.xts"],
+          "--std", "standard library/std.xts", "--feature", "trace", "--feature", "gpu", "--release"],
       });
 
       const targetPath = path.join(root, "dependency.xts");

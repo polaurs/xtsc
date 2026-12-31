@@ -1,0 +1,42 @@
+// xtsc run examples/window.xts
+// Escape closes the window. A left click updates the title with the client position.
+// Add --feature smoke to exercise a hidden window and exit after the first frame.
+when (target.windows) {
+  import { math, window } from "std";
+
+  fn main(): i32 {
+    let visible = true;
+    when (feature.smoke) { visible = false; }
+    const options: window.Options = {
+      title: "XTS · click inside the window or press Escape",
+      width: 800,
+      height: 480,
+      visible: visible,
+      resizable: true
+    };
+    const w = window.open(options);
+    if (w == null) { return 1; }
+    const keys = window.keys();
+    const buttons = window.buttons();
+    while (window.wait(w, 16)) {
+      if (window.keyPressed(w, keys.escape)) { window.requestClose(w); }
+      if (window.mousePressed(w, buttons.left)) {
+        const cursor = math.vec2(window.mouseX(w) as f32, window.mouseY(w) as f32);
+        window.setTitle(w, `XTS · x=${cursor.x}, y=${cursor.y}`);
+      }
+      while (true) {
+        const event = window.nextEvent(w);
+        if (event == null) { break; }
+        if (event.kind == "resize") { std.println(`${event.width} × ${event.height}`); }
+      }
+      when (feature.smoke) {
+        std.println("window ok");
+        window.requestClose(w);
+      }
+    }
+    window.close(w);
+    return 0;
+  }
+} else {
+  fn main(): void { std.println("This example needs Windows."); }
+}

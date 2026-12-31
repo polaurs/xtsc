@@ -1,7 +1,8 @@
+import { validFeature, profileOption } from "./conditions.xts";
 import * as std from "std";
 import { Bytes, emptyBytes, appendByte, byteAt, matches } from "./buffer.xts";
 import { Span, Token, Tokens, Lexer, SourceInput, readSource, readStdin, quoteBytes, validUTF8 } from "./lexer.xts";
-import { ParsedSource, nodeAt, linkAt, tokenAt, parseSource, printSyntaxMessage, syntaxText } from "./parser.xts";
+import { disposeAst, ParsedSource, nodeAt, linkAt, tokenAt, parseForFormatting, whenHeader, printSyntaxMessage, syntaxText } from "./parser.xts";
 import { appendRange, cBytes, resolveInput, writePath } from "./loader.xts";
 import { calloc, free, memcmp, putchar } from "./platform.xts";
 import { realpath } from "./host.xts";
@@ -279,6 +280,23 @@ fn collectInlineSpacing(source: Bytes, file: ParsedSource, protectedLines: Ptr<u
       return { edits: nullPtr() as Ptr<SpacingEdit>, count: 0, error: 70 };
     }
     markSyntaxEdges(file, edges);
+    // Predicate operators are parsed separately from runtime expressions.
+    for (let i: usize = 0; i + 1 < tokens.length; i++) {
+      const token = tokenAt(tokens, i);
+      if (token.kind == 0 && token.span.end - token.span.start == 4
+          && tokenAt(tokens, i + 1).kind == 5 && whenHeader(file.lexer, i)) {
+        ptrWrite(ptrOffset(edges, i), 3);
+        let j = i + 1;
+        while (j < tokens.length && tokenAt(tokens, j).kind != 3) {
+          const kind = tokenAt(tokens, j).kind;
+          if (kind == 29 || kind == 30) {
+            ptrWrite(ptrOffset(edges, j - 1), 1);
+            ptrWrite(ptrOffset(edges, j), 1);
+          }
+          j++;
+        }
+      }
+    }
     let count: usize = 0;
     for (let index: usize = 0; index + 1 < tokens.length; index++) {
       const left = tokenAt(tokens, index);
@@ -286,6 +304,10 @@ fn collectInlineSpacing(source: Bytes, file: ParsedSource, protectedLines: Ptr<u
       if (right.kind == 33 || ptrRead(ptrOffset(protectedLines, right.span.line - 1)) != 0) { continue; }
       let rule = ptrRead(ptrOffset(edges, index));
       if (rule == 0 && (left.kind == 13 || right.kind == 13)) { rule = 1; }
+      if (left.kind == 4 && right.kind == 0
+          && matches({ data: ptrOffset(source.data, right.span.start), length: right.span.end - right.span.start, capacity: 0 }, "else")) {
+        rule = 3;
+      }
       let code: i32 = 4;
       if (rule == 0) { rule = punctuationSpacing(left.kind, right.kind); code = 7; }
       else if (rule == 2) { code = 6; }
@@ -308,8 +330,7 @@ fn disposeSyntax(file: ParsedSource): void {
       free(token.text.data);
     }
     free(file.lexer.tokens.data as Ptr<u8>);
-    free(file.ast.parser.nodes.data as Ptr<u8>);
-    free(file.ast.parser.links.data as Ptr<u8>);
+    disposeAst(file);
   });
 }
 
@@ -374,7 +395,7 @@ fn endPosition(source: Bytes, span: Span): Span {
 
 fn layoutSource(source: Bytes): Layout {
   unsafe(() => {
-    const file = parseSource(source, true);
+    const file = parseForFormatting(source);
     if (file.status != 0) {
       let span = file.ast.span;
       if (file.lexer.error != 0) { span = file.lexer.errorSpan; }
@@ -959,7 +980,7 @@ fn printLintJson(path: Ptr<u8>, source: Bytes, result: LintResult, parsed: Parse
 }
 
 fn parseForCommand(source: Bytes): ParsedSource {
-  unsafe(() => { return parseSource(source, true); });
+  unsafe(() => { return parseForFormatting(source); });
 }
 
 export fn runFormatCommand(): i32 {
@@ -971,6 +992,14 @@ export fn runFormatCommand(): i32 {
     let input: Bytes = emptyBytes();
     for (let index: usize = 2; index < count; index++) {
       const value = cBytes(argument(index));
+      if (profileOption(value) || matches(value, "--no-gc") || matches(value, "--no-alloc")) { continue; }
+      if (matches(value, "--feature")) {
+        index++;
+        if (index >= count || !validFeature(cBytes(argument(index)))) {
+          printErrorText("--feature requires an ASCII identifier\n"); return 2;
+        }
+        continue;
+      }
       if (matches(value, "--stdin")) { stdin = true; }
       else if (matches(value, "--check")) { check = true; }
       else if (matches(value, "-h") || matches(value, "--help")) {
@@ -1109,6 +1138,14 @@ export fn runLintCommand(): i32 {
     let input: Bytes = emptyBytes();
     for (let index: usize = 2; index < count; index++) {
       const value = cBytes(argument(index));
+      if (profileOption(value) || matches(value, "--no-gc") || matches(value, "--no-alloc")) { continue; }
+      if (matches(value, "--feature")) {
+        index++;
+        if (index >= count || !validFeature(cBytes(argument(index)))) {
+          printErrorText("--feature requires an ASCII identifier\n"); return 2;
+        }
+        continue;
+      }
       if (matches(value, "--json")) { json = true; }
       else if (matches(value, "-h") || matches(value, "--help")) {
         std.print("xtsc lint - report canonical formatting issues\n\nUsage: xtsc lint [--json] <input.xts>\n");

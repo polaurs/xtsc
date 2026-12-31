@@ -1,3 +1,4 @@
+import { firstInterned } from "./type_ids.xts";
 // The four nonzero call modes are a local owner, the caller's destination,
 // a private native writer into that destination, and a coroutine frame owner.
 // With no proof, use the original function and entry allocation.
@@ -21,7 +22,7 @@ fn slot(s: Scan, node: usize): Ptr<Use> {
 
 export fn bufferCarrier(types: TypeContext, id: usize): boolean {
   unsafe(() => {
-    if (id < 9) { return false; }
+    if (id < firstInterned()) { return false; }
     const ty = typeAt(types, id);
     if (ty.module != types.graph.bytesModule || (ty.kind != 13 && ty.kind != 14)) { return false; }
     const file = moduleAt(types.graph, ty.module).file;

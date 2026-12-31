@@ -1,3 +1,4 @@
+import { firstInterned } from "./type_ids.xts";
 // Editor-only reuse. The normal checker and native compilation never read a
 // previous session. Cached rows contain no pointers into a disposed TypeContext.
 import { Graph, moduleAt } from "./loader.xts";
@@ -186,7 +187,7 @@ export fn saveFunction(pass: Ptr<CheckPass>, types: TypeContext, module: usize, 
       const known = ptrRead(factsAt(types, module, index));
       if (known.inferred != 0 || (known.target != 0 && known.annotation != 0)) {
         // Only built-in IDs are stable across TypeContext instances.
-        if (known.inferred > 8 || known.annotation > 8) { usable = false; break; }
+        if (known.inferred >= firstInterned() || known.annotation >= firstInterned()) { usable = false; break; }
         pushFact(addressOf(state.next), { node: index, inferred: known.inferred, target: known.target,
           declaration: known.declaration, annotation: known.annotation });
       }

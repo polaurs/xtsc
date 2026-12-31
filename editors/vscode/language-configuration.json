@@ -81,6 +81,13 @@
       "`"
     ]
   ],
+  "onEnterRules": [
+    {
+      "beforeText": "^\\s*(?:}\\s*else\\s+)?when\\s*\\(.*\\)\\s*\\{\\s*$",
+      "afterText": "^\\s*\\}",
+      "action": { "indent": "indentOutdent" }
+    }
+  ],
   "indentationRules": {
     "increaseIndentPattern": "^.*\\{[^}\"']*$",
     "decreaseIndentPattern": "^\\s*\\}"

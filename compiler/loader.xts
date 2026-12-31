@@ -1,10 +1,12 @@
+import { scalarValue } from "./type_ids.xts";
 import * as std from "std";
 import { Bytes, emptyBytes, appendByte, byteAt, hashBytes, appendAscii, matches } from "./buffer.xts";
 import { namespaceIndex, namespaceBytes, namespaceCount, standardRoot, visibleBinding, sourceName } from "./standard.xts";
 import { Span, readSource, validUTF8, printDiagnosticSpan, quoteBytes } from "./lexer.xts";
 import { ParsedSource, ImportRef, parseSource, firstModuleItem, nextImport, printAstFields, printSyntaxDiagnostic, disposeParsedSource, nodeAt, tokenAt, linkAt, builtinTypeKind, collectionArity, collectionPair, specializeCollection } from "./parser.xts";
 import { malloc, calloc, realloc, free, exit, strlen, memcmp } from "./platform.xts";
-import { realpath, isRegularFile, fileLength, isWindows } from "./host.xts";
+import { isWindows } from "./target.xts";
+import { realpath, isRegularFile, fileLength } from "./host.xts";
 
 export type LoadedModule = { path: Bytes; file: ParsedSource; cursor: usize; pending: usize; memberCursor: usize; seen: Ptr<u8>; library: boolean; parent: usize; loading: boolean; reportErrors: boolean; borrowed: boolean; };
 export type Edge = { importer: usize; node: usize; target: usize; };
@@ -15,7 +17,7 @@ export type Graph = {
   libraryCount: usize; libraryModules: Ptr<usize>;
   // Fast paths for libraries with compiler intrinsics or a native runtime.
   active: usize; stdModule: usize; jsonModule: usize; collectModule: usize; bytesModule: usize; pathModule: usize; netModule: usize; osModule: usize; timeModule: usize;
-  fsModule: usize; httpModule: usize; stringsModule: usize; taskModule: usize; jwtModule: usize; profModule: usize;
+  fsModule: usize; httpModule: usize; stringsModule: usize; taskModule: usize; jwtModule: usize; profModule: usize; windowModule: usize;
 };
 export type LoadedProject = { graph: Graph; status: i32; };
 export type ResolvedInput = { path: Bytes; invalidExtension: boolean; };
@@ -330,7 +332,7 @@ export fn printlnScalar(file: ParsedSource, node: usize): usize {
     const input = nodeAt(file, param.typeNode).syntax;
     if (input.kind != "type" || input.arguments != 0) { return 0; }
     const scalar = builtinTypeKind(file, input.name);
-    if (scalar < 2 || scalar > 8) { return 0; }
+    if (!scalarValue(scalar)) { return 0; }
     return scalar;
   });
 }
@@ -383,7 +385,7 @@ export fn emptyGraph(): Graph {
       pathSlots: nullPtr() as Ptr<usize>, pathCapacity: 0, active: 0, stdModule: 0, jsonModule: 0,
       libraryCount: namespaceCount(), libraryModules: nullPtr() as Ptr<usize>,
       collectModule: 0, bytesModule: 0, pathModule: 0, netModule: 0, osModule: 0, timeModule: 0, fsModule: 0, httpModule: 0,
-      stringsModule: 0, taskModule: 0, jwtModule: 0, profModule: 0,
+      stringsModule: 0, taskModule: 0, jwtModule: 0, profModule: 0, windowModule: 0,
     };
   });
 }
@@ -732,6 +734,7 @@ fn identifyLibraries(graph: Graph, paths: Ptr<Bytes>): Graph {
       else if (matches(name, "strings")) { next.stringsModule = target; }
       else if (matches(name, "task")) { next.taskModule = target; }
       else if (matches(name, "time")) { next.timeModule = target; }
+      else if (matches(name, "window")) { next.windowModule = target; }
       free(name.data);
     }
     return next;
@@ -826,7 +829,7 @@ fn materializeCollect(graph: Graph): i32 {
   unsafe(() => {
     const target = graph.collectModule;
     if (target == 0) { return 0; }
-    let pairs: Array<boolean, 81>;
+    let pairs: Array<boolean, 288>;
     for (let i: usize = 0; i < pairs.length; i++) { pairs[i] = false; }
     for (let i: usize = 0; i < graph.edgeCount; i++) {
       const edge = ptrRead(ptrOffset(graph.edges, i));

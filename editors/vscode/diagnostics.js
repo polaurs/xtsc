@@ -54,7 +54,40 @@ function parseCheckOutput(source) {
     success: value.success,
     diagnostics,
     hints,
+    ...(value.inactive === undefined ? {} : { inactive: parseInactive(value.inactive) }),
   };
+}
+
+function parseInactive(ranges) {
+  if (!Array.isArray(ranges)) throw new CheckJsonError("invalid inactive ranges");
+  let previous = 0;
+  return ranges.map((range) => {
+    if (!Number.isSafeInteger(range?.start) || !Number.isSafeInteger(range?.end) ||
+        range.start < previous || range.end < range.start) {
+      throw new CheckJsonError("inactive byte ranges must be ordered and disjoint");
+    }
+    previous = range.end;
+    return { start: range.start, end: range.end };
+  });
+}
+
+// Compiler offsets count UTF-8 bytes. VS Code's positionAt expects UTF-16
+// code units. Decode each interval once, retaining the original CRLF pairs.
+function inactiveOffsets(source, ranges) {
+  if (!ranges?.length) return [];
+  const bytes = Buffer.from(source);
+  let byte = 0;
+  let offset = 0;
+  const positions = [];
+  for (const { start, end } of ranges) {
+    if (end > bytes.length || (bytes[start] & 0xc0) === 0x80 || (bytes[end] & 0xc0) === 0x80) return [];
+    offset += bytes.toString("utf8", byte, start).length;
+    const from = offset;
+    offset += bytes.toString("utf8", start, end).length;
+    if (from < offset) positions.push({ start: from, end: offset });
+    byte = end;
+  }
+  return positions;
 }
 
 function parseDiagnostic(value, index) {
@@ -372,6 +405,7 @@ module.exports = {
   buildLintArguments,
   expandWorkspaceFolder,
   formatCommand,
+  inactiveOffsets,
   parseCheckOutput,
   pathsEqual,
   resolveCheckPath,

@@ -8,17 +8,17 @@ import subprocess
 import tempfile
 
 from self_host import WINDOWS, build_environment, bundle_compilers, bundled_clang, native_toolchain
-from verify_collect import COLLECTION_PROBE_TEST, HELPERS, KEYS, PROGRAM, SET_IMPORT, VALUES, map_matrix, set_matrix
+from verify_collect import COLLECTION_PROBE_TEST, HELPERS, KEYS, PROGRAM, SET_IMPORT, map_matrix, map_values, set_matrix
 
 IMPORT = 'import { Map, Set } from "collect";\nimport * as std from "std";\n'
 
 
-def matrix():
+def matrix(values):
     lines = [IMPORT, 'fn main(): void {']
     output = []
     for key, literal in KEYS.items():
         text = 'item-界' if key == 'string' else literal
-        for value, (initial, updated) in VALUES.items():
+        for value, (initial, updated) in values.items():
             lines.append(f"""
   {{
     const m = new Map<{key}, {value}>();
@@ -140,6 +140,7 @@ def verify_sanitizers(bundle, compiler, root):
 
 
 def verify(bundle, sanitize):
+    values = map_values(bundle / "sources")
     order = [i for i in range(4096) if i % 3] + list(range(4095, -1, -3))
     expected = [n for i in order for n in (i, 42 if i == 2 else -i)] + order + order
     with tempfile.TemporaryDirectory(prefix="xts-order-") as directory:
@@ -168,8 +169,8 @@ def verify(bundle, sanitize):
 
             run(PROGRAM, "")
             layout(False)
-            run(*map_matrix())
-            run(*matrix())
+            run(*map_matrix(values))
+            run(*matrix(values))
             layout(True)
             run(STRESS, "".join(f"{n}\n" for n in expected))
             run(STRINGS, "\nempty\n短\0键\nold\nvery-long-key\nvalue-copied\nvery-long-key\nab\nprevious-value\n"
@@ -205,7 +206,7 @@ fn main(): void {
                 diagnostics = json.loads(result.stdout)["diagnostics"]
                 if result.returncode != 1 or len(diagnostics) != 1 or diagnostics[0]["line"] != 4:
                     raise ValueError(f"wrong diagnostic for {expr}: {diagnostics}")
-            print(f"Verified {compiler.parent.name}: 35 maps, 5 sets, growth, order, scope, callbacks and diagnostics")
+            print(f"Verified {compiler.parent.name}: {len(KEYS) * len(values)} maps, {len(KEYS)} sets, growth, order, scope, callbacks and diagnostics")
         if sanitize:
             verify_sanitizers(bundle, compilers[0], root)
 

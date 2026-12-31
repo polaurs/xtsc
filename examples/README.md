@@ -1,6 +1,21 @@
 # XTS 示例
 
-从仓库根目录执行。`xtsc` 指向本机已自举的编译器，例如下方路径。
+从仓库根目录执行。`xtsc` 指向本机已自举的编译器。
+
+## 条件编译和图形基础
+
+Windows x64 v108 [安装与验证](../bootstrap/README.md#windows-v108) · [使用说明](../docs/graphics.md)
+
+| 命令 | 预期结果 |
+| --- | --- |
+| `xtsc run examples/when.xts --feature trace` | Windows 调试构建打印 `windows` 和 `11`，加 `--release` 或去掉 `--feature trace` 时只打印 `11`。 |
+| `xtsc run examples/graphics-math.xts --no-alloc` | `f32`、`Vec3`、`Mat4` 的大小分别为 4、12、64 字节。向量长度为 5，变换后坐标为 (12, 3, 0)。 |
+| `xtsc run examples/window.xts` | 显示原生窗口，左键点击更新标题，调整大小打印客户区尺寸，按 Escape 或点击关闭按钮退出。 |
+| `xtsc run examples/window.xts --feature smoke` | 在 Windows 桌面会话中创建隐藏窗口，打印 `window ok` 后自动关闭。 |
+
+## 其他原生示例
+
+按本机自举目录替换下面的示意路径。
 
 ```sh
 xtsc=target/self-host/work-18-v66-candidate/stage2/xtsc

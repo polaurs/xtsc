@@ -1,8 +1,8 @@
 # XTS 项目状态
 
-更新于 2026-12-31。XTS 是面向系统编程的静态 TypeScript 方言。自举宿主包括 macOS arm64 和 Windows x64。两个宿主都可以从固定 Rust seed 离线恢复，也可以从同平台已验证的 stage2 自编。正式发布流程仍待切换。
+更新于 2027-01-01。XTS 是面向系统编程的静态 TypeScript 方言。自举宿主包括 macOS arm64 和 Windows x64。两个宿主都可以从固定 Rust seed 离线恢复，也可以从同平台已验证的 stage2 自编。正式发布流程仍待切换。
 
-[Windows x64 v104 候选包](../bootstrap/README.md#windows-x64) 已验证 stage2 与 stage3 产物一致、诊断及格式化、原生 `.exe`、`.obj`、`.dll` 和 C 头文件导出。文件、进程、时钟、异步任务、TCP、UDP 和 HTTP 的本机示例由 [Windows 验收脚本](../bootstrap/verify_windows.py) 覆盖。下文的 Darwin 缓存、POSIX 接口和 macOS 验收记录仍限于原宿主。
+[Windows x64 v108 候选包](../bootstrap/README.md#windows-v108) 已验证 stage2 与 stage3 产物一致、诊断及格式化、原生 `.exe`、`.obj`、`.dll` 和 C 头文件导出。文件、进程、时钟、异步任务、TCP、UDP 和 HTTP 的本机示例由 [Windows 验收脚本](../bootstrap/verify_windows.py) 覆盖。下文的 Darwin 缓存、POSIX 接口和 macOS 验收记录仍限于原宿主。
 
 devbox-k3s 的 Linux x86_64 验证以 v95-r1 为引导输入。Linux 自编两代产物一致，通过常驻检查、格式化、无动态分配样例、ELF 共享库、单工作线程 TCP 读等待和 HTTP 服务回环。当前使用整程序构建。 [Linux 构建与验收](../bootstrap/linux/README.md)
 
@@ -24,7 +24,7 @@ devbox-k3s 的 Linux x86_64 验证以 v95-r1 为引导输入。Linux 自编两�
 | 原生闭包 | 箭头可读写外层共享绑定并由函数返回。工厂各次调用和每次执行局部声明的存储独立。局部调用和已证明只借用回调的直接同步调用可用栈环境。共享变量是否放到栈上取决于全部相关闭包和取地址操作。 | [局部闭包](../examples/local-closure.xts) · [逃逸闭包](../examples/closures.xts) · [专项](../bootstrap/verify_local_closure.py) · [函数值规格](spec.md#29-原生函数值) |
 | 类型和组合 | `type` 声明按值复制的记录，以及字符串或布尔标签的判别联合，嵌套记录用字面量初始化。记录、联合和接口字段可标记 `readonly`。纯字段 `interface` 支持多个 `extends` 基接口，以声明顺序投影字段。接口仍能声明和继承方法签名，记录只能提供字段。判别联合支持不可变绑定收窄与穷尽 switch。标准库二态结果用 `.ok` 收窄，可写 `if result.ok { ... }`。原生 `class` 支持字符串、数值与布尔字段、构造器和直接实例方法。v22 支持类内联多层具名记录，叶子可为数值或布尔类型。读取坐标为值副本，对实例别名写入会更新同一玩家。分开构造的实例可独立修改，别名和函数返回值保留共享写入。 | [类内联坐标](../examples/player-position.xts) · [类字符串字段](../examples/Player.xts) · [组合设计](adr/0004-composition.md) · [引用类](../examples/Counter.xts) · [记录组合](../examples/composition.xts) · [接口验收](../bootstrap/verify_interface.py) · [switch 验收](../bootstrap/verify_switch.py) |
 | 空值和可选参数 | `T \| null` 接受显式空值。尾部 `value?: T` 省略时取 `null`。在非空分支可直接使用局部变量；`v!` 在空值处报告文件和行。可空标量传给 `std.println` 会打印其值或一行 `null`。 | [可选参数](../examples/nullable.xts) · [断言与打印](../examples/non-null.xts) · [可空类型专项](../bootstrap/verify_nullable.py) |
-| 标准库入口 | 默认可用 `std.println`、`std.json.parse` 等。支持 `import { collect, json, res, strings } from "std"`。14 个模块名全小写，函数和字段用小驼峰，类型用大驼峰。 | [规则与兼容范围](spec.md#标准库入口与大小写) · [示例](../examples/standard-library.xts) · [注册表扩展测试](../bootstrap/verify_standard_registry.py) |
+| 标准库入口 | 默认可用 `std.println`、`std.json.parse` 等。支持 `import { collect, json, res, strings } from "std"`。v108 的 16 个模块名全小写，函数和字段用小驼峰，类型用大驼峰。 | [规则与兼容范围](spec.md#标准库入口与大小写) · [示例](../examples/standard-library.xts) · [注册表扩展测试](../bootstrap/verify_standard_registry.py) |
 | 跨函数字符串 | 同步具名函数返回的临时模板、拼接和数字文本可直接写入调用方的局部存储。支持 XTS 跨模块调用及同步函数值转发。可能逃逸的结果保持原寿命。 | [设计](adr/0009-static-ownership-and-string-returns.md) · [示例](../examples/string-return.xts) · [验收](../bootstrap/verify_string_return.py) |
 | 字符串参数借用 | 逐形参判断同步长度读取和不可变别名转发，允许跨模块调用和已实例化泛型。保留行为不明的值沿用原寿命。 | [示例](../examples/string-borrow.xts) · [专项](../bootstrap/verify_string_borrow.py) |
 | 回调效果推导 | 要求 `nogc` 时验证具体实现和不可变别名。常驻检查可复用标量函数摘要，依赖变化后重新验证传递效果。 | [规则](spec.md#nogc-函数与回调契约) · [示例](../examples/nogc-inference.xts) · [专项](../bootstrap/verify_nogc_inference.py) |
@@ -37,9 +37,12 @@ devbox-k3s 的 Linux x86_64 验证以 v95-r1 为引导输入。Linux 自编两�
 | 局部存储 | 文件 `read` 和 `readAll` 生成的非逃逸缓冲区由协程帧持有，挂起期间保持有效。同步函数中的局部 Map 和 Set 可通过不可变别名使用，由原绑定统一释放。 | [设计](adr/0009-static-ownership-and-string-returns.md#v84-文件缓冲区与局部集合) · [文件](../examples/file.xts) · [集合](../examples/scoped-collections.xts) · [验收](../bootstrap/verify_scoped_storage.py) |
 | 静态分配说明 | `--explain-alloc` 显示存储、分配条件、释放规则和可定位的未证明引用。可选 `--json`。VS Code 可执行 `XTS: Explain Allocations`。 | [示例](../examples/explain-alloc.xts) · [协议](spec.md#静态分配说明) |
 | 运行时统计 | `prof.memory()` 读取进程 RSS 和本线程托管堆，`prof.gc()` 读取回收与停顿，`prof.resources()` 查询当前入口句柄。`--metrics` 在程序正常返回时向 stderr 写一行 JSON。 | [字段口径](spec.md#运行时统计-prof) · [示例](../examples/prof.xts) · [统计专项](../bootstrap/verify_prof.py) |
-| 原生 Map | 使用 `collect.Map`、`std.collect.Map` 或从 `"collect"` 具名导入。五种键和七种值可组成 35 个具体 Map 类型，`get` 缺键时返回 `null`。字符串键按 UTF-16 内容匹配，赋值和传参共享同一实例。能证明局部使用的实例可在退出作用域时释放桶和键。`forEach` 按插入顺序传入值和键。 | [多类型示例](../examples/typed-map.xts) · [标准库实现](../stdlib/collect.xts) · [集合专项](../bootstrap/verify_collect.py) |
+| 原生 Map | 使用 `collect.Map`、`std.collect.Map` 或从 `"collect"` 具名导入。五种键和八种值可组成 40 个具体 Map 类型，`get` 缺键时返回 `null`。字符串键按 UTF-16 内容匹配，赋值和传参共享同一实例。能证明局部使用的实例可在退出作用域时释放桶和键。`forEach` 按插入顺序传入值和键。 | [多类型示例](../examples/typed-map.xts) · [标准库实现](../stdlib/collect.xts) · [集合专项](../bootstrap/verify_collect.py) |
 | 原生 Set | 使用 `collect.Set`、`std.collect.Set` 或从 `"collect"` 具名导入，支持 Map 的五种键类型。重复加入只保留一个元素。`forEach` 按插入顺序访问元素，遍历期间增删会在回调返回时报错。引用别名共享修改，字符串按 UTF-16 内容比较。编译器可提前释放能证明局部使用的字符串和整数 Set。无字节集合遍历时，[`Set<u8>`](../examples/byte-set.xts) 使用内联成员位图。 | [示例](../examples/set.xts) · [集合专项](../bootstrap/verify_collect.py) |
-| 数值与字符串 | 支持 binary64 `number`、`u8`、`u32`、`i32`、`usize`、`boolean` 和 UTF-16 `string`。`as` 提供受检的精确数值转换：`u8`、`u32`、`i32` 可无损转为 `number`，`usize` 仅在不超过 `2^53` 时转为 `number`；整数之间检查符号与范围，`number` 转整数检查有限、整数及目标范围。整数支持位运算与移位，移位量越界时触发 trap。基本类型支持 `.toString()`、字符串 `+` 和模板插值，表达式按源码顺序求值。 | [位运算示例](../examples/bitwise.xts) · [标量生成](../compiler/c_scalar.xts) · [C 生成验收](../bootstrap/verify_codegen.py) |
+| 条件编译 | v106 提供模块和语句级 `when`，支持 `target`、`build` 和 `feature`，未选中导入不加载。 | [语法](spec.md#when-条件编译) · [示例](../examples/when.xts) |
+| 图形数学 | v107 增加 binary32 `f32` 和 `math` 模块，支持向量、矩阵、仿射变换、相机与投影。 | [约定](graphics.md#在-cpu-上变换坐标) · [示例](../examples/graphics-math.xts) |
+| 原生窗口 | v108 在 Windows x64 提供 `window`、非阻塞轮询与限时等待、键鼠帧状态及事件队列。其他宿主暂未提供窗口后端。 | [用法](graphics.md#驱动窗口和输入) · [示例](../examples/window.xts) |
+| 数值与字符串 | 支持 binary32 `f32`、binary64 `number`、`u8`、`u32`、`i32`、`usize`、`boolean` 和 UTF-16 `string`。`as f32` 按单精度舍入。其他转换遵守原有检查。`u8`、`u32`、`i32` 可无损转为 `number`，`usize` 仅在不超过 `2^53` 时转为 `number`；整数之间检查符号与范围，`number` 转整数检查有限、整数及目标范围。整数支持位运算与移位，移位量越界时触发 trap。基本类型支持 `.toString()`、字符串 `+` 和模板插值，表达式按源码顺序求值。 | [位运算示例](../examples/bitwise.xts) · [标量生成](../compiler/c_scalar.xts) · [C 生成验收](../bootstrap/verify_codegen.py) |
 | JSON | 原生 `json.stringify` 支持类、记录、标量容器和[字符串键 Map](../examples/map-json.xts)。`parse` 返回判别联合，容器按需访问。 | [JSON 规格](spec.md#25-json-标准模块) · [OC 示例](../examples/json.xts) · [JSON 专项](../bootstrap/verify_json.py) |
 | TCP | `net` 在 macOS arm64 和 Windows x64 提供同步 IPv4 和 IPv6 TCP。支持监听、连接、接受连接、按字节数读写、EOF 和关闭。句柄由同一运行库实例的当前线程入口持有，入口正常返回时清理仍打开的套接字。 | [IPv6 回环](../examples/net-ipv6-loopback.xts) · [IPv4 回环](../examples/net-loopback.xts) · [接口规格](spec.md#28-原生-tcp-标准模块) |
 | UDP | `net` 在 macOS arm64 和 Windows x64 提供同步 IPv4 和 IPv6 UDP。支持绑定、发送和单条接收，返回来源、已写入字节数及截断状态。空报文和零接收容量仍有明确的报文边界。IPv6 来源地址按值返回，可直接用于回包。 | [IPv6 回环](../examples/net-udp-ipv6-loopback.xts) · [IPv4 回环](../examples/net-udp-loopback.xts) · [接口规格](spec.md#210-原生-udp-数据报) |
@@ -77,17 +80,23 @@ devbox-k3s 的 Linux x86_64 验证以 v95-r1 为引导输入。Linux 自编两�
 
 ## 当前自举包和复现
 
+Windows x64 当前便携包为 **`dist/xtsc-windows-x64-v108.zip`**。解压后运行 `stage2/xtsc.exe`。固定 seed 和 v104 stage2 两条引导路径的 205 项源码输入一致，源码摘要以 `22cf950dcdc5` 开头。四份编译器的 SHA-256 均以 `be2c55afc5f8` 开头，C、头文件和正反例诊断一致。[复现与安装](../bootstrap/README.md#windows-v108) · [完整验收记录](../bootstrap/results/2027-01-01-windows-x64-v108.json)
+
+整程序和分模块各构建 90 个示例并核对 46 个运行输出。分模块的无缓存、冷缓存、热缓存 PE 全部逐字节一致。两代都通过 [`when`](../bootstrap/verify_when.py)、[图形数学](../bootstrap/verify_graphics_math.py)和 [Win32 窗口](../bootstrap/verify_window.py)专项。实测真实 HWND 的显示与隐藏，键鼠由测试程序向自己的窗口投递消息。尚未验证物理输入和 GPU 绘制。
+
+Windows 当前用户已安装 v108 和 VS Code 扩展 0.1.89。Rust 117 项、Python 39 项和 Node 109 项通过，Python 另有 2 项 macOS 专项跳过。VS Code 1.151.1 在临时工作区分别验证候选包和用户安装，切换 feature 后补全、提示与定义跳转符合预期。[安装记录](../work/work-19.md#windows-v106-v108)
+
 v105 的[有界整数容器实验](adr/0005-collections.md#v105-有界整数容器实验)在 [macOS arm64](../bootstrap/results/2026-12-29-macos-arm64-v105-layouts.json) 和 [Windows x64](../bootstrap/results/2026-12-31-windows-x64-v105-layouts.json) 分别以 v104-r1、v104 生成的哈希表作对照。两端的 C 探针、14 组输入与 95 个组合的存储记账一致。`collect` 公开接口和自举基线保持不变。
 
 Windows v104 另用自举检查报告里的 11,577 条调用记录做[反向索引实验](adr/0005-collections.md#编译器调用点反向索引)。连续声明编号下 DenseMap 比 Map 建表快 3.41 倍，专用数组在该任务的建表和链头查询中最快。直接使用字节偏移时，DenseMap 的后备存储约为 Map 的 200 倍。两代通过越界、失败注入、ASan 和 UBSan 验证。原型仅在 `bench/` 内使用。[逐轮结果](../bootstrap/results/2026-12-31-windows-x64-v105-references.json)
 
 Windows x64 的[离线恢复包](../bootstrap/README.md#windows-离线恢复)位于 `dist/xtsc-windows-x64-recovery-v1-r2/xtsc-windows-x64-recovery-kit.zip`。默认 seed 为静态链接 C 运行库的 `seed-windows-x64-v1-r2`。在没有预编译副本的临时目录从 65 份归档源码重建 Rust seed，完整 EXE 摘要与六份基准输出均一致。以固定 seed、incremental-r3 的 stage2 和恢复出的 stage2 分别引导，六份 stage2、stage3 编译器及其 C、头文件和诊断一致。三次引导的 PATH 仅含 Windows 系统目录。本次在同一台 Windows x64 机器上验收，独立宿主与 CI 待验证。[对照记录](../bootstrap/results/2026-12-12-windows-x64-recovery.json)
 
-Windows x64 当前便携包为 **`dist/xtsc-windows-x64-v104.zip`**，解压后使用 `stage2/xtsc.exe`。固定 seed 与 fs-directory 版 stage2 的 196 项源码输入一致，四份编译器摘要均以 `1256cf00ffe5` 开头。整程序和分模块各构建 87 个示例、核对 44 个输出。分模块的禁用缓存、冷缓存和热缓存 PE 全部逐字节一致。仓库外中文与空格路径下，两代均可用包内工具链运行字节位图、`nogc` 推导和 TCP 任务示例。[复现命令](../bootstrap/README.md#windows-标准库入口和命名) · [验收与摘要](../bootstrap/results/2026-12-31-windows-x64-v104.json)
+Windows x64 之前的 **`dist/xtsc-windows-x64-v104.zip`** 已验收，解压后使用 `stage2/xtsc.exe`。固定 seed 与 fs-directory 版 stage2 的 196 项源码输入一致，四份编译器摘要均以 `1256cf00ffe5` 开头。整程序和分模块各构建 87 个示例、核对 44 个输出。分模块的禁用缓存、冷缓存和热缓存 PE 全部逐字节一致。仓库外中文与空格路径下，两代均可用包内工具链运行字节位图、`nogc` 推导和 TCP 任务示例。[复现命令](../bootstrap/README.md#windows-标准库入口和命名) · [验收与摘要](../bootstrap/results/2026-12-31-windows-x64-v104.json)
 
-Windows 本机通过文件流、目录联接、工作池 I/O、HTTP 字段借用、流式请求体和 `Set<u8>` 等专项。Rust 117 项通过，Python 35 项通过、跳过 2 项 macOS 专项，Node 105 项通过，含单独复跑的链接用例。扩展 0.1.88 在隔离的 VS Code 1.151.1 宿主通过补全、定义跳转及 `--no-gc`、`--no-alloc` 检查。[工作记录](../work/work-19.md#windows-v104-原生验收)
+Windows v104 本机通过文件流、目录联接、工作池 I/O、HTTP 字段借用、流式请求体和 `Set<u8>` 等专项。Rust 117 项通过，Python 35 项通过、跳过 2 项 macOS 专项，Node 105 项通过，含单独复跑的链接用例。扩展 0.1.88 在隔离的 VS Code 1.151.1 宿主通过补全、定义跳转及 `--no-gc`、`--no-alloc` 检查。[工作记录](../work/work-19.md#windows-v104-原生验收)
 
-上一版 `dist/xtsc-windows-x64-fs-directory.zip` 验证了安全目录枚举。固定 seed 和上一版 stage2 引导时，149 份源码输入一致，四份编译器产物相同。整程序与分模块各构建 60 个示例，核对 25 个输出。VS Code 0.1.64 已验证两种高层目录枚举签名的补全与定义跳转。[复现命令](../bootstrap/README.md#windows-标准库入口和命名) · [验收记录](../work/work-19.md#windows-安全目录枚举)
+早期 `dist/xtsc-windows-x64-fs-directory.zip` 验证了安全目录枚举。固定 seed 和上一版 stage2 引导时，149 份源码输入一致，四份编译器产物相同。整程序与分模块各构建 60 个示例，核对 25 个输出。VS Code 0.1.64 已验证两种高层目录枚举签名的补全与定义跳转。[复现命令](../bootstrap/README.md#windows-标准库入口和命名) · [验收记录](../work/work-19.md#windows-安全目录枚举)
 
 `dist/xtsc-windows-x64-fs-bytes.zip` 验证了二进制文件读写。固定 seed 和上一版 stage2 的 147 份输入及四份编译器产物相同。整程序与分模块各构建 58 个示例，核对 23 个输出。VS Code 0.1.62 已在隔离宿主验证二进制文件接口。[复现命令](../bootstrap/README.md#windows-标准库入口和命名) · [验收记录](../work/work-19.md#二进制文件读写)
 

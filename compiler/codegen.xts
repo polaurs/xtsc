@@ -1,3 +1,4 @@
+import { firstInterned, f32Id, floating, scalarValue } from "./type_ids.xts";
 import { EffectPass, restoreEffects, saveEffects } from "./effect_reuse.xts";
 import * as std from "std";
 import { Bytes, byteAt, emptyBytes, hashBytes, matches } from "./buffer.xts";
@@ -20,7 +21,8 @@ import { checkProjectTypes, writeCheckSuccess, fileAggregateKind, tagField, inli
 import { printCType, printUnsignedLimit, printFloatLimit, printBitWidth, emitScalarRuntime, emitTextRuntime } from "./c_scalar.xts";
 import { signatureStatus, printExportName, printCIdentifier, printFieldName, printModulePath, collectExportTypes, hasAmbiguousRecordNames, declarationConflict, printInterface, isGenericAggregate, startTypeNames, printTypeNameKey } from "./c_abi.xts";
 import { putchar, fflush, ferror, clearerr, dup, dup2, close, exit, calloc, realloc, free, memcmp } from "./platform.xts";
-import { fpurge, stdoutStream, isWindows } from "./host.xts";
+import { isWindows } from "./target.xts";
+import { fpurge, stdoutStream } from "./host.xts";
 
 type RuntimeUses = { prof: boolean; metrics: boolean; format: boolean; allocation: boolean; objects: boolean; collections: boolean; orderedCollections: boolean; collectionUses: Ptr<u8>; jsonEncode: boolean; jsonRead: boolean; arrows: boolean; callbacks: boolean; closures: boolean; asynchronous: boolean; asyncTcp: boolean; httpFetch: boolean; httpServerText: boolean; stringTools: boolean; pathTools: boolean; byteTools: boolean; fsText: boolean; fsBytes: boolean; stringPaths: boolean; fsStat: boolean; fsStreams: boolean; fileBuffer: boolean; asyncFiles: boolean; osContext: boolean; vObject: boolean; parallel: boolean; };
 type Callable = { ordinal: usize; lastUse: usize; };
@@ -191,7 +193,13 @@ fn nativeSymbol(file: ParsedSource, name: usize, linkName: usize): Bytes {
 }
 
 // Only trusted libraries can bind to static functions in their runtime unit.
-fn isPrivateStringPrimitive(graph: Graph, module: usize, symbol: Bytes): boolean {
+fn isPrivateRuntimePrimitive(graph: Graph, module: usize, symbol: Bytes): boolean {
+  if (module == 0) { return false; }
+  if (module == graph.windowModule && isWindows()) {
+    unsafe(() => {
+      return symbol.length >= 11 && matches({ data: symbol.data, length: 11, capacity: 0 }, "xts_window_");
+    });
+  }
   if (module != graph.stringsModule && module != graph.pathModule && module != graph.bytesModule) { return false; }
   let length: usize = 9;
   if (module == graph.bytesModule) { length = 10; }
@@ -253,7 +261,7 @@ fn validateNative(state: Emitter, node: usize, name: usize, linkName: usize): bo
 }
 
 fn supportedType(types: TypeContext, id: usize): boolean {
-  if (id < 9) { return true; }
+  if (id < firstInterned()) { return true; }
   unsafe(() => {
     const layout = typeAt(types, id);
     if (layout.kind == 9) {
@@ -262,7 +270,7 @@ fn supportedType(types: TypeContext, id: usize): boolean {
       return (pointee.kind > 1 && pointee.kind < 9) || pointee.kind >= 13;
     }
     if (layout.kind >= 13) { return true; }
-    return layout.kind >= 10 && layout.kind <= 12 && layout.element > 1 && layout.element < 9;
+    return layout.kind >= 10 && layout.kind <= 12 && layout.element > 1 && layout.element < firstInterned();
   });
 }
 
@@ -419,9 +427,9 @@ fn validateModule(state: Emitter, textRuntime: Ptr<RuntimeUses>): boolean {
       if (!supportedType(state.types, id)) {
         report(state, node, "unsupported_c_type", "value type is outside this C emitter slice"); return false;
       }
-      if (!text.callbacks && known.target != 0 && id >= 9 && typeAt(state.types, id).kind == 19
+      if (!text.callbacks && known.target != 0 && id >= firstInterned() && typeAt(state.types, id).kind == 19
       && (syntax.kind == "identifier" || syntax.kind == "member")) { text.callbacks = true; }
-      if (id >= 9 && !text.vObject) {
+      if (id >= firstInterned() && !text.vObject) {
         const valueKind = typeAt(state.types, id).kind;
         if (valueKind == 20 || valueKind == 21) {
           text.vObject = true;
@@ -477,7 +485,7 @@ fn validateModule(state: Emitter, textRuntime: Ptr<RuntimeUses>): boolean {
           const target = nodeAt(state.file, call.declaration).syntax;
           if (target.kind == "function" && target.body == 0) {
             const symbol = nativeSymbol(state.file, target.name, target.linkName);
-            if (isPrivateStringPrimitive(state.types.graph, call.target, symbol)) {
+            if (isPrivateRuntimePrimitive(state.types.graph, call.target, symbol)) {
               if (call.target == state.types.graph.pathModule) { text.pathTools = true; }
               else if (call.target == state.types.graph.bytesModule) { text.byteTools = true; }
               else { text.stringTools = true; }
@@ -758,7 +766,7 @@ fn emitType(state: Emitter, id: usize): void {
       base = layout.element;
       layout = typeAt(state.types, base);
     }
-    if (base < 9) { printCType(base); }
+    if (base < firstInterned()) { printCType(base); }
     else if (layout.kind == 18) { std.print("bool"); }
     else if (layout.kind == 20) { std.print("xts_v_object *"); }
     else if (layout.kind == 21) { std.print("xts_v_value"); }
@@ -1229,7 +1237,7 @@ fn endIntegerOperation(state: Emitter, typeId: usize, op: u8, span: Span): void 
 fn emitArithmetic(state: Emitter, typeId: usize, op: u8, left: usize, right: usize,
     negate: boolean, span: Span): void {
   unsafe(() => {
-    if (typeId == 3) {
+    if (floating(typeId)) {
       if (negate) { std.print("-"); temp(right); }
       else if (op == 37) { std.print("xts_number_rem("); temp(left); std.print(", "); temp(right); std.print(")"); }
       else { temp(left); std.print(" "); putchar(op as i32); std.print(" "); temp(right); }
@@ -1365,6 +1373,14 @@ fn emitCast(state: Emitter, node: usize, value: usize, span: Span): void {
       temp(value); sourceLocation(state, span); std.print(");\n");
       return;
     }
+    if (to == f32Id()) {
+      if (from == 3) {
+        std.print("xts_to_f32("); temp(value); sourceLocation(state, span); std.print(");\n");
+      } else {
+        std.print("(float)"); temp(value); std.print(";\n");
+      }
+      return;
+    }
     if (to == 3) {
       if (from == 8) {
         std.print("xts_usize_to_number("); temp(value);
@@ -1376,7 +1392,7 @@ fn emitCast(state: Emitter, node: usize, value: usize, span: Span): void {
     }
     std.print("("); emitType(state, to); std.print(")");
     if (typeAt(state.types, to).kind == 9) { temp(value); std.print(";\n"); return; }
-    if (from == 3) {
+    if (floating(from)) {
       std.print("xts_float_cast("); temp(value); std.print(", ");
       if (to == 7) { std.print("-2147483648.0"); } else { std.print("0.0"); }
       std.print(", "); printFloatLimit(to);
@@ -1394,14 +1410,14 @@ fn emitStringText(state: Emitter, value: usize, span: Span, result: boolean): vo
     if (id == 4) { temp(value); }
     else if (id == 2) { std.print("xts_bool_text("); temp(value); std.print(")"); }
     else {
-      if (id == 3) { std.print("xts_number_text("); }
+      if (floating(id)) { std.print("xts_number_text("); }
       else if (id == 7) { std.print("xts_i32_text("); }
       else { std.print("xts_integer_text("); }
       temp(value);
-      if (id != 3 && id != 7) { std.print(", false"); }
+      if (!floating(id) && id != 7) { std.print(", false"); }
       if (result) { std.print(", xts_result->buffer"); }
       else { std.print(", (uint16_t[XTS_TEXT_CAPACITY]){0}"); }
-      if (id == 3) { sourceLocation(state, span); }
+      if (floating(id)) { sourceLocation(state, span); }
       std.print(")");
     }
   });
@@ -1793,7 +1809,7 @@ fn candidateStorage(state: Emitter, node: usize): u8 {
       let stored = facts(state, syntax.value).annotation;
       const layout = typeAt(state.types, stored);
       if (layout.kind == 17) { stored = layout.element; }
-      if (stored < 2 || stored > 8) { return 0; }
+      if (!scalarValue(stored)) { return 0; }
       count++; field = entry.next;
     }
     return 3;
@@ -1999,7 +2015,7 @@ fn emitBorrowedNumberText(state: Emitter, argument: usize): boolean {
   });
 }
 
-fn numberTextType(id: usize): boolean { return id == 3 || (id >= 5 && id <= 8); }
+fn numberTextType(id: usize): boolean { return floating(id) || (id >= 5 && id <= 8); }
 
 fn textBound(state: Emitter, node: usize): usize {
   unsafe(() => {
@@ -2266,7 +2282,7 @@ fn checkGcCall(state: Emitter, node: usize, call: NodeFacts, storage: i32): void
     }
     // A specialized table insertion may be emitted directly into a scoped
     // table. Validate it where the receiver's actual storage is known.
-    if (call.target == state.types.graph.collectModule && info.annotation >= 9) {
+    if (call.target == state.types.graph.collectModule && info.annotation >= firstInterned()) {
       const forward = forwardedCollectionCall(state, info.annotation, call.target, call.declaration, file);
       if (forward != 0) {
         const operation = ptrRead(factsAt(state.types, call.target, forward - 1)).intrinsic;
@@ -2326,7 +2342,7 @@ fn explainCall(state: Emitter, node: usize, inner: usize, storage: i32): void {
       }
       if (info.stringResult || info.bufferResult || info.recordMask != 0) { destination = true; }
       if (!destination && isInternalLibrary(state.types.graph, call.target)
-      && !(info.annotation >= 9 && isBuiltinCollection(state.types, info.annotation))) {
+      && !(info.annotation >= firstInterned() && isBuiltinCollection(state.types, info.annotation))) {
         note(state.trace, inner, "library-call", "unknown", "unknown", "unknown", "Library implementation is outside the user module report.");
       }
     }
@@ -2375,7 +2391,7 @@ fn emitCall(state: Emitter, node: usize, inner: usize, callee: usize, first: usi
       std.print("xts_string "); temp(node); std.print(";\n{ xts_json_writer w;\nxts_json_begin(&w");
       sourceLocation(state, span); std.print(");\n");
       jsonWriterName(state, id); std.print("(&w, ");
-      if (id >= 9) { std.print("&"); }
+      if (id >= firstInterned()) { std.print("&"); }
       temp(argument); std.print(");\n");
       temp(node); std.print(" = xts_json_finish(&w);\n}\n");
       return;
@@ -2411,7 +2427,7 @@ fn emitCall(state: Emitter, node: usize, inner: usize, callee: usize, first: usi
     const file = moduleAt(state.types.graph, call.target).file;
     const target = nodeAt(file, call.declaration).syntax;
     const owner = ptrRead(factsAt(state.types, call.target, call.declaration)).annotation;
-    const method = owner >= 9 && typeAt(state.types, owner).kind == 16;
+    const method = owner >= firstInterned() && typeAt(state.types, owner).kind == 16;
     let receiver: usize = 0;
     let forward: usize = 0;
     if (method) {
@@ -2487,7 +2503,7 @@ fn emitCall(state: Emitter, node: usize, inner: usize, callee: usize, first: usi
     else if (target.kind == "function" && target.body == 0
         && !(call.target == state.types.graph.httpModule && isHttpView(file, call.declaration))) {
       const symbol = nativeSymbol(file, target.name, target.linkName);
-      if (isPrivateStringPrimitive(state.types.graph, call.target, symbol)) { emitSymbolBytes(symbol); }
+      if (isPrivateRuntimePrimitive(state.types.graph, call.target, symbol)) { emitSymbolBytes(symbol); }
       else { emitNativeName(symbol); }
     }
     else { functionName(state, call.target, call.declaration); }
@@ -3093,7 +3109,10 @@ fn emitExpression(state: Emitter, node: usize): void {
       if (syntax.kind == "index") { prepareIndex(state, node, syntax.base, syntax.index, source.span); }
       tempStart(state, node);
       if (syntax.kind == "null" || syntax.kind == "undefined") { std.print("{0}"); }
-      else if (syntax.kind == "number") { emitNumber(state, source.span, syntax.value); }
+      else if (syntax.kind == "number") {
+        emitNumber(state, source.span, syntax.value);
+        if (facts(state, node).annotation == f32Id()) { std.print("f"); }
+      }
       else if (syntax.kind == "boolean") { std.print(syntax.value); }
       else if (syntax.kind == "identifier") { emitLocal(state, node); }
       else if (syntax.kind == "this") { std.print("xts_self"); }
@@ -3108,7 +3127,7 @@ fn emitExpression(state: Emitter, node: usize): void {
 // The mark never spans an await or an event-loop turn.
 fn resourceKind(state: Emitter, id: usize): i32 {
   unsafe(() => {
-    if (id < 9 || !state.text.fsStreams || state.module == state.types.graph.fsModule) { return 0; }
+    if (id < firstInterned() || !state.text.fsStreams || state.module == state.types.graph.fsModule) { return 0; }
     const kind = fileAggregateKind(state.types, id);
     if (kind == 1 || kind == 2 || kind == 6 || kind == 7) { return kind; }
     return 0;
@@ -3627,7 +3646,7 @@ fn emitStatementBody(state: Emitter, node: usize): void {
       if (asyncFrameSlot(state, node + 1)) {
         if (!ptrIsNull(state.trace.report)) {
           const id = localType(state, node + 1);
-          if (id >= 9 && typeAt(state.types, id).kind == 12) {
+          if (id >= firstInterned() && typeAt(state.types, id).kind == 12) {
             if (ptrRead(ptrOffset(state.asyncSlots, node)) > 2) {
               note(state.trace, node, "array", "reused-frame", "none", "frame", "An earlier array of the same type is no longer live.");
             } else {
@@ -3638,7 +3657,7 @@ fn emitStatementBody(state: Emitter, node: usize): void {
         if (syntax.initializer != 0) { emitValueFor(state, syntax.initializer - 1); }
         localSlot(state, node + 1); std.print(" = ");
         if (syntax.initializer != 0) { valueRef(state, syntax.initializer - 1); }
-        else if (localType(state, node + 1) >= 9) {
+        else if (localType(state, node + 1) >= firstInterned()) {
           std.print("("); emitType(state, localType(state, node + 1)); std.print("){0}");
         } else { std.print("0"); }
         std.print(";\n");
@@ -3980,7 +3999,7 @@ fn emitFunction(state: Emitter, node: usize, mode: i32): void {
       std.print(".data + start : "); localName(data.node + 1); std.print(".data, .length = end - start };\n}\n");
       return;
     }
-    if (syntax.body == 0 && isPrivateStringPrimitive(state.types.graph, state.module, nativeSymbol(state.file, syntax.name, syntax.linkName))) { return; }
+    if (syntax.body == 0 && isPrivateRuntimePrimitive(state.types.graph, state.module, nativeSymbol(state.file, syntax.name, syntax.linkName))) { return; }
     if (syntax.asynchronous) {
       if (state.module != 1 || !isMain(state.file, syntax.name)) {
         emitAsyncFunction(state, node, syntax.parameters, syntax.body - 1, mode, syntax.exported);
@@ -4192,7 +4211,7 @@ fn pushLayout(state: Emitter, uses: UnitUses, id: usize, depth: usize): usize {
     let base = id;
     let type = typeAt(state.types, base);
     while (type.kind == 9) { base = type.element; type = typeAt(state.types, base); }
-    if (base < 9 || type.kind == 18 || type.kind == 20 || type.kind == 21 || type.kind == 22) { return depth; }
+    if (base < firstInterned() || type.kind == 18 || type.kind == 20 || type.kind == 21 || type.kind == 22) { return depth; }
     if (type.kind == 19) { base = callbackLayout(state.types, base); }
     const mark = ptrOffset(uses.marks, base);
     const phase = ptrRead(mark);
@@ -4377,7 +4396,7 @@ type JsonWriters = { marks: Ptr<u8>; ids: Ptr<usize>; count: usize; dynamicValue
 
 fn addJsonWriter(writers: Ptr<JsonWriters>, id: usize): void {
   unsafe(() => {
-    if (id < 9) { return; }
+    if (id < firstInterned()) { return; }
     let next = ptrRead(writers);
     const mark = ptrOffset(next.marks, id);
     if (ptrRead(mark) != 0) { return; }
@@ -4401,7 +4420,7 @@ fn jsonWriters(root: Emitter, first: usize, last: usize): JsonWriters {
   unsafe(() => {
     let writers: JsonWriters = { marks: nullPtr(), ids: nullPtr() as Ptr<usize>, count: 0, dynamicValue: false };
     if (!root.text.jsonEncode) { return writers; }
-    const count = root.types.count + 9;
+    const count = root.types.count + firstInterned();
     writers.marks = calloc(count, 1);
     writers.ids = calloc(count, sizeOf(count)) as Ptr<usize>;
     if (ptrIsNull(writers.marks) || ptrIsNull(writers.ids)) { exit(70); }
@@ -4442,10 +4461,10 @@ fn jsonWriterName(state: Emitter, id: usize): void {
   unsafe(() => {
     std.print("xts_json_write_");
     if (id == 2) { std.print("boolean"); }
-    else if (id == 3) { std.print("number"); }
+    else if (floating(id)) { std.print("number"); }
     else if (id == 4) { std.print("string"); }
     else if (id == 7) { std.print("i32"); }
-    else if (id < 9) { std.print("unsigned"); }
+    else if (id < firstInterned()) { std.print("unsigned"); }
     else { std.print("type_"); typeName(state, id); }
   });
 }
@@ -4465,7 +4484,7 @@ fn emitJsonRecord(state: Emitter, layout: TypeEntry): void {
         if (cursor != first) { std.print(","); }
         std.print("\\\""); emitSymbolBytes(tokenName(file, field.name)); std.print("\\\":\");\n");
         jsonWriterName(state, id); std.print("(w, ");
-        if (id >= 9) { std.print("&"); }
+        if (id >= firstInterned()) { std.print("&"); }
         if (layout.kind == 16) { std.print("(*v)->"); } else { std.print("v->"); }
         printFieldNodeName(file, link.node); std.print(");\n");
       }
@@ -4541,7 +4560,7 @@ fn emitJsonWriters(state: Emitter, writers: JsonWriters): void {
           jsonWriterName(state, layout.element); std.print("(w, ");
           if (nullableReference(state.types, layout)) { std.print("v"); }
           else {
-            if (layout.element >= 9) { std.print("&"); }
+            if (layout.element >= firstInterned()) { std.print("&"); }
             std.print("v->value");
           }
           std.print("); } else { xts_json_ascii(w, \"null\"); }\n");
@@ -4567,7 +4586,7 @@ fn markSignatureTag(state: Emitter, tags: Ptr<u8>, id: usize): void {
 
 fn layoutScratch(root: Emitter): UnitUses {
   unsafe(() => {
-    const slots = root.types.count + 9;
+    const slots = root.types.count + firstInterned();
     const frame: LayoutFrame = { id: 0, variant: 0, field: 0 };
     const uses: UnitUses = { marks: calloc(slots, sizeOf(slots)) as Ptr<usize>,
       stack: calloc(root.types.count, sizeOf(frame)) as Ptr<LayoutFrame>,
@@ -4577,7 +4596,7 @@ fn layoutScratch(root: Emitter): UnitUses {
     if (ptrIsNull(uses.marks) || (root.types.count != 0 && ptrIsNull(uses.stack))
         || ptrIsNull(uses.tags) || ptrIsNull(uses.forwardMarks) || ptrIsNull(uses.deferred)) { exit(70); }
     // Tags have to agree across units even if their type emission order differs.
-    for (let id: usize = 9; id < slots; id++) {
+    for (let id: usize = firstInterned(); id < slots; id++) {
       const type = typeAt(root.types, id);
       if (type.kind != 19) { continue; }
       markSignatureTag(root, uses.tags, type.element);
@@ -4615,7 +4634,7 @@ fn planCallbackAdapters(root: Emitter): Ptr<Ptr<u8>> {
       for (let node: usize = 0; node < nodes; node++) {
         if (!emitsNode(state, node)) { continue; }
         const value = facts(state, node);
-        if (state.text.arrows && state.text.allocation && value.annotation >= 9) {
+        if (state.text.arrows && state.text.allocation && value.annotation >= firstInterned()) {
           const arrow = nodeAt(state.file, node).syntax;
           if (arrow.kind == "arrow") { planArrowReturn(state.types, module, node, firstAsyncNode(state.file, arrow.body)); }
         }
@@ -4709,7 +4728,8 @@ fn writeSplitProject(root: Emitter, entry: usize): void {
       }
       if (root.text.stringTools && module == root.types.graph.stringsModule) { std.print("#include \"runtime/text.c\"\n"); }
       if (root.text.pathTools && module == root.types.graph.pathModule) { std.print("#include \"runtime/path.c\"\n"); }
-      if (root.text.byteTools && module == root.types.graph.bytesModule) { std.print("#include \"runtime/bytes.c\"\n"); }
+      if (isWindows() && module != 0 && module == root.types.graph.windowModule) { std.print("#include \"runtime/window.c\"\n"); }
+    if (root.text.byteTools && module == root.types.graph.bytesModule) { std.print("#include \"runtime/bytes.c\"\n"); }
       emitUnitInterface(state, addressOf(uses));
       if (root.text.jsonEncode) {
         const writers = jsonWriters(state, module, module);
@@ -4798,13 +4818,14 @@ fn writeProject(types: TypeContext, project: Emitter, entry: usize): void {
     // The string primitives have internal linkage in the unit containing their wrappers.
     if (!split && root.text.stringTools) { std.print("#include \"runtime/text.c\"\n"); }
     if (!split && root.text.pathTools) { std.print("#include \"runtime/path.c\"\n"); }
+    if (!split && isWindows() && root.types.graph.windowModule != 0) { std.print("#include \"runtime/window.c\"\n"); }
     if (!split && root.text.byteTools) { std.print("#include \"runtime/bytes.c\"\n"); }
     if (split) {
       free(writers.ids as Ptr<u8>); free(writers.marks);
       writeSplitProject(root, entry); return;
     }
     const uses = layoutScratch(root);
-    for (let id: usize = 9; id < types.count + 9; id++) {
+    for (let id: usize = firstInterned(); id < types.count + firstInterned(); id++) {
       if (supportedType(types, id)) { emitNeededType(root, uses, id); }
     }
     disposeLayoutScratch(uses);
@@ -5647,7 +5668,7 @@ fn validateSplitNatives(root: Emitter): boolean {
         if (syntax.kind != "function" || syntax.body != 0 || isAsyncMarker(state, item.node)
             || (module == state.types.graph.httpModule && isHttpView(state.file, item.node))) { continue; }
         const name = nativeSymbol(state.file, syntax.name, syntax.linkName);
-        if (isPrivateStringPrimitive(state.types.graph, module, name)) { continue; }
+        if (isPrivateRuntimePrimitive(state.types.graph, module, name)) { continue; }
         let index = hashBytes(name) % capacity;
         let prior = ptrRead(ptrOffset(entries, index));
         while (prior.module != 0 && !equalNames(prior.name, name)) {
@@ -5831,7 +5852,7 @@ fn emitProject(types: TypeContext, descriptor: i32, kind: i32, header: i32, metr
     if (!entry.valid) { return rejected; }
     if (kind != 4 && kind != 5) {
       if (types.graph.collectModule != 0) {
-        text.collectionUses = calloc(types.count + 9, 1);
+        text.collectionUses = calloc(types.count + firstInterned(), 1);
         if (ptrIsNull(text.collectionUses)) { exit(70); }
       }
       root.text.collectionUses = text.collectionUses;
@@ -5875,7 +5896,7 @@ fn emitProject(types: TypeContext, descriptor: i32, kind: i32, header: i32, metr
     let marked = nullPtr();
     let attached = false;
     if (kind >= 4 || header >= 0) {
-      marked = calloc(types.count + 9, 1);
+      marked = calloc(types.count + firstInterned(), 1);
       if (ptrIsNull(marked)) { exit(70); return { status: 70, header: false }; }
       const exports = collectExportTypes(types, marked);
       attached = header >= 0 && exports != 0;

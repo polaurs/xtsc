@@ -12,14 +12,16 @@ fn namespaceName(index: usize): string {
   if (index == 4) { return "http"; }
   if (index == 5) { return "json"; }
   if (index == 6) { return "jwt"; }
-  if (index == 7) { return "net"; }
-  if (index == 8) { return "os"; }
-  if (index == 9) { return "path"; }
-  if (index == 10) { return "prof"; }
-  if (index == 11) { return "res"; }
-  if (index == 12) { return "strings"; }
-  if (index == 13) { return "task"; }
-  if (index == 14) { return "time"; }
+  if (index == 7) { return "math"; }
+  if (index == 8) { return "net"; }
+  if (index == 9) { return "os"; }
+  if (index == 10) { return "path"; }
+  if (index == 11) { return "prof"; }
+  if (index == 12) { return "res"; }
+  if (index == 13) { return "strings"; }
+  if (index == 14) { return "task"; }
+  if (index == 15) { return "time"; }
+  if (index == 16) { return "window"; }
   return "";
 }
 

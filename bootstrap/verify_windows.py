@@ -185,6 +185,11 @@ fn main(): i32 {
             expected["no-alloc"] = b"xts\n10\n9\n3\n9\ntrue\n1\ntrue\ntrue\ntrue\ntrue\n0\n"
         if (examples / "no-alloc-bounded.xts").is_file():
             expected["no-alloc-bounded"] = b"xitem-7\n2\n5\n4\n"
+        if (examples / "when.xts").is_file():
+            expected["when"] = b"11\n"
+        if (examples / "graphics-math.xts").is_file():
+            expected["graphics-math"] = b"4\n12\n64\n5\n12\n3\n0\n"
+        # window.xts is interactive. verify_window.py uses its smoke feature.
         built = ran = 0
         if compare_cache:
             (work / "cache").mkdir()

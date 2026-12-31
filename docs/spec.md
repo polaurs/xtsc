@@ -69,7 +69,7 @@ NodeNext 的 ESM → CommonJS 具名与 namespace 导入保留合成命名空间
 - `const` 和函数参数可以通过判别字段与标签的等号或不等号比较收窄，判别字段可放在比较任一侧。布尔标签还可直接写作 `if result.ok` 或 `if !result.ok` 并紧跟块。收窄适用于 `if` 分支、短路表达式及提前返回后的剩余路径，循环体也可以按已有条件规则收窄。只余一个变体时可以读取其载荷。可变绑定可整体替换，读取载荷前可复制到 `const`。联合按值复制，支持跨源码模块导入和嵌套记录。后端用整数标签和共用载荷存储，读取标签字符串使用静态数据，读取布尔标签使用整数比较。涉及联合的签名仅供 XTS 源码调用，生成 C 头时省略，`--emit=decl` 报错。首版泛型联合沿用该规则。递归布局与通用联合待实现。
 - 标准库用 `T | null` 表示普通缺值，用布尔判别联合表示带失败原因的二态结果。TCP `ReadResult` 的 `eof`、JSON `LookupResult` 的 `missing` 和 JSON `Value` 的各类型保留各自的状态标签。
 - 判别联合支持按标签穷尽分支，例如 `switch (value.kind)` 或 `switch (result.ok)`。selector、case、`default`、payload 收窄、必然退出和稳定诊断的完整规则见下文“判别联合穷尽 switch”。
-- `as` 是显式、受检的数值值转换。`u8`、`u32`、`i32` 到 `number` 无损，因为三种类型的完整取值均能由 binary64 精确表示。`usize` 到 `number` 仅接受不超过 `2^53` 的值，超过时触发带源位置的 `numeric conversion out of range` trap，避免静默舍入。所有整数类型之间可以转换，目标为无符号类型时源值不得为负，所有目标都检查上限。`number` 到整数要求输入有限、为整数并位于目标范围内；`number` 到 `number` 是恒等转换。布尔、字符串与数值之间，以及数值与原始指针之间不允许 `as`。数值字面量仍可由期望类型确定固定宽度；除此之外不提供隐式数值扩宽。原始指针之间的 `as` 转换要求显式 `unsafe`，调用方负责目标对齐、布局、寿命和有效性。编译器拒绝超出白名单的执行语义，包括 `eval`、动态属性访问、隐式 `any` 和诊断抑制。当前错误包含源文件位置与原因，稳定诊断编号仍在后续范围。
+- `as` 是显式、受检的数值值转换。`u8`、`u32`、`i32` 到 `number` 无损，因为三种类型的完整取值均能由 binary64 精确表示。`usize` 到 `number` 仅接受不超过 `2^53` 的值，超过时触发带源位置的 `numeric conversion out of range` trap，避免静默舍入。所有整数类型之间可以转换，目标为无符号类型时源值不得为负，所有目标都检查上限。`number` 到整数要求输入有限、为整数并位于目标范围内；`number` 到 `number` 是恒等转换。布尔、字符串与数值之间，以及数值与原始指针之间不允许 `as`。数值字面量可由期望类型确定宽度。唯一的隐式数值扩宽是 `f32` 到 `number`，详见[数值和字符串](#22-数值和字符串)。原始指针之间的 `as` 转换要求显式 `unsafe`，调用方负责目标对齐、布局、寿命和有效性。编译器拒绝超出白名单的执行语义，包括 `eval`、动态属性访问、隐式 `any` 和诊断抑制。当前错误包含源文件位置与原因，稳定诊断编号仍在后续范围。
 - 接口不参与浮点数转换或运行时类型测试。复制接口值等于复制其规范字段布局，额外字段不会泄漏到后续调用。方法契约变化会重新检查具体见证类型，但不改变接口值布局。
 
 #### 原生静态泛型与返回值
@@ -150,6 +150,32 @@ switch-arm       ::= "case" (string-literal | boolean-literal) ":" block
 
 interface 方法仍然只做静态见证，`switch` 不提供基于运行时类型或方法表的动态分派。
 
+#### when 条件编译
+
+`when (条件) { ... } else when (条件) { ... } else { ... }` 在编译期从左到右选择第一个成立的分支。`else when` 可重复，`else` 可省略。条件的圆括号与各分支的花括号必需。模块层允许导入、声明和导出，选中项并入所在模块。函数内允许语句，选中分支有独立块作用域。两处都可以嵌套。普通函数调用 `when(value);` 仍然有效。
+
+```typescript
+when (target.windows && target.x64) {
+  fn backend(): u32 { return 11; }
+} else {
+  fn backend(): u32 { return 0; }
+}
+
+fn main(): void {
+  when (feature.trace && !build.release) { std.println(backend()); }
+}
+```
+
+| 条件来源 | 可用名字 | 取值 |
+| --- | --- | --- |
+| 原生目标 | `target.windows`、`target.macos`、`target.linux`、`target.x64`、`target.arm64`、`target.wasm32` | 由当前编译器的目标决定。Windows 和 Linux 为 x64，macOS 为 arm64。当前三个原生目标的 `wasm32` 均为假。 |
+| 构建方式 | `build.debug`、`build.release`、`build.noGc`、`build.noAlloc` | 缺省为调试模式。`--release` 或 `-O2` 选择发布模式，`-O0` 恢复调试模式，后指定者有效。`--no-alloc` 同时启用 `noGc`。 |
+| 用户开关 | `feature.name` | 用可重复的 `--feature name` 启用。名字匹配 `[A-Za-z_][A-Za-z0-9_]*`，区分大小写。重复启用等同于一次，未启用时为假。 |
+
+允许 `true`、`false`、括号以及按优先级从高到低排列的 `!`、`&&`、`||`。条件不能调用函数、访问运行时变量或读取环境。即使前一项已经决定结果，仍检查后续条件和所有分支的语法。未知目标或构建名字报错。未选中分支的导入不会被加载，声明不参与绑定、类型检查、效果分析及代码生成。格式化保留所有分支。
+
+同一编译配置作用于入口及其依赖。`--` 后的参数只传给被运行的程序。`--check --json` 成功时可返回入口文件的 `inactive` 数组，每项的 `start` 和 `end` 是从 0 开始、左闭右开的 UTF-8 字节偏移。检查服务在启动时确定配置，改变选项需要新会话。[原生示例](../examples/when.xts) · [编辑器配置](../editors/vscode/README.md#compile-time-selection-and-graphics)
+
 #### 标准库入口与大小写
 
 原生 XTS 的 `std` 是编译时命名空间。调用 `std.json.parse`、从 `"std"` 导入 `json` 再调用 `json.parse`、直接从 `"json"` 导入 `parse` 都绑定同一份声明。仅使用 JSON 时，编译入口模块和 `json.xts` 即可。编译器按真实文件路径合并依赖，各模块沿用既有的函数裁剪规则。
@@ -162,7 +188,7 @@ interface 方法仍然只做静态见证，`switch` 不提供基于运行时类�
 | 缩写和版本号 | 缩写按一个单词处理，数字紧跟其后 | `jsonResponse`、`decodeUtf8`、`JwtError`、`Ipv6Endpoint` |
 | 语言原生标量、协议字面量与外部链接名 | 沿用语言、协议或宿主约定的拼写 | `i32`、`HS256`、`open` |
 
-自举版提供 14 个子命名空间 `bytes`、`collect`、`fs`、`http`、`json`、`jwt`、`net`、`os`、`path`、`prof`、`res`、`strings`、`task`、`time`。从 `"std"` 组合导入时使用小写模块名。`print`、`println` 和数学函数仍可在根入口调用或具名导入。
+v108 自举版提供 16 个子命名空间 `bytes`、`collect`、`fs`、`http`、`json`、`jwt`、`math`、`net`、`os`、`path`、`prof`、`res`、`strings`、`task`、`time`、`window`。从 `"std"` 组合导入时使用小写模块名。`print`、`println` 和数学函数仍可在根入口调用或具名导入。
 
 ```ts
 import { collect, res, strings } from "std";
@@ -409,8 +435,11 @@ async fn main(): Promise<i32> {
 ### 2.2 数值和字符串
 
 - `number` 使用 binary64。支持的浮点运算保留 JavaScript 对 NaN、无穷、负零和求值顺序的语义。生成 C 时关闭会改变这些结果的浮点优化和隐式浮点乘加融合。
+- `f32` 使用 IEEE 754 binary32，占 4 字节，原生 ABI 对应 C 的 `float`。无类型上下文的浮点字面量仍为 `number`。`const dt: f32 = 1 / 60;` 和 `math.vec2(1, 2)` 中的字面量按期望的 `f32` 类型参与计算。超出单精度有限范围的字面量报错。以 `f32` 运算时每步按单精度舍入，例如 `const n: f32 = 16777216 + 1 - 16777216;` 的结果为 0。
+- `f32` 可以无损传给 `number` 形参、赋给 `number` 或作为 `number` 返回。重载优先匹配实参类型。两个已定型的数值操作数类型不同时需要显式转换。整数和 `number` 用 `as f32` 舍入，有限值超出范围触发 `numeric conversion out of range`。从 `f32` 转整数也要检查有限性、整数性和范围。字符串转换、打印和 JSON 按无损扩宽后的 `number` 格式化，所以 `0.1 as f32` 会输出 `0.10000000149011612`。
+- [图形数学和窗口](graphics.md)通过 `import { math, window } from "std";` 使用。向量和矩阵使用按值记录和列向量约定。`window` 在 Windows x64 上提供原生窗口、消息循环和键鼠输入，须由创建线程显式关闭。
 - `u8`、`u32` 和 `usize` 是无符号原生整数，`i32` 是有符号的 32 位整数。macOS arm64 上 `usize` 为 64 位。整数缩窄时检查范围，从 `number` 转换时还检查有限性和整数性。加减乘和有符号除法检查溢出，除法检查零除数，移位检查位移范围。需要模运算回绕时使用显式回绕操作。
-- `string` 是不可变的 UTF-16 值，`.length` 返回码元数。无参数 `.toString()` 支持 `string`、`boolean`、`number`、`u8`、`u32`、`i32` 和 `usize`。整数转成十进制，布尔值转成 `true` 或 `false`，`number` 使用最短往返十进制表示，采用 JavaScript 的指数显示阈值和特殊值拼写。
+- `string` 是不可变的 UTF-16 值，`.length` 返回码元数。无参数 `.toString()` 支持 `string`、`boolean`、`number`、`f32`、`u8`、`u32`、`i32` 和 `usize`。整数转成十进制，布尔值转成 `true` 或 `false`，`number` 使用最短往返十进制表示，采用 JavaScript 的指数显示阈值和特殊值拼写。
 - 当 `+` 的任一操作数是 `string`，另一操作数必须支持基本类型转换，结果是字符串。模板字面量支持多行、嵌套和 `${表达式}`，各表达式从左到右各求值一次，并使用同一转换规则。模板文本沿用引号字符串的转义，另支持转义反引号、美元符号和行续接。模板最多嵌套 128 层。
 - `std.print(value)` 将值按 `.toString()` 的规则写为 UTF-8 到标准输出。`std.println(value)` 追加一个换行，`std.println()` 只写换行。基本类型输出使用固定栈缓冲区完成格式化和转码。编译器只在依赖图包含 `std` 时生成标准输出实现。
 - 动态字符串默认使用最外层原生入口的线程局部分配区。只用于读取 `.length`、再次拼接、经验证的标准输出或集合方法的局部绑定可以使用更短的寿命。局部数字转文本使用栈缓冲区。局部拼接结果不超过 64 个 UTF-16 码元时内联保存，超过时使用独立的分配区，离开作用域即释放。[局部字符串实现](../src/runtime/strings.c)
@@ -452,7 +481,7 @@ HTTP 的同步编码函数在返回前已将正文写入独立的字节缓冲区
 
 通过 `import * as json from "json";` 使用模块，也可具名导入。调用 `json.stringify(value)` 时，编译器依据实参的静态类型选择编码器。记录和原生类按声明顺序编码字段，实参只求值一次。布尔和数值写为 JSON 标量，非有限浮点数写为 `null`，字符串按 JSON 规则转义。元素为标量的定长数组和切片写为 JSON 数组。裸指针及含不可编码字段的静态类型在编译时报告错误。
 
-`json.stringify` 将原生 `Map<string, V>` 编码为 JSON 对象，支持下节列出的七种值类型。成员按键首次插入的顺序写出，包括看起来像整数的字符串键。覆盖值保留位置，删除再插入排到末尾。空表写作 `{}`，可空 Map 的空值写作 `null`。键与字符串值使用相同的转义规则。整数键 Map 和 Set 会在检查时报告 `unsupported_json_type`。[示例](../examples/map-json.xts) · [测试](../bootstrap/verify_json.py)
+`json.stringify` 将原生 `Map<string, V>` 编码为 JSON 对象，支持下节列出的八种值类型。成员按键首次插入的顺序写出，包括看起来像整数的字符串键。覆盖值保留位置，删除再插入排到末尾。空表写作 `{}`，可空 Map 的空值写作 `null`。键与字符串值使用相同的转义规则。整数键 Map 和 Set 会在检查时报告 `unsupported_json_type`。[示例](../examples/map-json.xts) · [测试](../bootstrap/verify_json.py)
 
 `json.parse(text)` 读取一份完整的 JSON 文本。成功得到 `{ ok: true, value: Value }`，失败得到 `{ ok: false, offset: usize }`，偏移从 0 开始，以 UTF-16 码元计。嵌套容器最多 256 层，读出的 number 使用 binary64。根据 `Value.kind` 区分 null、boolean、number、string、array、object。解析对象后，应用可校验所需字段并显式调用类构造器。
 
@@ -467,7 +496,7 @@ HTTP 的同步编码函数在返回前已将正文写入独立的字节缓冲区
 | 类型参数 | 支持的类型 |
 | --- | --- |
 | 键 `K` | `string`、`i32`、`u32`、`u8`、`usize` |
-| 值 `V` | 上述五种类型，以及 `boolean`、`number` |
+| 值 `V` | 上述五种类型，以及 `boolean`、`number`、`f32` |
 
 | 成员 | 语义 |
 | --- | --- |
@@ -522,7 +551,7 @@ C 后端可以让原生字符串 Set 和 Map 的转发方法在调用期间借�
 
 参数 `value: string | null` 必须传入实参，可以显式传 `null`。参数 `value?: string` 可以省略，在函数体中其类型为 `string | null`。对这一签名，省略实参和显式传 `null` 都让函数收到 `null`。
 
-`Map<K, V>.get(key)` 的返回类型为 `V | null`，缺键返回 `null`。当前允许存入的七种值类型均为非空类型。[可选参数示例](../examples/nullable.xts) · [Map 查询示例](../examples/map.xts)
+`Map<K, V>.get(key)` 的返回类型为 `V | null`，缺键返回 `null`。当前允许存入的八种值类型均为非空类型。[可选参数示例](../examples/nullable.xts) · [Map 查询示例](../examples/map.xts)
 
 ### 2.8 原生 TCP 标准模块
 
@@ -794,7 +823,7 @@ const present = Object.hasOwn(obj, "pending");
 ```
 
 - 字面量在 `v_object` 或 `v_value` 类型上下文中构造动态对象。字段可以用标识符或简写，重复字段按求值顺序覆盖。支持点号和字符串下标读写。索引赋值依次求值接收者、键和右侧表达式。
-- 动态属性读取得到 `v_value`。它可以保存 `undefined`、`null`、布尔、数值、字符串和对象引用。写入时自动装箱，`u8`、`u32` 和 `i32` 无损装箱为 `number`。装箱 `usize` 需要先用 `as number` 转换。用 `as number`、`as string`、`as boolean` 或 `as v_object` 取出值，标签不匹配时触发带位置的 trap。
+- 动态属性读取得到 `v_value`。它可以保存 `undefined`、`null`、布尔、数值、字符串和对象引用。写入时自动装箱，`u8`、`u32` 和 `i32` 无损装箱为 `number`。装箱 `usize` 或 `f32` 需要先用 `as number` 转换。用 `as number`、`as string`、`as boolean` 或 `as v_object` 取出值，标签不匹配时触发带位置的 trap。
 - 缺失的属性读出来是 `undefined`。`Object.hasOwn(obj, key)` 可以区分缺失与存有 `undefined` 的自有属性。`===` 和 `!==` 按标签比较，字符串与字符串键按 UTF-16 内容匹配，对象按身份比较。
 - 编译器按需链接对象运行时。四个自有字段内联保存，扩容后用哈希索引定位属性。键和字符串值由运行时保留。动态对象沿用现有分配区。在异步入口运行的同步代码中，对象和循环引用由现有 GC 管理。动态对象和动态值的直接 C ABI、可空存储及跨 `await` 保存均超出本版范围。
 - 对象字面量的标识符键与点号访问可直接使用静态 UTF-16 键及编译期哈希。在同步代码中，如果 `const` 字面量含 1–4 个不同字段，且所有使用都只通过点号访问已有字段，编译器可将对象替换为各字段的局部 `v_value`，保留求值顺序、受检转换和字符串寿命。引用会逃逸、通过下标访问或新增字段时，编译器生成常规动态对象操作。[性能语料](../bootstrap/bench_v_object.py)
@@ -829,6 +858,9 @@ const present = Object.hasOwn(obj, "pending");
 ```sh
 xtsc main.xts -o app
 xtsc run main.xts --release -- arg1 "arg with spaces"
+xtsc run examples/when.xts --feature trace
+xtsc run examples/graphics-math.xts --no-alloc
+xtsc run examples/window.xts --feature smoke
 xtsc run examples/prof.xts --metrics
 xtsc examples/explain-alloc.xts --explain-alloc
 xtsc examples/explain-alloc.xts --explain-alloc --json

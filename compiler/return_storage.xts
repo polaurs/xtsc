@@ -1,3 +1,4 @@
+import { firstInterned } from "./type_ids.xts";
 // Optional destinations for internal synchronous callbacks and value wrappers.
 import { matches } from "./buffer.xts";
 import { ParsedSource, nodeAt, linkAt, tokenAt, ungroup } from "./parser.xts";
@@ -10,7 +11,7 @@ import { bufferCarrier } from "./buffer_storage.xts";
 // Zero means unknown. Nine means a resolved field outside the slot range.
 export fn position(types: TypeContext, id: usize, field: usize): u8 {
   unsafe(() => {
-    if (field == 0 || id < 9) { return 0; }
+    if (field == 0 || id < firstInterned()) { return 0; }
     const layout = typeAt(types, id);
     if (layout.kind != 13 && layout.kind != 14) { return 0; }
     const file = moduleAt(types.graph, layout.module).file;
@@ -30,7 +31,7 @@ export fn position(types: TypeContext, id: usize, field: usize): u8 {
 // target returns an existing reference. Only producers write these slots.
 export fn callbackMask(types: TypeContext, id: usize): u8 {
   unsafe(() => {
-    if (id < 9) { return 0; }
+    if (id < firstInterned()) { return 0; }
     const layout = typeAt(types, id);
     if (layout.kind != 13 || bufferCarrier(types, id)) { return 0; }
     const file = moduleAt(types.graph, layout.module).file;
@@ -65,7 +66,7 @@ body: usize, value: usize, slot: u8): boolean {
     if (expr.kind == "member") {
       base = expr.base;
       const record = ptrRead(factsAt(types, module, base));
-      if (record.annotation < 9 || record.conversion != 0 || typeAt(types, record.annotation).kind != 13) { return false; }
+      if (record.annotation < firstInterned() || record.conversion != 0 || typeAt(types, record.annotation).kind != 13) { return false; }
       source = position(types, record.annotation, ptrRead(factsAt(types, module, inner)).field);
       if (source == 0 || source > 8) { return false; }
     }

@@ -1,3 +1,4 @@
+import { firstInterned, scalarValue } from "./type_ids.xts";
 // Children precede parents and local bindings precede all of their uses.
 // Walking backwards lets us prove a whole chain of immutable aliases in
 // one pass. Revisit callers only when a new parameter borrow is proven.
@@ -86,7 +87,7 @@ fn scanModule(types: TypeContext, module: usize, file: ParsedSource): boolean {
       } else if (expr.kind == "parameter" && !fact.boxed && !use.retained && !fact.borrowsCallback) {
         if (hasParameterType(expr.typeNode)) {
           const id = ptrRead(factsAt(types, module, expr.typeNode)).annotation;
-          if (id >= 9 && typeAt(types, id).kind == 19) {
+          if (id >= firstInterned() && typeAt(types, id).kind == 19) {
             fact.borrowsCallback = true;
             fact.callsCallback = use.invoked;
             ptrWrite(slot, fact);
@@ -107,7 +108,7 @@ fn scanModule(types: TypeContext, module: usize, file: ParsedSource): boolean {
         }
       }
       if (fact.boxed) {
-        fact.stackCell = !use.pinned && fact.annotation >= 2 && fact.annotation <= 8;
+        fact.stackCell = !use.pinned && scalarValue(fact.annotation);
         ptrWrite(slot, fact);
       }
     }

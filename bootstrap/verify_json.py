@@ -76,7 +76,7 @@ def invoke(args, cwd, status=0):
     return result.stdout
 
 
-def verify_maps(xtsc, fixture, cc):
+def verify_maps(xtsc, fixture, cc, *, f32):
     imports = 'import { Map, Set } from "collect";\nimport * as json from "json";\n'
     fixture("encoder.xts", imports + """
 export fn encode(m: Map<string, i32> | null): string { return json.stringify(m); }
@@ -84,10 +84,13 @@ export fn encode(m: Map<string, i32> | null): string { return json.stringify(m);
     lines = [imports, 'import * as std from "std";', 'import { encode } from "./encoder";',
              'fn main(): void {']
     expected = []
-    for ty, literal, value in (
+    values = [
             ("boolean", "false", False), ("number", "-0.125", -0.125), ("u8", "255", 255),
             ("u32", "4294967295", 4294967295), ("i32", "-2147483648", -2147483648),
-            ("usize", "4294967297", 4294967297), ("string", r'"汉字\n\"\0\\🌲"', '汉字\n"\0\\🌲')):
+            ("usize", "4294967297", 4294967297), ("string", r'"汉字\n\"\0\\🌲"', '汉字\n"\0\\🌲')]
+    if f32:
+        values.append(("f32", "0.1", 0.10000000149011612))
+    for ty, literal, value in values:
         lines.append(f"""  {{
     const m = new Map<string, {ty}>();
     std.println(json.stringify(m));
@@ -126,7 +129,7 @@ export fn encode(m: Map<string, i32> | null): string { return json.stringify(m);
         bad = fixture("map-invalid.xts", imports + f'fn f(m: {ty}): string {{ return json.stringify(m); }}')
         error, = json.loads(xtsc("--check", "--json", bad, status=1))["diagnostics"]
         assert error["code"] == "unsupported_json_type" and error["line"] == 3, error
-    print("Verified Map JSON bytes for seven value types, order, escaping, nullable and unsupported types")
+    print(f"Verified Map JSON bytes for {len(values)} value types, order, escaping, nullable and unsupported types")
 
 
 def verify(compiler, sources, directory, cc):
@@ -142,7 +145,7 @@ def verify(compiler, sources, directory, cc):
     assert xtsc("run", example, "--cc", cc) == '{"value":1}\n1\n'
     invoke([compiler, "fmt", "--check", fixture("formatted.xts", example.read_text(encoding="utf-8"))], directory)
     if (sources / "examples/map-json.xts").is_file():
-        verify_maps(xtsc, fixture, cc)
+        verify_maps(xtsc, fixture, cc, f32=(sources / "examples/graphics-math.xts").is_file())
     fixture("model.xts", MODEL)
     main = fixture("main.xts", PROGRAM)
     for flags in ([], ["--release"], ["--release", "--incremental"]):

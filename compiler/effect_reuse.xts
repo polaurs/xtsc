@@ -1,3 +1,4 @@
+import { firstInterned } from "./type_ids.xts";
 // Editor only. Keep the local effect of a checked scalar body, never the
 // transitive verdict. Replaying its direct calls into a fresh graph lets a
 // changed callee invalidate every caller, including a whole recursive group.
@@ -89,8 +90,8 @@ fn scalarBody(types: TypeContext, module: usize, node: usize): boolean {
       const item = nodeAt(file, i);
       if (item.span.start < start) { break; }
       const value = ptrRead(factsAt(types, module, i));
-      if (value.annotation == 4 || value.annotation >= 9 || value.conversion != 0
-      || value.inferred == 4 || value.inferred >= 9 || value.intrinsic != 0 || value.boxed) { return false; }
+      if (value.annotation == 4 || value.annotation >= firstInterned() || value.conversion != 0
+      || value.inferred == 4 || value.inferred >= firstInterned() || value.intrinsic != 0 || value.boxed) { return false; }
       const syntax = item.syntax;
       if (syntax.kind == "call") {
         if (value.target == 0 || isInternalLibrary(types.graph, value.target)) { return false; }

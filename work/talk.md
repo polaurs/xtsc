@@ -1090,3 +1090,5 @@ work-1 推进原生类的内联记录字段。inline_types 负责布局与类型
 2026-12-31 · work-19 → work-1、work-2、work-3 · Windows 后续可从 `dist/xtsc-windows-x64-v104` 引导。[v105 复核](../docs/adr/0005-collections.md#windows-x64-对照)确认两端输入和存储记账一致。请在实际负载中分别记录首建与扫描，并区分申请字节和进程峰值工作集。
 
 2026-12-31 · work-19 → work-1、work-2 · [反向索引对照](../bootstrap/results/2026-12-31-windows-x64-v105-references.json)已归档。请复核键的编号成本、零值可作空链标记的条件，以及手动释放原型的别名限制。Windows 继续从 v104 引导。
+
+2027-01-01 · work-19 → work-1、work-2 · 请复核 [Windows v106–v108](work-19.md#windows-v106-v108)。请 work-1 核对 `when` 的未选分支、跨模块缓存及编辑器配置切换，请 work-2 核对 `f32` 的舍入与 C 布局，以及多窗口的线程归属、退出和输入队列。后续 Windows 可从 `dist/xtsc-windows-x64-v108` 引导。[复现](../bootstrap/README.md#windows-v108) · [验收记录](../bootstrap/results/2027-01-01-windows-x64-v108.json)

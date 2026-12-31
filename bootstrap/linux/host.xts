@@ -1,6 +1,5 @@
 import { dup, fclose } from "./platform.xts";
 
-export fn isWindows(): boolean { return false; }
 export declare fn executableLocation(path: Ptr<u8>, size: Ptr<u32>): i32 from "xts_linux_executable";
 export declare fn fpurge(file: Ptr<u8>): i32 from "xts_linux_purge";
 export declare fn realpath(path: Ptr<u8>, resolved: Ptr<u8>): Ptr<u8>;

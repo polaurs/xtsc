@@ -16,6 +16,32 @@ the self-hosted compiler. Type `class` and enter a field type such as `string` o
 
 Import `* as json from "json"` with the v20 self-hosted compiler to complete `json.stringify`, `json.parse`, `json.get`, `json.at`, and `json.keyAt`. The extension also resolves a namespace alias such as `codec.` in an unsaved buffer.
 
+## Compile-time selection and graphics
+
+Use the Windows x64 v108 self-hosted compiler or a later compatible build.
+The `when` and `when-feature` snippets select declarations and statement
+blocks at compile time. Type `target.`, `build.` or `feature.` inside the
+condition for predicate completion. Feature names are case sensitive.
+
+```json
+{
+  "staticTs.features": ["trace", "gpu"],
+  "staticTs.extraArgs": ["--release"]
+}
+```
+
+These settings select the same branches as `xtsc run app.xts --feature trace
+--feature gpu --release`. Diagnostics, type hints, definition locations and
+namespace members follow the selection. After a successful check, the active
+editor dims the bodies of unselected branches in the saved file. Editing the
+file clears stale ranges. Formatting and lint examine both arms.
+
+Use `vec3` and `mat4` to insert `std.math` expressions. The `window-loop`
+snippet belongs in a function and uses `std.window` on Windows. It closes the
+window on Escape or a system close request. Both libraries support direct
+imports and `import { math, window } from "std";`. A visible window needs a
+Windows desktop session.
+
 ## Syntax support and limitations
 
 With the v100 self-hosted compiler, type `nogc-fn` to add a checked
@@ -527,9 +553,10 @@ relative imports from disk. It requires an `xtsc` build with `--complete` suppor
 | `staticTs.compilerPath` | `xtsc` | Path to the compiler. `${workspaceFolder}` is expanded. |
 | `staticTs.checkOnSave` | `true` | Run `xtsc --check --json` when an XTS document is saved. |
 | `staticTs.lintOnSave` | `true` | Run `xtsc lint --json` when an XTS document is saved. |
-| `staticTs.checkServer` | `true` | Reuse `xtsc check-server` for checks and lint. Falls back to one process per request when unsupported. Checks with non-empty `extraArgs` also use one process. |
+| `staticTs.checkServer` | `true` | Reuse `xtsc check-server` for checks and lint. Falls back to one process per request when unsupported. Features and optimization flags are part of the server configuration. Other check arguments use one process per request. |
 | `staticTs.inlayHints` | `true` | Show inferred local-variable types from check hints. |
-| `staticTs.extraArgs` | `[]` | Extra compiler arguments for checks, builds and runs. Completion also uses the configured `--std` path. |
+| `staticTs.features` | `[]` | Named build features passed as repeated `--feature NAME` options. Use ASCII identifiers. |
+| `staticTs.extraArgs` | `[]` | Extra arguments for checks, builds and runs. Editor queries also receive the selected profile, features and `--std` path. |
 
 The extension contributes itself as the default formatter for the
 `static-ts` language, so **Format Document** and **Option+Shift+F** select

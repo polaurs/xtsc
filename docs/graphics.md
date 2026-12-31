@@ -1,0 +1,96 @@
+# Windows 图形程序入门
+
+从仓库根目录使用 v108 自举的 `xtsc`。先试一次条件编译，再跑纯 CPU 数值示例，最后打开原生窗口。安装和验证步骤见[自举说明](../bootstrap/README.md#windows-v108)。
+
+```powershell
+xtsc run examples/when.xts --feature trace
+xtsc run examples/graphics-math.xts --no-alloc
+xtsc run examples/window.xts
+```
+
+第一条命令在 Windows 调试构建中依次打印 `windows` 和 `11`。第二条依次打印 `4 12 64 5 12 3 0`，每项占一行。第三条打开一个 800 × 480 的空白窗口。左键点击会在标题栏显示客户区坐标，调整大小会在终端打印尺寸。按 Escape 或点击关闭按钮退出。加上 `--feature smoke` 可以在桌面会话中创建隐藏窗口，处理一帧、打印 `window ok` 后退出。
+
+## 按目标选择代码
+
+[条件编译示例](../examples/when.xts)在模块层选择导入和实现，在函数内按构建配置选择语句。可以在不同分支提供同名函数。只有选中的分支会加载依赖、检查类型并生成代码。所有分支都要满足 XTS 语法。
+
+```typescript
+when (target.windows && target.x64) {
+  import { window } from "std";
+
+  fn main(): i32 {
+    const w = window.open("XTS", 800, 480);
+    if (w == null) { return 1; }
+    const keys = window.keys();
+    while (window.wait(w, 16)) {
+      if (window.keyPressed(w, keys.escape)) { window.requestClose(w); }
+      when (feature.trace && build.debug) {
+        if (window.resized(w)) { std.println(window.width(w)); }
+      }
+    }
+    window.close(w);
+    return 0;
+  }
+} else {
+  fn main(): void { std.println("Windows x64 required"); }
+}
+```
+
+`--feature trace` 由编译器读取。写在 `--` 之后的内容只交给程序。VS Code 设置 `"staticTs.features": ["trace"]` 后，保存文件即可查看对应的分支提示。[完整条件语法](spec.md#when-条件编译) · [编辑器设置](../editors/vscode/README.md#compile-time-selection-and-graphics)
+
+## 在 CPU 上变换坐标
+
+[math](../stdlib/math.xts) 的向量和矩阵是按值复制的记录，分量均为 `f32`。可以从 `"std"` 一次导入 `math` 和 `window`，也可直接使用 `std.math`、`std.window`。函数按参数类型重载。无上下文的数值字面量仍推导为 `number`，已有的 `number` 变量传入之前要显式写 `as f32`。
+
+```typescript
+import { math } from "std";
+
+fn main(): void {
+  const point = math.vec3(1, 2, 0);
+  const move = math.translation(math.vec3(10, -3, 0));
+  const grow = math.scaling(math.vec3(2, 3, 1));
+  const model = math.mul(move, grow);
+  const p = math.transformPoint(model, point);
+  std.println(p.x);
+  std.println(p.y);
+}
+```
+
+这里使用**列向量**。`mul(move, grow)` 先缩放再平移，所以结果为 `(12, 3, 0)`。矩阵按列构造和存放，`matrix.c2.y` 是第 3 列第 2 行。`Vec3` 占 12 字节，`Mat4` 占 64 字节。传给图形 API 前还要按目标缓冲区的对齐与填充规则核对布局。
+
+| 操作 | 接口和约定 |
+| --- | --- |
+| 标量 | `pi()`、`radians(degrees)`、`abs`、`sqrt`、`sin`、`cos`、`tan`、`isFinite`。角度参数使用弧度。 |
+| 向量 | `vec2/3/4` 构造 `Vec2/3/4`，按顺序传入 `x, y, z, w` 中的相应分量。`add`、`sub`、`scale(v, s)`、`dot`、`length`、`normalize` 支持三个维度，`cross` 用于三维。零向量和含非有限分量的向量归一化返回 `null`。 |
+| 矩阵 | `mat2/3/4` 用同维的列向量构造 `Mat2/3/4`。`identity2/3/4()`、`transpose`、`mul(matrix, vector)`、`mul(matrix, matrix)` 支持三个维度。 |
+| 仿射变换 | `translation(offset)`、`scaling(factors)`、`rotationX/Y/Z(angle)` 返回 `Mat4`。`transformPoint` 取齐次分量 1，`transformDirection` 取 0。 |
+| 相机 | `lookAt(eye, center, up)` 使用右手坐标系，相机朝向局部 −Z。视点与目标重合或上向量无法确定朝向时返回 `null`。 |
+| 投影 | `perspective(fovY, aspect, near, far)` 要求垂直视场角在 (0, π) 内，宽高比为正，0 < near < far。`orthographic(width, height, near, far)` 以中心为原点，宽高为正，0 ≤ near < far。非法参数返回 `null`。 |
+| 透视除法 | `projectPoint(matrix, point)` 返回归一化设备坐标，近、远面深度依次为 0 和 1。齐次分量为 0 或除法产生非有限结果时返回 `null`。调用方另行判断裁剪范围。 |
+
+[可运行示例](../examples/graphics-math.xts) · [数值、投影和 C 调用测试](../bootstrap/verify_graphics_math.py)
+
+## 驱动窗口和输入
+
+[window](../stdlib/window.xts) 提供窗口、消息和输入。当前实现在 Windows x64 上使用 Win32。其他目标可以导入相同的声明，`available()` 返回 `false`，`open` 返回 `null`。在 Windows 上也要检查创建结果，例如没有可用桌面、标题无效或尺寸越界时创建可能失败。
+
+| 生命周期 | 行为 |
+| --- | --- |
+| `open(title, width, height)` | 默认可见、可调整大小。宽高是请求的客户区尺寸，各取 1 到 32767。标题最长 32767 个 UTF-16 码元，不能包含 NUL 或孤立代理码元。 |
+| `open(options)` | `window.Options` 包含 `title`、`width`、`height`、`visible` 和 `resizable`。成功时返回 `window.Window`。 |
+| `setTitle`、`setSize`、`show(w, visible)` | 返回操作是否成功。用 `width`、`height` 读取实际尺寸，用 `focused`、`minimized`、`resized` 决定本帧的更新。 |
+| `poll(w)`、`wait(w, timeoutMs)` | 每次调用开始该窗口的新一帧。`poll` 立即处理消息，`wait` 可先等待输入。超时本身不会结束循环。每个窗口分别调用一次。 |
+| `requestClose`、`shouldClose`、`isOpen` | 系统关闭按钮和代码发出的关闭请求都会让消息循环返回 `false`。请求后仍可读取剩余事件，直到实际关闭。 |
+| `nativeHandle(w)`、`close(w)` | 在创建线程借用 HWND，失效或跨线程访问返回 0。先释放依赖此 HWND 的资源，再显式调用 `close`。重复关闭安全，复制窗口值不会复制窗口。 |
+
+窗口的原生调用还没有经过编译器验证的分配契约。用普通模式编译窗口循环，需要 `--no-alloc` 时可单独检查纯数学模块。
+
+### 帧状态和事件
+
+- 在 `poll` 或 `wait` 后查询新一帧。`keyDown` 和 `mouseDown` 表示当前按住。`keyPressed`、`keyReleased`、`mousePressed`、`mouseReleased` 仅在发生变化的帧为真。在一帧内按下再松开可以同时看到两个变化。失去焦点会清除按住状态。
+- `keys()` 提供 Escape、Enter、空格、Tab、退格、方向键、Shift、Control、Alt 和 WASD 的小写字段。其他键可传 Win32 虚拟键码。`buttons()` 提供 `left`、`right`、`middle`、`x1`、`x2`。
+- `mouseX`、`mouseY` 以客户区左上角为原点，向右和向下为正，拖动到窗口外可为负。`wheelX`、`wheelY` 为本帧累计值，每格 120 个单位。
+- `nextEvent(w)` 每次取出一条事件，取空后返回 `null`。按 `event.kind` 区分 `close`、`resize`、`focus`、`keyDown`、`keyUp`、`text`、`mouseMove`、`mouseDown`、`mouseUp`、`wheel`、`overflow`。键盘自动重复由 `keyDown.repeat` 表示，输入文本读取 `text.codepoint`。
+- 每个窗口的队列独立于帧状态，最多保留 512 条事件。溢出期间丢弃后续事件，读完已保留的事件后报告一次 `overflow`。仍可查询按键状态和关闭请求。需要完整事件流的程序应逐帧排空队列。
+
+[完整循环](../examples/window.xts) · [Win32 消息测试](../bootstrap/windows/window_test.xts)。v108 提供窗口和输入，绘制、交换链与 GPU 资源管理留给后续图形后端。

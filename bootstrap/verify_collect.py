@@ -157,12 +157,19 @@ VALUES = {"boolean": ("false", "true"), "number": ("0.125", "-4.25"), "string": 
           "usize": ("0", "65537")}
 
 
-def map_matrix():
+def map_values(sources):
+    # Keep historical bundle verification independent of the workspace version.
+    if (sources / "examples/graphics-math.xts").is_file():
+        return {**VALUES, "f32": ("0.25", "-3.5")}
+    return VALUES
+
+
+def map_matrix(values):
     source = [IMPORT, 'import * as std from "std";', 'fn main(): i32 {']
     output = []
     for key, key_expr in KEYS.items():
         lookup = '"item-界"' if key == "string" else key_expr
-        for value, (initial, updated) in VALUES.items():
+        for value, (initial, updated) in values.items():
             source.append(f"""
   {{
     const m = new Map<{key}, {value}>();
@@ -895,15 +902,16 @@ def verify(compiler, sources, directory, cc):
     expected = "12\n34\n56\n" + ("high\n" if sys.maxsize > 2**32 else "")
     assert xtsc("run", collisions, "--cc", cc).stdout == expected
 
-    matrix_source, expected = map_matrix()
+    values = map_values(sources)
+    matrix_source, expected = map_matrix(values)
     matrix = fixture("matrix.xts", matrix_source)
     assert xtsc("run", matrix, "--cc", cc, "--release").stdout == expected
     matrix_c = directory / "matrix.c"
     xtsc(matrix, "--emit=c", "-o", matrix_c)
     emitted = matrix_c.read_text()
     assert emitted.count('#include "runtime/map.c"') == 1
-    assert sorted(emitted_maps(emitted)) == sorted((k, v) for k in KEYS for v in VALUES)
-    assert emitted.count("XTS_DEFINE_TEXT_MAP(") == len(VALUES)
+    assert sorted(emitted_maps(emitted)) == sorted((k, v) for k in KEYS for v in values)
+    assert emitted.count("XTS_DEFINE_TEXT_MAP(") == len(values)
     assert not emitted_sets(emitted)
     invoke([cc, "-std=gnu11", "-O1", "-fno-omit-frame-pointer", "-fsanitize=address,undefined",
             "-fno-sanitize-recover=all", "-I", sources / "src", matrix_c, "-lm", "-o", "matrix-san"], directory)
@@ -1038,7 +1046,7 @@ def main():
     for compiler in stages:
         with tempfile.TemporaryDirectory(prefix="xts-map-") as tmp:
             stats = verify(compiler, sources, Path(tmp).resolve(), os.environ.get("XTSC_CC", "clang"))
-            print(f"{compiler.parent.name}: 35 Map and 5 Set specializations, diagnostics, cache, C re-entry and sanitizer checks passed ({stats})")
+            print(f"{compiler.parent.name}: {len(KEYS) * len(map_values(sources))} Map and {len(KEYS)} Set specializations, diagnostics, cache, C re-entry and sanitizer checks passed ({stats})")
 
 
 if __name__ == "__main__":

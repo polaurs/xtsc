@@ -1,3 +1,4 @@
+import { firstInterned } from "./type_ids.xts";
 // Async locals are typed and cannot escape by reference. The frame plan
 // still pins operands of in-flight transfers until the operation resumes.
 import { ParsedSource, nodeAt } from "./parser.xts";
@@ -63,7 +64,7 @@ first: usize, body: usize, labels: boolean): void {
       const expr = nodeAt(file, i).syntax;
       const fact = ptrRead(factsAt(types, module, i));
       if (expr.kind == "await") { boundary = i + 1; }
-      if (expr.kind == "binding" && fact.inferred >= 9 && typeAt(types, fact.inferred).kind == 22) {
+      if (expr.kind == "binding" && fact.inferred >= firstInterned() && typeAt(types, fact.inferred).kind == 22) {
         markTask(types, module, i, i);
       }
       if (fact.intrinsic == 49 && fact.local > first) { markTask(types, module, fact.local - 1, i); }
@@ -81,14 +82,14 @@ first: usize, body: usize, labels: boolean): void {
       const life = ptrRead(ptrOffset(lives, i - first));
       let id = ptrRead(factsAt(types, module, i)).inferred;
       if (binding.typeNode != 0) { id = ptrRead(factsAt(types, module, binding.typeNode - 1)).annotation; }
-      if (id < 9) {
+      if (id < firstInterned()) {
         if (labels && id >= 2 && id != 4 && !life.crosses) { ptrWrite(place, 1); }
         continue;
       }
       const layout = typeAt(types, id);
       if (layout.kind != 12 || layout.element != 5) { continue; }
       if (ptrIsNull(pool)) {
-        pool = calloc(types.count + 9, sizeOf(vacant)) as Ptr<Available>;
+        pool = calloc(types.count + firstInterned(), sizeOf(vacant)) as Ptr<Available>;
         if (ptrIsNull(pool)) { exit(70); }
       }
       const cell = ptrOffset(pool, id);

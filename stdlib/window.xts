@@ -1,0 +1,146 @@
+// Opaque, thread-affine token. Use nativeHandle only for native graphics interop.
+export type Window = { readonly id: usize; };
+export type Options = {
+  title: string;
+  width: u32;
+  height: u32;
+  visible: boolean;
+  resizable: boolean;
+};
+
+// Key values are Win32 virtual key codes. Button indices are independent.
+export type Keys = {
+  escape: u32; enter: u32; space: u32; tab: u32; backspace: u32;
+  left: u32; up: u32; right: u32; down: u32;
+  shift: u32; control: u32; alt: u32;
+  w: u32; a: u32; s: u32; d: u32;
+};
+export type Buttons = { left: u32; right: u32; middle: u32; x1: u32; x2: u32; };
+
+// Positions are in client coordinates. Wheel deltas use 120 units per notch.
+export type Event =
+| { kind: "close"; }
+| { kind: "resize"; width: u32; height: u32; }
+| { kind: "focus"; focused: boolean; }
+| { kind: "keyDown"; key: u32; repeat: boolean; }
+| { kind: "keyUp"; key: u32; }
+| { kind: "text"; codepoint: u32; }
+| { kind: "mouseMove"; x: i32; y: i32; }
+| { kind: "mouseDown"; button: u32; x: i32; y: i32; }
+| { kind: "mouseUp"; button: u32; x: i32; y: i32; }
+| { kind: "wheel"; dx: i32; dy: i32; }
+| { kind: "overflow"; };
+
+when (target.windows) {
+  declare fn nativeOpen(title: string, width: u32, height: u32, visible: boolean, resizable: boolean): usize from "xts_window_open";
+  declare fn nativeClose(id: usize): void from "xts_window_close";
+  declare fn nativeTitle(id: usize, title: string): boolean from "xts_window_title";
+  declare fn nativeSize(id: usize, width: u32, height: u32): boolean from "xts_window_size";
+  declare fn nativeShow(id: usize, visible: boolean): boolean from "xts_window_show";
+  declare fn nativeRequest(id: usize): void from "xts_window_request";
+  declare fn nativeHandleOf(id: usize): usize from "xts_window_handle";
+  declare fn nativePoll(id: usize, timeout: u32): boolean from "xts_window_poll";
+  declare fn nativeQuery(id: usize, field: u32, index: u32): i32 from "xts_window_query";
+  declare fn nativeEvent(id: usize, a: Ptr<i32>, b: Ptr<i32>, c: Ptr<i32>): u32 from "xts_window_event";
+  export fn available(): boolean { return true; }
+} else {
+  // The same API can be imported from portable tools on a headless target.
+  fn nativeOpen(title: string, width: u32, height: u32, visible: boolean, resizable: boolean): usize { return 0; }
+  fn nativeClose(id: usize): void {}
+  fn nativeTitle(id: usize, title: string): boolean { return false; }
+  fn nativeSize(id: usize, width: u32, height: u32): boolean { return false; }
+  fn nativeShow(id: usize, visible: boolean): boolean { return false; }
+  fn nativeRequest(id: usize): void {}
+  fn nativeHandleOf(id: usize): usize { return 0; }
+  fn nativePoll(id: usize, timeout: u32): boolean { return false; }
+  fn nativeQuery(id: usize, field: u32, index: u32): i32 { return 0; }
+  fn nativeEvent(id: usize, a: Ptr<i32>, b: Ptr<i32>, c: Ptr<i32>): u32 { return 0; }
+  export fn available(): boolean { return false; }
+}
+
+export fn keys(): Keys {
+  return { escape: 27, enter: 13, space: 32, tab: 9, backspace: 8,
+    left: 37, up: 38, right: 39, down: 40, shift: 16, control: 17, alt: 18,
+    w: 87, a: 65, s: 83, d: 68 };
+}
+
+export fn buttons(): Buttons {
+  return { left: 0, right: 1, middle: 2, x1: 3, x2: 4 };
+}
+
+// Return null when the backend is absent or the window cannot be created.
+export fn open(options: Options): Window | null {
+  let id: usize = 0;
+  unsafe(() => {
+    id = nativeOpen(options.title, options.width, options.height, options.visible, options.resizable);
+  });
+  if (id == 0) { return null; }
+  return { id: id };
+}
+
+export fn open(title: string, width: u32, height: u32): Window | null {
+  const options: Options = { title: title, width: width, height: height, visible: true, resizable: true };
+  return open(options);
+}
+
+// Release on the creating thread even after a close request. Repeated calls are safe.
+export fn close(w: Window): void { unsafe(() => { nativeClose(w.id); }); }
+export fn requestClose(w: Window): void { unsafe(() => { nativeRequest(w.id); }); }
+export fn setTitle(w: Window, title: string): boolean { unsafe(() => { return nativeTitle(w.id, title); }); }
+export fn setSize(w: Window, width: u32, height: u32): boolean {
+  unsafe(() => { return nativeSize(w.id, width, height); });
+}
+export fn show(w: Window, visible: boolean): boolean { unsafe(() => { return nativeShow(w.id, visible); }); }
+
+// A borrowed HWND on Windows. Zero for stale tokens or a different thread.
+export fn nativeHandle(w: Window): usize { unsafe(() => { return nativeHandleOf(w.id); }); }
+export fn isOpen(w: Window): boolean { return nativeHandle(w) != 0; }
+
+// Start a new frame and pump pending messages. False asks the loop to stop.
+export fn poll(w: Window): boolean { unsafe(() => { return nativePoll(w.id, 0); }); }
+
+// Wait up to timeoutMs for input before starting a frame.
+export fn wait(w: Window, timeoutMs: u32): boolean { unsafe(() => { return nativePoll(w.id, timeoutMs); }); }
+
+fn query(w: Window, field: u32, index: u32): i32 {
+  unsafe(() => { return nativeQuery(w.id, field, index); });
+}
+
+export fn shouldClose(w: Window): boolean { return query(w, 0, 0) == 0; }
+export fn width(w: Window): u32 { return query(w, 1, 0) as u32; }
+export fn height(w: Window): u32 { return query(w, 2, 0) as u32; }
+export fn focused(w: Window): boolean { return query(w, 3, 0) != 0; }
+export fn minimized(w: Window): boolean { return query(w, 4, 0) != 0; }
+export fn resized(w: Window): boolean { return query(w, 5, 0) != 0; }
+export fn mouseX(w: Window): i32 { return query(w, 6, 0); }
+export fn mouseY(w: Window): i32 { return query(w, 7, 0); }
+export fn wheelX(w: Window): i32 { return query(w, 8, 0); }
+export fn wheelY(w: Window): i32 { return query(w, 9, 0); }
+export fn keyDown(w: Window, key: u32): boolean { return query(w, 10, key) != 0; }
+export fn keyPressed(w: Window, key: u32): boolean { return query(w, 11, key) != 0; }
+export fn keyReleased(w: Window, key: u32): boolean { return query(w, 12, key) != 0; }
+export fn mouseDown(w: Window, button: u32): boolean { return query(w, 13, button) != 0; }
+export fn mousePressed(w: Window, button: u32): boolean { return query(w, 14, button) != 0; }
+export fn mouseReleased(w: Window, button: u32): boolean { return query(w, 15, button) != 0; }
+
+// Drain events independently of the frame snapshot. A full queue reports
+// overflow, while pressed/released state and close requests are still retained.
+export fn nextEvent(w: Window): Event | null {
+  let kind: u32 = 0;
+  let a: i32 = 0;
+  let b: i32 = 0;
+  let c: i32 = 0;
+  unsafe(() => { kind = nativeEvent(w.id, addressOf(a), addressOf(b), addressOf(c)); });
+  if (kind == 1) { return { kind: "close" }; }
+  if (kind == 2) { return { kind: "resize", width: a as u32, height: b as u32 }; }
+  if (kind == 3) { return { kind: "focus", focused: a != 0 }; }
+  if (kind == 4) { return { kind: "keyDown", key: a as u32, repeat: b != 0 }; }
+  if (kind == 5) { return { kind: "keyUp", key: a as u32 }; }
+  if (kind == 6) { return { kind: "text", codepoint: a as u32 }; }
+  if (kind == 7) { return { kind: "mouseMove", x: a, y: b }; }
+  if (kind == 8) { return { kind: "mouseDown", button: c as u32, x: a, y: b }; }
+  if (kind == 9) { return { kind: "mouseUp", button: c as u32, x: a, y: b }; }
+  if (kind == 10) { return { kind: "wheel", dx: a, dy: b }; }
+  if (kind == 11) { return { kind: "overflow" }; }
+  return null;
+}

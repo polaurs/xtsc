@@ -181,6 +181,8 @@ export fn gcAllocate(check: Ptr<GcCheck>, module: usize, node: usize, issue: i32
 // are never admitted merely because they reuse a symbol name.
 export fn verifiedNoAllocationNative(symbol: Bytes): boolean {
   unsafe(() => {
+    if (matches(symbol, "fabsf") || matches(symbol, "sqrtf") || matches(symbol, "hypotf")
+    || matches(symbol, "sinf") || matches(symbol, "cosf") || matches(symbol, "tanf")) { return true; }
     if (matches(symbol, "fabs") || matches(symbol, "fmin") || matches(symbol, "fmax")
     || matches(symbol, "floor") || matches(symbol, "ceil") || matches(symbol, "round")
     || matches(symbol, "trunc") || matches(symbol, "sqrt") || matches(symbol, "cbrt")

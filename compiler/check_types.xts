@@ -1,3 +1,4 @@
+import { firstInterned, f32Id } from "./type_ids.xts";
 import * as std from "std";
 import { Bytes } from "./buffer.xts";
 import { BoundProject, Declaration, Resolution, nameBytes, equalNames, overloadHead } from "./binder.xts";
@@ -6,7 +7,7 @@ import { ParsedSource, builtinTypeKind, collectionArity, collectionPair, firstMo
 import { calloc, realloc, free, putchar, exit } from "./platform.xts";
 
 // 0 is unset. IDs 1–8 are void, boolean, number, string, u8, u32, i32 and usize.
-// Interned types start at ID 9. Their kinds are Ptr, Slice, MutSlice, Array, record,
+// f32 is ID 23. Interned IDs start at firstInterned(). Kinds are Ptr, Slice, MutSlice, Array, record,
 // union, interface and nominal class reference (9–16), nullable (17), null (18),
 // function (19), v_object (20), v_value (21) and a scoped task handle (22).
 export type TypeEntry = {
@@ -360,12 +361,12 @@ export fn declarationAt(ctx: TypeContext, module: usize, handle: usize): Declara
 
 export fn typeAt(ctx: TypeContext, id: usize): TypeEntry {
   unsafe(() => {
-    if (id < 9) {
+    if (id < firstInterned()) {
       return { kind: id, element: 0, length: 0, module: 0, node: 0, pointerState: 0, layoutState: 0, containsNullable: false, containsFunction: false, containsClass: false, borrowed: false, jsonField: 0,
         interfaceState: 0, interfaceDepth: 0, fields: 0, methods: 0, parameters: nullPtr() as Ptr<usize>,
         instanceStart: 0, instanceTypes: nullPtr() as Ptr<usize> };
     }
-    return ptrRead(ptrOffset(ctx.types, id - 9));
+    return ptrRead(ptrOffset(ctx.types, id - firstInterned()));
   });
 }
 
@@ -423,7 +424,7 @@ fn intern(ctx: Ptr<TypeContext>, entry: TypeEntry): usize {
       next.slots = calloc(next.slotCapacity, sizeOf(next.count)) as Ptr<usize>;
       if (ptrIsNull(next.slots)) { exit(70); return 0; }
       for (let index: usize = 0; index < next.count; index++) {
-        const id = index + 9;
+        const id = index + firstInterned();
         ptrWrite(typeSlot(next, typeAt(next, id)), id);
       }
       free(old as Ptr<u8>);
@@ -437,7 +438,7 @@ fn intern(ctx: Ptr<TypeContext>, entry: TypeEntry): usize {
         next.types = realloc(next.types as Ptr<u8>, next.capacity * sizeOf(entry)) as Ptr<TypeEntry>;
         if (ptrIsNull(next.types)) { exit(70); return 0; }
       }
-      id = next.count + 9;
+      id = next.count + firstInterned();
       ptrWrite(ptrOffset(next.types, next.count), entry);
       ptrWrite(slot, id);
       next.count++;
@@ -579,7 +580,7 @@ export fn setInterfaceShape(ctx: Ptr<TypeContext>, id: usize, state: i32, depth:
     fields: usize, methods: usize): void {
   unsafe(() => {
     const types = ptrRead(ctx);
-    const slot = ptrOffset(types.types, id - 9);
+    const slot = ptrOffset(types.types, id - firstInterned());
     let entry = ptrRead(slot);
     entry.interfaceState = state;
     entry.interfaceDepth = depth;
@@ -741,7 +742,7 @@ fn resolveAnnotation(ctx: Ptr<TypeContext>, module: usize, node: usize, depth: u
       if (child == 0) { return 0; }
       const payload = typeAt(ptrRead(ctx), child).kind;
       if ((owner != 0 || functionInstanceFor(state, module, node) != 0)
-          && (payload == 1 || (payload >= 9 && payload <= 12) || payload >= 17)) {
+          && (payload == 1 || (payload >= 9 && payload <= 12) || (payload >= 17 && payload <= 22))) {
         return reportAliasIssue(ctx, module, node, 137);
       }
       return compositeType(ctx, 17, child, 0);
@@ -773,13 +774,13 @@ fn resolveAnnotation(ctx: Ptr<TypeContext>, module: usize, node: usize, depth: u
       }
     } else if (kind == 20 || kind == 21) {
       id = compositeType(ctx, kind, 0, 0);
-    } else if (kind >= 9) {
+    } else if (kind >= 9 && kind <= 12) {
       const first = linkAt(file, syntax.arguments);
       const element = resolveAnnotationType(ctx, module, first.node, depth + 1, owner);
       if (element == 0) { return 0; }
       if (kind == 9 && (owner != 0 || functionInstanceFor(state, module, node) != 0)) {
         const elementKind = typeAt(ptrRead(ctx), element).kind;
-        if (elementKind == 1 || (elementKind >= 10 && elementKind <= 12) || elementKind >= 15) {
+        if (elementKind == 1 || (elementKind >= 10 && elementKind <= 12) || (elementKind >= 15 && elementKind <= 22)) {
           return reportAliasIssue(ctx, module, node, 137);
         }
       }
@@ -906,7 +907,7 @@ fn beginLayout(state: TypeContext, id: usize): LayoutFrame {
   unsafe(() => {
     let ty = typeAt(state, id);
     ty.layoutState = 1;
-    ptrWrite(ptrOffset(state.types, id - 9), ty);
+    ptrWrite(ptrOffset(state.types, id - firstInterned()), ty);
     const variant = aggregateVariants(state, ty);
     const file = moduleAt(state.graph, ty.module).file;
     if (ty.kind == 15) {
@@ -927,7 +928,7 @@ export fn orderLayouts(ctx: Ptr<TypeContext>, previousCount: usize): LayoutIssue
     const stack = calloc(newCount, sizeOf(empty)) as Ptr<LayoutFrame>;
     state.layoutOrder = realloc(state.layoutOrder as Ptr<u8>, (state.layoutCount + newCount) * sizeOf(state.layoutCount)) as Ptr<usize>;
     if (ptrIsNull(stack) || ptrIsNull(state.layoutOrder)) { exit(70); return success; }
-    for (let root = previousCount + 9; root < state.count + 9; root++) {
+    for (let root = previousCount + firstInterned(); root < state.count + firstInterned(); root++) {
       const rootType = typeAt(state, root);
       if (rootType.kind < 13 || rootType.kind > 15 || rootType.layoutState != 0) { continue; }
       ptrWrite(stack, beginLayout(state, root));
@@ -948,12 +949,12 @@ export fn orderLayouts(ctx: Ptr<TypeContext>, previousCount: usize): LayoutIssue
             }
           }
           ty.layoutState = 2;
-          ptrWrite(ptrOffset(state.types, item.id - 9), ty);
+          ptrWrite(ptrOffset(state.types, item.id - firstInterned()), ty);
           ptrWrite(ptrOffset(state.layoutOrder, state.layoutCount), item.id);
           state.layoutCount++;
           depth--;
           if (depth != 0 && (ty.containsNullable || ty.containsFunction || ty.containsClass)) {
-            const parent = ptrOffset(state.types, ptrRead(ptrOffset(stack, depth - 1)).id - 9);
+            const parent = ptrOffset(state.types, ptrRead(ptrOffset(stack, depth - 1)).id - firstInterned());
             let shape = ptrRead(parent);
             if (ty.containsNullable) { shape.containsNullable = true; }
             if (ty.containsFunction) { shape.containsFunction = true; }
@@ -988,7 +989,7 @@ export fn orderLayouts(ctx: Ptr<TypeContext>, previousCount: usize): LayoutIssue
         if (dependency.containsNullable) { ty.containsNullable = true; }
         if (dependency.kind == 19 || dependency.containsFunction) { ty.containsFunction = true; }
         if (dependency.kind == 16 || dependency.containsClass) { ty.containsClass = true; }
-        if (ty.containsNullable || ty.containsFunction || ty.containsClass) { ptrWrite(ptrOffset(state.types, item.id - 9), ty); }
+        if (ty.containsNullable || ty.containsFunction || ty.containsClass) { ptrWrite(ptrOffset(state.types, item.id - firstInterned()), ty); }
         if (dependency.kind < 13 || dependency.kind > 15) { continue; }
         if (dependency.layoutState == 1) {
           free(stack as Ptr<u8>);
@@ -1047,7 +1048,7 @@ fn recordContainsPointer(ctx: Ptr<TypeContext>, ty: TypeEntry, depth: usize): bo
 }
 
 export fn borrowedRecord(types: TypeContext, id: usize): boolean {
-  unsafe(() => { return id >= 9 && typeAt(types, id).borrowed; });
+  unsafe(() => { return id >= firstInterned() && typeAt(types, id).borrowed; });
 }
 
 export fn containsPointer(ctx: Ptr<TypeContext>, id: usize, depth: usize): boolean {
@@ -1060,11 +1061,11 @@ export fn containsPointer(ctx: Ptr<TypeContext>, id: usize, depth: usize): boole
     if (depth > 128) { return true; }
     // Recursive value layouts are outside this checker slice. Treat them conservatively.
     ty.pointerState = 3;
-    ptrWrite(ptrOffset(ptrRead(ctx).types, id - 9), ty);
+    ptrWrite(ptrOffset(ptrRead(ctx).types, id - firstInterned()), ty);
     const found = recordContainsPointer(ctx, ty, depth);
     if (found) { ty.pointerState = 2; }
     else { ty.pointerState = 1; }
-    ptrWrite(ptrOffset(ptrRead(ctx).types, id - 9), ty);
+    ptrWrite(ptrOffset(ptrRead(ctx).types, id - firstInterned()), ty);
     return found;
   });
 }
@@ -1085,7 +1086,7 @@ export fn nativeCollectionTypes(types: TypeContext, id: usize): CollectionTypes 
     const arity = collectionArity(file.lexer.source.data, name);
     if (arity == 0 || (arity == 1 && !declaration.exported)) { return absent; }
     const pair = collectionPair(file, declaration.typeArguments, arity);
-    return { key: pair / 9, value: pair % 9 };
+    return { key: pair / firstInterned(), value: pair % firstInterned() };
   });
 }
 
@@ -1098,6 +1099,7 @@ export fn printType(ctx: TypeContext, id: usize): void {
     if (id == 1) { std.print("void"); }
     else if (id == 2) { std.print("boolean"); }
     else if (id == 3) { std.print("number"); }
+    else if (id == f32Id()) { std.print("f32"); }
     else if (id == 4) { std.print("string"); }
     else if (id == 5) { std.print("u8"); }
     else if (id == 6) { std.print("u32"); }

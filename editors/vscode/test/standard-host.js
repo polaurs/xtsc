@@ -25,6 +25,65 @@ async function hintAfterSave(doc, line) {
   assert.fail(`No inlay hint at line ${line + 1} after checking document version ${version}`);
 }
 
+async function graphicsProfile(root, result) {
+  const file = path.join(root, "条件与图形.xts");
+  const lines = [
+    'import { math, window } from "std";',
+    "// 模式 🎨",
+    "when (feature.trace) {",
+    "  fn chosen(): f32 { return 2; }",
+    "} else {",
+    "  fn chosen(): number { return 3; }",
+    "}",
+    "fn main(): void {",
+    "  const selected = chosen();",
+    "  const p = math.vec3(1, 2, 3);",
+    "  const n = math.dot(p, p);",
+    "  const keys = window.keys();",
+    "  when(target.windows&&build.debug){std.println(n);}",
+    "}",
+  ];
+  fs.writeFileSync(file, lines.join("\n") + "\n");
+  const doc = await vscode.workspace.openTextDocument(file);
+  await vscode.window.showTextDocument(doc);
+  const settings = vscode.workspace.getConfiguration("staticTs", doc.uri);
+  const initial = settings.inspect("features").workspaceValue;
+  const target = vscode.ConfigurationTarget.Workspace;
+  async function complete(line, word) {
+    const pos = new vscode.Position(line, lines[line].indexOf(word) + word.length);
+    const list = await vscode.commands.executeCommand("vscode.executeCompletionItemProvider", doc.uri, pos, ".");
+    return list.items.filter(i => i.detail).map(i => i.label);
+  }
+  try {
+    result.profiles = [];
+    for (const enabled of [false, true, false]) {
+      await settings.update("features", enabled ? ["trace"] : [], target);
+      await vscode.commands.executeCommand("staticTs.checkFile");
+      const errors = vscode.languages.getDiagnostics(doc.uri).filter(d => d.severity === vscode.DiagnosticSeverity.Error);
+      assert.equal(errors.length, 0, errors.map(e => e.message).join("\n"));
+      const hint = await hintAfterSave(doc, 8);
+      assert.equal(hint, enabled ? ": f32" : ": number");
+      const [definition] = await vscode.commands.executeCommand("vscode.executeDefinitionProvider",
+        doc.uri, new vscode.Position(8, lines[8].indexOf("chosen") + 1));
+      const line = (definition.targetSelectionRange || definition.range).start.line;
+      assert.equal(line, enabled ? 3 : 5);
+      assert.equal((await complete(2, "feature.")).includes("trace"), enabled);
+      result.profiles.push({ enabled, hint, line });
+    }
+    assert.equal(await hintAfterSave(doc, 10), ": f32");
+    assert.ok((await complete(12, "target.")).includes("windows"));
+    assert.ok((await complete(12, "build.")).includes("debug"));
+    assert.ok((await complete(9, "math.")).includes("vec3"));
+    assert.ok((await complete(11, "window.")).includes("keys"));
+    await vscode.commands.executeCommand("editor.action.formatDocument");
+    assert.match(doc.getText(), /when \(target\.windows && build\.debug\) \{ std\.println\(n\); \}/);
+    assert.ok(await doc.save());
+    result.graphics = "f32, math, window, predicates and formatting";
+  } finally {
+    await settings.update("features", initial, target);
+  }
+}
+
 exports.run = async function () {
   const folder = vscode.workspace.workspaceFolders[0].uri.fsPath;
   const root = fs.mkdtempSync(path.join(folder, "xts-std-"));
@@ -35,8 +94,12 @@ exports.run = async function () {
     result.extension = extension.packageJSON.version;
     const file = path.join(root, "标准库.xts");
     result.compiler = vscode.workspace.getConfiguration("staticTs", vscode.Uri.file(file)).get("compilerPath");
-    const hasHttpStream = result.compiler && fs.existsSync(path.resolve(
-      path.dirname(result.compiler), "../sources/examples/http-stream-server.xts"));
+    // A user installation links the command to a versioned stage2 folder.
+    // Detect capabilities relative to that folder, matching the driver.
+    const sources = result.compiler && fs.existsSync(result.compiler)
+      ? path.resolve(path.dirname(fs.realpathSync(result.compiler)), "../sources")
+      : undefined;
+    const hasHttpStream = sources && fs.existsSync(path.join(sources, "examples/http-stream-server.xts"));
     const source = [
       'import { json, println } from "std";',
       "fn main(): void {",
@@ -525,6 +588,9 @@ exports.run = async function () {
     await vscode.commands.executeCommand("staticTs.checkFile");
     assert.ok(!vscode.languages.getDiagnostics(rejected.uri).some(d => d.code === "no_gc_violation"));
     assert.ok(!vscode.languages.getDiagnostics(rejected.uri).some(d => d.code === "no_alloc_violation"));
+    if (sources && fs.existsSync(path.join(sources, "stdlib/window.xts"))) {
+      await graphicsProfile(root, result);
+    }
   } catch (error) {
     result.error = error.stack || String(error);
     throw error;

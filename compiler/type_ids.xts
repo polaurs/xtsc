@@ -1,0 +1,13 @@
+// A primitive ID is its own type kind. Keep 9..22 for the existing
+// constructors and reserve space for new primitives before interned IDs.
+// The compiler sources must also build with seeds predating global constants.
+export fn f32Id(): usize { return 23; }
+export fn firstInterned(): usize { return 32; }
+
+export fn floating(id: usize): boolean {
+  return id == 3 || id == f32Id();
+}
+
+export fn scalarValue(id: usize): boolean {
+  return (id >= 2 && id <= 8) || id == f32Id();
+}

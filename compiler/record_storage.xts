@@ -1,3 +1,4 @@
+import { firstInterned } from "./type_ids.xts";
 // Only fresh values can write a destination. Each field is independently
 // revoked when a use of the returned reference may outlive the caller.
 import { position, callbackMask, planTextBorrow, forwardingParameter } from "./return_storage.xts";
@@ -87,7 +88,7 @@ fn planReturn(s: Scan, first: usize, body: usize, params: usize, value: usize, r
 
 fn producer(s: Scan, declaration: usize, first: usize, body: usize, result: usize, params: usize, expression: boolean): void {
   unsafe(() => {
-    if (result < 9 || bufferCarrier(s.types, result)) { return; }
+    if (result < firstInterned() || bufferCarrier(s.types, result)) { return; }
     const layout = typeAt(s.types, result);
     if (layout.kind != 13 && layout.kind != 14) { return; }
     // Nested returns belong to the closure, not to this function. Forward
@@ -222,7 +223,7 @@ fn planFunction(s: Scan, node: usize, outputs: boolean): void {
   unsafe(() => {
     const decl = nodeAt(s.file, node).syntax;
     if (decl.kind != "function" || decl.asynchronous || decl.body == 0 || decl.typeParameters != 0) { return; }
-    if (outputs && s.module != s.types.graph.httpModule && (decl.returnType == 0 || known(s, decl.returnType - 1).annotation < 9)) { return; }
+    if (outputs && s.module != s.types.graph.httpModule && (decl.returnType == 0 || known(s, decl.returnType - 1).annotation < firstInterned())) { return; }
     const body = decl.body - 1;
     let first = body;
     const start = nodeAt(s.file, body).span.start;
@@ -239,7 +240,7 @@ export fn planArrowReturn(types: TypeContext, module: usize, node: usize, first:
   unsafe(() => {
     const s: Scan = { types: types, module: module, file: moduleAt(types.graph, module).file };
     const arrow = nodeAt(s.file, node).syntax;
-    if (arrow.kind != "arrow" || known(s, node).annotation < 9) { return; }
+    if (arrow.kind != "arrow" || known(s, node).annotation < firstInterned()) { return; }
     const result = typeAt(types, known(s, node).annotation).element;
     if (callbackMask(types, result) != 0) { producer(s, node, first, arrow.body, result, 0, arrow.expressionBody); }
   });

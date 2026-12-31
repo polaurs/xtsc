@@ -495,3 +495,5 @@ v96 新增 `xtsc init [directory]`，在空目录独占创建 `main.xts`、`READ
 2026-12-31 · work-19 · [Windows x64 v104 便携包](../bootstrap/results/2026-12-31-windows-x64-v104.json)通过本机双路径引导，87 个示例的分模块缓存产物一致。复测 [v105 集合原型](../docs/adr/0005-collections.md#windows-x64-对照)，保留现有集合接口。
 
 2026-12-31 · work-19 · v105 [调用点反向索引](../docs/adr/0005-collections.md#编译器调用点反向索引)验证完成。三种键和三种 XTS 布局逐项核对 11,577 条调用，验证 DenseMap 原型的上界、越界和分配失败行为。标准库接口保持不变。
+
+2027-01-01 · work-19 · Windows x64 v106–v108 已交付 [`when` 条件编译](../docs/spec.md#when-条件编译)、[`f32` 与图形数学、Win32 窗口和输入](../docs/graphics.md)。双路径自举产物一致，90 个示例的分模块缓存对照通过。当前用户已安装 v108 和扩展 0.1.89。[验收与摘要](../bootstrap/results/2027-01-01-windows-x64-v108.json)

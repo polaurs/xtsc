@@ -1,0 +1,19 @@
+// xtsc run examples/graphics-math.xts --no-alloc
+// Expected output on separate lines is 4, 12, 64, 5, 12, 3, 0.
+import { math } from "std";
+
+fn main(): void {
+  const one: f32 = 1;
+  const point = math.vec3(one, 2, 0);
+  const move = math.translation(math.vec3(10, -3, 0));
+  const grow = math.scaling(math.vec3(2, 3, 1));
+  const model = math.mul(move, grow);
+  const p = math.transformPoint(model, point);
+  std.println(sizeOf(one));
+  std.println(sizeOf(point));
+  std.println(sizeOf(model));
+  std.println(math.length(math.vec2(3, 4)));
+  std.println(p.x);
+  std.println(p.y);
+  std.println(p.z);
+}

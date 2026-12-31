@@ -19,6 +19,7 @@ class CheckServerUnavailable extends Error {
 class CheckServer {
   constructor(command, cwd, options = {}) {
     this.command = command;
+    this.conditions = options.conditions || [];
     this.cwd = cwd;
     this.spawnProcess = options.spawnProcess || spawn;
     this.startupTimeoutMs = options.startupTimeoutMs ?? 3000;
@@ -34,7 +35,7 @@ class CheckServer {
   }
 
   async start() {
-    this.child = this.spawnProcess(this.command, ["check-server"], {
+    this.child = this.spawnProcess(this.command, ["check-server", ...this.conditions], {
       cwd: this.cwd,
       env: process.env,
       shell: false,
@@ -194,15 +195,15 @@ class CheckClient {
     this.disposed = false;
   }
 
-  async check({ command, cwd, filePath, token }) {
-    return this.request("check", { command, cwd, filePath, token });
+  async check(options) {
+    return this.request("check", options);
   }
 
-  async lint({ command, cwd, filePath, token }) {
-    return this.request("lint", { command, cwd, filePath, token });
+  async lint(options) {
+    return this.request("lint", options);
   }
 
-  async request(mode, { command, cwd, filePath, token }) {
+  async request(mode, { command, cwd, filePath, token, conditions = [] }) {
     if (this.disposed) {
       throw new CheckServerUnavailable("check client is disposed", {
         attempted: false,
@@ -216,7 +217,7 @@ class CheckClient {
       throw new CheckServerUnavailable("invalid check server arguments");
     }
 
-    const key = `${command}\0${cwd}`;
+    const key = JSON.stringify([command, cwd, conditions]);
     const fingerprint = this.compilerFingerprint(command, cwd);
     this.latestFingerprints.set(key, fingerprint);
     let entry = this.servers.get(key);
@@ -236,7 +237,7 @@ class CheckClient {
     }
 
     if (!entry) {
-      entry = await this.startServer(key, fingerprint, command, cwd);
+      entry = await this.startServer(key, fingerprint, command, cwd, conditions);
     }
 
     const request = entry.tail.then(() => entry.server.request(mode, filePath, token));
@@ -262,11 +263,12 @@ class CheckClient {
     }
   }
 
-  async startServer(key, fingerprint, command, cwd) {
+  async startServer(key, fingerprint, command, cwd, conditions) {
     const startKey = `${key}\0${fingerprint}`;
     let starting = this.starting.get(startKey);
     if (!starting) {
       const server = new CheckServer(command, cwd, {
+        conditions,
         spawnProcess: this.spawnProcess,
         startupTimeoutMs: this.startupTimeoutMs,
         requestTimeoutMs: this.requestTimeoutMs,

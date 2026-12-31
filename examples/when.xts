@@ -1,0 +1,18 @@
+// xtsc run examples/when.xts --feature trace
+when (target.windows) {
+  import * as system from "os";
+  fn backend(): u32 { return 11; }
+} else when (target.macos) {
+  import * as system from "os";
+  fn backend(): u32 { return 2; }
+} else {
+  import * as system from "os";
+  fn backend(): u32 { return 0; }
+}
+
+fn main(): void {
+  when (feature.trace && build.debug) {
+    std.println(system.platform());
+  }
+  std.println(backend());
+}

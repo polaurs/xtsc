@@ -8,6 +8,8 @@ The XTS compiler can build itself on macOS arm64 and Windows x64. Both hosts can
 
 ## Current slice
 
+- Select imports, declarations and statements at compile time. Run `xtsc run examples/when.xts --feature trace` to enable a named flag, or combine it with `target.windows` and `build.debug` in a `when` condition. [Language rules](docs/spec.md#when-条件编译)
+- Use `f32` for binary32 arithmetic and `import { math, window } from "std";` for graphics programs. Run `xtsc run examples/graphics-math.xts --no-alloc` for column-vector transforms, then `xtsc run examples/window.xts` on Windows x64. Click inside the native window to update its title or press Escape to close it. [Graphics guide](docs/graphics.md) · [Window example](examples/window.xts)
 - Use `std.println(42)` and `std.json.parse("{}")` without imports, or group modules with `import { collect, json, res, strings } from "std";`. Use `collect.Map` and `res.Result` without reserving `Map`, `Result` or `result` in your code. Direct imports and namespace aliases remain available. [Example](examples/standard-library.xts) · [Names and compatibility](docs/spec.md#标准库入口与大小写)
 - On macOS and Windows, use `path.join(os.cwd(), "config.json")` with `import { os, path } from "std";`. Both `os.arg(1)` and `os.env("XTS_CONFIG")` return `null` for missing values and preserve empty strings. [Configuration path example](examples/windows/config-path.xts) · [Path and process APIs](docs/spec.md#路径与进程信息)
 - Use `bytes.Buffer` to copy, slice and concatenate byte sequences. On macOS and Windows, `fs.readText(path)` and `fs.writeText(path, text)` handle UTF-8 files with string paths. Run `xtsc run examples/windows/config-path.xts -- --check editors/vscode/package.json` to validate a JSON file. [Bytes example](examples/bytes.xts) · [UTF-8 and file APIs](docs/spec.md#字节缓冲区与文本文件)
@@ -15,7 +17,7 @@ The XTS compiler can build itself on macOS arm64 and Windows x64. Both hosts can
 - Named record types, nested fields, value copying, field-level `readonly`, type imports and generated record declarations for the C and XTS ABIs.
 - Native reference classes support constructors, direct methods, strings, numbers, booleans and inline records with numeric or boolean leaves. Run `xtsc run examples/player-position.xts` to see a coordinate copied by value and a player shared through two references. [Inline record example](examples/player-position.xts) · [String field example](examples/Player.xts)
 - Native `v_object` supports shared identity, mutable own properties, `Object.hasOwn`, and checked extraction from `v_value`. Run `xtsc run examples/v-object.xts`. [Dynamic object semantics](docs/spec.md#216-原生动态对象)
-- Native `Map<K, V>` with integer or UTF-16 string keys and seven scalar value types. `get` returns the stored value or `null`. Run `xtsc run examples/typed-map.xts`. [Typed Map example](examples/typed-map.xts)
+- Native `Map<K, V>` with integer or UTF-16 string keys and eight scalar value types including `f32`. `get` returns the stored value or `null`. Run `xtsc run examples/typed-map.xts`. [Typed Map example](examples/typed-map.xts)
 - Native `Set<K>` with the same five key types as Map. Supports `add`, `has`, `delete`, and a read-only `size`. [Set example](examples/set.xts)
 - With no `Set<u8>.forEach` in the emitted program, byte sets use a 32-byte inline membership bitmap. A [local byte counter](examples/byte-set.xts) can run with `xtsc run examples/byte-set.xts --release --no-alloc`. Returning a set can still allocate its object. Visiting a byte set selects ordered storage for all byte sets in that program.
 - Both collections support synchronous `forEach` in insertion order. Map callbacks receive the value and key. Set callbacks receive the element. Inserting or deleting a key during traversal triggers a runtime error. [Traversal example](examples/collection-order.xts)
@@ -69,6 +71,8 @@ py -3 bootstrap/self_host.py --llvm-mingw "$HOME\Downloads\llvm-mingw-20261202-u
 py -3 bootstrap/verify_windows.py --bundle dist/xtsc-windows-x64
 py -3 bootstrap/verify_check_server.py --bundle dist/xtsc-windows-x64
 ```
+
+To install the verified build for your user, run `py -3 bootstrap/install.py --bundle dist/xtsc-windows-x64`. It creates a versioned copy and a command symlink at `$HOME\.local\bin\xtsc.exe`. The account needs permission to create symbolic links. The installer leaves PATH unchanged. The Windows v108 build pairs with [VS Code extension 0.1.89](editors/vscode/README.md#compile-time-selection-and-graphics).
 
 With an existing portable build, keep the directory intact. Run these commands from the repository in PowerShell.
 
@@ -342,7 +346,7 @@ fn label(count: u32): string {
 }
 ```
 
-`string`, `boolean`, `number`, `u8`, `u32`, `i32` and `usize` share the same decimal and boolean conversion rules for `.toString()`, `+` with a string operand and `${...}`. Template expressions are evaluated once, from left to right, and `.length` counts UTF-16 code units. Numeric `toString()` takes no radix argument.
+`string`, `boolean`, `number`, `f32`, `u8`, `u32`, `i32` and `usize` share the same decimal and boolean conversion rules for `.toString()`, `+` with a string operand and `${...}`. Template expressions are evaluated once, from left to right, and `.length` counts UTF-16 code units. Numeric `toString()` takes no radix argument.
 
 The compiler can give a synchronous function caller-owned storage for a short-lived string result. For example, `render(i).length` can consume a template result across XTS modules without keeping a copy until program exit. Results up to 64 UTF-16 code units fit inline. Longer results use a separate allocation released at scope exit. A result saved in a closure or passed to a function that may keep it retains its original lifetime. The native C ABI still accepts strings as borrowed parameters only.
 
@@ -721,7 +725,7 @@ The zero-dependency extension in `editors/vscode` registers `.xts`, highlights n
 ```sh
 code --extensionDevelopmentPath="$PWD/editors/vscode"
 ./editors/vscode/package-vsix.sh
-code --install-extension dist/static-ts-vscode-0.1.88.vsix
+code --install-extension dist/static-ts-vscode-0.1.89.vsix
 ```
 
 Set `staticTs.compilerPath` to the absolute path of the verified `stage2/xtsc`. When the compiler path is left as `xtsc`, the extension selects `xtsc` from `PATH`, then falls back to the workspace release or debug build. On Windows, point the extension at `stage2/xtsc.exe` in the [Windows bundle](bootstrap/README.md#windows-分模块构建). The XTS output channel shows the selected compiler and transport. Set `staticTs.checkServer` to `false` to force one process per check or lint. A packaged `.vsix` can be installed with `code --install-extension <file>.vsix`. Enable VS Code's standard `editor.formatOnSave` setting to format through the registered provider on each save.

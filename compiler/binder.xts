@@ -1,3 +1,4 @@
+import { scalarValue } from "./type_ids.xts";
 import * as std from "std";
 import { Bytes, hashBytes, matches } from "./buffer.xts";
 import { namespaceIndex, visibleBinding } from "./standard.xts";
@@ -319,7 +320,7 @@ fn concreteArgument(file: ParsedSource, node: usize): usize {
     const type = nodeAt(file, node).syntax;
     if (type.kind != "type" || type.qualifier != 0 || type.arguments != 0) { return 0; }
     const kind = builtinTypeKind(file, type.name);
-    if (kind < 2 || kind > 8) { return 0; }
+    if (!scalarValue(kind)) { return 0; }
     return kind;
   });
 }

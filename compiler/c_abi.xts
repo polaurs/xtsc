@@ -1,3 +1,4 @@
+import { firstInterned, scalarValue } from "./type_ids.xts";
 import * as std from "std";
 import { Bytes, byteAt } from "./buffer.xts";
 import { nameBytes, equalNames } from "./binder.xts";
@@ -136,13 +137,18 @@ export fn isGenericAggregate(type: TypeEntry): boolean {
 // nested argument cannot make split-unit C identifiers exponentially long.
 export fn startTypeNames(types: TypeContext): Ptr<u8> {
   unsafe(() => {
-    const slots = types.count + 9;
+    const slots = types.count + firstInterned();
     let needed = types.instanceCount != 0;
-    for (let id: usize = 9; id < slots && !needed; id++) { needed = isGenericAggregate(typeAt(types, id)); }
+    for (let id: usize = firstInterned(); id < slots && !needed; id++) { needed = isGenericAggregate(typeAt(types, id)); }
     if (!needed) { return nullPtr(); }
     const names = calloc(slots, sizeOf(basis())) as Ptr<Hash>;
     if (ptrIsNull(names)) { exit(70); }
-    for (let id: usize = 0; id < slots; id++) {
+    // Primitive IDs stand for themselves. Reserved IDs between them do not
+    // describe interned types and have no declaring module or dependencies.
+    for (let id: usize = 0; id < firstInterned(); id++) {
+      ptrWrite(ptrOffset(names, id), hashByte(basis(), id));
+    }
+    for (let id = firstInterned(); id < slots; id++) {
       const type = typeAt(types, id);
       let key = hashByte(basis(), type.kind);
       // The callback ABI is erased, but generic bodies specialized on its
@@ -197,7 +203,7 @@ fn typeHashSlot(id: usize, nominal: boolean): usize {
 
 fn startTypeHashes(types: TypeContext): TypeHashState {
   unsafe(() => {
-    const slots = types.count + 9;
+    const slots = types.count + firstInterned();
     const states = slots * 2;
     const sample: TypeHashFrame = { id: 0, nominal: false, stage: 0, field: 0, value: basis() };
     const values = calloc(states, sizeOf(basis())) as Ptr<Hash>;
@@ -241,7 +247,7 @@ fn storeDigest(state: TypeHashState, id: usize, nominal: boolean, value: Hash): 
 // by source nesting rather than the depth of a legal alias-free type chain.
 fn typeDigest(types: TypeContext, id: usize, nominal: boolean, state: TypeHashState): Hash {
   unsafe(() => {
-    if (id < 9) { return hashByte(basis(), id); }
+    if (id < firstInterned()) { return hashByte(basis(), id); }
     let slot = typeHashSlot(id, nominal);
     if (slot >= state.slots * 2) { return hashByte(basis(), 1); }
     let phase = ptrRead(ptrOffset(state.phases, slot));
@@ -375,7 +381,7 @@ fn typeDigest(types: TypeContext, id: usize, nominal: boolean, state: TypeHashSt
 fn hashType(hash: Hash, types: TypeContext, id: usize, nominal: boolean,
     state: TypeHashState): Hash {
   unsafe(() => {
-    if (id < 9) { return hashByte(hash, typeAt(types, id).kind); }
+    if (id < firstInterned()) { return hashByte(hash, typeAt(types, id).kind); }
     return hashDigest(hash, typeDigest(types, id, nominal, state));
   });
 }
@@ -473,7 +479,7 @@ fn enqueueType(id: usize, parameter: boolean, unionContext: boolean,
 
 fn typeStatus(types: TypeContext, id: usize, parameter: boolean): i32 {
   unsafe(() => {
-    const slots = types.count + 9;
+    const slots = types.count + firstInterned();
     const states = slots * 4;
     const queue = calloc(states, sizeOf(states)) as Ptr<usize>;
     const seen = calloc(states, 1);
@@ -530,9 +536,9 @@ fn typeStatus(types: TypeContext, id: usize, parameter: boolean): i32 {
           field = entry.next;
         }
       } else if ((type.kind == 10 || type.kind == 11) && pointer
-          && type.element >= 2 && type.element <= 8) {
+          && scalarValue(type.element)) {
         status = mergeTypeStatus(status, 0);
-      } else if (type.kind >= 1 && type.kind <= 8 && (type.kind != 4 || pointer)) {
+      } else if ((type.kind == 1 || scalarValue(type.kind)) && (type.kind != 4 || pointer)) {
         status = mergeTypeStatus(status, 0);
       } else {
         if (!unionContext) { status = mergeTypeStatus(status, 1); }
@@ -571,7 +577,7 @@ export fn signatureStatus(types: TypeContext, module: usize, node: usize): i32 {
 
 fn markType(types: TypeContext, marked: Ptr<u8>, queue: Ptr<usize>, id: usize): void {
   unsafe(() => {
-    const slots = types.count + 9;
+    const slots = types.count + firstInterned();
     if (id >= slots || ptrRead(ptrOffset(marked, id)) != 0) { return; }
     ptrWrite(ptrOffset(marked, id), 1);
     let tail: usize = 0;
@@ -610,7 +616,7 @@ fn markType(types: TypeContext, marked: Ptr<u8>, queue: Ptr<usize>, id: usize): 
 
 export fn collectExportTypes(types: TypeContext, marked: Ptr<u8>): usize {
   unsafe(() => {
-    const slots = types.count + 9;
+    const slots = types.count + firstInterned();
     const queue = calloc(slots, sizeOf(slots)) as Ptr<usize>;
     if (ptrIsNull(queue)) { exit(70); }
     let count: usize = 0;
@@ -641,10 +647,10 @@ export fn collectExportTypes(types: TypeContext, marked: Ptr<u8>): usize {
 
 export fn hasAmbiguousRecordNames(types: TypeContext, marked: Ptr<u8>): boolean {
   unsafe(() => {
-    for (let id: usize = 9; id < types.count + 9; id++) {
+    for (let id: usize = firstInterned(); id < types.count + firstInterned(); id++) {
       if (ptrRead(ptrOffset(marked, id)) == 0 || typeAt(types, id).kind != 13) { continue; }
       const name = recordName(types, id);
-      for (let other: usize = 9; other < id; other++) {
+      for (let other: usize = firstInterned(); other < id; other++) {
         if (ptrRead(ptrOffset(marked, other)) != 0 && typeAt(types, other).kind == 13
             && equalNames(name, recordName(types, other))) { return true; }
       }
@@ -689,7 +695,7 @@ export fn declarationConflict(types: TypeContext, marked: Ptr<u8>): DeclarationC
         if (syntax.kind != "function" || syntax.body == 0 || !syntax.exported
             || signatureStatus(types, module, entry.node) != 0) { continue; }
         const name = tokenName(file, syntax.name);
-        for (let id: usize = 9; id < types.count + 9; id++) {
+        for (let id: usize = firstInterned(); id < types.count + firstInterned(); id++) {
           if (ptrRead(ptrOffset(marked, id)) != 0 && typeAt(types, id).kind == 13 && equalNames(name, recordName(types, id))) {
             return { module: module, node: entry.node };
           }
@@ -749,7 +755,7 @@ fn printLayouts(types: TypeContext, marked: Ptr<u8>, declaration: boolean,
         std.print("#ifndef XTSC_STRING_TYPE_DEFINED\n#define XTSC_STRING_TYPE_DEFINED\n");
         std.print("typedef struct { const uint16_t *data; size_t len; } xts_string;\n#endif\n");
       }
-      for (let id: usize = 9; id < types.count + 9; id++) {
+      for (let id: usize = firstInterned(); id < types.count + firstInterned(); id++) {
         const type = typeAt(types, id);
         if ((type.kind == 10 || type.kind == 11) && ptrRead(ptrOffset(marked, id)) != 0) {
           printLayoutStart(types, id, state);

@@ -1,9 +1,11 @@
+import { f32Id } from "./type_ids.xts";
 import * as std from "std";
 
 fn cType(id: usize): string {
   if (id == 1) { return "void"; }
   if (id == 2) { return "bool"; }
   if (id == 3) { return "double"; }
+  if (id == f32Id()) { return "float"; }
   if (id == 4) { return "xts_string"; }
   if (id == 5) { return "uint8_t"; }
   if (id == 6) { return "uint32_t"; }
@@ -35,7 +37,7 @@ export fn printBitWidth(id: usize): void {
 }
 
 export fn emitScalarRuntime(split: boolean): void {
-  std.print("#include <stdbool.h>\n#include <stddef.h>\n#include <stdint.h>\n#include <stdio.h>\n#include <stdlib.h>\n#include <math.h>\n\n");
+  std.print("#include <stdbool.h>\n#include <stddef.h>\n#include <stdint.h>\n#include <stdio.h>\n#include <stdlib.h>\n#include <math.h>\n#include <float.h>\n\n");
   std.print("#if defined(__APPLE__) && defined(__MACH__)\n#define XTS_ASM_LABEL(name) \"_\" name\n#else\n#define XTS_ASM_LABEL(name) name\n#endif\n\n");
   std.print("#ifdef _WIN32\n#define XTS_EXPORT __declspec(dllexport)\n#else\n#define XTS_EXPORT __attribute__((visibility(\"default\")))\n#endif\n\n");
   if (split) {
@@ -86,6 +88,10 @@ export fn emitScalarRuntime(split: boolean): void {
   std.print("static inline int32_t xts_signed_rem(int64_t a, int64_t b, const char *m, size_t l) {\n");
   std.print("  if (b == 0) xts_trap(\"division by zero\", m, l);\n  return (int32_t)(a % b);\n}\n\n");
 
+  std.print("_Static_assert(sizeof(float) == 4 && FLT_RADIX == 2 && FLT_MANT_DIG == 24 && FLT_MAX_EXP == 128, \"f32 requires binary32\");\n");
+  std.print("static inline float xts_to_f32(double value, const char *m, size_t l) {\n");
+  std.print("  if (isfinite(value) && (value < -FLT_MAX || value > FLT_MAX))\n");
+  std.print("    xts_trap(\"numeric conversion out of range\", m, l);\n  return (float)value;\n}\n\n");
   std.print("static inline double xts_float_cast(double value, double min, double end, const char *m, size_t l) {\n");
   std.print("  if (!isfinite(value) || trunc(value) != value || value < min || value >= end)\n");
   std.print("    xts_trap(\"numeric conversion out of range\", m, l);\n  return value;\n}\n\n");

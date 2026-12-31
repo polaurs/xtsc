@@ -722,6 +722,21 @@ test("self-hosted namespace completion preserves the Rust seed protocol", { skip
         .map((match) => match[1]),
     )].sort();
     const namespaces = ["fs", "http", "json", "jwt", "net", "os", "strings", "task", "time"];
+    if (fs.existsSync(path.resolve(sources, "stdlib/math.xts"))) {
+      namespaces.push("math");
+      const vectors = complete("fn f(v: std.math.Vec§", input, false);
+      assert.deepEqual(vectors.map(item => item.name), ["Vec2", "Vec3", "Vec4"]);
+      const dot = complete('import { math } from "std"; fn main(): void { math.do§ }', input, false);
+      assert.deepEqual(dot.find(item => item.name === "dot").signatures, [2, 3, 4].map(
+        n => `dot(a: Vec${n}, b: Vec${n}): f32`));
+    }
+    if (fs.existsSync(path.resolve(sources, "stdlib/window.xts"))) {
+      namespaces.push("window");
+      const methods = complete("std.window.key§", input, false);
+      assert.deepEqual(methods.map(m => m.name), ["keyDown", "keyPressed", "keyReleased", "keys"]);
+      const events = complete('import { window } from "std"; fn f(e: window.Ev§', input, false);
+      assert.deepEqual(events.map(item => item.name), ["Event"]);
+    }
     if (hasProf) {
       namespaces.push("prof");
       const stats = complete("std.prof.§", input, false);

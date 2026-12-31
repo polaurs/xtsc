@@ -1,0 +1,107 @@
+import { window } from "std";
+
+declare fn fixture(handle: usize, phase: u32): boolean from "fixture_window";
+
+fn sendEvents(w: window.Window, phase: u32): boolean {
+  unsafe(() => { return fixture(window.nativeHandle(w), phase); });
+}
+
+fn drain(w: window.Window): void {
+  while (window.nextEvent(w) != null) {}
+}
+
+fn events(w: window.Window): boolean {
+  let down = false;
+  let repeat = false;
+  let moved = false;
+  let typed = false;
+  let wheel: i32 = 0;
+  let button = false;
+  while (true) {
+    const event = window.nextEvent(w);
+    if (event == null) { break; }
+    if (event.kind == "keyDown") {
+      if (event.key == 87 && !event.repeat) { down = true; }
+      if (event.key == 87 && event.repeat) { repeat = true; }
+    }
+    if (event.kind == "mouseMove") { moved = event.x == -7 && event.y == 55; }
+    if (event.kind == "text") { if (event.codepoint == 127912) { typed = true; } }
+    if (event.kind == "mouseDown") { button = event.button == 0 && event.x == -7; }
+    if (event.kind == "wheel") { wheel = wheel + event.dy; }
+  }
+  return down && repeat && moved && typed && button && wheel == 90;
+}
+
+fn test(w: window.Window, other: window.Window): i32 {
+  if (window.nativeHandle(w) == 0 || !window.isOpen(other) || !window.available()) { return 1; }
+  if (window.nativeHandle(w) == window.nativeHandle(other) || window.shouldClose(w)) { return 2; }
+  if (window.setSize(w, 0, 1) || !window.setSize(w, 480, 300)) { return 3; }
+  if (!window.setTitle(w, "窗口 🎨") || !window.show(w, false) || !sendEvents(w, 1)) { return 4; }
+  if (!window.poll(w) || window.width(w) != 480 || window.height(w) != 300) { return 5; }
+  if (!window.resized(w) || window.minimized(w)) { return 6; }
+  when (feature.visible) {
+    if (!window.show(w, true) || !sendEvents(w, 7)) { return 37; }
+    if (!window.show(w, false) || !sendEvents(w, 1)) { return 38; }
+    if (!window.poll(w)) { return 39; }
+  }
+  drain(w);
+  const keys = window.keys();
+  const buttons = window.buttons();
+  if (!sendEvents(w, 2) || !window.wait(w, 100)) { return 7; }
+  if (!window.focused(w) || window.resized(w) || !window.keyDown(w, keys.w)) { return 8; }
+  if (!window.keyPressed(w, keys.w) || window.keyReleased(w, keys.w)) { return 9; }
+  if (!window.keyPressed(w, keys.escape) || !window.keyReleased(w, keys.escape)) { return 10; }
+  if (window.keyDown(w, keys.escape) || window.mouseX(w) != -7 || window.mouseY(w) != 55) { return 11; }
+  if (!window.mouseDown(w, buttons.left) || !window.mousePressed(w, buttons.left)) { return 12; }
+  if (window.wheelY(w) != 90 || window.wheelX(w) != -120 || !events(w)) { return 13; }
+  if (!window.poll(other) || window.keyDown(other, keys.w) || window.mouseDown(other, buttons.left)) { return 14; }
+  if (!window.poll(w) || window.keyPressed(w, keys.w) || !window.keyDown(w, keys.w)) { return 15; }
+  if (window.mousePressed(w, buttons.left) || window.wheelY(w) != 0 || window.wheelX(w) != 0) { return 16; }
+  if (!sendEvents(w, 3) || !window.poll(w) || !window.keyReleased(w, keys.w)) { return 17; }
+  if (window.mouseDown(w, buttons.left) || !window.mouseReleased(w, buttons.left)) { return 18; }
+  if (!window.mousePressed(w, buttons.x2) || !window.mouseReleased(w, buttons.x2)) { return 19; }
+  if (!sendEvents(w, 4) || !window.poll(w) || window.focused(w)) { return 20; }
+  if (window.keyDown(w, keys.left) || !window.keyReleased(w, keys.left)) { return 21; }
+  if (window.mouseDown(w, buttons.right) || !window.mouseReleased(w, buttons.right)) { return 22; }
+  if (window.keyDown(w, 256) || window.mousePressed(w, 4294967295)) { return 23; }
+  drain(w);
+  if (!sendEvents(w, 5) || window.poll(w) || !window.shouldClose(w)) { return 24; }
+  if (!window.keyPressed(w, keys.a) || !window.isOpen(w)) { return 25; }
+  let overflows: i32 = 0;
+  while (true) {
+    const event = window.nextEvent(w);
+    if (event == null) { break; }
+    if (event.kind == "overflow") { overflows++; }
+  }
+  if (overflows != 1 || window.shouldClose(other)) { return 26; }
+  drain(other);
+  if (!sendEvents(other, 6) || window.poll(other)) { return 27; }
+  const closed = window.nextEvent(other);
+  if (closed == null) { return 28; }
+  if (closed.kind != "close") { return 29; }
+  return 0;
+}
+
+fn main(): i32 {
+  const options: window.Options = { title: "test", width: 320, height: 200, visible: false, resizable: false };
+  if (window.open("bad", 0, 480) != null || window.open("bad", 1, 4294967295) != null) { return 30; }
+  const w = window.open(options);
+  if (w == null) { return 31; }
+  const other = window.open(options);
+  if (other == null) { window.close(w); return 32; }
+  const status = test(w, other);
+  window.close(other);
+  window.close(w);
+  if (status != 0) { return status; }
+  const fresh = window.open(options);
+  if (fresh == null) { return 33; }
+  window.close(w);
+  window.requestClose(w);
+  if (window.poll(w) || !window.shouldClose(w) || window.nativeHandle(w) != 0) { return 34; }
+  if (window.setTitle(w, "stale") || window.isOpen(w) || !window.poll(fresh)) { return 35; }
+  window.requestClose(fresh);
+  if (window.poll(fresh)) { return 36; }
+  window.close(fresh);
+  std.println("window input ok");
+  return 0;
+}

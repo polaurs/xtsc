@@ -1,0 +1,4 @@
+// Linux x64. Keep the standalone parser independent of host I/O bindings.
+export fn isArm64(): boolean { return false; }
+export fn isLinux(): boolean { return true; }
+export fn isWindows(): boolean { return false; }

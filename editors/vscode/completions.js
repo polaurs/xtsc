@@ -8,15 +8,28 @@ function buildEditorQueryArguments(query, filePath, byteOffset, extraArgs) {
   return [query, String(byteOffset), "--json", filePath, ...standardLibraryArguments(extraArgs)];
 }
 
-function standardLibraryArguments(extraArgs) {
-  const args = [];
-  if (Array.isArray(extraArgs)) {
-    const stdIndex = extraArgs.lastIndexOf("--std");
-    if (stdIndex >= 0 && typeof extraArgs[stdIndex + 1] === "string") {
-      args.push("--std", extraArgs[stdIndex + 1]);
-    }
+// Match the driver operand boundaries. Link inputs, output names and
+// program arguments must never become editor predicates.
+function queryOptions(extraArgs = []) {
+  const conditions = [];
+  let standard;
+  const operands = new Set(["-o", "--output", "--cc", "--runtime-dir", "--link", "--cache-dir",
+    "--complete", "--definition", "-p", "--project", "--out-dir"]);
+  for (let i = 0; Array.isArray(extraArgs) && i < extraArgs.length; i++) {
+    const flag = extraArgs[i];
+    if (flag === "--") break;
+    if (flag === "--std") standard = extraArgs[++i];
+    else if (flag === "--feature") {
+      if (typeof extraArgs[i + 1] === "string") conditions.push(flag, extraArgs[++i]);
+    } else if (["--release", "-O2", "-O0", "--no-gc", "--no-alloc"].includes(flag)) conditions.push(flag);
+    else if (operands.has(flag)) i++;
   }
-  return args;
+  return { standard, conditions };
+}
+
+function standardLibraryArguments(extraArgs) {
+  const { standard, conditions } = queryOptions(extraArgs);
+  return typeof standard === "string" ? ["--std", standard, ...conditions] : conditions;
 }
 
 function memberRange(line, character) {
@@ -35,7 +48,7 @@ function memberRange(line, character) {
 // Try an import in the unsaved buffer only after ordinary completion found
 // no members. The compiler still decides whether this is a namespace access.
 function standardImportEdit(source, offset) {
-  const root = /(?:^|[^\w$.])(bytes|collect|fs|http|json|jwt|net|os|path|prof|res|strings|task|time)[ \t]*\.[ \t]*(?:[A-Za-z_$][\w$]*)?$/
+  const root = /(?:^|[^\w$.])(bytes|collect|fs|http|json|jwt|math|net|os|path|prof|res|strings|task|time|window)[ \t]*\.[ \t]*(?:[A-Za-z_$][\w$]*)?$/
     .exec(source.slice(0, offset));
   if (!root) return undefined;
   const name = root[1];
@@ -75,4 +88,4 @@ function parseCompletionItems(output) {
   return response.items;
 }
 
-module.exports = { standardLibraryArguments, buildCompletionArguments, buildEditorQueryArguments, memberRange, parseCompletionItems, standardImportEdit };
+module.exports = { queryOptions, standardLibraryArguments, buildCompletionArguments, buildEditorQueryArguments, memberRange, parseCompletionItems, standardImportEdit };

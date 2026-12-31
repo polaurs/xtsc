@@ -1,3 +1,4 @@
+import { optionTakesValue, validFeature } from "./conditions.xts";
 import * as std from "std";
 import { Bytes, emptyBytes, byteAt, appendByte, stringView, asciiByte, appendAscii, matches } from "./buffer.xts";
 import { Graph, cBytes, appendRange, loadProject, disposeGraph, moduleAt, pathSeparator } from "./loader.xts";
@@ -11,7 +12,8 @@ import { runCheckServer } from "./check_server.xts";
 import { runInitCommand } from "./init.xts";
 import { readStdin, validUTF8 } from "./lexer.xts";
 import { calloc, free, close, memcmp, fopen, fgetc, fclose, exit } from "./platform.xts";
-import { isWindows, isRegularFile, realpath, executableLocation } from "./host.xts";
+import { isWindows } from "./target.xts";
+import { isRegularFile, realpath, executableLocation } from "./host.xts";
 import { mkdtemp, unlink, rmdir, rename, lockDirectory, backupFile, runProcess, blockPublishSignals, restorePublishSignals, unlockDirectory } from "./driver_posix.xts";
 import { terminate, ascii, environment, disposeBytes, concatenateDirectory } from "./driver_bytes.xts";
 
@@ -33,6 +35,7 @@ fn parseOptions(): Options {
   unsafe(() => {
     let result = emptyOptions();
     let explicitEmit = false;
+    let features = false;
     const count = argumentCount();
     let index: usize = 1;
     while (index < count) {
@@ -49,15 +52,16 @@ fn parseOptions(): Options {
         result.typescript = matches(flag, "--source=ts");
       } else if (flag.length >= 8 && matches({ data: flag.data, length: 8, capacity: 0 }, "--source")) {
         result.error = "use --source=xts or --source=ts"; return result;
-      } else if (matches(flag, "-o") || matches(flag, "--output") || matches(flag, "--cc")
-          || matches(flag, "--std") || matches(flag, "--runtime-dir") || matches(flag, "--link")
-          || matches(flag, "--complete") || matches(flag, "--definition") || matches(flag, "--cache-dir")
-          || matches(flag, "-p") || matches(flag, "--project") || matches(flag, "--out-dir")) {
+      } else if (optionTakesValue(flag)) {
         index++;
         if (index >= count) { result.error = "option requires a value"; return result; }
         const value = cBytes(argument(index));
         if (value.length == 0) { result.error = "option requires a non-empty value"; return result; }
-        if (matches(flag, "--complete")) { result.completion = value; }
+        if (matches(flag, "--feature")) {
+          if (!validFeature(value)) { result.error = "--feature requires an ASCII identifier"; return result; }
+          features = true;
+        }
+        else if (matches(flag, "--complete")) { result.completion = value; }
         else if (matches(flag, "--definition")) {
           if (result.definition.length != 0) { result.error = "--definition was specified twice"; return result; }
           result.definition = value;
@@ -103,12 +107,13 @@ fn parseOptions(): Options {
       }
       index++;
     }
-    if (!result.typescript && (result.project || result.convertedOutput)) {
+    if (features && result.typescript) { result.error = "--feature requires XTS source"; }
+    else if (!result.typescript && (result.project || result.convertedOutput)) {
       result.error = "--project and --out-dir require --source=ts";
     }
     else if (result.input.length == 0 && !result.project) { result.error = "expected an input module"; }
     else if (result.noGc && (result.typescript || result.explain || result.kind > 1 || result.linkCount != 0
-    || result.completion.length != 0 || result.definition.length != 0 || (result.check && explicitEmit))) {
+    || (result.check && explicitEmit))) {
       if (result.noAlloc) { result.error = "--no-alloc requires an XTS executable entry with build, run, --emit=c or --check, without --link"; }
       else { result.error = "--no-gc requires an XTS executable entry with build, run, --emit=c or --check, without --link"; }
     }
@@ -162,7 +167,8 @@ fn printUsage(): void {
   std.print("       xtsc <input.xts> --no-gc [--check --json]  reject reachable managed allocation or unverified calls from main\n");
   std.print("       xtsc <input.xts> --no-alloc [--check --json]  reject reachable dynamic allocation or unverified calls from main\n");
   std.print("       xtsc <input.xts> --explain-alloc [--json]  show static storage decisions for emitted user code\n");
-  std.print("       xtsc check-server\n");
+  std.print("       xtsc check-server [--release] [--feature <name> ...]\n");
+  std.print("       --feature <name> enables feature.<name> in when conditions (repeatable)\n");
   std.print("       xtsc <input.xts> --complete <byte-offset> --json < source.xts\n");
   std.print("       xtsc <input.xts> --definition <byte-offset> --json < source.xts\n");
   std.print("       xtsc run <input.xts> [--release] [-- <program args>...]\n");

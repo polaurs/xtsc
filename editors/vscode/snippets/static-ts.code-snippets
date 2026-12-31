@@ -1,4 +1,46 @@
 {
+  "XTS compile-time selection": {
+    "scope": "static-ts",
+    "prefix": "when",
+    "body": ["when (${1:target.windows}) {", "  $0", "}"],
+    "description": "Select declarations or statements at compile time"
+  },
+  "XTS feature fallback": {
+    "scope": "static-ts",
+    "prefix": "when-feature",
+    "body": ["when (feature.${1:trace}) {", "  $2", "} else {", "  $0", "}"],
+    "description": "Select an implementation with --feature"
+  },
+  "XTS single precision vector": {
+    "scope": "static-ts",
+    "prefix": "vec3",
+    "body": ["const ${1:position} = std.math.vec3(${2:0}, ${3:0}, ${4:0});", "$0"],
+    "description": "Create a three-component f32 vector"
+  },
+  "XTS matrix transform": {
+    "scope": "static-ts",
+    "prefix": "mat4",
+    "body": ["const ${1:model} = std.math.identity4();", "$0"],
+    "description": "Create a column-major 4 by 4 identity matrix"
+  },
+  "XTS Windows event loop": {
+    "scope": "static-ts",
+    "prefix": "window-loop",
+    "body": [
+      "when (target.windows) {",
+      "  const w = std.window.open(\"${1:XTS}\", ${2:800}, ${3:480});",
+      "  if (w != null) {",
+      "    const keys = std.window.keys();",
+      "    while (std.window.wait(w, 16)) {",
+      "      if (std.window.keyPressed(w, keys.escape)) { break; }",
+      "      $0",
+      "    }",
+      "    std.window.close(w);",
+      "  }",
+      "}"
+    ],
+    "description": "Open and release a window with an Escape key exit"
+  },
   "XTS grouped standard library import": {
     "scope": "static-ts",
     "prefix": "import-std-group",

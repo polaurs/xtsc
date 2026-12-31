@@ -11,7 +11,7 @@ test("completion forwards the configured standard library as a single path argum
   assert.deepEqual(buildCompletionArguments("/project/main.xts", 42), base);
   assert.deepEqual(buildCompletionArguments("/project/main.xts", 42,
     ["--std", "old.xts", "--release", "--std", "bundle with spaces/std.xts", "--runtime-dir", "src"]),
-  [...base, "--std", "bundle with spaces/std.xts"]);
+  [...base, "--std", "bundle with spaces/std.xts", "--release"]);
 });
 
 test("replaces only the member name, preserving existing call punctuation", () => {

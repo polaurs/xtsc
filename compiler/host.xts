@@ -1,6 +1,5 @@
 import { copyBytes, dup, fclose, fopen } from "./platform.xts";
 
-export fn isWindows(): boolean { return false; }
 export declare fn executableLocation(path: Ptr<u8>, size: Ptr<u32>): i32 from "_NSGetExecutablePath";
 export declare fn fpurge(file: Ptr<u8>): i32;
 export declare fn realpath(path: Ptr<u8>, resolved: Ptr<u8>): Ptr<u8>;

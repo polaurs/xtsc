@@ -1,0 +1,213 @@
+// Native binary32 vectors and column-major matrices. Multiply column vectors
+// on the right: mul(a, b) applies b first. Angles are measured in radians.
+export type Vec2 = { x: f32; y: f32; };
+export type Vec3 = { x: f32; y: f32; z: f32; };
+export type Vec4 = { x: f32; y: f32; z: f32; w: f32; };
+export type Mat2 = { c0: Vec2; c1: Vec2; };
+export type Mat3 = { c0: Vec3; c1: Vec3; c2: Vec3; };
+export type Mat4 = { c0: Vec4; c1: Vec4; c2: Vec4; c3: Vec4; };
+
+declare fn nativeAbs(x: f32): f32 from "fabsf";
+declare fn nativeSqrt(x: f32): f32 from "sqrtf";
+declare fn nativeSin(x: f32): f32 from "sinf";
+declare fn nativeCos(x: f32): f32 from "cosf";
+declare fn nativeTan(x: f32): f32 from "tanf";
+declare fn nativeHypot(x: f32, y: f32): f32 from "hypotf";
+
+export fn pi(): f32 { return 3.141592653589793; }
+export fn radians(degrees: f32): f32 { return degrees * (pi() / 180); }
+export fn abs(x: f32): f32 { unsafe(() => { return nativeAbs(x); }); }
+export fn sqrt(x: f32): f32 { unsafe(() => { return nativeSqrt(x); }); }
+export fn sin(x: f32): f32 { unsafe(() => { return nativeSin(x); }); }
+export fn cos(x: f32): f32 { unsafe(() => { return nativeCos(x); }); }
+export fn tan(x: f32): f32 { unsafe(() => { return nativeTan(x); }); }
+export fn isFinite(x: f32): boolean { return x - x == 0; }
+fn hypot(x: f32, y: f32): f32 { unsafe(() => { return nativeHypot(x, y); }); }
+fn max(a: f32, b: f32): f32 { if (a > b) { return a; } return b; }
+
+export fn vec2(x: f32, y: f32): Vec2 { return { x: x, y: y }; }
+export fn add(a: Vec2, b: Vec2): Vec2 { return vec2(a.x + b.x, a.y + b.y); }
+export fn sub(a: Vec2, b: Vec2): Vec2 { return vec2(a.x - b.x, a.y - b.y); }
+export fn scale(v: Vec2, s: f32): Vec2 { return vec2(v.x * s, v.y * s); }
+export fn dot(a: Vec2, b: Vec2): f32 { return a.x * b.x + a.y * b.y; }
+export fn length(v: Vec2): f32 { return hypot(v.x, v.y); }
+
+// Rescale before computing the norm so tiny and large finite inputs work.
+// A zero or non-finite vector has no unit direction.
+export fn normalize(v: Vec2): Vec2 | null {
+  const m = max(abs(v.x), abs(v.y));
+  if (m == 0 || !isFinite(m)) { return null; }
+  const scaled = vec2(v.x / m, v.y / m);
+  const n = sqrt(dot(scaled, scaled));
+  if (!isFinite(n)) { return null; }
+  return scale(scaled, 1 / n);
+}
+
+export fn vec3(x: f32, y: f32, z: f32): Vec3 { return { x: x, y: y, z: z }; }
+export fn add(a: Vec3, b: Vec3): Vec3 { return vec3(a.x + b.x, a.y + b.y, a.z + b.z); }
+export fn sub(a: Vec3, b: Vec3): Vec3 { return vec3(a.x - b.x, a.y - b.y, a.z - b.z); }
+export fn scale(v: Vec3, s: f32): Vec3 { return vec3(v.x * s, v.y * s, v.z * s); }
+export fn dot(a: Vec3, b: Vec3): f32 { return a.x * b.x + a.y * b.y + a.z * b.z; }
+export fn length(v: Vec3): f32 { return hypot(hypot(v.x, v.y), v.z); }
+export fn cross(a: Vec3, b: Vec3): Vec3 {
+  return vec3(a.y * b.z - a.z * b.y, a.z * b.x - a.x * b.z, a.x * b.y - a.y * b.x);
+}
+
+// Rescale before computing the norm so tiny and large finite inputs work.
+// A zero or non-finite vector has no unit direction.
+export fn normalize(v: Vec3): Vec3 | null {
+  const m = max(max(abs(v.x), abs(v.y)), abs(v.z));
+  if (m == 0 || !isFinite(m)) { return null; }
+  const scaled = vec3(v.x / m, v.y / m, v.z / m);
+  const n = sqrt(dot(scaled, scaled));
+  if (!isFinite(n)) { return null; }
+  return scale(scaled, 1 / n);
+}
+
+export fn vec4(x: f32, y: f32, z: f32, w: f32): Vec4 { return { x: x, y: y, z: z, w: w }; }
+export fn add(a: Vec4, b: Vec4): Vec4 { return vec4(a.x + b.x, a.y + b.y, a.z + b.z, a.w + b.w); }
+export fn sub(a: Vec4, b: Vec4): Vec4 { return vec4(a.x - b.x, a.y - b.y, a.z - b.z, a.w - b.w); }
+export fn scale(v: Vec4, s: f32): Vec4 { return vec4(v.x * s, v.y * s, v.z * s, v.w * s); }
+export fn dot(a: Vec4, b: Vec4): f32 { return a.x * b.x + a.y * b.y + a.z * b.z + a.w * b.w; }
+export fn length(v: Vec4): f32 { return hypot(hypot(v.x, v.y), hypot(v.z, v.w)); }
+
+// Rescale before computing the norm so tiny and large finite inputs work.
+// A zero or non-finite vector has no unit direction.
+export fn normalize(v: Vec4): Vec4 | null {
+  const m = max(max(max(abs(v.x), abs(v.y)), abs(v.z)), abs(v.w));
+  if (m == 0 || !isFinite(m)) { return null; }
+  const scaled = vec4(v.x / m, v.y / m, v.z / m, v.w / m);
+  const n = sqrt(dot(scaled, scaled));
+  if (!isFinite(n)) { return null; }
+  return scale(scaled, 1 / n);
+}
+
+export fn mat2(c0: Vec2, c1: Vec2): Mat2 {
+  return { c0: c0, c1: c1 };
+}
+export fn identity2(): Mat2 {
+  return mat2(vec2(1, 0), vec2(0, 1));
+}
+export fn transpose(a: Mat2): Mat2 {
+  return mat2(vec2(a.c0.x, a.c1.x), vec2(a.c0.y, a.c1.y));
+}
+export fn mul(a: Mat2, v: Vec2): Vec2 {
+  return add(scale(a.c0, v.x), scale(a.c1, v.y));
+}
+export fn mul(a: Mat2, b: Mat2): Mat2 {
+  return mat2(mul(a, b.c0), mul(a, b.c1));
+}
+
+export fn mat3(c0: Vec3, c1: Vec3, c2: Vec3): Mat3 {
+  return { c0: c0, c1: c1, c2: c2 };
+}
+export fn identity3(): Mat3 {
+  return mat3(vec3(1, 0, 0), vec3(0, 1, 0), vec3(0, 0, 1));
+}
+export fn transpose(a: Mat3): Mat3 {
+  return mat3(vec3(a.c0.x, a.c1.x, a.c2.x), vec3(a.c0.y, a.c1.y, a.c2.y), vec3(a.c0.z, a.c1.z, a.c2.z));
+}
+export fn mul(a: Mat3, v: Vec3): Vec3 {
+  return add(add(scale(a.c0, v.x), scale(a.c1, v.y)), scale(a.c2, v.z));
+}
+export fn mul(a: Mat3, b: Mat3): Mat3 {
+  return mat3(mul(a, b.c0), mul(a, b.c1), mul(a, b.c2));
+}
+
+export fn mat4(c0: Vec4, c1: Vec4, c2: Vec4, c3: Vec4): Mat4 {
+  return { c0: c0, c1: c1, c2: c2, c3: c3 };
+}
+export fn identity4(): Mat4 {
+  return mat4(vec4(1, 0, 0, 0), vec4(0, 1, 0, 0), vec4(0, 0, 1, 0), vec4(0, 0, 0, 1));
+}
+export fn transpose(a: Mat4): Mat4 {
+  return mat4(vec4(a.c0.x, a.c1.x, a.c2.x, a.c3.x), vec4(a.c0.y, a.c1.y, a.c2.y, a.c3.y), vec4(a.c0.z, a.c1.z, a.c2.z, a.c3.z), vec4(a.c0.w, a.c1.w, a.c2.w, a.c3.w));
+}
+export fn mul(a: Mat4, v: Vec4): Vec4 {
+  return add(add(add(scale(a.c0, v.x), scale(a.c1, v.y)), scale(a.c2, v.z)), scale(a.c3, v.w));
+}
+export fn mul(a: Mat4, b: Mat4): Mat4 {
+  return mat4(mul(a, b.c0), mul(a, b.c1), mul(a, b.c2), mul(a, b.c3));
+}
+
+export fn translation(offset: Vec3): Mat4 {
+  let a = identity4();
+  a.c3 = vec4(offset.x, offset.y, offset.z, 1);
+  return a;
+}
+
+export fn scaling(factors: Vec3): Mat4 {
+  return mat4(vec4(factors.x, 0, 0, 0), vec4(0, factors.y, 0, 0),
+  vec4(0, 0, factors.z, 0), vec4(0, 0, 0, 1));
+}
+
+export fn rotationX(angle: f32): Mat4 {
+  const c = cos(angle);
+  const s = sin(angle);
+  return mat4(vec4(1, 0, 0, 0), vec4(0, c, s, 0), vec4(0, -s, c, 0), vec4(0, 0, 0, 1));
+}
+
+export fn rotationY(angle: f32): Mat4 {
+  const c = cos(angle);
+  const s = sin(angle);
+  return mat4(vec4(c, 0, -s, 0), vec4(0, 1, 0, 0), vec4(s, 0, c, 0), vec4(0, 0, 0, 1));
+}
+
+export fn rotationZ(angle: f32): Mat4 {
+  const c = cos(angle);
+  const s = sin(angle);
+  return mat4(vec4(c, s, 0, 0), vec4(-s, c, 0, 0), vec4(0, 0, 1, 0), vec4(0, 0, 0, 1));
+}
+
+// Affine transforms use w = 1 for points and w = 0 for directions.
+export fn transformPoint(a: Mat4, p: Vec3): Vec3 {
+  const q = mul(a, vec4(p.x, p.y, p.z, 1));
+  return vec3(q.x, q.y, q.z);
+}
+
+export fn transformDirection(a: Mat4, v: Vec3): Vec3 {
+  const q = mul(a, vec4(v.x, v.y, v.z, 0));
+  return vec3(q.x, q.y, q.z);
+}
+
+// Return normalized device coordinates after homogeneous division.
+export fn projectPoint(a: Mat4, p: Vec3): Vec3 | null {
+  const q = mul(a, vec4(p.x, p.y, p.z, 1));
+  if (q.w == 0 || !isFinite(q.w)) { return null; }
+  const v = vec3(q.x / q.w, q.y / q.w, q.z / q.w);
+  if (!isFinite(v.x) || !isFinite(v.y) || !isFinite(v.z)) { return null; }
+  return v;
+}
+
+// Right-handed camera looking down -Z. Reject coincident points and an
+// up vector parallel to the viewing direction.
+export fn lookAt(eye: Vec3, center: Vec3, up: Vec3): Mat4 | null {
+  const z = normalize(sub(eye, center));
+  if (z == null) { return null; }
+  const x = normalize(cross(up, z));
+  if (x == null) { return null; }
+  const y = cross(z, x);
+  return mat4(vec4(x.x, y.x, z.x, 0), vec4(x.y, y.y, z.y, 0),
+  vec4(x.z, y.z, z.z, 0), vec4(-dot(x, eye), -dot(y, eye), -dot(z, eye), 1));
+}
+
+// The near and far planes map to depth 0 and 1 respectively.
+export fn perspective(fovY: f32, aspect: f32, near: f32, far: f32): Mat4 | null {
+  if (!(fovY > 0 && fovY < pi() && aspect > 0 && near > 0 && far > near)) { return null; }
+  const y = 1 / tan(fovY * 0.5);
+  const x = y / aspect;
+  const z = far / (near - far);
+  const offset = near * z;
+  if (!(x > 0) || !isFinite(x) || !isFinite(y) || !isFinite(offset)) { return null; }
+  return mat4(vec4(x, 0, 0, 0), vec4(0, y, 0, 0), vec4(0, 0, z, -1), vec4(0, 0, offset, 0));
+}
+
+// Centered orthographic projection with the same camera and depth conventions.
+export fn orthographic(width: f32, height: f32, near: f32, far: f32): Mat4 | null {
+  if (!(width > 0 && height > 0 && near >= 0 && far > near)) { return null; }
+  const x = 2 / width;
+  const y = 2 / height;
+  const z = 1 / (near - far);
+  if (!(x > 0 && y > 0 && z < 0) || !isFinite(x) || !isFinite(y) || !isFinite(z)) { return null; }
+  return mat4(vec4(x, 0, 0, 0), vec4(0, y, 0, 0), vec4(0, 0, z, 0), vec4(0, 0, near * z, 1));
+}

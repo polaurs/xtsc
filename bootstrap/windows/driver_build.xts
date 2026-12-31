@@ -46,6 +46,13 @@ fn startCache(graph: Graph, options: Options, attached: boolean): Ptr<u8> {
         const source = module.file.lexer.source;
         cacheField(cache, module.path.data, module.path.length);
         cacheField(cache, source.data, source.length);
+        // Identical active trees can share an emission, even across profiles.
+        const skipped = module.file.ast.parser.inactive;
+        cacheNumber(cache, skipped.length);
+        for (let k: usize = 0; k < skipped.length; k++) {
+          const span = ptrRead(ptrOffset(skipped.data, k));
+          cacheNumber(cache, span.start); cacheNumber(cache, span.end);
+        }
       }
       cacheNumber(cache, graph.edgeCount);
       for (let i: usize = 0; i < graph.edgeCount; i++) {

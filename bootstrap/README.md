@@ -35,7 +35,7 @@ py -3 bootstrap/self_host.py --from-stage dist/xtsc-windows-x64 --output target/
 
 Windows 默认整程序构建。生成 `.exe` 或 `.dll` 时可加入 `--incremental` 按模块编译，配合 `--cache-dir` 复用目标文件。[分模块演示与测量](#windows-分模块构建)
 
-运行库通过 Win32 处理进程和文件，通过 Winsock 处理 TCP、UDP，通过 WinHTTP 工作线程处理异步 HTTP 客户端请求。文件覆盖写使用同目录临时文件和按句柄重命名，权限遵循 Windows 文件系统规则。当前覆盖本机回环网络，未覆盖外网 HTTPS、Windows ARM64、MSVC 原生 C 后端或 `.lib` 导入库发布。`install.py` 仍面向 macOS。
+运行库通过 Win32 处理进程和文件，通过 Winsock 处理 TCP、UDP，通过 WinHTTP 工作线程处理异步 HTTP 客户端请求。文件覆盖写使用同目录临时文件和按句柄重命名，权限遵循 Windows 文件系统规则。当前覆盖本机回环网络，未覆盖外网 HTTPS、Windows ARM64、MSVC 原生 C 后端或 `.lib` 导入库发布。Windows 安装步骤见 [v108](#windows-v108)。
 
 在仓库中使用 VS Code 扩展时，可将 `staticTs.compilerPath` 设为 `${workspaceFolder}/dist/xtsc-windows-x64/stage2/xtsc.exe`。运行 Rust 和编辑器回归时，请在当前 PowerShell 会话中按顺序执行以下命令，避免两者同时使用 `target/debug/xtsc.exe`。编辑器测试还需要 Node.js 和 npm。Windows 目录联接测试需要在临时目录创建联接的权限。
 
@@ -46,6 +46,45 @@ cargo test --locked --offline
 $env:XTSC_TEST_BUNDLE = $bundle
 $env:XTSC_TEST_CHECK_SERVER = (Resolve-Path .\target\debug\xtsc.exe).Path
 npm test --prefix editors/vscode
+```
+
+### Windows v108
+
+[验证记录](results/2027-01-01-windows-x64-v108.json) · [条件编译](../docs/spec.md#when-条件编译) · [数学与窗口示例](../docs/graphics.md)
+
+从上节的 LLVM-MinGW 压缩包或同平台的 v104 stage2 引导。输出目录必须尚不存在。两条路径应得到相同的 `sourceFiles`、`sourceTreeSha256` 和 `runtimeSha256`，两份 `report.json` 的 `artifacts.stage2` 与 `artifacts.stage3` 四组摘要逐项相同。复用便携包时可直接从设置 `$bundle` 开始。
+
+```powershell
+py -3 bootstrap/self_host.py --llvm-mingw $archive --output dist/xtsc-windows-x64-v108
+py -3 bootstrap/self_host.py --from-stage dist/xtsc-windows-x64-v104 --output target/self-host/windows-v108-prev
+$bundle = (Resolve-Path .\dist\xtsc-windows-x64-v108).Path
+$env:XTSC_TEST_BUNDLE = $bundle
+$env:XTSC_TEST_CHECK_SERVER = "$bundle\stage2\xtsc.exe"
+$env:Path = "$bundle\toolchain\bin;$env:Path"
+py -3 bootstrap/verify_when.py --bundle $bundle
+py -3 bootstrap/verify_graphics_math.py --bundle $bundle --sanitize
+py -3 bootstrap/verify_window.py --bundle $bundle --sanitize
+py -3 bootstrap/verify_windows.py --bundle $bundle
+py -3 bootstrap/verify_windows.py --bundle $bundle --compare-cache
+py -3 bootstrap/verify_windows_cache.py --bundle $bundle
+py -3 bootstrap/verify_standard_registry.py --bundle $bundle
+py -3 bootstrap/verify_check_server.py --bundle $bundle
+py -3 -B -m unittest discover -s bootstrap -p "test_*.py"
+node --test editors/vscode/test/*.test.js
+```
+
+- `verify_when.py` 在两代编译器上切换特性和构建模式，核对未选中分支、导入、作用域、跨模块返回类型变化、缓存命中和编辑器协议。
+- `verify_graphics_math.py` 用独立 C 调用方核对 `float` 和记录布局，再由 XTS 调用生成的声明，检查单精度舍入、转换错误和矩阵运算。
+- `verify_window.py` 需要 Windows 桌面会话。默认只创建隐藏窗口，向自己的窗口投递测试消息。额外设置 `$env:XTSC_TEST_VISIBLE = "1"` 可以验证短暂显示与隐藏。测试还覆盖跨线程访问、队列溢出、退出消息和重复关闭。手工交互请运行 `xtsc run examples/window.xts`。
+- 通用 Windows 回归会编译交互示例，自动退出的运行检查在窗口专项中执行。分模块用 `--compare-cache` 同时核对无缓存、冷缓存及热缓存的 PE。
+
+安装到当前用户需要符号链接权限。脚本会核对 stage2 摘要，复制完整目录，并创建或替换 `$HOME\.local\bin\xtsc.exe` 链接，遇到同名普通文件时拒绝覆盖。它不会修改 PATH。可以通过 `--prefix` 与 `--bin-dir` 指定其他位置。安装 VSIX 后，可按[扩展说明](../editors/vscode/README.md#compile-time-selection-and-graphics)设置 feature。
+
+```powershell
+py -3 -B bootstrap/install.py --bundle $bundle
+& "$HOME\.local\bin\xtsc.exe" run examples/when.xts --feature trace
+code --install-extension .\dist\static-ts-vscode-0.1.89.vsix
+code --list-extensions --show-versions | Select-String static-ts
 ```
 
 ### Windows 标准库入口和命名

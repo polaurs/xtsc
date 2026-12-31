@@ -114,6 +114,13 @@ fn emissionKey(graph: Graph, kind: i32, attached: boolean, metrics: boolean, noG
       const module = moduleAt(graph, index);
       hashField(context, module.path);
       hashField(context, module.file.lexer.source);
+      // Identical active trees can share an emission, even across profiles.
+      const skipped = module.file.ast.parser.inactive;
+      hashInteger(context, skipped.length);
+      for (let k: usize = 0; k < skipped.length; k++) {
+        const span = ptrRead(ptrOffset(skipped.data, k));
+        hashInteger(context, span.start); hashInteger(context, span.end);
+      }
     }
     hashInteger(context, graph.edgeCount);
     for (let index: usize = 0; index < graph.edgeCount; index++) {

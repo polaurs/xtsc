@@ -2,7 +2,7 @@
   "name": "static-ts-vscode",
   "displayName": "XTS",
   "description": "XTS language support for .xts files",
-  "version": "0.1.88",
+  "version": "0.1.89",
   "publisher": "static-ts",
   "license": "SEE LICENSE IN LICENSE",
   "engines": {
@@ -74,12 +74,22 @@
         "staticTs.checkServer": {
           "type": "boolean",
           "default": true,
-          "description": "Reuse a persistent xtsc check-server for checks and lint. Falls back to one process per request when the protocol is unsupported. Checks with non-empty extraArgs also use one process."
+          "description": "Reuse a persistent xtsc check-server for checks and lint. Falls back to one process per request when the protocol is unsupported. Changing features or profiles restarts the server. Checks with other extraArgs use one process."
         },
         "staticTs.inlayHints": {
           "type": "boolean",
           "default": true,
           "description": "Show inferred local variable types returned by xtsc."
+        },
+        "staticTs.features": {
+          "type": "array",
+          "default": [],
+          "uniqueItems": true,
+          "items": {
+            "type": "string",
+            "pattern": "^[A-Za-z_][A-Za-z0-9_]*$"
+          },
+          "description": "Enable named compile-time features for when (feature.name) in editor queries, checks, builds and runs."
         },
         "staticTs.extraArgs": {
           "type": "array",

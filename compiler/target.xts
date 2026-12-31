@@ -1,0 +1,4 @@
+// macOS arm64. Keep the standalone parser independent of host I/O bindings.
+export fn isArm64(): boolean { return true; }
+export fn isLinux(): boolean { return false; }
+export fn isWindows(): boolean { return false; }

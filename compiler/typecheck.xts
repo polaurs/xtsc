@@ -1,3 +1,4 @@
+import { firstInterned, f32Id, floating, scalarValue } from "./type_ids.xts";
 import * as std from "std";
 import { Bytes, byteAt, emptyBytes, matches } from "./buffer.xts";
 import { Span, printSpan, printDiagnosticSpan, quoteBytes } from "./lexer.xts";
@@ -8,7 +9,8 @@ import { TypeContext, TypeEntry, TypeMember, AliasIssue, FunctionInstance, start
 import { malloc, calloc, realloc, free, exit } from "./platform.xts";
 import { CheckPass, restoreFunction, saveFunction, canCacheFunctions } from "./check_reuse.xts";
 
-// Forms: ordinary value, numeric literal, writable local and read-only local.
+// Forms 0..3 are an ordinary value, a numeric literal, a writable local
+// and a read-only local. -1 is arithmetic on literals eligible for f32.
 type Checked = {
   typeId: usize; form: i32; value: number; error: i32; site: usize; want: usize; got: usize; argument: usize;
   local: usize; provider: usize; tagUnion: usize; place: i32; unwrap: boolean;
@@ -44,11 +46,11 @@ fn mismatch(site: usize, want: usize, got: usize): Checked {
   return result;
 }
 
-fn primitive(typeId: usize): boolean { return typeId >= 2 && typeId <= 8; }
 fn integer(typeId: usize): boolean { return typeId >= 5 && typeId <= 8; }
-fn numeric(typeId: usize): boolean { return typeId == 3 || integer(typeId); }
+fn numeric(typeId: usize): boolean { return floating(typeId) || integer(typeId); }
 
 fn literalFits(value: number, target: usize): boolean {
+  if (target == f32Id()) { return value >= -3.4028234663852886e38 && value <= 3.4028234663852886e38; }
   if (!integer(target) || value % 1 != 0) { return false; }
   if (target == 7) { return value >= -2147483648 && value <= 2147483647; }
   if (value < 0) { return false; }
@@ -449,10 +451,18 @@ fn forgetsNoGc(types: TypeContext, actual: usize, expected: usize): boolean {
   unsafe(() => { return actual != expected && callbackLayout(types, actual) == expected; });
 }
 
+fn contextualLiteral(value: Checked, target: usize): boolean {
+  if (value.form == -1) { return target == f32Id(); }
+  return value.form == 1 && literalFits(value.value, target);
+}
+
 // Rank exact matches first, then ordinary conversions, then lifting a value to a nullable type.
 fn conversionRank(types: Ptr<TypeContext>, value: Checked, want: usize): u8 {
   unsafe(() => {
     if (value.typeId == want) { return 0; }
+    // Every binary32 value widens exactly. Keep arithmetic operands at the
+    // same width, and always prefer an exact overload over this conversion.
+    if (value.typeId == f32Id() && want == 3) { return 1; }
     const to = typeAt(ptrRead(types), want);
     if (to.kind == 19 && forgetsNoGc(ptrRead(types), value.typeId, want)) { return 1; }
     // A checkable implementation is a possible conversion, never an exact
@@ -464,10 +474,10 @@ fn conversionRank(types: Ptr<TypeContext>, value: Checked, want: usize): u8 {
     }
     if (to.kind == 17) {
       if (typeAt(ptrRead(types), value.typeId).kind == 18 || value.typeId == to.element) { return 2; }
-      if (value.form == 1 && literalFits(value.value, to.element)) { return 3; }
+      if (contextualLiteral(value, to.element)) { return 3; }
     }
-    if (value.form == 1 && literalFits(value.value, want)) { return 1; }
-    if (want >= 9 && typeAt(ptrRead(types), want).kind == 15
+    if (contextualLiteral(value, want)) { return 1; }
+    if (want >= firstInterned() && typeAt(ptrRead(types), want).kind == 15
         && interfaceCompatibility(types, value.typeId, want, 0) == 0) { return 1; }
     if (value.form >= 2) {
       const from = typeAt(ptrRead(types), value.typeId);
@@ -480,7 +490,7 @@ fn conversionRank(types: Ptr<TypeContext>, value: Checked, want: usize): u8 {
 fn coerce(types: Ptr<TypeContext>, value: Checked, want: usize, site: usize): Checked {
   unsafe(() => {
     if (want == 0 || value.error != 0 || value.typeId == want) { return value; }
-    if (want >= 9 && typeAt(ptrRead(types), want).kind == 15) {
+    if (want >= firstInterned() && typeAt(ptrRead(types), want).kind == 15) {
       const issue = interfaceCompatibility(types, value.typeId, want, 0);
       if (issue == 0) {
         let converted = accepted(want);
@@ -624,6 +634,22 @@ fn publishConversion(state: Checker, node: usize, fromId: usize, toId: usize, lo
   });
 }
 
+// Once overload selection fixes a literal expression's width, type every
+// operation at that width. Rounding only the final result would change it.
+fn publishLiteral(state: Checker, node: usize, target: usize): void {
+  unsafe(() => {
+    publishValue(state, node, target, 0);
+    if (target != f32Id()) { return; }
+    const inner = ungroupIndex(state.file, node);
+    if (inner != node) { publishValue(state, inner, target, 0); }
+    const expr = nodeAt(state.file, inner).syntax;
+    if (expr.kind == "binary") {
+      publishLiteral(state, expr.left, target);
+      publishLiteral(state, expr.right, target);
+    } else if (expr.kind == "unary") { publishLiteral(state, expr.operand, target); }
+  });
+}
+
 fn publishCoercion(state: Checker, node: usize, value: Checked, result: Checked): void {
   unsafe(() => {
     const types = ptrRead(state.types);
@@ -654,9 +680,18 @@ fn publishCoercion(state: Checker, node: usize, value: Checked, result: Checked)
       if (syntax.kind == "null") { publishValue(state, node, result.typeId, result.local); }
       else {
         let source = value.typeId;
-        if (value.form == 1) { source = target.element; }
+        if (value.form == 1 || value.form == -1) {
+          source = target.element;
+          publishLiteral(state, node, source);
+        }
         publishConversion(state, node, source, result.typeId, result.local);
       }
+    } else if (result.typeId == f32Id() && contextualLiteral(value, f32Id())) {
+      publishLiteral(state, node, result.typeId);
+    } else if (value.typeId == f32Id() && result.typeId == 3) {
+      // Preserve the single-precision operation. Its destination (parameter,
+      // field, local or return slot) performs the lossless C conversion.
+      publishValue(state, node, value.typeId, result.local);
     } else if (value.typeId != result.typeId && (target.kind == 15 || target.kind == 21)) {
       publishConversion(state, node, value.typeId, result.typeId, result.local);
     } else { publishValue(state, node, result.typeId, result.local); }
@@ -771,7 +806,7 @@ fn checkAggregateFields(types: Ptr<TypeContext>, module: usize, file: ParsedSour
           if (kind == 17) { kind = typeAt(ptrRead(types), storage.element).kind; }
           if (layout.kind == 13 && (kind == 10 || kind == 11)) {
             if (!field.readonly || storage.kind != 10) { return rejected(123, link.node); }
-            const slot = ptrOffset(ptrRead(types).types, owner - 9);
+            const slot = ptrOffset(ptrRead(types).types, owner - firstInterned());
             let record = ptrRead(slot);
             record.borrowed = true;
             ptrWrite(slot, record);
@@ -832,7 +867,7 @@ fn arrayLiteral(context: Ptr<Checker>, node: usize, first: usize, want: usize, d
       if (layout.kind != 12 || layout.length != length) { return rejected(4, node); }
       element = layout.element;
     }
-    if (!primitive(element)) { return rejected(4, node); }
+    if (!scalarValue(element)) { return rejected(4, node); }
     while (cursor != 0) {
       const entry = linkAt(state.file, cursor);
       const value = checkExpr(context, entry.node, element, depth + 1, publish);
@@ -1067,8 +1102,8 @@ fn binary(context: Ptr<Checker>, node: usize, operator: Span, left: usize, right
     if (shortCircuit) { restoreRefinements(context, state.refinementCount); }
     if (rhs.error != 0) { return rhs; }
     if (op == 43 && (lhs.typeId == 4 || rhs.typeId == 4)) {
-      if (!primitive(lhs.typeId)) { return rejected(49, left); }
-      if (!primitive(rhs.typeId)) { return rejected(49, right); }
+      if (!scalarValue(lhs.typeId)) { return rejected(49, left); }
+      if (!scalarValue(rhs.typeId)) { return rejected(49, right); }
       return accepted(4);
     }
     if (shortCircuit) {
@@ -1122,11 +1157,11 @@ fn binary(context: Ptr<Checker>, node: usize, operator: Span, left: usize, right
     if (!numeric(lhs.typeId) || !numeric(rhs.typeId)) { return rejected(6, node); }
     let common = lhs.typeId;
     if (lhs.typeId != rhs.typeId) {
-      if (lhs.form == 1 && literalFits(lhs.value, rhs.typeId)) { common = rhs.typeId; }
-      else if (rhs.form != 1 || !literalFits(rhs.value, lhs.typeId)) { return rejected(6, node); }
+      if (contextualLiteral(lhs, rhs.typeId)) { common = rhs.typeId; }
+      else if (!contextualLiteral(rhs, lhs.typeId)) { return rejected(6, node); }
       if (publish) {
-        if (lhs.typeId != common) { publishValue(state, left, common, 0); }
-        else { publishValue(state, right, common, 0); }
+        if (lhs.typeId != common) { publishLiteral(state, left, common); }
+        else { publishLiteral(state, right, common); }
       }
     }
     if (comparison) { return accepted(2); }
@@ -1134,7 +1169,11 @@ fn binary(context: Ptr<Checker>, node: usize, operator: Span, left: usize, right
         && byteAt(state.file.lexer.source, operator.start + 1) == op;
     const bitwise = (op == 38 && width == 1) || (op == 124 && width == 1) || op == 94 || shift;
     if (bitwise && !integer(common)) { return rejected(6, node); }
-    return accepted(common);
+    let result = accepted(common);
+    if (common == 3 && contextualLiteral(lhs, f32Id()) && contextualLiteral(rhs, f32Id())) {
+      result.form = -1;
+    }
+    return result;
   });
 }
 
@@ -1301,7 +1340,7 @@ fn expression(context: Ptr<Checker>, node: usize, want: usize, depth: usize, pub
         const part = linkAt(state.file, cursor);
         const value = checkExpr(context, part.node, 0, depth + 1, publish);
         if (value.error != 0) { return value; }
-        if (!primitive(value.typeId)) { return rejected(49, part.node); }
+        if (!scalarValue(value.typeId)) { return rejected(49, part.node); }
         cursor = part.next;
       }
       return accepted(4);
@@ -1315,14 +1354,14 @@ fn expression(context: Ptr<Checker>, node: usize, want: usize, depth: usize, pub
         if (binding.kind == 2) { return checkFunctionValue(state, node, binding, want, publish); }
         return rejected(3, node);
       }
-      if (local.typeId >= 9 && typeAt(ptrRead(state.types), local.typeId).kind == 22) {
+      if (local.typeId >= firstInterned() && typeAt(ptrRead(state.types), local.typeId).kind == 22) {
         return rejected(143, node);
       }
       if (resolved.arrow != state.arrow) {
         if (!captureTypeAllowed(state.types, local.typeId)) { return rejected(101, node); }
         if (publish) { publishCapture(state, resolved); }
       }
-      if (local.typeId >= 9 && typeAt(ptrRead(state.types), local.typeId).kind == 11
+      if (local.typeId >= firstInterned() && typeAt(ptrRead(state.types), local.typeId).kind == 11
           && hasMutableBorrow(state, local.declaration)) {
         return rejected(62, node);
       }
@@ -1332,7 +1371,7 @@ fn expression(context: Ptr<Checker>, node: usize, want: usize, depth: usize, pub
       result.local = local.declaration;
       result.provider = local.provider;
       if (local.mutable) { result.form = 2; result.place = 2; }
-      else if (state.refinementCount != 0 && local.typeId >= 9) {
+      else if (state.refinementCount != 0 && local.typeId >= firstInterned()) {
         const ty = typeAt(ptrRead(state.types), local.typeId);
         if (ty.kind == 17) {
           for (let i = state.refinementCount; i > 0; i--) {
@@ -1352,7 +1391,7 @@ fn expression(context: Ptr<Checker>, node: usize, want: usize, depth: usize, pub
       const value = checkExpr(context, syntax.value, 0, depth + 1, publish);
       if (value.error != 0) { return value; }
       const target = annotationType(state.types, state.module, syntax.typeNode);
-      if (numeric(value.typeId) && (integer(target) || target == 3)) { return accepted(target); }
+      if (numeric(value.typeId) && numeric(target)) { return accepted(target); }
       const types = ptrRead(state.types);
       if (typeAt(types, value.typeId).kind == 21) {
         if ((target >= 2 && target <= 4) || typeAt(types, target).kind == 20) { return accepted(target); }
@@ -1388,6 +1427,7 @@ fn expression(context: Ptr<Checker>, node: usize, want: usize, depth: usize, pub
         return accepted(value.typeId);
       } else if (numeric(value.typeId)) {
         if (value.form == 1) { value.value = -value.value; return value; }
+        if (value.form == -1) { return value; }
         return accepted(value.typeId);
       }
       return rejected(6, node);
@@ -1428,7 +1468,7 @@ fn checkExpr(context: Ptr<Checker>, node: usize, want: usize, depth: usize, publ
     const state = ptrRead(context);
     const inner = ungroupIndex(state.file, node);
     let expected = want;
-    if (want >= 9) {
+    if (want >= firstInterned()) {
       const ty = typeAt(ptrRead(state.types), want);
       if (ty.kind == 17) { expected = ty.element; }
     }
@@ -2003,7 +2043,7 @@ export fn fileAggregateKind(types: TypeContext, id: usize): i32 {
 
 fn fileResource(types: TypeContext, id: usize): boolean {
   unsafe(() => {
-    if (id < 9 || types.graph.fsModule == 0) { return false; }
+    if (id < firstInterned() || types.graph.fsModule == 0) { return false; }
     const kind = fileAggregateKind(types, id);
     return kind == 1 || kind == 2 || kind == 6 || kind == 7;
   });
@@ -2375,7 +2415,7 @@ fn checkInvocation(context: Ptr<Checker>, node: usize, origin: usize, declaratio
         if (value.error == 2 && value.argument == 0) { value.error = 12; value.argument = index + 1; }
         return value;
       }
-      if (expected >= 9 && typeAt(ptrRead(state.types), expected).kind == 11) {
+      if (expected >= firstInterned() && typeAt(ptrRead(state.types), expected).kind == 11) {
         if (hasMutableArgument && repeatsMutableArgument(state.file, arguments, arg, entry.node)) {
           return rejected(62, entry.node);
         }
@@ -2783,8 +2823,8 @@ fn checkIntrinsic(context: Ptr<Checker>, node: usize, callee: usize, args: usize
       if (target.error != 0) { return target; }
       const layout = typeAt(ptrRead(state.types), target.typeId).kind;
       if (borrowedRecord(ptrRead(state.types), target.typeId)) { return rejected(123, first.node); }
-      if (layout >= 16 || typeAt(ptrRead(state.types), target.typeId).containsClass || target.place == 3) { return rejected(41, first.node); }
-      if (!primitive(target.typeId) && layout != 9 && layout < 13) { return rejected(41, first.node); }
+      if ((layout >= 16 && layout <= 22) || typeAt(ptrRead(state.types), target.typeId).containsClass || target.place == 3) { return rejected(41, first.node); }
+      if (!scalarValue(target.typeId) && layout != 9 && layout < 13) { return rejected(41, first.node); }
       return accepted(compositeType(state.types, 9, target.typeId, 0));
     }
     if (kind == 6) {
@@ -2796,7 +2836,7 @@ fn checkIntrinsic(context: Ptr<Checker>, node: usize, callee: usize, args: usize
     const value = checkExpr(context, first.node, 0, depth + 1, publish);
     if (value.error != 0) { return value; }
     if (kind == 1) {
-      if (!primitive(value.typeId)) { return rejected(12, first.node); }
+      if (!scalarValue(value.typeId)) { return rejected(12, first.node); }
       const newline = checkExpr(context, linkAt(state.file, first.next).node, 2, depth + 1, publish);
       if (newline.error != 0) { return newline; }
       return accepted(1);
@@ -2847,12 +2887,12 @@ fn jsonEncodable(types: TypeContext, id: usize): boolean {
     const ty = typeAt(types, id);
     if (ty.kind == 18) { return true; }
     if (ty.kind == 17) { return jsonEncodable(types, ty.element); }
-    if (ty.kind >= 10 && ty.kind <= 12) { return primitive(ty.element); }
+    if (ty.kind >= 10 && ty.kind <= 12) { return scalarValue(ty.element); }
     if (ty.kind == 16) {
       const collection = nativeCollectionTypes(types, id);
       return collection.key == 0 || (collection.key == 4 && collection.value != 0);
     }
-    return primitive(id)
+    return scalarValue(id)
       || (ty.kind == 13 && !ty.borrowed && ty.jsonField == 0) || isJsonValue(types, id);
   });
 }
@@ -2936,7 +2976,7 @@ fn prepareJsonLayouts(context: Ptr<TypeContext>): void {
           const field = nodeAt(file, entry.node).syntax;
           if (field.kind == "field" && !jsonEncodable(types, fieldAnnotation(types, ty, ty.module, field.value))) {
             ty.jsonField = cursor;
-            ptrWrite(ptrOffset(types.types, id - 9), ty);
+            ptrWrite(ptrOffset(types.types, id - firstInterned()), ty);
             break;
           }
           cursor = entry.next;
@@ -3048,7 +3088,7 @@ fn checkNullablePrintln(context: Ptr<Checker>, node: usize, callee: usize, args:
     const file = moduleAt(types.graph, bound.origin).file;
     let handle = bound.declarations;
     let asText: usize = 0;
-    let scalarTargets: Array<usize, 9>;
+    let scalarTargets: Array<usize, 32>;
     for (let i: usize = 0; i < scalarTargets.length; i++) { scalarTargets[i] = 0; }
     while (handle != 0) {
       const decl = declarationAt(types, bound.origin, handle);
@@ -3062,8 +3102,9 @@ fn checkNullablePrintln(context: Ptr<Checker>, node: usize, callee: usize, args:
     if (value.error != 0) { return ordinary; }
     const storage = typeAt(ptrRead(state.types), value.typeId);
     let chosen = asText;
-    if (storage.kind == 17 && primitive(storage.element)) { chosen = scalarTargets[storage.element]; }
+    if (storage.kind == 17 && scalarValue(storage.element)) { chosen = scalarTargets[storage.element]; }
     else if (storage.kind != 18) { return ordinary; }
+    if (storage.kind == 17 && storage.element == f32Id() && chosen == 0) { chosen = scalarTargets[3]; }
     if (chosen == 0) { return ordinary; }
     if (publish) {
       const slot = factsAt(types, state.module, node);
@@ -3258,7 +3299,7 @@ fn checkCall(context: Ptr<Checker>, node: usize, callee: usize, args: usize, dep
         return rejected(9, callee);
       }
       const toString: Array<u8, 8> = [116, 111, 83, 116, 114, 105, 110, 103];
-      if (primitive(base.typeId) && word(name, toString)) {
+      if (scalarValue(base.typeId) && word(name, toString)) {
         if (args != 0) { return rejected(11, node); }
         if (publish) { publishIntrinsic(state, node, 14); }
         return accepted(4);
@@ -3290,7 +3331,7 @@ fn checkBinding(context: Ptr<Checker>, index: usize, name: usize, annotation: us
       id = value.typeId;
       // Explicit types erase provenance. Mutable bindings may be reassigned.
       if (annotation == 0 && !mutable) { provider = value.provider; }
-      if (id >= 9 && typeAt(ptrRead(state.types), id).kind == 11) { borrowedFrom = value.local; }
+      if (id >= firstInterned() && typeAt(ptrRead(state.types), id).kind == 11) { borrowedFrom = value.local; }
     }
     if (id == 0) { return rejected(16, index); }
     if (id == 1) { return rejected(19, index); }
@@ -3298,7 +3339,7 @@ fn checkBinding(context: Ptr<Checker>, index: usize, name: usize, annotation: us
     if (ty.borrowed) { return rejected(123, index); }
     if (initializer == 0) {
       if (!mutable) { return rejected(17, index); }
-      if (ty.kind >= 9 && ty.kind != 12) { return rejected(20, index); }
+      if (!scalarValue(id) && ty.kind != 12) { return rejected(20, index); }
     } else if (ty.kind == 12 && nodeAt(state.file, ungroupIndex(state.file, initializer - 1)).syntax.kind != "array") {
       return rejected(4, initializer - 1);
     }
@@ -3968,7 +4009,7 @@ fn asyncEntryName(module: usize, file: ParsedSource, token: usize): boolean {
   });
 }
 
-fn asyncScalar(id: usize): boolean { return primitive(id) && id != 4; }
+fn asyncScalar(id: usize): boolean { return scalarValue(id) && id != 4; }
 
 fn scalarIoLayout(types: TypeContext, id: usize, depth: usize): boolean {
   unsafe(() => {
@@ -4238,7 +4279,7 @@ fn errorMessage(code: i32): string {
   if (code == 4) { return "invalid fixed array literal or initializer"; }
   if (code == 5) { return "literal requires the complete field set of its record type or union variant"; }
   if (code == 6) { return "operator requires compatible operand types"; }
-  if (code == 7) { return "`as` supports checked exact numeric conversions and unsafe pointer conversions"; }
+  if (code == 7) { return "`as` supports numeric conversions and unsafe pointer conversions"; }
   if (code == 8) { return "invalid array or slice index"; }
   if (code == 9) { return "member is not supported for this receiver"; }
   if (code == 10) { return "unknown function or intrinsic"; }
@@ -4538,7 +4579,7 @@ fn checkClassShape(types: Ptr<TypeContext>, module: usize, file: ParsedSource, i
       let stored = fieldType;
       const ty = typeAt(ptrRead(types), stored);
       if (ty.kind == 17) { stored = ty.element; }
-      if (!primitive(stored) && typeAt(ptrRead(types), stored).kind != 13) { return rejected(85, field.value); }
+      if (!scalarValue(stored) && typeAt(ptrRead(types), stored).kind != 13) { return rejected(85, field.value); }
       const name = nameBytes(file, tokenAt(file.lexer.tokens, field.name).span);
       if (fieldNamed(file, declaration.fields, name) != cursor) { return rejected(43, entry.node); }
       cursor = entry.next;
@@ -4804,14 +4845,14 @@ fn numericBooleanRecords(types: TypeContext): Ptr<u8> {
         let child = fieldAnnotation(types, record, record.module, field.value);
         const storage = typeAt(types, child);
         if (storage.kind == 17) { child = storage.element; }
-        if (child != 2 && !numeric(child) && (child < 9 || ptrRead(ptrOffset(allowed, child - 9)) == 0)) { break; }
+        if (child != 2 && !numeric(child) && (child < firstInterned() || ptrRead(ptrOffset(allowed, child - firstInterned())) == 0)) { break; }
         fields = link.next;
       }
       if (fields == 0) {
-        ptrWrite(ptrOffset(allowed, id - 9), 1);
+        ptrWrite(ptrOffset(allowed, id - firstInterned()), 1);
         // This proof also makes calls with deeply nested inline values safe.
         record.pointerState = 1;
-        ptrWrite(ptrOffset(types.types, id - 9), record);
+        ptrWrite(ptrOffset(types.types, id - firstInterned()), record);
       }
     }
     return allowed;
@@ -4821,7 +4862,7 @@ fn numericBooleanRecords(types: TypeContext): Ptr<u8> {
 fn checkClassRecords(types: TypeContext): i32 {
   unsafe(() => {
     let allowed = nullPtr();
-    for (let id: usize = 9; id < types.count + 9; id++) {
+    for (let id: usize = firstInterned(); id < types.count + firstInterned(); id++) {
       const owner = typeAt(types, id);
       if (owner.kind != 16) { continue; }
       const file = moduleAt(types.graph, owner.module).file;
@@ -4835,9 +4876,9 @@ fn checkClassRecords(types: TypeContext): i32 {
           let child = ptrRead(factsAt(types, owner.module, field.value)).annotation;
           const storage = typeAt(types, child);
           if (storage.kind == 17) { child = storage.element; }
-          if (child >= 9) {
+          if (child >= firstInterned()) {
             if (ptrIsNull(allowed)) { allowed = numericBooleanRecords(types); }
-            if (ptrRead(ptrOffset(allowed, child - 9)) == 0) {
+            if (ptrRead(ptrOffset(allowed, child - firstInterned())) == 0) {
               free(allowed);
               writeTypeError(types, owner.module, rejected(85, field.value));
               return 1;
@@ -4857,7 +4898,7 @@ fn checkClassRecords(types: TypeContext): i32 {
 fn checkClassPointerElements(types: TypeContext): i32 {
   unsafe(() => {
     let hasClasses = false;
-    for (let id: usize = 9; id < types.count + 9; id++) {
+    for (let id: usize = firstInterned(); id < types.count + firstInterned(); id++) {
       if (typeAt(types, id).kind == 16) { hasClasses = true; break; }
     }
     if (!hasClasses) { return 0; }
@@ -4971,7 +5012,7 @@ fn prepareGenericInstances(types: Ptr<TypeContext>): AliasIssue {
 fn checkGenericInstances(types: Ptr<TypeContext>, previousCount: usize, annotations: boolean): AliasIssue {
   unsafe(() => {
     const state = ptrRead(types);
-    for (let id = previousCount + 9; id < state.count + 9; id++) {
+    for (let id = previousCount + firstInterned(); id < state.count + firstInterned(); id++) {
       const owner = typeAt(state, id);
       if (ptrIsNull(owner.instanceTypes)) { continue; }
       const file = moduleAt(state.graph, owner.module).file;
@@ -5189,7 +5230,18 @@ export fn writeCheckSuccess(types: TypeContext): void {
   unsafe(() => {
     std.print("{\"version\":1,\"success\":true,\"diagnostics\":[],\"hints\":[");
     writeHints(types);
-    std.print("],\"calls\":["); writeCalls(types); std.print("]}\n");
+    std.print("],\"calls\":["); writeCalls(types); std.print("]");
+    const skipped = moduleAt(types.graph, 1).file.ast.parser.inactive;
+    if (skipped.length != 0) {
+      std.print(",\"inactive\":[");
+      for (let i: usize = 0; i < skipped.length; i++) {
+        const span = ptrRead(ptrOffset(skipped.data, i));
+        if (i != 0) { std.print(","); }
+        std.print("{\"start\":"); std.print(span.start); std.print(",\"end\":"); std.print(span.end); std.print("}");
+      }
+      std.print("]");
+    }
+    std.print("}\n");
   });
 }
 

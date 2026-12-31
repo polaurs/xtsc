@@ -1,3 +1,4 @@
+import { floating } from "./type_ids.xts";
 // Static upper bounds for local text and byte buffers. These are compiler
 // proofs only: a value is accepted when every emitted path stays within the
 // inline storage of its already selected destination.
@@ -44,7 +45,7 @@ fn sumLimit(left: Limit, right: Limit): Limit {
 fn numberLimit(id: usize): Limit {
   unsafe(() => {
     if (id == 2) { return boundedLimit(5, 5); }
-    if (id == 3 || (id >= 5 && id <= 8)) { return boundedLimit(32, 32); }
+    if (floating(id) || (id >= 5 && id <= 8)) { return boundedLimit(32, 32); }
     return unknownLimit();
   });
 }
@@ -215,7 +216,7 @@ export fn textLimit(bounds: Bounds, node: usize, depth: usize): Limit {
     const syntax = nodeAt(bounds.file, inner).syntax;
     const fact = ptrRead(factsAt(bounds.types, bounds.module, node));
     const id = fact.annotation;
-    if (id == 2 || id == 3 || (id >= 5 && id <= 8)) { return numberLimit(id); }
+    if (id == 2 || floating(id) || (id >= 5 && id <= 8)) { return numberLimit(id); }
     if (id != 4) { return unknownLimit(); }
     if (syntax.kind == "string") { return sourceLimit(bounds.file, syntax.token); }
     if (syntax.kind == "template") {

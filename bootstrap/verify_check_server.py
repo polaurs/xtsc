@@ -33,12 +33,12 @@ def single(compiler, cwd, mode, path):
 
 
 @contextmanager
-def session(compiler, cwd, *, debug=False):
+def session(compiler, cwd, *, debug=False, options=()):
     env = dict(os.environ, XTSC_CC=str(cwd / "no-compiler-needed.exe"), TEMP=str(cwd), TMP=str(cwd))
     env.pop("XTSC_CHECK_DEBUG", None)
     if debug:
         env["XTSC_CHECK_DEBUG"] = "1"
-    with subprocess.Popen([compiler, "check-server"], cwd=cwd, env=env, stdin=subprocess.PIPE,
+    with subprocess.Popen([compiler, "check-server", *options], cwd=cwd, env=env, stdin=subprocess.PIPE,
                           stdout=subprocess.PIPE, stderr=subprocess.PIPE) as child, ThreadPoolExecutor(1) as worker:
         def exchange(mode, path, seq, raw=None, ending=b"\n"):
             encoded = str(path).encode().hex().encode() if raw is None else raw

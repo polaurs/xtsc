@@ -1,8 +1,9 @@
+import { validFeature, profileOption } from "./conditions.xts";
 // Protocol v2. The input stream is sequential, only successful checks may
 // replace the session graph, and every request resolves imports afresh.
 import { Bytes, emptyBytes, appendByte, byteAt, matches, appendAscii } from "./buffer.xts";
 import { validUTF8, readSource } from "./lexer.xts";
-import { Graph, emptyGraph, reloadProject, acceptProject, moduleAt, disposeGraph, resolveInput } from "./loader.xts";
+import { Graph, cBytes, emptyGraph, reloadProject, acceptProject, moduleAt, disposeGraph, resolveInput } from "./loader.xts";
 import { CheckPass, FunctionCache, emptyCache, disposeCache, compareProjects } from "./check_reuse.xts";
 import { Effects, EffectPass, emptyEffects, disposeEffects } from "./effect_reuse.xts";
 import { hasGcContracts, checkEditorContracts } from "./codegen.xts";
@@ -246,7 +247,16 @@ fn serve(session: Ptr<Session>, standard: Bytes, stream: Ptr<u8>, output: i32): 
 
 export fn runCheckServer(standard: Bytes): i32 {
   unsafe(() => {
-    if (argumentCount() != 2) { traceCache("usage: xtsc check-server\n"); return 2; }
+    for (let i: usize = 2; i < argumentCount(); i++) {
+      const flag = cBytes(argument(i));
+      if (profileOption(flag)) { continue; }
+      if (matches(flag, "--feature") && i + 1 < argumentCount() && validFeature(cBytes(argument(i + 1)))) {
+        i++;
+        continue;
+      }
+      traceCache("usage: xtsc check-server [--release] [--feature <name> ...]\n");
+      return 2;
+    }
     const stream = stdoutStream();
     if (ptrIsNull(stream) || fflush(stream) != 0) { return 74; }
     const output = dup(1);

@@ -1,3 +1,5 @@
+import { f32Id, firstInterned, scalarValue } from "./type_ids.xts";
+import { parseWhenCondition } from "./conditions.xts";
 import * as std from "std";
 import { Bytes, emptyBytes, matches } from "./buffer.xts";
 import { Span, Token, Tokens, Lexer, lex, appendToken, readSource, printInputError, printError, printLexErrorMessage, dispose, printDiagnosticSpan, printSpan, quoteBytes } from "./lexer.xts";
@@ -60,7 +62,8 @@ type Nodes = { data: Ptr<Node>; length: usize; capacity: usize; };
 export type NodeLink = { node: usize; next: usize; };
 type NodeLinks = { data: Ptr<NodeLink>; length: usize; capacity: usize; };
 type NodeList = { head: usize; tail: usize; };
-type Parser = { source: Ptr<u8>; tokens: Tokens; offset: usize; nodes: Nodes; links: NodeLinks; error: i32; receiver: boolean; arrowDepth: usize; asyncBody: boolean; hasNoGc: boolean; };
+type Inactive = { data: Ptr<Span>; length: usize; capacity: usize; };
+type Parser = { source: Ptr<u8>; inactive: Inactive; formatting: boolean; tokens: Tokens; offset: usize; nodes: Nodes; links: NodeLinks; error: i32; receiver: boolean; arrowDepth: usize; asyncBody: boolean; hasNoGc: boolean; };
 type Parsed = { parser: Parser; index: usize; span: Span; };
 type AstExtensions = { nodes: Nodes; links: NodeLinks; };
 export type ParsedSource = { lexer: Lexer; ast: Parsed; status: i32; extensions: Ptr<AstExtensions>; };
@@ -889,6 +892,7 @@ fn isPrimitiveType(source: Ptr<u8>, token: Token): boolean {
 fn scalarType(source: Ptr<u8>, token: Token): usize {
   const voidWord: Array<u8, 4> = [118, 111, 105, 100];
   const booleanWord: Array<u8, 7> = [98, 111, 111, 108, 101, 97, 110];
+  const singleWord: Array<u8, 3> = [102, 51, 50];
   const numberWord: Array<u8, 6> = [110, 117, 109, 98, 101, 114];
   const u8Word: Array<u8, 2> = [117, 56];
   const u32Word: Array<u8, 3> = [117, 51, 50];
@@ -899,6 +903,7 @@ fn scalarType(source: Ptr<u8>, token: Token): usize {
     if (wordIs(source, token, voidWord)) { return 1; }
     if (wordIs(source, token, booleanWord)) { return 2; }
     if (wordIs(source, token, numberWord)) { return 3; }
+    if (wordIs(source, token, singleWord)) { return f32Id(); }
     if (wordIs(source, token, stringWord)) { return 4; }
     if (wordIs(source, token, u8Word)) { return 5; }
     if (wordIs(source, token, u32Word)) { return 6; }
@@ -1452,6 +1457,7 @@ fn parseStatement(parser: Parser, depth: usize, inLoop: boolean): Parsed {
       }
       if (wordIs(parser.source, token, returnWord)) { return parseReturn(parser, depth); }
       if (wordIs(parser.source, token, ifWord)) { return parseIf(parser, depth, inLoop); }
+      if (startsWhenStatement(parser)) { return parseWhen(parser, depth, inLoop, nullPtr() as Ptr<NodeList>); }
       if (wordIs(parser.source, token, switchWord)) { return parseSwitch(parser, depth); }
 
       const whileWord: Array<u8, 5> = [119, 104, 105, 108, 101];
@@ -2010,21 +2016,150 @@ fn parseDeclaration(parser: Parser): Parsed {
   });
 }
 
-fn parseModule(parser: Parser): Parsed {
+fn whenWord(parser: Parser): boolean {
+  const word: Array<u8, 4> = [119, 104, 101, 110];
+  unsafe(() => { return wordIs(parser.source, current(parser), word); });
+}
+
+// Keep existing calls such as when(value); valid. Only a parenthesized
+// head followed by a brace introduces a conditional statement.
+export fn whenHeader(state: Lexer, offset: usize): boolean {
+  unsafe(() => {
+    let parser = emptyParser(state);
+    parser.offset = offset;
+    return startsWhenStatement(parser);
+  });
+}
+
+fn startsWhenStatement(parser: Parser): boolean {
+  unsafe(() => {
+    if (!whenWord(parser) || tokenAt(parser.tokens, parser.offset + 1).kind != 5) { return false; }
+    let depth: usize = 0;
+    for (let i = parser.offset + 1; i < parser.tokens.length; i++) {
+      const kind = tokenAt(parser.tokens, i).kind;
+      if (kind == 5) { depth++; }
+      if (kind == 6) {
+        depth--;
+        if (depth == 0) { return tokenAt(parser.tokens, i + 1).kind == 3; }
+      }
+    }
+    return false;
+  });
+}
+
+// An inactive arm is parsed normally into a private list. Rewind only the
+// lengths (the backing arrays may have grown). Retain the original tokens
+// and a single byte range for diagnostics, editor dimming and cache keys.
+fn discardArm(before: Parser, after: Parser, opening: Span): Parser {
+  unsafe(() => {
+    let next = after;
+    next.nodes.length = before.nodes.length;
+    next.links.length = before.links.length;
+    next.hasNoGc = before.hasNoGc;
+    next.inactive.length = before.inactive.length;
+    const closing = tokenAt(next.tokens, next.offset - 1).span;
+    const range: Span = { start: opening.end, end: closing.start, line: opening.line, column: opening.column + 1 };
+    if (next.inactive.length == next.inactive.capacity) {
+      const capacity = next.inactive.length * 2 + 4;
+      const data = realloc(next.inactive.data as Ptr<u8>, capacity * sizeOf(range));
+      if (ptrIsNull(data)) { next.error = 4; return next; }
+      next.inactive.data = data as Ptr<Span>;
+      next.inactive.capacity = capacity;
+    }
+    ptrWrite(ptrOffset(next.inactive.data, next.inactive.length), range);
+    next.inactive.length++;
+    return next;
+  });
+}
+
+// A non-null list denotes module scope. Selected module items are spliced
+// into that list; a selected statement arm retains its lexical block.
+fn parseWhen(parser: Parser, depth: usize, inLoop: boolean, items: Ptr<NodeList>): Parsed {
+  unsafe(() => {
+    const first = current(parser).span;
+    if (depth > 128) { return fail(parser, first, 15); }
+    let next = parser;
+    let matched = false;
+    let chosen: usize = 0;
+    let fallback = false;
+    const elseWord: Array<u8, 4> = [101, 108, 115, 101];
+    while (true) {
+      let selected = !matched;
+      if (!fallback) {
+        const test = parseWhenCondition(next.source, next.tokens, next.offset + 1, 0);
+        next.offset = test.offset;
+        if (test.error != 0) { return fail(next, current(next).span, test.error); }
+        selected = selected && test.value;
+      }
+      const opening = current(next).span;
+      if (current(next).kind != 3) { return fail(next, opening, 12); }
+      const before = next;
+      if (ptrIsNull(items)) {
+        const arm = parseBlock(next, depth + 1, inLoop);
+        if (arm.parser.error != 0) { return arm; }
+        next = arm.parser;
+        if (selected) { chosen = arm.index; }
+      } else {
+        let hidden: NodeList = { head: 0, tail: 0 };
+        let destination = items;
+        if (!selected) { destination = addressOf(hidden); }
+        next.offset++;
+        const arm = moduleItems(next, depth + 1, destination);
+        if (arm.parser.error != 0) { return arm; }
+        next = arm.parser;
+        next.offset++;
+      }
+      if (selected) { matched = true; }
+      else {
+        if (!next.formatting) { next = discardArm(before, next, opening); }
+        if (next.error != 0) { return fail(next, opening, next.error); }
+      }
+      if (fallback || !wordIs(next.source, current(next), elseWord)) { break; }
+      next.offset++;
+      fallback = !whenWord(next);
+    }
+    const span = spanThrough(first, tokenAt(next.tokens, next.offset - 1).span);
+    if (ptrIsNull(items) && !matched) {
+      return appendNode(next, { span: span, syntax: { kind: "block", statements: 0 } });
+    }
+    return { parser: next, index: chosen, span: span };
+  });
+}
+
+fn moduleItems(parser: Parser, depth: usize, items: Ptr<NodeList>): Parsed {
   unsafe(() => {
     let next = parser;
-    const start = current(next).span;
-    let items: NodeList = { head: 0, tail: 0 };
     while (true) {
       const token = current(next);
-      if (token.kind == 33) { break; }
+      if (token.kind == 33) {
+        if (depth > 0) { return fail(next, token.span, 13); }
+        break;
+      }
+      if (token.kind == 4 && depth > 0) { break; }
       if (token.kind == 9) { next.offset++; continue; }
+      if (whenWord(next)) {
+        const branch = parseWhen(next, depth, false, items);
+        if (branch.parser.error != 0) { return branch; }
+        next = branch.parser;
+        continue;
+      }
       const declaration = parseDeclaration(next);
       if (declaration.parser.error != 0) { return declaration; }
-      next = appendLink(declaration.parser, declaration.index, addressOf(items));
+      next = appendLink(declaration.parser, declaration.index, items);
       if (next.error != 0) { return fail(next, declaration.span, next.error); }
     }
-    return appendNode(next, { span: spanThrough(start, current(next).span), syntax: { kind: "module", items: items.head } });
+    return { parser: next, index: 0, span: current(next).span };
+  });
+}
+
+fn parseModule(parser: Parser): Parsed {
+  unsafe(() => {
+    let items: NodeList = { head: 0, tail: 0 };
+    const result = moduleItems(parser, 0, addressOf(items));
+    if (result.parser.error != 0) { return result; }
+    return appendNode(result.parser, {
+      span: spanThrough(current(parser).span, result.span), syntax: { kind: "module", items: items.head },
+    });
   });
 }
 
@@ -2294,6 +2429,10 @@ fn parseErrorMessage(code: i32): string {
   if (code == 57) { return "generic type declarations require a record or discriminated union"; }
   if (code == 58) { return "type parameters require a synchronous function implementation"; }
   if (code == 47) { return "this requires a supported instance method"; }
+  if (code == 59) { return "expected true, false, target.*, build.* or feature.* in when condition"; }
+  if (code == 60) { return "unknown target predicate"; }
+  if (code == 61) { return "unknown build predicate"; }
+  if (code == 62) { return "expected &&, || or closing parenthesis in when condition"; }
   return "unknown parser error";
 }
 
@@ -2324,7 +2463,8 @@ fn emptyParser(state: Lexer): Parser {
   unsafe(() => {
     const nodes: Nodes = { data: nullPtr() as Ptr<Node>, length: 0, capacity: 0 };
     const links: NodeLinks = { data: nullPtr() as Ptr<NodeLink>, length: 0, capacity: 0 };
-    return { source: state.source.data, tokens: state.tokens, offset: 0, nodes: nodes, links: links, error: 0, receiver: false, arrowDepth: 0, asyncBody: false, hasNoGc: false };
+    return { source: state.source.data, formatting: false, inactive: { data: nullPtr() as Ptr<Span>, length: 0, capacity: 0 },
+      tokens: state.tokens, offset: 0, nodes: nodes, links: links, error: 0, receiver: false, arrowDepth: 0, asyncBody: false, hasNoGc: false };
   });
 }
 
@@ -2397,6 +2537,12 @@ export fn parseRecordOutline(state: Lexer): ParsedSource {
     const typeWord: Array<u8, 4> = [116, 121, 112, 101];
     const importWord: Array<u8, 6> = [105, 109, 112, 111, 114, 116];
     while (current(parser).kind != 33) {
+      if (depth == 0 && whenWord(parser)) {
+        const arm = parseWhen(parser, 0, false, addressOf(items));
+        if (arm.parser.error != 0) { return resultSource(state, arm, 1); }
+        parser = arm.parser;
+        continue;
+      }
       const token = current(parser);
       let exported = false;
       if (depth == 0 && wordIs(parser.source, token, exportWord)) {
@@ -2422,9 +2568,48 @@ export fn parseRecordOutline(state: Lexer): ParsedSource {
   });
 }
 
-// The specifier borrows a decoded path or a grouped std binding from the lexer.
-export fn namespaceSpecifier(state: Lexer, receiver: Span): Bytes {
+fn importPath(parser: Parser, node: usize, receiver: Span): Bytes {
   unsafe(() => {
+    const declaration = ptrRead(ptrOffset(parser.nodes.data, node)).syntax;
+    if (declaration.kind == "import" && declaration.namespace == 0) {
+      const path = ptrRead(ptrOffset(parser.nodes.data, declaration.path)).syntax;
+      if (path.kind == "string" && matches(tokenAt(parser.tokens, path.token).text, "std")) {
+        let handle = declaration.bindings;
+        while (handle != 0) {
+          const binding = ptrRead(ptrOffset(parser.links.data, handle - 1));
+          const alias = ptrRead(ptrOffset(parser.nodes.data, binding.node)).span;
+          if (alias.end - alias.start == receiver.end - receiver.start
+              && memcmp(ptrOffset(parser.source, alias.start), ptrOffset(parser.source, receiver.start), alias.end - alias.start) == 0) {
+            return { data: ptrOffset(parser.source, alias.start), length: alias.end - alias.start, capacity: 0 };
+          }
+          handle = binding.next;
+        }
+      }
+    } else if (declaration.kind == "import" && declaration.namespace != 0) {
+      const alias = ptrRead(ptrOffset(parser.nodes.data, declaration.namespace - 1)).span;
+      if (alias.end - alias.start == receiver.end - receiver.start
+          && memcmp(ptrOffset(parser.source, alias.start), ptrOffset(parser.source, receiver.start), alias.end - alias.start) == 0) {
+        const path = ptrRead(ptrOffset(parser.nodes.data, declaration.path)).syntax;
+        if (path.kind == "string") { return tokenAt(parser.tokens, path.token).text; }
+      }
+    }
+    return emptyBytes();
+  });
+}
+
+// The specifier borrows a decoded path or a grouped std binding from the lexer.
+export fn namespaceSpecifier(state: Lexer, file: ParsedSource, receiver: Span): Bytes {
+  unsafe(() => {
+    if (file.status == 0 && receiver.end <= file.lexer.source.length) {
+      let item = firstModuleItem(file);
+      while (item != 0) {
+        const link = linkAt(file, item);
+        const path = importPath(file.ast.parser, link.node, receiver);
+        if (path.length != 0) { return path; }
+        item = link.next;
+      }
+    }
+    // Unfinished edits may leave just the top-level import list parseable.
     const importWord: Array<u8, 6> = [105, 109, 112, 111, 114, 116];
     let parser = emptyParser(state);
     let depth: usize = 0;
@@ -2436,30 +2621,8 @@ export fn namespaceSpecifier(state: Lexer, receiver: Span): Bytes {
         const parsed = parseImport(parser);
         parser = parsed.parser;
         if (parser.error == 0) {
-          const declaration = ptrRead(ptrOffset(parser.nodes.data, parsed.index)).syntax;
-          if (declaration.kind == "import" && declaration.namespace == 0) {
-            const path = ptrRead(ptrOffset(parser.nodes.data, declaration.path)).syntax;
-            if (path.kind == "string" && matches(tokenAt(parser.tokens, path.token).text, "std")) {
-              let handle = declaration.bindings;
-              while (handle != 0) {
-                const binding = ptrRead(ptrOffset(parser.links.data, handle - 1));
-                const alias = ptrRead(ptrOffset(parser.nodes.data, binding.node)).span;
-                if (alias.end - alias.start == receiver.end - receiver.start
-                    && memcmp(ptrOffset(parser.source, alias.start), ptrOffset(parser.source, receiver.start), alias.end - alias.start) == 0) {
-                  specifier = { data: ptrOffset(parser.source, alias.start), length: alias.end - alias.start, capacity: 0 };
-                  break;
-                }
-                handle = binding.next;
-              }
-            }
-          } else if (declaration.kind == "import" && declaration.namespace != 0) {
-            const alias = ptrRead(ptrOffset(parser.nodes.data, declaration.namespace - 1)).span;
-            if (alias.end - alias.start == receiver.end - receiver.start
-                && memcmp(ptrOffset(parser.source, alias.start), ptrOffset(parser.source, receiver.start), alias.end - alias.start) == 0) {
-              const path = ptrRead(ptrOffset(parser.nodes.data, declaration.path)).syntax;
-              if (path.kind == "string") { specifier = tokenAt(parser.tokens, path.token).text; break; }
-            }
-          }
+          specifier = importPath(parser, parsed.index, receiver);
+          if (specifier.length != 0) { break; }
           continue;
         }
         parser.offset = offset;
@@ -2490,6 +2653,12 @@ export fn parseExportSignatures(source: Bytes): ParsedSource {
     let items: NodeList = { head: 0, tail: 0 };
     let depth: usize = 0;
     while (current(parser).kind != 33) {
+      if (depth == 0 && whenWord(parser)) {
+        const arm = parseWhen(parser, 0, false, addressOf(items));
+        if (arm.parser.error != 0) { return resultSource(state, arm, 1); }
+        parser = arm.parser;
+        continue;
+      }
       const token = current(parser);
       if (depth == 0 && wordIs(parser.source, token, exportWord)) {
         parser.offset++;
@@ -2521,6 +2690,7 @@ fn scalarSpelling(kind: usize): string {
   if (kind == 1) { return "void"; }
   if (kind == 2) { return "boolean"; }
   if (kind == 3) { return "number"; }
+  if (kind == f32Id()) { return "f32"; }
   if (kind == 4) { return "string"; }
   if (kind == 5) { return "u8"; }
   if (kind == 6) { return "u32"; }
@@ -2548,14 +2718,15 @@ fn argumentKind(file: ParsedSource, index: usize, enclosing: usize): usize {
     const argument = nodeAt(file, index).syntax;
     if (argument.kind != "type" || argument.qualifier != 0 || argument.arguments != 0) { return 0; }
     if (enclosing != 0) {
-      if (templateVariable(file, index, 75)) { return enclosing / 9; }
-      if (templateVariable(file, index, 86)) { return enclosing % 9; }
+      if (templateVariable(file, index, 75)) { return enclosing / firstInterned(); }
+      if (templateVariable(file, index, 86)) { return enclosing % firstInterned(); }
     }
     return builtinTypeKind(file, argument.name);
   });
 }
 
-// A nonzero ID is key * 9 plus value. Set uses the zero value slot.
+// Use one block of primitive IDs per key (0..8). A Set uses the
+// zero value slot. 9 * firstInterned() = 288 slots including f32.
 fn resolvedCollectionPair(file: ParsedSource, args: usize, arity: usize, enclosing: usize): usize {
   unsafe(() => {
     if (args == 0 || arity == 0) { return 0; }
@@ -2563,15 +2734,15 @@ fn resolvedCollectionPair(file: ParsedSource, args: usize, arity: usize, enclosi
     const k = argumentKind(file, key.node, enclosing);
     if (k < 4 || k > 8) { return 0; }
     if (arity == 1) {
-      if (key.next == 0) { return k * 9; }
+      if (key.next == 0) { return k * firstInterned(); }
       return 0;
     }
     if (key.next == 0) { return 0; }
     const value = linkAt(file, key.next);
     if (value.next != 0) { return 0; }
     const v = argumentKind(file, value.node, enclosing);
-    if (v < 2 || v > 8) { return 0; }
-    return k * 9 + v;
+    if (!scalarValue(v)) { return 0; }
+    return k * firstInterned() + v;
   });
 }
 
@@ -2632,7 +2803,7 @@ fn insideTemplate(template: CollectionTemplate, span: Span): boolean {
 }
 
 fn pairArity(pair: usize): usize {
-  if (pair % 9 == 0) { return 1; }
+  if (pair % firstInterned() == 0) { return 1; }
   return 2;
 }
 
@@ -2652,7 +2823,7 @@ fn includeCollectionReferences(file: ParsedSource, map: CollectionTemplate, set:
       if (pair != 0) { ptrWrite(ptrOffset(requested, pair), true); }
     }
     if (!nested) { return; }
-    let visited: Array<boolean, 81>;
+    let visited: Array<boolean, 288>;
     for (let i: usize = 0; i < visited.length; i++) { visited[i] = false; }
     let added = true;
     while (added) {
@@ -2693,8 +2864,8 @@ fn substituteCollection(parser: Parser, first: usize, pair: usize): Parser {
       let token = tokenAt(next.tokens, syntax.name);
       if (token.span.end != token.span.start + 1) { continue; }
       const letter = ptrRead(ptrOffset(next.source, token.span.start));
-      if (letter == 75) { token.kind = 0 - ((pair / 9) as i32); }
-      else if (letter == 86 && pairArity(pair) == 2) { token.kind = 0 - ((pair % 9) as i32); }
+      if (letter == 75) { token.kind = 0 - ((pair / firstInterned()) as i32); }
+      else if (letter == 86 && pairArity(pair) == 2) { token.kind = 0 - ((pair % firstInterned()) as i32); }
       else { continue; }
       const name = next.tokens.length;
       next.tokens = appendToken(next.tokens, token);
@@ -2726,7 +2897,7 @@ export fn specializeCollection(file: ParsedSource, pairs: Slice<boolean>): Parse
     }
     const map = templateLocation(file, mapHandle, 2);
     const set = templateLocation(file, setHandle, 1);
-    let requested: Array<boolean, 81>;
+    let requested: Array<boolean, 288>;
     for (let i: usize = 0; i < requested.length; i++) {
       requested[i] = i < pairs.length && pairs[i];
     }
@@ -2790,8 +2961,18 @@ export fn parseSource(source: Bytes, module: boolean): ParsedSource {
 // Reuse a lexer when completion needs both headers and type declarations.
 // The caller releases the shared lexer once, after disposing both ASTs.
 export fn parseTokens(state: Lexer, module: boolean): ParsedSource {
+  unsafe(() => { return parseWithMode(state, module, false); });
+}
+
+// The formatter inspects every syntax node, including both sides of when.
+export fn parseForFormatting(source: Bytes): ParsedSource {
+  unsafe(() => { return parseWithMode(lex(source), true, true); });
+}
+
+fn parseWithMode(state: Lexer, module: boolean, formatting: boolean): ParsedSource {
   unsafe(() => {
-    const parser = emptyParser(state);
+    let parser = emptyParser(state);
+    parser.formatting = formatting;
     if (state.error != 0) {
       const empty: Parsed = { parser: parser, index: 0, span: state.errorSpan };
       return resultSource(state, empty, 1);
@@ -2825,6 +3006,7 @@ export fn disposeAst(file: ParsedSource): void {
   unsafe(() => {
     free(file.ast.parser.nodes.data as Ptr<u8>);
     free(file.ast.parser.links.data as Ptr<u8>);
+    free(file.ast.parser.inactive.data as Ptr<u8>);
   });
 }
 
