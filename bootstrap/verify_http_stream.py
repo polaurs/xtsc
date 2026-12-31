@@ -2,10 +2,7 @@
 """Exercise HTTP body streaming, terminal callbacks and backpressure over loopback."""
 import argparse
 import json
-from contextlib import contextmanager
-import os
 from pathlib import Path
-import pty
 import select
 import socket
 import struct
@@ -13,10 +10,10 @@ import subprocess
 import tempfile
 import time
 
-from async_tcp_test import LINK_LIBS, check_format, sanitizer_flags, toolchain
-from self_host import bundle_compilers
+from async_tcp_test import LINK_LIBS, check_format, sanitizer_flags, server_stdio, toolchain, traced_server
+from self_host import WINDOWS, bundle_compilers
 from verify_http_health import (CHUNKED, TEXT_TYPE, chunk_frame, client, framed_response,
-                                post_head, response, run, running_server)
+                                post_head, response, run)
 
 
 PAYLOAD = bytes(range(256)) * 128 + b"\0\r\nend"
@@ -104,38 +101,6 @@ def verify_uploads(port):
         response(peer, 404)
 
 
-@contextmanager
-def traced_server(binary, work):
-    # Like running_server, use a terminal for line-buffered XTS stdout. Here we
-    # keep reading it to synchronize disconnects and check exact event order.
-    reader, writer = pty.openpty()
-    with os.fdopen(reader, "rb", buffering=0) as events, os.fdopen(writer, "wb") as output:
-        child = subprocess.Popen([binary], cwd=work, stdout=output, stderr=subprocess.PIPE)
-        output.close()
-
-        def read():
-            assert select.select([events], [], [], 6)[0], ("missing event", child.poll())
-            return events.readline(128).strip().decode("ascii")
-
-        def expect(*sequence):
-            for wanted in sequence:
-                actual = read()
-                assert actual in (wanted if isinstance(wanted, tuple) else (wanted,)), (wanted, actual)
-
-        try:
-            port = int(read())
-            assert 0 < port <= 65535
-            yield port, expect
-            assert child.poll() is None, child.returncode
-            if select.select([events], [], [], 0.05)[0]:
-                raise AssertionError(("unexpected event", read()))
-        finally:
-            if child.poll() is None:
-                child.terminate()
-            _, error = child.communicate(timeout=8)
-            assert not error, error
-
-
 def verify_terminals(port, expect):
     # Rejected fixed lengths must never open a consumer.
     with client(port) as peer:
@@ -203,7 +168,7 @@ def verify_disconnects(port, expect):
     with client(port) as peer:
         peer.sendall(post_head(b"/n", length=5) + b"x")
         expect("open", "start", "first")
-        peer.setsockopt(socket.SOL_SOCKET, socket.SO_LINGER, struct.pack("ii", 1, 0))
+        peer.setsockopt(socket.SOL_SOCKET, socket.SO_LINGER, struct.pack("HH" if WINDOWS else "ii", 1, 0))
     expect(("abort:1:0", "abort:1:400"))
     with client(port) as peer:
         started = time.monotonic()
@@ -260,22 +225,23 @@ def verify(compiler, sources, work, sanitize):
         assert issue["code"] == "unsupported_capture", issue
     cc = toolchain(sources.parent)
     runtime = sources / "src"
+    extra = server_stdio(work)
+    links = ["--link", *extra] if extra else []
     modes = ("whole", "incremental", "sanitize") if sanitize else ("whole", "incremental")
     for mode in modes:
         for source in (example, probe):
-            binary = work / source.stem
+            binary = work / (source.stem + (".exe" if WINDOWS else ""))
             if mode == "sanitize":
                 c = work / "checked.c"
                 run([compiler, source, "--emit=c", "--no-cache", "-o", c], work)
-                run([cc, *sanitizer_flags(), "-I", runtime, "-I", runtime / "runtime", c, *LINK_LIBS, "-o", binary], work)
+                run([cc, *sanitizer_flags(), "-I", runtime, "-I", runtime / "runtime", c, *extra, *LINK_LIBS, "-o", binary], work)
             else:
                 flags = ["--no-cache"] if mode == "whole" else ["--incremental", "--cache-dir", work / "cache"]
-                run([compiler, source, "--release", "--cc", cc, *flags, "-o", binary], work)
-            if source == example:
-                with running_server(binary, work) as port:
+                run([compiler, source, "--release", "--cc", cc, *flags, *links, "-o", binary], work)
+            with traced_server(binary, work) as (port, expect):
+                if source == example:
                     verify_uploads(port)
-            else:
-                with traced_server(binary, work) as (port, expect):
+                else:
                     verify_terminals(port, expect)
                     verify_pause(port, expect)
                     verify_disconnects(port, expect)

@@ -8,7 +8,7 @@ import shutil
 import subprocess
 import tempfile
 
-from async_tcp_test import LINK_LIBS, check_format, sanitizer_flags, toolchain
+from async_tcp_test import LINK_LIBS, cache_transitions, check_format, sanitizer_flags, toolchain
 from self_host import bundle_compilers
 
 COPIES = '''import { bytes, prof } from "std";
@@ -191,7 +191,8 @@ def verify(compiler, bundle, directory, sanitize):
     run(compiler, entry, "--metrics", "--no-cache", "-o", exe)
     assert json.loads(run(exe).stderr)["memory"]["heapUsed"] == 4
     changed = MODULE.replace("return create();", "return short;")
-    for text, cache, expected in [(MODULE, "miss", 4), (MODULE, "hit", 4), (changed, "miss", 8), (MODULE, "miss", 4)]:
+    for text, cache in cache_transitions(MODULE, changed):
+        expected = 4 if text == MODULE else 8
         lib.write_text(text)
         log = run(compiler, entry, "--release", "--metrics", "--incremental", "--verbose",
                   "--cache-dir", "cache", "-o", exe).stderr

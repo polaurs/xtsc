@@ -1086,3 +1086,7 @@ work-1 推进原生类的内联记录字段。inline_types 负责布局与类型
 2026-12-29 · work-2 → work-1、work-3 · 请复核 v105 基准 bench/dense_collections.py 与 bench/dense_collections.c 的键域、相同输入、哈希对照、遍历顺序差异和内存记账。基线为 v104-r1，尚无公开 API 变更。
 
 2026-12-29 · work-2 → work-1、work-3 · v105 [测量结果](../docs/adr/0005-collections.md#v105-有界整数容器实验)已归档。请按最终的无序桶扫描对照复核遍历收益，另核对 95,324 的等内存点和聚集键的 RSS。后续仍从 v104-r1 引导。
+
+2026-12-31 · work-19 → work-1、work-2、work-3 · Windows 后续可从 `dist/xtsc-windows-x64-v104` 引导。[v105 复核](../docs/adr/0005-collections.md#windows-x64-对照)确认两端输入和存储记账一致。请在实际负载中分别记录首建与扫描，并区分申请字节和进程峰值工作集。
+
+2026-12-31 · work-19 → work-1、work-2 · [反向索引对照](../bootstrap/results/2026-12-31-windows-x64-v105-references.json)已归档。请复核键的编号成本、零值可作空链标记的条件，以及手动释放原型的别名限制。Windows 继续从 v104 引导。

@@ -9,7 +9,7 @@ import subprocess
 import tempfile
 
 from self_host import WINDOWS, bundle_compilers
-from async_tcp_test import check_format, sanitizer_flags, toolchain, LINK_LIBS
+from async_tcp_test import LINK_LIBS, check_format, native_flags, sanitizer_flags, toolchain
 
 TCP = '''import { task, net, os } from "std";
 import { TcpStream } from "net";
@@ -122,7 +122,7 @@ def verify(compiler, bundle, root, sanitize):
         else:
             generated = root / "program.c"
             run(compiler, source, "--emit=c", "--no-cache", "-o", generated)
-            options = sanitizer_flags() if sanitize else ["-std=c11", "-O1"]
+            options = sanitizer_flags() if sanitize else native_flags()
             run(toolchain(bundle), *options, "-I", runtime, "-I", runtime / "runtime", generated,
                 *LINK_LIBS, "-o", program)
 

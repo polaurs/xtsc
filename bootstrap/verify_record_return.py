@@ -7,7 +7,7 @@ from pathlib import Path
 import subprocess
 import tempfile
 
-from async_tcp_test import LINK_LIBS, check_format, sanitizer_flags, toolchain
+from async_tcp_test import LINK_LIBS, cache_transitions, check_format, sanitizer_flags, toolchain
 from self_host import bundle_compilers
 
 MIXED = '''import { bytes } from "std";
@@ -188,7 +188,7 @@ def verify(compiler, bundle, root, sanitize):
     # Keep the caller and the public record layout unchanged throughout.
     entry.write_text(PARTIAL)
     fixed = LIB.replace("`temp-${i}`", '"fixed"').replace("`keep-${i}`", '"saved"')
-    for source, state in [(LIB, "miss"), (LIB, "hit"), (fixed, "miss"), (fixed, "hit"), (LIB, "miss")]:
+    for source, state in cache_transitions(LIB, fixed):
         lib.write_text(source)
         build = run(compiler, entry, "--incremental", "--cache-dir", root / "cache",
                     "--verbose", "--metrics", "-o", exe)

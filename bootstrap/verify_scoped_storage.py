@@ -9,7 +9,7 @@ import shutil
 import subprocess
 import tempfile
 
-from async_tcp_test import LINK_LIBS, check_format, sanitizer_flags, toolchain
+from async_tcp_test import LINK_LIBS, check_format, native_flags, sanitizer_flags, toolchain
 from self_host import bundle_compilers
 
 CHUNKS = '''import { fs, bytes, prof, os } from "std";
@@ -251,7 +251,7 @@ async fn main(): Promise<i32> {
     src.write_text(CHUNKS)
     (root / "output").write_bytes(b"previous")
     run(compiler, src, "--metrics", "--emit=c", "-o", generated)
-    flags = sanitizer_flags() if sanitize else ["-std=c11", "-O1"]
+    flags = sanitizer_flags() if sanitize else native_flags()
     run(toolchain(bundle), *flags, "-I", runtime, "-I", runtime / "runtime", generated, *LINK_LIBS, "-o", exe)
     failed = run(exe, status=70)
     assert b"injected write failure" in failed.stderr, failed.stderr

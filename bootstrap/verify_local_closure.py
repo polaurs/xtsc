@@ -7,7 +7,7 @@ from pathlib import Path
 import subprocess
 import tempfile
 
-from async_tcp_test import LINK_LIBS, check_format, sanitizer_flags, toolchain
+from async_tcp_test import LINK_LIBS, cache_transitions, check_format, sanitizer_flags, toolchain
 from self_host import bundle_compilers
 
 LOCAL = """fn readParam<T>(value: T): T {
@@ -179,7 +179,7 @@ def verify(compiler, bundle, root, sanitize):
     # Only the library body changes. v88 can prove an invoke-only parameter.
     entry.write_text('import { test } from "./lib";\nfn main(): void { std.println(test(42)); }\n')
     passed = LIB.replace("return get();", "return invoke(get);")
-    for source, state in [(LIB, "miss"), (LIB, "hit"), (passed, "miss"), (passed, "hit"), (LIB, "miss")]:
+    for source, state in cache_transitions(LIB, passed):
         lib.write_text(source)
         build = run(compiler, entry, "--incremental", "--cache-dir", root / "cache",
                     "--verbose", "--metrics", "-o", exe)

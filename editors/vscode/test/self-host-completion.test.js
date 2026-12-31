@@ -46,10 +46,17 @@ const hasStreams = hasFilePaths &&
 const hasOsContext = hasPath && (process.platform === "win32" ||
   fs.readFileSync(path.resolve(bundle, "sources/stdlib/os.xts"), "utf8").includes("export fn argCount("));
 
+// File checks report offsets into the original UTF-8 bytes. Formatting and
+// completion read the LF-normalized text supplied on stdin.
+function exampleSource(entry) {
+  const bytes = fs.readFileSync(entry);
+  return { bytes, source: bytes.toString("utf8").replaceAll("\r\n", "\n") };
+}
+
 if (bundle && fs.existsSync(path.resolve(bundle, "sources/examples/async-lifetime.xts"))) {
   test("async storage keeps task results and repeated waits typed", () => {
     const entry = fs.realpathSync(path.resolve(bundle, "sources/examples/async-lifetime.xts"));
-    const source = fs.readFileSync(entry, "utf8").replaceAll("\r\n", "\n");
+    const { source, bytes } = exampleSource(entry);
     for (const stage of ["stage2", "stage3"]) {
       const compiler = path.resolve(bundle, stage, "xtsc");
       const run = (args, input) => {
@@ -64,7 +71,7 @@ if (bundle && fs.existsSync(path.resolve(bundle, "sources/examples/async-lifetim
       assert.deepEqual(check.hints.filter(h => fs.realpathSync(h.path) === entry).map(h => h.label),
         [": u8", ": Task<u8>", ": u8", ": u8", ": Task<u8>", ": u8"]);
       const calls = check.calls.filter(c => fs.realpathSync(c.path) === entry &&
-        source.slice(c.start, c.end).startsWith("task.spawn("));
+        bytes.toString("utf8", c.start, c.end).startsWith("task.spawn("));
       assert.equal(calls.length, 2);
       assert.ok(calls.every(c => fs.realpathSync(c.targetPath) === entry &&
         source.split("\n")[c.targetLine - 1].startsWith("async fn phases(") && c.returnType === "Task<u8>"));
@@ -75,7 +82,7 @@ if (bundle && fs.existsSync(path.resolve(bundle, "sources/examples/async-lifetim
 if (bundle && fs.existsSync(path.resolve(bundle, "sources/examples/callback-return.xts"))) {
   test("indirect returns keep record fields, call targets and inferred types", () => {
     const entry = fs.realpathSync(path.resolve(bundle, "sources/examples/callback-return.xts"));
-    const source = fs.readFileSync(entry, "utf8").replaceAll("\r\n", "\n");
+    const { source, bytes } = exampleSource(entry);
     for (const stage of ["stage2", "stage3"]) {
       const compiler = path.resolve(bundle, stage, "xtsc");
       const invoke = (args, input) => {
@@ -92,7 +99,8 @@ if (bundle && fs.existsSync(path.resolve(bundle, "sources/examples/callback-retu
       const items = parseCompletionItems(invoke(buildCompletionArguments(entry, offset), source));
       assert.deepEqual(items.find(item => item.name === "body").signatures, ["body: string"]);
       for (const name of ["wrap", "invoke", "message"]) {
-        assert.ok(check.calls.some(call => source.slice(call.start, call.end).startsWith(name + "(")), name);
+        assert.ok(check.calls.some(call => fs.realpathSync(call.path) === entry &&
+          bytes.toString("utf8", call.start, call.end).startsWith(name + "(")), name);
       }
     }
   });
@@ -105,7 +113,7 @@ if (bundle && fs.existsSync(path.resolve(bundle, "sources/examples/borrowed-call
       ["last-use", [": Buffer", ": Buffer"], ["measure"]],
     ]) {
       const entry = fs.realpathSync(path.resolve(bundle, "sources/examples", example + ".xts"));
-      const source = fs.readFileSync(entry, "utf8").replaceAll("\r\n", "\n");
+      const { source, bytes } = exampleSource(entry);
       for (const stage of ["stage2", "stage3"]) {
         const compiler = path.resolve(bundle, stage, "xtsc");
         const invoke = (args, input) => {
@@ -128,7 +136,7 @@ if (bundle && fs.existsSync(path.resolve(bundle, "sources/examples/borrowed-call
           }
         }
         for (const name of calls) {
-          const target = check.calls.find(c => c.start === source.lastIndexOf(name + "("));
+          const target = check.calls.find(c => fs.realpathSync(c.path) === entry && c.start === bytes.lastIndexOf(name + "("));
           assert.equal(fs.realpathSync(target.targetPath), entry);
           assert.ok(source.split("\n")[target.targetLine - 1].startsWith("fn " + name + "("));
         }
@@ -140,7 +148,7 @@ if (bundle && fs.existsSync(path.resolve(bundle, "sources/examples/borrowed-call
 if (bundle && fs.existsSync(path.resolve(bundle, "sources/examples/local-closure.xts"))) {
   test("local closures preserve inferred callable types and enclosing function targets", () => {
     const entry = fs.realpathSync(path.resolve(bundle, "sources/examples/local-closure.xts"));
-    const source = fs.readFileSync(entry, "utf8").replaceAll("\r\n", "\n");
+    const { source, bytes } = exampleSource(entry);
     for (const stage of ["stage2", "stage3"]) {
       const compiler = path.resolve(bundle, stage, "xtsc");
       function invoke(args, input) {
@@ -154,7 +162,7 @@ if (bundle && fs.existsSync(path.resolve(bundle, "sources/examples/local-closure
       assert.deepEqual(check.diagnostics, []);
       const labels = check.hints.filter(h => fs.realpathSync(h.path) === entry).map(h => h.label);
       assert.deepEqual(labels, [": usize", ": () => usize"]);
-      const work = check.calls.find(c => c.start === source.lastIndexOf("work()"));
+      const work = check.calls.find(c => fs.realpathSync(c.path) === entry && c.start === bytes.lastIndexOf("work()"));
       assert.equal(fs.realpathSync(work.targetPath), entry);
       assert.match(source.split("\n")[work.targetLine - 1], /^fn work\(/);
     }
@@ -164,7 +172,7 @@ if (bundle && fs.existsSync(path.resolve(bundle, "sources/examples/local-closure
 if (bundle && fs.existsSync(path.resolve(bundle, "sources/examples/record-return.xts"))) {
   test("record result storage preserves Result hints, call targets and field completions", () => {
     const entry = fs.realpathSync(path.resolve(bundle, "sources/examples/record-return.xts"));
-    const source = fs.readFileSync(entry, "utf8").replaceAll("\r\n", "\n");
+    const { source, bytes } = exampleSource(entry);
     for (const stage of ["stage2", "stage3"]) {
       const compiler = path.resolve(bundle, stage, "xtsc");
       function invoke(args, input) {
@@ -177,7 +185,7 @@ if (bundle && fs.existsSync(path.resolve(bundle, "sources/examples/record-return
       const check = JSON.parse(invoke(["--check", "--json", entry]));
       assert.equal(check.success, true);
       assert.deepEqual(check.hints.filter(h => fs.realpathSync(h.path) === entry).map(h => h.label), [": Result<string, u8>"]);
-      const call = check.calls.find(c => c.start === source.indexOf("checkedLabel(i)"));
+      const call = check.calls.find(c => fs.realpathSync(c.path) === entry && c.start === bytes.indexOf("checkedLabel(i)"));
       assert.equal(fs.realpathSync(call.targetPath), entry);
       assert.match(source.split("\n")[call.targetLine - 1], /^fn checkedLabel\(/);
       const local = source.replace("const result =", "const row = label(i);\n    const result =")

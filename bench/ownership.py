@@ -17,7 +17,6 @@ import time
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "bootstrap"))
-from verify_http_soak import BODY_BLOCK, start_server
 
 VERSIONS = {
     "v41": "work-1-v41-closures-candidate",
@@ -92,7 +91,38 @@ def costs(usage, duration):
                 elapsedMs=duration * 1000, peakRssMiB=usage.ru_maxrss / 1048576)
 
 
+def windows_measured(argv, work):
+    import ctypes
+    from ctypes import wintypes
+    from benchmark import windows_peak_bytes
+
+    # Query the child before Popen releases its Windows handle. The counter
+    # covers this process only, as does wait4 for the standalone layout probes.
+    start = time.perf_counter()
+    with subprocess.Popen(argv, cwd=work, stdout=subprocess.PIPE, stderr=subprocess.PIPE) as child:
+        try:
+            out, err = child.communicate(timeout=60)
+        except subprocess.TimeoutExpired:
+            child.kill()
+            child.communicate()
+            raise
+        if child.returncode:
+            raise RuntimeError((argv, child.returncode, out[:400], err[:400]))
+        handle = wintypes.HANDLE(int(child._handle))
+        created, exited, kernel, user_time = (ctypes.c_uint64() for _ in range(4))
+        if not ctypes.windll.kernel32.GetProcessTimes(handle, ctypes.byref(created), ctypes.byref(exited),
+                                                     ctypes.byref(kernel), ctypes.byref(user_time)):
+            raise ctypes.WinError()
+        # Convert FILETIME from 100-nanosecond ticks to milliseconds.
+        system, user = kernel.value / 10000, user_time.value / 10000
+        return dict(cpuMs=user + system, userMs=user, systemMs=system,
+                    elapsedMs=(time.perf_counter() - start) * 1000,
+                    peakWorkingSetMiB=windows_peak_bytes(child) / 1048576), out, err
+
+
 def measured(argv, work):
+    if os.name == "nt":
+        return windows_measured(argv, work)
     args = list(map(str, argv))
     with (work / "out").open("wb") as out, (work / "err").open("wb") as err:
         start = time.perf_counter()
@@ -107,6 +137,7 @@ def measured(argv, work):
 
 
 def server(executable, work, requests):
+    from verify_http_soak import BODY_BLOCK, start_server
     child, port = start_server(executable, work)
     conn = http.client.HTTPConnection("127.0.0.1", port, timeout=5)
     times = []

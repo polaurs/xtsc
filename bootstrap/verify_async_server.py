@@ -13,7 +13,7 @@ import subprocess
 import tempfile
 
 from bootstrap import ROOT
-from async_tcp_test import LINK_LIBS, check_format, sanitizer_flags, toolchain
+from async_tcp_test import LINK_LIBS, check_format, sanitizer_flags, server_stdio, toolchain
 from self_host import WINDOWS, bundle_compilers
 
 
@@ -146,15 +146,8 @@ def verify(compiler, sources, work, bundled, cc):
     source = example.read_text(encoding="utf-8")
     check_format(compiler, example, work)
     executable = work / ("server.exe" if WINDOWS else "server")
-    extra, links = [], []
-    if WINDOWS:
-        # Flush progress messages to the pipe without changing the shipped server.
-        helper = work / "unbuffered.c"
-        helper.write_text("#include <stdio.h>\n"
-                          "__attribute__((constructor)) static void flush_port(void) { setbuf(stdout, NULL); }\n",
-                          encoding="ascii")
-        extra = [helper]
-        links = ["--link", helper]
+    extra = server_stdio(work)
+    links = ["--link", *extra] if extra else []
     xtsc(example, "--release", *links, "-o", executable)
     verify_clients(executable, work, "127.0.0.1")
 

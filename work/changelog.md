@@ -491,3 +491,7 @@ v96 新增 `xtsc init [directory]`，在空目录独占创建 `main.xts`、`READ
 2026-12-29 · work-2 · v104-r1 `Set<u8>` 位图已全局安装。1 KiB 分块去重快 5.33 倍，有序访问保留原布局。完整 90/90，Rust 139 项，编辑器 105 项。[数据](../bootstrap/results/2026-12-29-macos-arm64-v104.json)
 
 2026-12-29 · work-2 · v105 [DenseMap 与 SparseSet 实验](../docs/adr/0005-collections.md#v105-有界整数容器实验)完成。14 组输入、95 个组合、1,140 次 Release 计时，ASan 和 UBSan 通过。保留 v104-r1 全局基线和现有集合 API。[逐轮数据](../bootstrap/results/2026-12-29-macos-arm64-v105-layouts.json)
+
+2026-12-31 · work-19 · [Windows x64 v104 便携包](../bootstrap/results/2026-12-31-windows-x64-v104.json)通过本机双路径引导，87 个示例的分模块缓存产物一致。复测 [v105 集合原型](../docs/adr/0005-collections.md#windows-x64-对照)，保留现有集合接口。
+
+2026-12-31 · work-19 · v105 [调用点反向索引](../docs/adr/0005-collections.md#编译器调用点反向索引)验证完成。三种键和三种 XTS 布局逐项核对 11,577 条调用，验证 DenseMap 原型的上界、越界和分配失败行为。标准库接口保持不变。

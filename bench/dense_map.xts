@@ -1,0 +1,67 @@
+// Private v105 experiment. One owner releases the storage after the last use.
+// Copies borrow both pointers. No public collect type or ownership inference.
+declare fn calloc(n: usize, width: usize): Ptr<u8>;
+declare fn free(block: Ptr<u8>): void;
+
+export type Table = {
+  readonly limit: usize;
+  readonly bits: Ptr<usize>;
+  readonly values: Ptr<u32>;
+  readonly error: u8;
+};
+
+fn failure(code: u8): Table {
+  unsafe(() => {
+    return { limit: 0, bits: nullPtr() as Ptr<usize>, values: nullPtr() as Ptr<u32>, error: code };
+  });
+}
+
+// Validate the exclusive upper bound before arithmetic. Both benchmark hosts
+// use 64-bit usize. A single zeroed block makes allocation failure atomic.
+export fn create(limit: usize): Table {
+  unsafe(() => {
+    if (limit == 0 || limit > 4194304) { return failure(1); }
+    const offset = ((limit + 63) / 64) * 8;
+    const block = calloc(1, offset + 4 * limit);
+    if (ptrIsNull(block)) { return failure(2); }
+    return { limit: limit, bits: block as Ptr<usize>, values: ptrOffset(block, offset) as Ptr<u32>, error: 0 };
+  });
+}
+
+export fn release(table: Table): void {
+  unsafe(() => { free(table.bits as Ptr<u8>); });
+}
+
+export fn get(table: Table, key: u32): u32 | null {
+  const i = key as usize;
+  if (i >= table.limit) { return null; }
+  unsafe(() => {
+    const word = ptrRead(ptrOffset(table.bits, i / 64));
+    if ((word & ((1 as usize) << (i % 64))) == 0) { return null; }
+    return ptrRead(ptrOffset(table.values, i));
+  });
+}
+
+export fn set(table: Table, key: u32, value: u32): boolean {
+  const i = key as usize;
+  if (i >= table.limit) { return false; }
+  unsafe(() => {
+    const word = ptrOffset(table.bits, i / 64);
+    ptrWrite(ptrOffset(table.values, i), value);
+    ptrWrite(word, ptrRead(word) | ((1 as usize) << (i % 64)));
+  });
+  return true;
+}
+
+export fn remove(table: Table, key: u32): boolean {
+  const i = key as usize;
+  if (i >= table.limit) { return false; }
+  unsafe(() => {
+    const word = ptrOffset(table.bits, i / 64);
+    const old = ptrRead(word);
+    const mask = (1 as usize) << (i % 64);
+    if ((old & mask) == 0) { return false; }
+    ptrWrite(word, old ^ mask);
+  });
+  return true;
+}

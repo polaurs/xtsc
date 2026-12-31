@@ -7,7 +7,7 @@ from pathlib import Path
 import subprocess
 import tempfile
 
-from async_tcp_test import LINK_LIBS, check_format, sanitizer_flags, toolchain
+from async_tcp_test import LINK_LIBS, cache_transitions, check_format, sanitizer_flags, toolchain
 from self_host import bundle_compilers
 
 CALLS = """fn invoke<T>(f: () => T): T {
@@ -183,7 +183,7 @@ def verify(compiler, bundle, root, sanitize):
     # An unchanged caller must be rebuilt when the callee starts retaining cb.
     retained = "fn keep(f: () => i32): () => i32 { return f; }\n" + LIB.replace("= cb;", "= keep(cb);")
     src.write_text(MAIN)
-    for source, cache in [(LIB, "miss"), (LIB, "hit"), (retained, "miss"), (retained, "hit"), (LIB, "miss")]:
+    for source, cache in cache_transitions(LIB, retained):
         lib.write_text(source)
         result = run(compiler, src, "--incremental", "--metrics", "--verbose", "--cache-dir", root / "cache", "-o", exe)
         assert f"C/ABI cache {cache}".encode() in result.stderr, result.stderr

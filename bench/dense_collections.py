@@ -16,9 +16,15 @@ import tempfile
 from ownership import digest, measured
 
 
+WINDOWS = os.name == "nt"
+EXE = ".exe" if WINDOWS else ""
+LINK_LIBS = ["-lm", "-lwinpthread"] if WINDOWS else ["-lm"]
 HERE = Path(__file__).resolve().parent
 HARNESS = HERE / "dense_collections.c"
-FLAGS = ["-std=c11", "-pedantic-errors", "-fno-fast-math", "-ffp-contract=off", "-O2"]
+FLAGS = ["-std=c11", "-pedantic-errors", "-fno-fast-math", "-ffp-contract=off"]
+if WINDOWS:
+    FLAGS.append("-D_WIN32_WINNT=0x0A00")
+FLAGS.append("-O2")
 SAN_FLAGS = [*FLAGS[:-1], "-O1", "-fsanitize=address,undefined",
              "-fno-sanitize-recover=all", "-fno-omit-frame-pointer"]
 # Identifier, C layout switch, whether XTS links must be maintained.
@@ -58,13 +64,13 @@ fn main(): void {
 
 
 def compile_all(bundle, root, cc, sanitize):
-    compiler = bundle / "stage2/xtsc"
+    compiler = bundle / ("stage2/xtsc" + EXE)
     src = root / "probe.xts"
-    src.write_text(PROBE, encoding="utf8")
+    src.write_bytes(PROBE.encode())
     generated = root / "probe.c"
     subprocess.run([compiler, src, "--release", "--no-cache", "--emit=c", "-o", generated],
                    cwd=root, check=True, timeout=60)
-    text = generated.read_text()
+    text = generated.read_text(encoding="utf8")
     for marker in ("XTS_DEFINE_MAP(xts_map_u32_u32,", "XTS_DEFINE_SET32(xts_set_u32,"):
         if text.count(marker) != 1:
             raise ValueError("expected v104 u32 specialization " + marker)
@@ -75,7 +81,7 @@ def compile_all(bundle, root, cc, sanitize):
             cmd.append("-DXTS_ORDERED_COLLECTIONS=1")
         for mode in ("", "-bytes"):
             extra = ["-DTRACK_BYTES=1"] if mode else []
-            subprocess.run([*cmd, *extra, HARNESS, "-lm", "-o", root / (name + mode)],
+            subprocess.run([*cmd, *extra, HARNESS, *LINK_LIBS, "-o", root / (name + mode + EXE)],
                            cwd=root, check=True, timeout=90)
     return digest(generated)
 
@@ -158,14 +164,16 @@ def run_case(root, label, n, domain, rounds, sanitize):
     scans = 1 if sanitize else max(2, (1 << 22) // n)
     checksums = oracle(data, loops, scans)
     samples = {}
-    args = [str(n), str(domain), str(loops), str(scans), path]
+    # fopen takes a narrow path. The probe runs in root on Windows, so a
+    # relative filename also works under a non-ASCII temporary directory.
+    args = [str(n), str(domain), str(loops), str(scans), path.name if WINDOWS else path]
     for name, kind, _ in LAYOUTS:
         if domain > (1 << 22) and kind not in (1, 3):
-            rejected = subprocess.run([root / name, *args], cwd=root, capture_output=True, timeout=30)
+            rejected = subprocess.run([root / (name + EXE), *args], cwd=root, capture_output=True, timeout=30)
             if rejected.returncode != 2 or rejected.stdout or rejected.stderr:
                 raise ValueError("unbounded index was not rejected")
             continue
-        p = subprocess.run([root / (name + "-bytes"), *args], cwd=root, capture_output=True,
+        p = subprocess.run([root / (name + "-bytes" + EXE), *args], cwd=root, capture_output=True,
                            check=True, timeout=60)
         lines = p.stdout.splitlines()
         if p.stderr or list(map(int, lines[1].split())) != checksums[name]:
@@ -178,7 +186,7 @@ def run_case(root, label, n, domain, rounds, sanitize):
         offset = (r // 2) % len(names)
         order = names[offset:] + names[:offset]
         for name in reversed(order) if r % 2 else order:
-            usage, out, err = measured([root / name, *args], root)
+            usage, out, err = measured([root / (name + EXE), *args], root)
             lines = out.splitlines()
             if err or list(map(int, lines[0].split())) != checksums[name]:
                 raise ValueError((name, out, err))
@@ -186,8 +194,11 @@ def run_case(root, label, n, domain, rounds, sanitize):
                 continue
             init, build, hit, mixed, churn = map(int, lines[1].split())
             row = dict(initUs=init / 1000, buildUs=build / 1000, hitNs=hit / (loops * n),
-                       churnPairNs=churn / (loops * n), cpuMs=usage["cpuMs"],
-                       rssMiB=usage["peakRssMiB"] * (1024 if platform.system() == "Linux" else 1))
+                       churnPairNs=churn / (loops * n), cpuMs=usage["cpuMs"])
+            if WINDOWS:
+                row["peakWorkingSetMiB"] = usage["peakWorkingSetMiB"]
+            else:
+                row["rssMiB"] = usage["peakRssMiB"] * (1024 if platform.system() == "Linux" else 1)
             if domain > n:
                 row["mixedNs"] = mixed / (loops * n)
             row["scanNs"] = int(lines[2]) / (scans * n)
@@ -209,15 +220,19 @@ def main():
     if not __debug__ or args.rounds < 2 or args.rounds % 2:
         parser.error("use assertions and an even number of rounds >= 2")
     bundle = args.bundle.resolve(strict=True)
-    cc = shutil.which(os.environ.get("XTSC_CC", "clang"))
-    if not cc or array("I").itemsize != 4 or struct.calcsize("P") != 8 or platform.system() not in ("Darwin", "Linux"):
-        parser.error("requires a 64-bit macOS or Linux host with Clang and 32-bit unsigned int")
-    report = json.loads((bundle / "report.json").read_text())
+    bundled = bundle / "toolchain/bin/clang.exe"
+    default_cc = str(bundled) if WINDOWS and bundled.is_file() else "clang"
+    cc = shutil.which(os.environ.get("XTSC_CC", default_cc))
+    if not cc or array("I").itemsize != 4 or struct.calcsize("P") != 8 or platform.system() not in ("Darwin", "Linux", "Windows"):
+        parser.error("requires a 64-bit macOS, Linux or Windows host with Clang and 32-bit unsigned int")
+    if WINDOWS:
+        os.environ["PATH"] = str(Path(cc).parent) + os.pathsep + os.environ["PATH"]
+    report = json.loads((bundle / "report.json").read_text(encoding="utf8"))
     for name, expected in report["sourceFiles"].items():
         if name.startswith("src/runtime/") and digest(bundle / "sources" / name) != expected:
             raise ValueError(f"runtime mismatch {name}")
-    binary = digest(bundle / "stage2/xtsc")
-    if binary != report["artifacts"]["stage2"]["xtsc"]:
+    binary = digest(bundle / ("stage2/xtsc" + EXE))
+    if binary != report["artifacts"]["stage2"]["xtsc" + EXE]:
         raise ValueError("stage2 binary mismatch")
     result = dict(host=platform.system(), arch=platform.machine(), compilerSha256=binary,
                   sourceTreeSha256=report["sourceTreeSha256"], runtimeSha256=report["runtimeSha256"],

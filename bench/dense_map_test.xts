@@ -1,0 +1,24 @@
+import * as dense from "./dense_map.xts";
+
+fn main(): i32 {
+  unsafe(() => {
+    if (dense.create(0).error != 1 || dense.create(4194305).error != 1) { return 1; }
+    if (dense.create(4294967296).error != 1) { return 2; }
+    const table = dense.create(65);
+    if (table.error != 0) { return 3; }
+    const borrow = table;
+    if (dense.get(table, 0) != null || dense.remove(table, 64)) { return 4; }
+    if (!dense.set(table, 0, 0) || !dense.set(table, 63, 7) || !dense.set(table, 64, 4294967295)) { return 5; }
+    if (dense.set(table, 65, 11) || dense.set(table, 4294967295, 11)) { return 6; }
+    if (dense.get(table, 65) != null || dense.remove(table, 4294967295)) { return 7; }
+    if (dense.get(borrow, 0)! != 0 || dense.get(borrow, 63)! != 7 || dense.get(borrow, 64)! != 4294967295) { return 8; }
+    if (!dense.remove(borrow, 64) || dense.remove(table, 64) || dense.get(table, 64) != null) { return 9; }
+    if (!dense.set(borrow, 64, 2) || !dense.set(table, 64, 3) || dense.get(borrow, 64)! != 3) { return 10; }
+    if (dense.get(table, 63)! != 7 || dense.get(table, 0)! != 0) { return 11; }
+    dense.release(table);
+    const largest = dense.create(4194304);
+    if (largest.error != 0 || !dense.set(largest, 4194303, 1) || dense.get(largest, 4194303)! != 1) { return 12; }
+    dense.release(largest);
+  });
+  return 0;
+}

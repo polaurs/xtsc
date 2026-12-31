@@ -7,7 +7,7 @@ from pathlib import Path
 import subprocess
 import tempfile
 
-from async_tcp_test import LINK_LIBS, check_format, sanitizer_flags, toolchain
+from async_tcp_test import LINK_LIBS, cache_transitions, check_format, sanitizer_flags, toolchain
 from self_host import bundle_compilers
 
 PLAIN = '''fn label(i: i32): string { return `id-${i}`; }
@@ -189,7 +189,7 @@ def verify(compiler, bundle, work, sanitize):
     # Only the wrapper body changes. The caller must stop using a local
     # destination if the wrapper starts retaining the parameter.
     entry.write_text(CALLER)
-    for source, state in [(LIB, "miss"), (LIB, "hit"), (KEEP, "miss"), (KEEP, "hit"), (LIB, "miss")]:
+    for source, state in cache_transitions(LIB, KEEP):
         lib.write_text(source)
         build = run(compiler, entry, "--metrics", "--incremental", "--cache-dir", work / "cache",
                     "--verbose", "-o", exe)

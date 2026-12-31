@@ -53,9 +53,12 @@ npm test --prefix editors/vscode
 `std` 根入口、组合导入、兼容拼写和大小写反例见[标准库规格](../docs/spec.md#标准库入口与大小写)。单独运行 `bootstrap/test_standard_library.py` 会检查两平台的标准库命名。设置 `XTSC_TEST_BUNDLE` 后还会对 stage2 和 stage3 复验 `res.Result`、`std.collect.Map`、类型定义位置、局部同名变量、旧 `result` 路径、常驻诊断、异步任务及分模块数量。
 
 ```powershell
-# 从含 fs.stat、文件流和工作任务 I/O 的源码构建新包。$archive 是上文 LLVM-MinGW 压缩包的路径。
+# 以下命令使用上文的 LLVM-MinGW 压缩包。已有 v104 便携包时直接从设置环境变量开始。
 py -3 bootstrap/self_host.py --llvm-mingw $archive --output dist/xtsc-windows-x64-v104
 $env:XTSC_TEST_BUNDLE = (Resolve-Path .\dist\xtsc-windows-x64-v104).Path
+$env:XTSC_CC = "$env:XTSC_TEST_BUNDLE\toolchain\bin\clang.exe"
+$env:Path = "$env:XTSC_TEST_BUNDLE\toolchain\bin;$env:Path"
+$env:PYTHONUTF8 = "1"
 py -3 bootstrap/test_standard_library.py -v
 py -3 bootstrap/verify_path.py --bundle $env:XTSC_TEST_BUNDLE
 py -3 bootstrap/verify_os_context.py --bundle $env:XTSC_TEST_BUNDLE
@@ -66,20 +69,31 @@ py -3 bootstrap/verify_fs_bytes.py --bundle $env:XTSC_TEST_BUNDLE
 py -3 bootstrap/verify_fs_paths.py --bundle $env:XTSC_TEST_BUNDLE
 py -3 bootstrap/verify_fs_directory.py --bundle $env:XTSC_TEST_BUNDLE --sanitize
 py -3 bootstrap/verify_fs_stat.py --bundle $env:XTSC_TEST_BUNDLE
-py -3 bootstrap/verify_fs_stream.py --bundle $env:XTSC_TEST_BUNDLE
+py -3 bootstrap/verify_fs_stream.py --bundle $env:XTSC_TEST_BUNDLE --sanitize
 py -3 bootstrap/verify_file_lifetime.py --bundle $env:XTSC_TEST_BUNDLE
 py -3 bootstrap/verify_prof.py --bundle $env:XTSC_TEST_BUNDLE
 py -3 bootstrap/verify_string_return.py --bundle $env:XTSC_TEST_BUNDLE
 py -3 bootstrap/verify_scoped_storage.py --bundle $env:XTSC_TEST_BUNDLE
-py -3 bootstrap/verify_byte_set.py --bundle $env:XTSC_TEST_BUNDLE
+py -3 bootstrap/verify_scoped_storage.py --bundle $env:XTSC_TEST_BUNDLE --sanitize
+py -3 bootstrap/verify_byte_set.py --bundle $env:XTSC_TEST_BUNDLE --sanitize
 py -3 bootstrap/verify_buffer_return.py --bundle $env:XTSC_TEST_BUNDLE
 py -3 bootstrap/verify_record_return.py --bundle $env:XTSC_TEST_BUNDLE
 py -3 bootstrap/verify_local_closure.py --bundle $env:XTSC_TEST_BUNDLE
 py -3 bootstrap/verify_callback_borrow.py --bundle $env:XTSC_TEST_BUNDLE
 py -3 bootstrap/verify_callback_return.py --bundle $env:XTSC_TEST_BUNDLE
 py -3 bootstrap/verify_task_io.py --bundle $env:XTSC_TEST_BUNDLE
+py -3 bootstrap/verify_task_io.py --bundle $env:XTSC_TEST_BUNDLE --sanitize
 py -3 bootstrap/verify_strings.py --bundle $env:XTSC_TEST_BUNDLE
 py -3 bootstrap/verify_async_connect.py --bundle $env:XTSC_TEST_BUNDLE
+py -3 bootstrap/verify_async_server.py --bundle $env:XTSC_TEST_BUNDLE
+py -3 bootstrap/verify_http_fields.py --bundle $env:XTSC_TEST_BUNDLE --sanitize
+py -3 bootstrap/verify_http_stream.py --bundle $env:XTSC_TEST_BUNDLE --sanitize
+py -3 bootstrap/verify_no_gc.py --bundle $env:XTSC_TEST_BUNDLE --sanitize
+py -3 bootstrap/verify_no_alloc.py --bundle $env:XTSC_TEST_BUNDLE --sanitize
+py -3 bootstrap/verify_nogc_contract.py --bundle $env:XTSC_TEST_BUNDLE --sanitize
+py -3 bootstrap/verify_nogc_inference.py --bundle $env:XTSC_TEST_BUNDLE --sanitize
+py -3 bootstrap/verify_check_server.py --bundle $env:XTSC_TEST_BUNDLE
+py -3 bootstrap/verify_windows_cache.py --bundle $env:XTSC_TEST_BUNDLE
 py -3 bootstrap/verify_windows.py --bundle $env:XTSC_TEST_BUNDLE
 py -3 bootstrap/verify_windows.py --bundle $env:XTSC_TEST_BUNDLE --incremental --compare-cache
 & "$env:XTSC_TEST_BUNDLE\stage2\xtsc.exe" run examples/standard-library.xts
@@ -89,6 +103,10 @@ py -3 bootstrap/verify_windows.py --bundle $env:XTSC_TEST_BUNDLE --incremental -
 & "$env:XTSC_TEST_BUNDLE\stage2\xtsc.exe" run examples/windows/config-path.xts -- --check editors/vscode/package.json
 & "$env:XTSC_TEST_BUNDLE\stage2\xtsc.exe" run examples/windows/config-path.xts -- "项目 文件/配置.json"
 ```
+
+[Windows v104 验收记录](results/2026-12-31-windows-x64-v104.json)列出两条引导路径、包摘要和专项范围。复验上一版引导时，另用 `--from-stage dist/xtsc-windows-x64-fs-directory` 和空输出目录构建，对比两份 `report.json` 的 `sourceFiles` 以及各自 `artifacts` 中的 stage2、stage3。`--compare-cache` 逐个对比分模块的禁用缓存、冷缓存和热缓存 PE。Windows 缓存按内容保留条目，修改后恢复原文时应重新命中。
+
+Windows 上的任务 I/O、作用域存储和消毒器 C 探针与驱动统一使用 `-D_WIN32_WINNT=0x0A00`。HTTP 测试服务器通过管道输出监听端口和回调事件，关闭缓冲的辅助代码仅链接进测试程序。工具链的 `bin` 目录提供 ASan 运行库。目录联接测试需要在临时目录创建联接的权限。
 
 [字节测试](verify_bytes.py)覆盖复制、切片、拼接、非法内容和回收压力。[文本文件测试](verify_fs_text.py)用带中文与空格的临时目录，验证拒绝超限和非法编码、保留原文件及兼容字节接口。[二进制文件测试](verify_fs_bytes.py)检查读取上限、奇数长度、源文件被覆盖后的缓冲区和写入失败时的目标文件。[文件路径测试](verify_fs_paths.py)在同一程序中混用字符串和字节路径，覆盖重命名、目录非空、枚举截断和路径校验。[安全目录枚举](verify_fs_directory.py)用两代编译器、两种构建模式验证限额、文件和目录混排、Unicode 名称、集合扩容和文件更改后的名称寿命。加 `--sanitize` 后还会在 ASan 和 UBSan 下检查 300 轮枚举前后的进程句柄数。[字符串测试](verify_strings.py)同时在 Windows 复验独立查找、UTF-8 编码、OBJ 及 DLL 的实际链接和调用。
 
@@ -738,9 +756,9 @@ python3 -B bootstrap/verify_collect.py --bundle target/self-host/work-1-v37-map-
 
 ### v105 有界整数容器实验
 
-[布局分析](../docs/adr/0005-collections.md#v105-有界整数容器实验) · [逐轮结果](results/2026-12-29-macos-arm64-v105-layouts.json)
+[布局分析](../docs/adr/0005-collections.md#v105-有界整数容器实验) · [macOS 逐轮结果](results/2026-12-29-macos-arm64-v105-layouts.json) · [Windows 逐轮结果](results/2026-12-31-windows-x64-v105-layouts.json)
 
-本实验只依赖已验收的 v104-r1 包、Python 3 和 Clang。它不会安装新的编译器。以下命令分开运行，消毒器只验证正确性，不参与速度排名。
+本实验使用已验收的 macOS v104-r1 或 Windows v104 包、Python 3 和 Clang。它不会安装新的编译器。以下命令分开运行，消毒器只验证正确性，不参与速度排名。
 
 ```sh
 export XTSC_CC=/opt/homebrew/opt/llvm/bin/clang
@@ -750,11 +768,39 @@ python3 -B bench/dense_collections.py --bundle target/self-host/work-2-v104-r1-c
   --rounds 12 --output target/dense-release.json
 ```
 
+Windows x64 在仓库根目录执行以下 PowerShell 命令。未指定 `XTSC_CC` 时，脚本优先使用便携包内的 Clang。
+
+```powershell
+$env:XTSC_TEST_BUNDLE = (Resolve-Path .\dist\xtsc-windows-x64-v104).Path
+New-Item -ItemType Directory -Path target -Force | Out-Null
+py -3 -X utf8 -B bench/dense_collections.py --bundle $env:XTSC_TEST_BUNDLE --sanitize --output target/dense-checked.json
+py -3 -X utf8 -B bench/dense_collections.py --bundle $env:XTSC_TEST_BUNDLE --rounds 12 --output target/dense-release.json
+```
+
 基准用 `xtsc --release --no-cache --emit=c` 取得 v104 的 `Map<u32, u32>` 与 `Set<u32>` 特化，再用相同的 Clang C11 `-O2 -fno-fast-math -ffp-contract=off` 分别构建七种布局。每个进程只运行一种布局。每组预热一次，再轮转并颠倒进程启动顺序，取 12 次中位数。原型和哈希对照共享同一份二进制输入。Python 对照字典和集合检查结果，另用带计数的程序核对分配、扩容峰值和释放。
 
 - `keys` 是存活键数，`domain` 是键的排他上界。用固定种子 105 生成数据，包含零和最高键。除全满组外，混合查询一半命中，删除后换入不相交的另一批键，偶数轮后恢复。全满组删除后插回原键。
 - `buildUs` 含初始化和首次装入。`hitNs`、`mixedNs` 按单次查询计，`churnPairNs` 按一次删除加一次插入计，`scanNs` 按一次遍历中的每个存活元素计。遍历使用相同的累加工作，不含回调。紧凑哈希对照直接扫描桶，公开的保序语义另用带顺序链接的哈希表测量。
-- `storage.liveBytes` 只计存活的后备存储，不含对象头、分配器元数据和输入。`peakBytes` 包含扩容时同时存活的新旧缓冲区。`rssMiB` 和 `cpuMs` 由 `wait4` 采集，覆盖整个进程。未写入的零页可能尚未驻留。
+- `storage.liveBytes` 只计存活的后备存储，不含对象头、分配器元数据和输入。`peakBytes` 包含扩容时同时存活的新旧缓冲区。macOS 和 Linux 通过 `wait4` 采集 `rssMiB` 和 `cpuMs`。Windows 通过 `GetProcessTimes` 采集 `cpuMs`，用 `peakWorkingSetMiB` 单列进程峰值工作集。进程计数包含程序及输入，未写入的零页可能尚未驻留。
+
+### v105 调用点反向索引
+
+[实验设计和选型](../docs/adr/0005-collections.md#编译器调用点反向索引) · [Windows 原始数据](results/2026-12-31-windows-x64-v105-references.json) · [复现脚本](../bench/reference_index.py)
+
+脚本从便携包的 `report.json`、`stage2/check.json` 和冻结源码提取调用与目标坐标，校验编译器、检查报告、运行库、标准库及参与的源文件摘要。声明候选按行首函数声明识别，每个实际目标都必须匹配文件、行、列。三组键在计时前生成，跨文件累加时保留原始换行字节。三种布局共用同一份 XTS 循环，分别编译为独立程序。PowerShell 下从仓库根目录执行以下命令。
+
+```powershell
+$bundle = (Resolve-Path .\dist\xtsc-windows-x64-v104).Path
+New-Item -ItemType Directory -Path target -Force | Out-Null
+py -3 -X utf8 -B bench/reference_index.py --bundle $bundle --stage stage2 --sanitize --output target/refs-checked2.json
+py -3 -X utf8 -B bench/reference_index.py --bundle $bundle --stage stage3 --sanitize --output target/refs-checked3.json
+py -3 -X utf8 -B bench/reference_index.py --bundle $bundle --rounds 12 --output target/refs-release.json
+py -3 -X utf8 -B bench/reference_index.py --bundle $bundle --rounds 6 --passes 32 --output target/refs-scale.json
+```
+
+- 执行[边界用例](../bench/dense_map_test.xts)，再通过[独立分配探针](../bench/reference_alloc.h)强制合法构造分配失败。检查无效上界不触发分配、失败结果不可写、释放后存活字节归零。插桩与无插桩程序都逐项对照 Python 按完整坐标分组得到的前驱和链头。
+- Release 每组预热一次，正式轮数取 6 的倍数，轮转并交替反转三种布局的启动顺序。每个进程只建一次表，默认做 128 轮查询和完整引用链遍历。`--passes 32` 用于核对总耗时随重复次数的变化。`--sanitize` 只做正确性检查。
+- `buildUs` 含建表和写入链表，`lookupNs` 为单次查链头，`walkUs` 为一轮完整引用链遍历。`storage` 只跟踪索引表的后备存储，进程内存另列。编号转换、输入读取、输出和释放均在计时外。
 
 ### v104 字节集合位图基准
 

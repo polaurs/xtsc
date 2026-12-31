@@ -8,9 +8,9 @@ from pathlib import Path
 import subprocess
 import tempfile
 
-from async_tcp_test import LINK_LIBS, check_format, sanitizer_flags, toolchain
-from self_host import bundle_compilers
-from verify_http_health import run, running_server
+from async_tcp_test import LINK_LIBS, check_format, sanitizer_flags, server_stdio, toolchain, traced_server
+from self_host import WINDOWS, bundle_compilers
+from verify_http_health import run
 from verify_http_router import exchange
 
 
@@ -144,7 +144,7 @@ async fn main(): Promise<i32> {
 
 
 def verify_router(binary, work):
-    with running_server(binary, work) as port, closing(http.client.HTTPConnection("127.0.0.1", port, timeout=5)) as conn:
+    with traced_server(binary, work) as (port, _), closing(http.client.HTTPConnection("127.0.0.1", port, timeout=5)) as conn:
         conn.connect()
         peer = conn.sock
         assert peer is not None
@@ -206,11 +206,14 @@ fn inspect(req: Request<i32>): i32 {
 def verify(compiler, sources, work, sanitize):
     cc = toolchain(sources.parent)
     runtime = sources / "src"
+    suffix = ".exe" if WINDOWS else ""
+    extra = server_stdio(work)
 
     def instrument(source, flags):
-        c, binary = work / "checked.c", work / "checked"
+        c, binary = work / "checked.c", work / ("checked" + suffix)
         run([compiler, source, "--emit=c", "--no-cache", *flags, "-o", c], work)
-        run([cc, *sanitizer_flags(), "-I", runtime, "-I", runtime / "runtime", c, *LINK_LIBS, "-o", binary], work)
+        run([cc, *sanitizer_flags(), "-I", runtime, "-I", runtime / "runtime", c,
+             *extra, *LINK_LIBS, "-o", binary], work)
         return binary
 
     text, numbers, main = probe()
@@ -233,8 +236,10 @@ def verify(compiler, sources, work, sanitize):
     verify_rejections(compiler, work, main)
     server = work / "router.xts"
     server.write_text(SERVER)
-    binary = work / "router"
-    run([compiler, server, "--release", "--incremental", "--cache-dir", work / "cache", "--cc", cc, "-o", binary], work)
+    binary = work / ("router" + suffix)
+    links = ["--link", *extra] if extra else []
+    run([compiler, server, "--release", "--incremental", "--cache-dir", work / "cache", "--cc", cc,
+         *links, "-o", binary], work)
     verify_router(binary, work)
     if sanitize:
         verify_router(instrument(server, ()), work)

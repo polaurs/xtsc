@@ -1,8 +1,8 @@
 # XTS 项目状态
 
-更新于 2026-12-29。XTS 是面向系统编程的静态 TypeScript 方言。自举宿主包括 macOS arm64 和 Windows x64。两个宿主都可以从固定 Rust seed 离线恢复，也可以从同平台已验证的 stage2 自编。正式发布流程仍待切换。
+更新于 2026-12-31。XTS 是面向系统编程的静态 TypeScript 方言。自举宿主包括 macOS arm64 和 Windows x64。两个宿主都可以从固定 Rust seed 离线恢复，也可以从同平台已验证的 stage2 自编。正式发布流程仍待切换。
 
-[Windows x64 候选包](../bootstrap/README.md#windows-x64) 已验证 stage2 与 stage3 产物一致、诊断及格式化、原生 `.exe`、`.obj`、`.dll` 和 C 头文件导出。文件、进程、时钟、异步任务、TCP、UDP 和 HTTP 的本机示例由 [Windows 验收脚本](../bootstrap/verify_windows.py) 覆盖。下文的 Darwin 缓存、POSIX 接口和 macOS 验收记录仍限于原宿主。
+[Windows x64 v104 候选包](../bootstrap/README.md#windows-x64) 已验证 stage2 与 stage3 产物一致、诊断及格式化、原生 `.exe`、`.obj`、`.dll` 和 C 头文件导出。文件、进程、时钟、异步任务、TCP、UDP 和 HTTP 的本机示例由 [Windows 验收脚本](../bootstrap/verify_windows.py) 覆盖。下文的 Darwin 缓存、POSIX 接口和 macOS 验收记录仍限于原宿主。
 
 devbox-k3s 的 Linux x86_64 验证以 v95-r1 为引导输入。Linux 自编两代产物一致，通过常驻检查、格式化、无动态分配样例、ELF 共享库、单工作线程 TCP 读等待和 HTTP 服务回环。当前使用整程序构建。 [Linux 构建与验收](../bootstrap/linux/README.md)
 
@@ -55,7 +55,7 @@ devbox-k3s 的 Linux x86_64 验证以 v95-r1 为引导输入。Linux 自编两�
 | 通用标准库 | `std` 提供 `print`、`println`、取整、幂、对数、三角函数、欧氏距离和浮点余数。`abs` 有 `number` 和 `i32` 重载，`i32` 最小值触发溢出 trap。 | [标准库](../stdlib/std.xts) · [数学示例](../examples/math.xts) · [数学验收](../bootstrap/verify_std.py) |
 | 时间 | `time` 提供 Unix 毫秒、单调纳秒、Gregorian UTC 正向与反向换算、ISO 和可读格式化。`DateTime.year` 覆盖完整 `usize` 秒输入范围，纪元前墙钟触发溢出 trap，UTC 日历计算独立于宿主时区。 | [时间模块](../stdlib/time.xts) · [时间示例](../examples/time.xts) · [时间验收](../bootstrap/verify_time.py) |
 | 操作系统 | `os.sleepMillis` 阻塞当前线程，macOS 在 `EINTR` 后等待剩余时长，Windows 使用系统休眠接口，`await os.sleep` 通过事件循环挂起协程。`os` 提供子进程启动和 stdout 捕获。 | [系统模块](../stdlib/os.xts) · [进程验收](../bootstrap/verify_process.py) |
-| 文件流 | v81 通过文件方法和流工厂读写。局部文件在离开作用域时释放。暂存写入显式提交，`rw` 原地更新。计算任务可等待已打开的文件和 TCP 流。Windows 待复验。 | [接口](spec.md#文件流) · [文件方法](../examples/file.xts) · [同步复制](../examples/fs-stream.xts) · [异步复制](../examples/task-io.xts) · [TCP 回环](../examples/task-tcp.xts) |
+| 文件流 | v81 通过文件方法和流工厂读写。局部文件在离开作用域时释放。暂存写入显式提交，`rw` 原地更新。计算任务可等待已打开的文件和 TCP 流。Windows v104 两代编译器均已通过原生验证。 | [接口](spec.md#文件流) · [文件方法](../examples/file.xts) · [同步复制](../examples/fs-stream.xts) · [异步复制](../examples/task-io.xts) · [TCP 回环](../examples/task-tcp.xts) |
 | 二进制文件 | `fs.readBytes` 返回独立的 `bytes.Buffer`，`fs.writeBytes` 写出实际字节。默认读取上限 16 MiB，超限返回 14。 | [接口](spec.md#二进制文件) · [复制示例](../examples/windows/copy-bytes.xts) · [验收](../bootstrap/verify_fs_bytes.py) |
 | 字节缓冲区与文本文件 | `bytes.Buffer` 支持复制、UTF-8 编解码、按字节读取、切片和拼接。`fs.readText` 默认上限 16 MiB，`fs.writeText` 使用临时文件原子替换，保留 BOM 和换行。 | [接口](spec.md#字节缓冲区与文本文件) · [示例](../examples/bytes.xts) · [文件验收](../bootstrap/verify_fs_text.py) |
 | 路径与进程信息 | `path` 提供 `join`、`normalize`、`dirname`、`basename`、`extname` 和 `isAbsolute`。两个平台的 `os` 提供 `argCount`、`arg`、`env`、`cwd`、`platform`。空参数和空环境变量均保留为空串。 | [规格](spec.md#路径与进程信息) · [配置路径](../examples/windows/config-path.xts) · [路径验收](../bootstrap/verify_path.py) · [进程信息验收](../bootstrap/verify_os_context.py) |
@@ -77,11 +77,17 @@ devbox-k3s 的 Linux x86_64 验证以 v95-r1 为引导输入。Linux 自编两�
 
 ## 当前自举包和复现
 
-v105 的[有界整数容器实验](adr/0005-collections.md#v105-有界整数容器实验)使用 v104-r1 生成的哈希表作对照。已完成 14 组负载测量，未向 `collect` 增加公开接口，也未切换自举基线。
+v105 的[有界整数容器实验](adr/0005-collections.md#v105-有界整数容器实验)在 [macOS arm64](../bootstrap/results/2026-12-29-macos-arm64-v105-layouts.json) 和 [Windows x64](../bootstrap/results/2026-12-31-windows-x64-v105-layouts.json) 分别以 v104-r1、v104 生成的哈希表作对照。两端的 C 探针、14 组输入与 95 个组合的存储记账一致。`collect` 公开接口和自举基线保持不变。
+
+Windows v104 另用自举检查报告里的 11,577 条调用记录做[反向索引实验](adr/0005-collections.md#编译器调用点反向索引)。连续声明编号下 DenseMap 比 Map 建表快 3.41 倍，专用数组在该任务的建表和链头查询中最快。直接使用字节偏移时，DenseMap 的后备存储约为 Map 的 200 倍。两代通过越界、失败注入、ASan 和 UBSan 验证。原型仅在 `bench/` 内使用。[逐轮结果](../bootstrap/results/2026-12-31-windows-x64-v105-references.json)
 
 Windows x64 的[离线恢复包](../bootstrap/README.md#windows-离线恢复)位于 `dist/xtsc-windows-x64-recovery-v1-r2/xtsc-windows-x64-recovery-kit.zip`。默认 seed 为静态链接 C 运行库的 `seed-windows-x64-v1-r2`。在没有预编译副本的临时目录从 65 份归档源码重建 Rust seed，完整 EXE 摘要与六份基准输出均一致。以固定 seed、incremental-r3 的 stage2 和恢复出的 stage2 分别引导，六份 stage2、stage3 编译器及其 C、头文件和诊断一致。三次引导的 PATH 仅含 Windows 系统目录。本次在同一台 Windows x64 机器上验收，独立宿主与 CI 待验证。[对照记录](../bootstrap/results/2026-12-12-windows-x64-recovery.json)
 
-Windows x64 最近通过原生验收的候选包为 `dist/xtsc-windows-x64-fs-directory.zip`，解压后使用 `stage2/xtsc.exe`。固定 seed 和上一版 stage2 引导时，149 份源码输入一致，四份编译器产物相同。整程序与分模块各构建 60 个示例，核对 25 个输出。VS Code 0.1.64 已验证两种高层目录枚举签名的补全与定义跳转。[复现命令](../bootstrap/README.md#windows-标准库入口和命名) · [验收记录](../work/work-19.md#安全目录枚举)
+Windows x64 当前便携包为 **`dist/xtsc-windows-x64-v104.zip`**，解压后使用 `stage2/xtsc.exe`。固定 seed 与 fs-directory 版 stage2 的 196 项源码输入一致，四份编译器摘要均以 `1256cf00ffe5` 开头。整程序和分模块各构建 87 个示例、核对 44 个输出。分模块的禁用缓存、冷缓存和热缓存 PE 全部逐字节一致。仓库外中文与空格路径下，两代均可用包内工具链运行字节位图、`nogc` 推导和 TCP 任务示例。[复现命令](../bootstrap/README.md#windows-标准库入口和命名) · [验收与摘要](../bootstrap/results/2026-12-31-windows-x64-v104.json)
+
+Windows 本机通过文件流、目录联接、工作池 I/O、HTTP 字段借用、流式请求体和 `Set<u8>` 等专项。Rust 117 项通过，Python 35 项通过、跳过 2 项 macOS 专项，Node 105 项通过，含单独复跑的链接用例。扩展 0.1.88 在隔离的 VS Code 1.151.1 宿主通过补全、定义跳转及 `--no-gc`、`--no-alloc` 检查。[工作记录](../work/work-19.md#windows-v104-原生验收)
+
+上一版 `dist/xtsc-windows-x64-fs-directory.zip` 验证了安全目录枚举。固定 seed 和上一版 stage2 引导时，149 份源码输入一致，四份编译器产物相同。整程序与分模块各构建 60 个示例，核对 25 个输出。VS Code 0.1.64 已验证两种高层目录枚举签名的补全与定义跳转。[复现命令](../bootstrap/README.md#windows-标准库入口和命名) · [验收记录](../work/work-19.md#windows-安全目录枚举)
 
 `dist/xtsc-windows-x64-fs-bytes.zip` 验证了二进制文件读写。固定 seed 和上一版 stage2 的 147 份输入及四份编译器产物相同。整程序与分模块各构建 58 个示例，核对 23 个输出。VS Code 0.1.62 已在隔离宿主验证二进制文件接口。[复现命令](../bootstrap/README.md#windows-标准库入口和命名) · [验收记录](../work/work-19.md#二进制文件读写)
 
@@ -101,7 +107,7 @@ Windows x64 最近通过原生验收的候选包为 `dist/xtsc-windows-x64-fs-di
 
 P0 包在 10,104 行样本上分别运行 21 次，关闭缓存与热构建 p95 为 985 和 528 毫秒。热构建的 C/ABI 和目标文件均命中 21 次。旧版 `dist/xtsc-windows-x64` 及其无缓存基线保留作对照。[候选包与命中数据](../bootstrap/README.md#windows-整程序缓存) · [首版基线](../bootstrap/README.md#windows-x64-构建基线)
 
-macOS arm64 当前全局版本为 **v104-r1**，后续从 `work-2-v104-r1-candidate` 引导。v103-r1 与固定种子各生成两代编译器，196 个源码输入一致，源码摘要 `20feb8acc306`，四份编译器摘要 `d099bc743ad3`。完整验收 90/90，耗时 496.448 秒。Rust 139 项，编辑器 105 项。沿用扩展 0.1.88，隔离的 VS Code 1.151.1 宿主通过字节去重的 `--no-alloc` 检查。Windows x64 交叉编译 33 个 COFF 对象，本轮未在 Windows 或 Linux 原生运行。[完整数据](../bootstrap/results/2026-12-29-macos-arm64-v104.json)
+macOS arm64 当前全局版本为 **v104-r1**，后续从 `work-2-v104-r1-candidate` 引导。v103-r1 与固定种子各生成两代编译器，196 个源码输入一致，源码摘要 `20feb8acc306`，四份编译器摘要 `d099bc743ad3`。完整验收 90/90，耗时 496.448 秒。Rust 139 项，编辑器 105 项。沿用扩展 0.1.88，隔离的 VS Code 1.151.1 宿主通过字节去重的 `--no-alloc` 检查。12 月 29 日的 macOS 验收另交叉编译了 33 个 Windows x64 COFF 对象。12 月 31 日的 Windows 原生验收单独记录。[完整数据](../bootstrap/results/2026-12-29-macos-arm64-v104.json)
 
 `Set<u8>` 在不需要该类型的 `forEach` 时使用 32 字节成员位图，仍保留对象字段。两代均验证不可变别名、跨模块布局切换和遍历时修改。仓库外复验全局包和 196 个源文件，[示例](../examples/byte-set.xts)冷热构建均输出 5，累计分配 0 字节。冷构建 `module objects: 0 hit, 3 compiled`，热构建 `module objects: 3 hit, 0 compiled`。
 

@@ -1,0 +1,185 @@
+{
+  "phase": "v104 local Windows candidate",
+  "date": "2026-12-31",
+  "device": "AMD Ryzen 9 9955HX",
+  "osVersion": "Windows 11 x64 10.0.26300",
+  "python": "3.11.9",
+  "sourceRevision": "36c0cef422b04e545e73726583697d811170a3d7",
+  "scope": "Single Windows host. Verification script and editor test fixes are in this change. No global installation or publication.",
+  "build": {
+    "seed": {
+      "name": "seed-windows-x64-v1-r2",
+      "sha256": "9d6643b267bebf283c3bccf791bd61bb63353707db3b53bba2dd4ea84dbe4eaf",
+      "sourceSha256": "b8be25a38c0881cbb6d84fb2fc7c28d899125d740816a03ca37fa846627f0dfc"
+    },
+    "previousBundle": "xtsc-windows-x64-fs-directory",
+    "previousInput": {
+      "kind": "stage2",
+      "reportSha256": "69db81887fe012e3dbe35cadf6a54b7924cf870f92790e908d19c91518d63ba2",
+      "sha256": "994ec7c62d5d328fed2b207bf7044581150eea77a9d1f97deac58855592ab2c9"
+    },
+    "toolchain": {
+      "architecture": "x86_64",
+      "clang": "clang version 23.1.7 (https://github.com/llvm/llvm-project.git 6532c21545b74e8dbc62183785d397da73e2442e)\nTarget: x86_64-w64-windows-gnu\nThread model: posix\nInstalledDir: <bin>\nConfiguration file: <bin>/x86_64-w64-windows-gnu.cfg",
+      "clangDriverSha256": "83a3524b62e5f210a755bbb602c46302bbd46677372ef09e44bc9de86c9dcacb",
+      "clangSha256": "52d71f40514a420c7f3aca15cd8ab9e3f61a31e7b942e82fcf0378fa1d3dea58",
+      "linkerSha256": "71158e1b8e266ed2c6b80701495584cb34f55b222b16e23902270d663838f9cf",
+      "linkerVersion": "LLD 23.1.7 (https://github.com/llvm/llvm-project.git 6532c21545b74e8dbc62183785d397da73e2442e) (compatible with GNU linkers)",
+      "os": "Windows",
+      "target": "x86_64-w64-windows-gnu"
+    },
+    "sourceFiles": 196,
+    "sourceTreeSha256": "9a113e1d2749fadb33f307fca55dd8087cbe9601dd8a1aed785563e4c7503417",
+    "runtimeSha256": "bba13a58a2d02f402bbffa94affc40b035553f0d88f15a2aa2b3d06bfa238d1f",
+    "matchedStages": [
+      "seed/stage2",
+      "seed/stage3",
+      "previous/stage2",
+      "previous/stage3"
+    ],
+    "artifacts": {
+      "check.json": "043d4b99436527feeb5d1f8cea1331d3e9ca33b3683fc61dba03ecb47b9c321b",
+      "driver.c": "0a1845baca1d6bfdd479fb264a146945a60fec1868d9d5ee7c6022b882fe9a53",
+      "driver.h": "d57491615b8d833c1c485a1df17198832de0fd36b317ff4b0950bc23d8ccacd8",
+      "invalid.check.json": "767029174b6fd1e1151e29f7772ec22d180e6cdb4cd83d055eee50266260a34c",
+      "xtsc.exe": "1256cf00ffe53748b63980da6a6152bc0d7c894cc17272c443c2fa59a83c67c6",
+      "xtsc.h": "d57491615b8d833c1c485a1df17198832de0fd36b317ff4b0950bc23d8ccacd8"
+    }
+  },
+  "portable": {
+    "file": "xtsc-windows-x64-v104.zip",
+    "bytes": 196712787,
+    "entries": 9281,
+    "sha256": "7e3d4078ebb8304b271a8069b942bf21b85a9d095eb41612e9842b2e3b590ae9"
+  },
+  "vsix": {
+    "file": "static-ts-vscode-0.1.88.vsix",
+    "bytes": 41966,
+    "entries": 16,
+    "sha256": "7848772e6f274dca2e4c66244a9863b0f01b2ee10ebca3f662ca23a5ca203bab"
+  },
+  "validation": {
+    "windows": {
+      "modes": [
+        "whole",
+        "incremental"
+      ],
+      "examplesPerMode": 87,
+      "outputsPerMode": 44,
+      "incrementalPeMatchedCleanColdWarm": 87,
+      "extras": [
+        "UTF-8 paths",
+        "diagnostics",
+        "format",
+        "arguments",
+        "failed publication",
+        "C",
+        "object",
+        "header",
+        "declaration",
+        "callable DLL"
+      ]
+    },
+    "verifyScripts": [
+      "standard_registry",
+      "path",
+      "os_context",
+      "bytes",
+      "fs_text",
+      "fs_bytes",
+      "fs_paths",
+      "fs_directory",
+      "fs_stat",
+      "fs_stream",
+      "file_lifetime",
+      "prof",
+      "string_return",
+      "scoped_storage",
+      "byte_set",
+      "buffer_return",
+      "record_return",
+      "local_closure",
+      "callback_borrow",
+      "callback_return",
+      "task_io",
+      "strings",
+      "json",
+      "collection_order",
+      "http_kv_snapshot",
+      "http_fields",
+      "nogc_contract",
+      "nogc_inference",
+      "no_gc",
+      "no_alloc",
+      "async_connect",
+      "async_server",
+      "http_stream",
+      "check_server",
+      "windows_cache"
+    ],
+    "asanAndUbsan": [
+      "fs_directory",
+      "fs_stream",
+      "scoped_storage",
+      "byte_set",
+      "task_io",
+      "async_connect",
+      "async_server",
+      "collection_order",
+      "http_fields",
+      "http_stream",
+      "no_gc",
+      "no_alloc",
+      "nogc_contract",
+      "nogc_inference"
+    ],
+    "directoryJunction": "fs_stat passed with junction creation enabled",
+    "cacheRevert": "Windows reuses the original content entry after editing and reverting.",
+    "portableSmoke": {
+      "location": "Outside workspace in a path with Chinese characters and spaces, system PATH only, no XTS overrides",
+      "stages": [
+        "stage2",
+        "stage3"
+      ],
+      "examples": [
+        "byte-set --no-alloc",
+        "nogc-inference --no-gc --incremental",
+        "task-tcp"
+      ]
+    },
+    "rust": {
+      "passed": 117
+    },
+    "python": {
+      "passed": 35,
+      "skipped": [
+        "macOS codesigning",
+        "macOS seed replay"
+      ]
+    },
+    "node": {
+      "passed": 105,
+      "includesSeparateRerun": "canonicalizes symlinked paths for hints and diagnostics"
+    },
+    "editor": {
+      "vscode": "1.151.1",
+      "extension": "0.1.88",
+      "isolated": true,
+      "test": "editors/vscode/test/standard-host.js",
+      "checks": [
+        "stat",
+        "createReadableStream",
+        "readAsync",
+        "writeAsync",
+        "definition",
+        "serveStream",
+        "bodyPause",
+        "nogcDefinition",
+        "nogcInference",
+        "nogcContract",
+        "noGc",
+        "noAlloc"
+      ]
+    }
+  }
+}
