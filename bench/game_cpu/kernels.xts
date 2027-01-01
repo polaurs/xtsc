@@ -1,0 +1,125 @@
+// The three files contain tightly packed binary32 Vec3s, except for the
+// one-byte-per-pair collision oracle. Buffer ownership stays in run().
+import { fs, math, os, println, strings, time } from "std";
+import { Vec3 } from "math";
+
+declare fn malloc(size: usize): Ptr<u8>;
+declare fn free(block: Ptr<u8>): void;
+declare fn memset(block: Ptr<u8>, value: i32, size: usize): Ptr<u8>;
+declare fn memcmp(a: Ptr<u8>, b: Ptr<u8>, size: usize): i32;
+
+fn same(a: string, b: string): boolean {
+  return a.length == b.length && strings.startsWith(a, b);
+}
+
+fn load(name: u8, dest: Ptr<u8>, length: usize): boolean {
+  const path: Array<u8, 5> = [name, 46, 98, 105, 110];
+  unsafe(() => {
+    const read = fs.readFileInto(path, dest, length);
+    return read.ok && !read.truncated && read.bytesRead == length;
+  });
+}
+
+fn allocate(a: Ptr<Vec3>, out: Ptr<Vec3>, n: usize, slots: Ptr<Ptr<Vec3>>): boolean {
+  // Keep a batch live before reading it back and dropping every owner.
+  unsafe(() => {
+    for (let base: usize = 0; base < n; base = base + 1000) {
+      for (let j: usize = 0; j < 1000; j++) {
+        const p = malloc(12) as Ptr<Vec3>;
+        if (ptrIsNull(p)) {
+          for (let k: usize = 0; k < j; k++) { free(ptrRead(ptrOffset(slots, k)) as Ptr<u8>); }
+          return false;
+        }
+        ptrWrite(p, ptrRead(ptrOffset(a, base + j)));
+        ptrWrite(ptrOffset(slots, j), p);
+      }
+      for (let j: usize = 0; j < 1000; j++) {
+        const p = ptrRead(ptrOffset(slots, j));
+        ptrWrite(ptrOffset(out, base + j), ptrRead(p));
+        free(p as Ptr<u8>);
+      }
+    }
+    return true;
+  });
+}
+
+fn measure(kind: string, n: usize, samples: usize, a: Ptr<Vec3>, b: Ptr<Vec3>,
+out: Ptr<Vec3>, expected: Ptr<u8>, width: usize, slots: Ptr<Ptr<Vec3>>): i32 {
+  const transform = math.mat4(math.vec4(1, -0.25, 0.5, 0), math.vec4(0.5, 1, -0.25, 0),
+  math.vec4(-0.25, 0.5, 1, 0), math.vec4(2, -1, 0.25, 1));
+  const cross = same(kind, "cross");
+  const affine = same(kind, "transform");
+  const move = same(kind, "move");
+  const collide = same(kind, "collide");
+  const alloc = same(kind, "allocate");
+  unsafe(() => {
+    for (let round: usize = 0; round < samples; round++) {
+      // Poison the complete output before each pass. No stale pass can match.
+      memset(out as Ptr<u8>, 255, n * width);
+      const start = time.monotonicNanos();
+      if (cross) {
+        for (let i: usize = 0; i < n; i++) {
+          ptrWrite(ptrOffset(out, i), math.cross(ptrRead(ptrOffset(a, i)), ptrRead(ptrOffset(b, i))));
+        }
+      } else if (affine) {
+        for (let i: usize = 0; i < n; i++) {
+          ptrWrite(ptrOffset(out, i), math.transformPoint(transform, ptrRead(ptrOffset(a, i))));
+        }
+      } else if (move) {
+        for (let i: usize = 0; i < n; i++) {
+          const delta = math.scale(ptrRead(ptrOffset(b, i)), 0.015625);
+          ptrWrite(ptrOffset(out, i), math.add(ptrRead(ptrOffset(a, i)), delta));
+        }
+      } else if (collide) {
+        for (let i: usize = 0; i < n; i++) {
+          const d = math.sub(ptrRead(ptrOffset(a, i)), ptrRead(ptrOffset(b, i)));
+          let hit: u8 = 0;
+          if (math.dot(d, d) <= 1) { hit = 1; }
+          ptrWrite(ptrOffset(out as Ptr<u8>, i), hit);
+        }
+      } else if (alloc) {
+        if (!allocate(a, out, n, slots)) { return 4; }
+      } else { return 2; }
+      const duration = time.monotonicNanos() - start;
+      if (memcmp(out as Ptr<u8>, expected, n * width) != 0) { return 5; }
+      println(duration);
+    }
+    return 0;
+  });
+}
+
+fn run(kind: string, n: usize, samples: usize): i32 {
+  let width: usize = 12;
+  if (same(kind, "collide")) { width = 1; }
+  unsafe(() => {
+    const a = malloc(n * 12);
+    const b = malloc(n * 12);
+    const out = malloc(n * width);
+    const expected = malloc(n * width);
+    const slots = malloc(1000 * sizeOf(a));
+    let status: i32 = 3;
+    if (!ptrIsNull(a) && !ptrIsNull(b) && !ptrIsNull(out) && !ptrIsNull(expected) && !ptrIsNull(slots)) {
+      if (load(97, a, n * 12) && load(98, b, n * 12) && load(114, expected, n * width)) {
+        status = measure(kind, n, samples, a as Ptr<Vec3>, b as Ptr<Vec3>, out as Ptr<Vec3>,
+        expected, width, slots as Ptr<Ptr<Vec3>>);
+      }
+    }
+    free(slots);
+    free(expected);
+    free(out);
+    free(b);
+    free(a);
+    return status;
+  });
+}
+
+fn main(): i32 {
+  if (os.argCount() != 4 || sizeOf(math.vec3(0, 0, 0)) != 12) { return 2; }
+  const kind = os.arg(1)!;
+  const n = strings.parseInt(os.arg(2)!);
+  const samples = strings.parseInt(os.arg(3)!);
+  if (!n.ok || !samples.ok) { return 2; }
+  if (n.value <= 0 || n.value > 1000000 || samples.value <= 0) { return 2; }
+  if (same(kind, "allocate") && n.value % 1000 != 0) { return 2; }
+  return run(kind, n.value as usize, samples.value as usize);
+}

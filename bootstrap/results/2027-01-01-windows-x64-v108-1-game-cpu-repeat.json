@@ -1,0 +1,2924 @@
+{
+  "phase": "v108.1 game CPU",
+  "date": "2027-01-01",
+  "device": "AMD Ryzen 9 9955HX 16-Core Processor",
+  "osVersion": "10.0.26300",
+  "arch": "AMD64",
+  "python": "3.11.9",
+  "native": {
+    "stage2Sha256": "be2c55afc5f8568c1d1a113b9e5ba6e5c493daf52e8435060510b3d89f41ae10",
+    "sourceTreeSha256": "22cf950dcdc58465f7ca45525f5048221e58cad6e25b544ae2a4758c1ca432a3",
+    "runtimeSha256": "5c851e807a2e1fe313c50cd40bb7017d32aee62b87991c003fbb03f82a93fbb5",
+    "clang": "clang version 23.1.7 (https://github.com/llvm/llvm-project.git 6532c21545b74e8dbc62183785d397da73e2442e)",
+    "clangDriverSha256": "83a3524b62e5f210a755bbb602c46302bbd46677372ef09e44bc9de86c9dcacb",
+    "cppFlags": [
+      "-std=c++17",
+      "-O2",
+      "-fno-fast-math",
+      "-ffp-contract=off"
+    ],
+    "sanitized": false
+  },
+  "godot": {
+    "version": "4.7.2.stable.mono.official.ed1daf0bf",
+    "releaseSha256": "16e0ec3cfd398b938f514de95ff2474b532b5061ada78f92226dba3f7584d55d",
+    "headless": true,
+    "dotnet": "10.0.3",
+    "tieredCompilation": false,
+    "sdk": "10.0.103"
+  },
+  "sourceSha256": {
+    "game_cpu.py": "7217e81d0962b555a4b0533bf5a80482a308fbce93027b75314ed5a2d0e3729c",
+    "kernels.cpp": "25298cd35dfa6cf5c83e08de52ff78f2dc0e735cb1f7c25a58644f1088c90081",
+    "kernels.xts": "966496f2707afc08fc0f769c0b99c87f0eee4f5920b84aebfd81c4057dcc91d2",
+    "GameCpu.csproj": "360fe8dfb09b9e46331209054f37f27f74f451f618cb651dd71d5b30c9c8764e",
+    "GameCpu.sln": "2414cd82f3bc9b4781346ad0656e8a8db036d54937b1ce692865aced85567495",
+    "Kernels.cs": "92cb59c0a6766e939fd0e4ac33856fbde754bdfa40906ffc922d5563f294ecf8",
+    "kernels.gd": "9338ee943dec6ad9321d25a4e9d8040b05744489fed3befed5852628865eb553",
+    "main.tscn": "748f8bb4bda36af8cb3fea47f826e95ee5d98e6324eeff5faa7406258f43a450",
+    "project.godot": "42668502d781a01b06e548f1a147e4b480b96d4c6cdd580e44c69813224e2890",
+    "export_presets.cfg": "ca4fdb2cad4c2fc4637a6d72793158069b4382e65bf62ccd90904ad10c6bee1e"
+  },
+  "protocol": "One fresh process per implementation per round. Rotate and reverse order. Time one pass over count elements, excluding input, reset, validation and I/O. Every pass must match the complete Python oracle byte for byte. Nearest-rank p95. Peak working set covers the entire process.",
+  "inputSeeds": [
+    1081,
+    1082
+  ],
+  "rounds": 8,
+  "samplesPerRound": 5,
+  "warmupsPerRound": 2,
+  "cases": [
+    {
+      "kernel": "cross",
+      "count": 1000000,
+      "sha256": {
+        "a": "4fe1a7b06a041600ae263394f6d17522cdf75fef16eea1e481ae6db911ad6011",
+        "b": "07080dc1b1ed7371c6c5148840c0dd1291744a3ac283113e3a1fc94e6856c932",
+        "r": "f28dcfb881ff59a1419fa98baaf0485ec008df18e56555357d25310d37ad03a4"
+      },
+      "results": {
+        "xts": {
+          "medianMs": 1.4388,
+          "p95Ms": 2.0347,
+          "medianPeakWorkingSetMiB": 51.949,
+          "batches": [
+            {
+              "samplesNs": [
+                1577900,
+                1216500,
+                1422700,
+                1258700,
+                1145000
+              ],
+              "peakWorkingSetMiB": 52.46875
+            },
+            {
+              "samplesNs": [
+                1724200,
+                1582300,
+                2034700,
+                2427900,
+                1548000
+              ],
+              "peakWorkingSetMiB": 51.953125
+            },
+            {
+              "samplesNs": [
+                1877700,
+                1448000,
+                1341700,
+                1478400,
+                1652400
+              ],
+              "peakWorkingSetMiB": 51.94921875
+            },
+            {
+              "samplesNs": [
+                1375200,
+                1092900,
+                1201800,
+                1206700,
+                1318200
+              ],
+              "peakWorkingSetMiB": 51.9453125
+            },
+            {
+              "samplesNs": [
+                1476100,
+                2019900,
+                1279700,
+                1297700,
+                1429600
+              ],
+              "peakWorkingSetMiB": 51.94921875
+            },
+            {
+              "samplesNs": [
+                1356100,
+                1279300,
+                1693700,
+                1695900,
+                1923700
+              ],
+              "peakWorkingSetMiB": 51.94921875
+            },
+            {
+              "samplesNs": [
+                1133600,
+                1239200,
+                1135300,
+                1134200,
+                1137000
+              ],
+              "peakWorkingSetMiB": 51.9453125
+            },
+            {
+              "samplesNs": [
+                2023900,
+                2041700,
+                1618700,
+                1549200,
+                1705100
+              ],
+              "peakWorkingSetMiB": 51.9609375
+            }
+          ]
+        },
+        "cpp": {
+          "medianMs": 1.5256,
+          "p95Ms": 2.1228,
+          "medianPeakWorkingSetMiB": 49.83,
+          "batches": [
+            {
+              "samplesNs": [
+                1367700,
+                1138800,
+                1285000,
+                1716800,
+                1523600
+              ],
+              "peakWorkingSetMiB": 50.3125
+            },
+            {
+              "samplesNs": [
+                2729400,
+                1967800,
+                2145800,
+                1961800,
+                1721400
+              ],
+              "peakWorkingSetMiB": 49.828125
+            },
+            {
+              "samplesNs": [
+                1832000,
+                1952400,
+                1901200,
+                1830000,
+                1368800
+              ],
+              "peakWorkingSetMiB": 49.82421875
+            },
+            {
+              "samplesNs": [
+                1527600,
+                1166400,
+                1156100,
+                1349600,
+                1792900
+              ],
+              "peakWorkingSetMiB": 49.8203125
+            },
+            {
+              "samplesNs": [
+                1409900,
+                2008000,
+                1754200,
+                1816000,
+                1812800
+              ],
+              "peakWorkingSetMiB": 49.828125
+            },
+            {
+              "samplesNs": [
+                1486300,
+                1346100,
+                1822500,
+                1944000,
+                2018400
+              ],
+              "peakWorkingSetMiB": 49.83203125
+            },
+            {
+              "samplesNs": [
+                1268600,
+                1290400,
+                1285000,
+                1270200,
+                1124400
+              ],
+              "peakWorkingSetMiB": 49.83203125
+            },
+            {
+              "samplesNs": [
+                1223900,
+                1424000,
+                1242200,
+                1330600,
+                2122800
+              ],
+              "peakWorkingSetMiB": 49.8359375
+            }
+          ]
+        },
+        "gdscript": {
+          "medianMs": 20.9535,
+          "p95Ms": 27.947,
+          "medianPeakWorkingSetMiB": 144.803,
+          "batches": [
+            {
+              "samplesNs": [
+                22931000,
+                22704000,
+                22850000,
+                27947000,
+                22774000
+              ],
+              "peakWorkingSetMiB": 145.203125
+            },
+            {
+              "samplesNs": [
+                20013000,
+                20730000,
+                25229000,
+                20804000,
+                20917000
+              ],
+              "peakWorkingSetMiB": 144.609375
+            },
+            {
+              "samplesNs": [
+                25076000,
+                22339000,
+                23122000,
+                27173000,
+                20683000
+              ],
+              "peakWorkingSetMiB": 144.58984375
+            },
+            {
+              "samplesNs": [
+                22449000,
+                29906000,
+                21646000,
+                22394000,
+                22975000
+              ],
+              "peakWorkingSetMiB": 144.953125
+            },
+            {
+              "samplesNs": [
+                19424000,
+                19639000,
+                20250000,
+                19562000,
+                19465000
+              ],
+              "peakWorkingSetMiB": 144.9765625
+            },
+            {
+              "samplesNs": [
+                19561000,
+                19258000,
+                20450000,
+                19506000,
+                19976000
+              ],
+              "peakWorkingSetMiB": 144.7421875
+            },
+            {
+              "samplesNs": [
+                22252000,
+                19415000,
+                19354000,
+                19833000,
+                20095000
+              ],
+              "peakWorkingSetMiB": 144.515625
+            },
+            {
+              "samplesNs": [
+                20599000,
+                24003000,
+                32562000,
+                20990000,
+                27809000
+              ],
+              "peakWorkingSetMiB": 144.86328125
+            }
+          ]
+        },
+        "csharp": {
+          "medianMs": 1.56105,
+          "p95Ms": 2.5372,
+          "medianPeakWorkingSetMiB": 152.211,
+          "batches": [
+            {
+              "samplesNs": [
+                1533300,
+                1496000,
+                1477600,
+                1541000,
+                1440400
+              ],
+              "peakWorkingSetMiB": 152.16015625
+            },
+            {
+              "samplesNs": [
+                1643500,
+                1501000,
+                1498700,
+                1581100,
+                2350200
+              ],
+              "peakWorkingSetMiB": 152.24609375
+            },
+            {
+              "samplesNs": [
+                1507400,
+                1425000,
+                1405400,
+                1462900,
+                1397500
+              ],
+              "peakWorkingSetMiB": 152.3046875
+            },
+            {
+              "samplesNs": [
+                1976700,
+                2582300,
+                2116700,
+                1853000,
+                2537200
+              ],
+              "peakWorkingSetMiB": 152.0546875
+            },
+            {
+              "samplesNs": [
+                1858200,
+                1601600,
+                1696600,
+                1513100,
+                1832700
+              ],
+              "peakWorkingSetMiB": 152.5
+            },
+            {
+              "samplesNs": [
+                2721400,
+                1682300,
+                2421000,
+                2098400,
+                1665500
+              ],
+              "peakWorkingSetMiB": 152.0390625
+            },
+            {
+              "samplesNs": [
+                1410300,
+                1386500,
+                1526000,
+                1363600,
+                1383300
+              ],
+              "peakWorkingSetMiB": 152.41015625
+            },
+            {
+              "samplesNs": [
+                1535300,
+                1791600,
+                1676100,
+                1538300,
+                2106700
+              ],
+              "peakWorkingSetMiB": 152.17578125
+            }
+          ]
+        }
+      }
+    },
+    {
+      "kernel": "transform",
+      "count": 1000000,
+      "sha256": {
+        "a": "4fe1a7b06a041600ae263394f6d17522cdf75fef16eea1e481ae6db911ad6011",
+        "b": "07080dc1b1ed7371c6c5148840c0dd1291744a3ac283113e3a1fc94e6856c932",
+        "r": "abf6ca90c3e7da1b70299b50f3879c3dcff430f6b840d7443c9e58c6ad5adbaa"
+      },
+      "results": {
+        "xts": {
+          "medianMs": 1.5987,
+          "p95Ms": 2.3916,
+          "medianPeakWorkingSetMiB": 51.945,
+          "batches": [
+            {
+              "samplesNs": [
+                1652900,
+                1624100,
+                2110600,
+                1495100,
+                1937500
+              ],
+              "peakWorkingSetMiB": 51.94921875
+            },
+            {
+              "samplesNs": [
+                1619800,
+                1845600,
+                2067500,
+                2218000,
+                2018000
+              ],
+              "peakWorkingSetMiB": 51.9453125
+            },
+            {
+              "samplesNs": [
+                1326300,
+                1334500,
+                1498700,
+                1466400,
+                1427600
+              ],
+              "peakWorkingSetMiB": 51.9453125
+            },
+            {
+              "samplesNs": [
+                1577600,
+                1551700,
+                1331100,
+                1466600,
+                1565300
+              ],
+              "peakWorkingSetMiB": 51.94140625
+            },
+            {
+              "samplesNs": [
+                1511000,
+                1299600,
+                1300000,
+                1406800,
+                2037700
+              ],
+              "peakWorkingSetMiB": 51.953125
+            },
+            {
+              "samplesNs": [
+                1355700,
+                1927000,
+                1913600,
+                1687200,
+                1323500
+              ],
+              "peakWorkingSetMiB": 51.9453125
+            },
+            {
+              "samplesNs": [
+                2004700,
+                2090300,
+                2515400,
+                2630300,
+                2391600
+              ],
+              "peakWorkingSetMiB": 51.94921875
+            },
+            {
+              "samplesNs": [
+                1520800,
+                1343600,
+                1879700,
+                1447300,
+                1649200
+              ],
+              "peakWorkingSetMiB": 51.9453125
+            }
+          ]
+        },
+        "cpp": {
+          "medianMs": 1.009,
+          "p95Ms": 1.787,
+          "medianPeakWorkingSetMiB": 49.828,
+          "batches": [
+            {
+              "samplesNs": [
+                1227100,
+                936600,
+                897400,
+                781300,
+                982600
+              ],
+              "peakWorkingSetMiB": 49.8203125
+            },
+            {
+              "samplesNs": [
+                1495400,
+                1187100,
+                1064700,
+                1787000,
+                907600
+              ],
+              "peakWorkingSetMiB": 49.82421875
+            },
+            {
+              "samplesNs": [
+                806200,
+                777300,
+                1000100,
+                961500,
+                904400
+              ],
+              "peakWorkingSetMiB": 49.8359375
+            },
+            {
+              "samplesNs": [
+                1258800,
+                1018000,
+                938100,
+                865800,
+                973800
+              ],
+              "peakWorkingSetMiB": 49.83203125
+            },
+            {
+              "samplesNs": [
+                1109300,
+                2513800,
+                1179700,
+                1625300,
+                1246700
+              ],
+              "peakWorkingSetMiB": 49.83984375
+            },
+            {
+              "samplesNs": [
+                798300,
+                812800,
+                969600,
+                1011700,
+                812900
+              ],
+              "peakWorkingSetMiB": 49.83203125
+            },
+            {
+              "samplesNs": [
+                1763800,
+                1032200,
+                1194200,
+                1844200,
+                1298700
+              ],
+              "peakWorkingSetMiB": 49.82421875
+            },
+            {
+              "samplesNs": [
+                842700,
+                1244100,
+                1006300,
+                792800,
+                1162200
+              ],
+              "peakWorkingSetMiB": 49.8203125
+            }
+          ]
+        },
+        "gdscript": {
+          "medianMs": 19.7425,
+          "p95Ms": 25.483,
+          "medianPeakWorkingSetMiB": 144.9,
+          "batches": [
+            {
+              "samplesNs": [
+                17006000,
+                16922000,
+                21821000,
+                21266000,
+                18912000
+              ],
+              "peakWorkingSetMiB": 144.84765625
+            },
+            {
+              "samplesNs": [
+                23622000,
+                20428000,
+                22272000,
+                18172000,
+                20226000
+              ],
+              "peakWorkingSetMiB": 144.953125
+            },
+            {
+              "samplesNs": [
+                16743000,
+                15734000,
+                18564000,
+                19951000,
+                20995000
+              ],
+              "peakWorkingSetMiB": 144.765625
+            },
+            {
+              "samplesNs": [
+                25191000,
+                20312000,
+                19062000,
+                18960000,
+                20023000
+              ],
+              "peakWorkingSetMiB": 145.0
+            },
+            {
+              "samplesNs": [
+                18865000,
+                16809000,
+                23366000,
+                18661000,
+                20490000
+              ],
+              "peakWorkingSetMiB": 145.01171875
+            },
+            {
+              "samplesNs": [
+                23137000,
+                22710000,
+                25712000,
+                25483000,
+                29731000
+              ],
+              "peakWorkingSetMiB": 144.77734375
+            },
+            {
+              "samplesNs": [
+                19685000,
+                16952000,
+                18917000,
+                19426000,
+                18901000
+              ],
+              "peakWorkingSetMiB": 145.1171875
+            },
+            {
+              "samplesNs": [
+                16989000,
+                18884000,
+                18183000,
+                19800000,
+                20575000
+              ],
+              "peakWorkingSetMiB": 144.84375
+            }
+          ]
+        },
+        "csharp": {
+          "medianMs": 1.42525,
+          "p95Ms": 2.2572,
+          "medianPeakWorkingSetMiB": 152.316,
+          "batches": [
+            {
+              "samplesNs": [
+                1339900,
+                1696400,
+                1353100,
+                1362900,
+                1579300
+              ],
+              "peakWorkingSetMiB": 152.49609375
+            },
+            {
+              "samplesNs": [
+                1374200,
+                1591100,
+                2257200,
+                1531700,
+                1353600
+              ],
+              "peakWorkingSetMiB": 152.33203125
+            },
+            {
+              "samplesNs": [
+                1620700,
+                1325500,
+                1440800,
+                1302700,
+                1319300
+              ],
+              "peakWorkingSetMiB": 152.23828125
+            },
+            {
+              "samplesNs": [
+                1358000,
+                1328000,
+                1324500,
+                1395700,
+                1328200
+              ],
+              "peakWorkingSetMiB": 152.51953125
+            },
+            {
+              "samplesNs": [
+                1987200,
+                1409600,
+                1331700,
+                1356200,
+                1302100
+              ],
+              "peakWorkingSetMiB": 151.98046875
+            },
+            {
+              "samplesNs": [
+                2258700,
+                2092100,
+                2049900,
+                2187300,
+                2444800
+              ],
+              "peakWorkingSetMiB": 152.21484375
+            },
+            {
+              "samplesNs": [
+                1728600,
+                1491600,
+                1407800,
+                1528500,
+                1409700
+              ],
+              "peakWorkingSetMiB": 152.30078125
+            },
+            {
+              "samplesNs": [
+                1975500,
+                2016500,
+                2217300,
+                1383700,
+                2253300
+              ],
+              "peakWorkingSetMiB": 152.61328125
+            }
+          ]
+        }
+      }
+    },
+    {
+      "kernel": "move",
+      "count": 10000,
+      "sha256": {
+        "a": "ab9814a17174b4c0a19652d5986fedba0d4152a6b59ea0bc8cab030333bee978",
+        "b": "0fce4d302ac95f622e3887a86a8b3a8bafb94cc662e4fc3f2965a218e7be86ec",
+        "r": "9337e792e21db98010ed7a6ea3e04b0ef4f7acab1b17cedd9ae828fc889d2a04"
+      },
+      "results": {
+        "xts": {
+          "medianMs": 0.00605,
+          "p95Ms": 0.0118,
+          "medianPeakWorkingSetMiB": 7.041,
+          "batches": [
+            {
+              "samplesNs": [
+                5900,
+                5900,
+                5900,
+                5900,
+                5900
+              ],
+              "peakWorkingSetMiB": 7.04296875
+            },
+            {
+              "samplesNs": [
+                5800,
+                5800,
+                5700,
+                5700,
+                5700
+              ],
+              "peakWorkingSetMiB": 7.0390625
+            },
+            {
+              "samplesNs": [
+                6100,
+                6100,
+                6000,
+                6100,
+                6000
+              ],
+              "peakWorkingSetMiB": 7.0625
+            },
+            {
+              "samplesNs": [
+                6100,
+                6000,
+                6100,
+                6000,
+                6000
+              ],
+              "peakWorkingSetMiB": 7.046875
+            },
+            {
+              "samplesNs": [
+                10800,
+                10400,
+                10300,
+                10300,
+                10100
+              ],
+              "peakWorkingSetMiB": 7.046875
+            },
+            {
+              "samplesNs": [
+                6000,
+                6000,
+                5900,
+                6000,
+                6000
+              ],
+              "peakWorkingSetMiB": 7.0390625
+            },
+            {
+              "samplesNs": [
+                11200,
+                11700,
+                11700,
+                11800,
+                12300
+              ],
+              "peakWorkingSetMiB": 7.0390625
+            },
+            {
+              "samplesNs": [
+                11800,
+                12400,
+                10700,
+                10900,
+                11400
+              ],
+              "peakWorkingSetMiB": 7.0390625
+            }
+          ]
+        },
+        "cpp": {
+          "medianMs": 0.0075,
+          "p95Ms": 0.0102,
+          "medianPeakWorkingSetMiB": 4.637,
+          "batches": [
+            {
+              "samplesNs": [
+                7400,
+                7400,
+                7400,
+                7400,
+                7400
+              ],
+              "peakWorkingSetMiB": 4.6328125
+            },
+            {
+              "samplesNs": [
+                7300,
+                7200,
+                7300,
+                7300,
+                7300
+              ],
+              "peakWorkingSetMiB": 4.64453125
+            },
+            {
+              "samplesNs": [
+                7300,
+                7400,
+                7400,
+                7300,
+                7400
+              ],
+              "peakWorkingSetMiB": 4.6328125
+            },
+            {
+              "samplesNs": [
+                7200,
+                7200,
+                7200,
+                7200,
+                7300
+              ],
+              "peakWorkingSetMiB": 4.640625
+            },
+            {
+              "samplesNs": [
+                9000,
+                9000,
+                7600,
+                8800,
+                9300
+              ],
+              "peakWorkingSetMiB": 4.63671875
+            },
+            {
+              "samplesNs": [
+                10100,
+                10300,
+                9900,
+                10300,
+                10200
+              ],
+              "peakWorkingSetMiB": 4.63671875
+            },
+            {
+              "samplesNs": [
+                9800,
+                9000,
+                9200,
+                9000,
+                9000
+              ],
+              "peakWorkingSetMiB": 4.63671875
+            },
+            {
+              "samplesNs": [
+                8000,
+                8000,
+                8300,
+                8800,
+                8900
+              ],
+              "peakWorkingSetMiB": 4.63671875
+            }
+          ]
+        },
+        "gdscript": {
+          "medianMs": 0.21,
+          "p95Ms": 0.531,
+          "medianPeakWorkingSetMiB": 104.447,
+          "batches": [
+            {
+              "samplesNs": [
+                345000,
+                322000,
+                283000,
+                321000,
+                305000
+              ],
+              "peakWorkingSetMiB": 104.33984375
+            },
+            {
+              "samplesNs": [
+                196000,
+                239000,
+                209000,
+                196000,
+                195000
+              ],
+              "peakWorkingSetMiB": 104.765625
+            },
+            {
+              "samplesNs": [
+                210000,
+                199000,
+                236000,
+                231000,
+                268000
+              ],
+              "peakWorkingSetMiB": 104.52734375
+            },
+            {
+              "samplesNs": [
+                196000,
+                193000,
+                195000,
+                195000,
+                204000
+              ],
+              "peakWorkingSetMiB": 104.76953125
+            },
+            {
+              "samplesNs": [
+                201000,
+                205000,
+                208000,
+                203000,
+                202000
+              ],
+              "peakWorkingSetMiB": 104.3515625
+            },
+            {
+              "samplesNs": [
+                210000,
+                205000,
+                204000,
+                208000,
+                209000
+              ],
+              "peakWorkingSetMiB": 104.3671875
+            },
+            {
+              "samplesNs": [
+                374000,
+                332000,
+                336000,
+                323000,
+                281000
+              ],
+              "peakWorkingSetMiB": 104.57421875
+            },
+            {
+              "samplesNs": [
+                531000,
+                634000,
+                600000,
+                413000,
+                398000
+              ],
+              "peakWorkingSetMiB": 104.234375
+            }
+          ]
+        },
+        "csharp": {
+          "medianMs": 0.0139,
+          "p95Ms": 0.0219,
+          "medianPeakWorkingSetMiB": 106.584,
+          "batches": [
+            {
+              "samplesNs": [
+                13700,
+                13500,
+                13000,
+                13300,
+                13000
+              ],
+              "peakWorkingSetMiB": 106.44140625
+            },
+            {
+              "samplesNs": [
+                23200,
+                19000,
+                19300,
+                19300,
+                21900
+              ],
+              "peakWorkingSetMiB": 106.6953125
+            },
+            {
+              "samplesNs": [
+                27000,
+                15100,
+                13800,
+                13700,
+                13800
+              ],
+              "peakWorkingSetMiB": 106.625
+            },
+            {
+              "samplesNs": [
+                16900,
+                14200,
+                18000,
+                15600,
+                18900
+              ],
+              "peakWorkingSetMiB": 106.41796875
+            },
+            {
+              "samplesNs": [
+                13700,
+                13600,
+                13600,
+                13500,
+                13500
+              ],
+              "peakWorkingSetMiB": 106.6015625
+            },
+            {
+              "samplesNs": [
+                14700,
+                14000,
+                14000,
+                14000,
+                14000
+              ],
+              "peakWorkingSetMiB": 106.5390625
+            },
+            {
+              "samplesNs": [
+                15200,
+                13800,
+                13900,
+                17200,
+                13900
+              ],
+              "peakWorkingSetMiB": 106.75390625
+            },
+            {
+              "samplesNs": [
+                13700,
+                13700,
+                13800,
+                13700,
+                13800
+              ],
+              "peakWorkingSetMiB": 106.56640625
+            }
+          ]
+        }
+      }
+    },
+    {
+      "kernel": "move",
+      "count": 100000,
+      "sha256": {
+        "a": "aa07a153ead6fa27e4f306579bcc5863ebcfde898763b09a712a084c7dd8655a",
+        "b": "2ab5f646e34b48967043de916832e3554b17d82ef4f1678ada31b097f5b68069",
+        "r": "9affd738e651e91d82d02fb26cd069a0e3fa4b967575d9fcbae3b8a7cbfbcf2b"
+      },
+      "results": {
+        "xts": {
+          "medianMs": 0.06395,
+          "p95Ms": 0.0763,
+          "medianPeakWorkingSetMiB": 10.746,
+          "batches": [
+            {
+              "samplesNs": [
+                84800,
+                82800,
+                76300,
+                64300,
+                68900
+              ],
+              "peakWorkingSetMiB": 10.75
+            },
+            {
+              "samplesNs": [
+                75100,
+                75500,
+                69100,
+                67200,
+                65400
+              ],
+              "peakWorkingSetMiB": 10.7421875
+            },
+            {
+              "samplesNs": [
+                54700,
+                54800,
+                54600,
+                54400,
+                54300
+              ],
+              "peakWorkingSetMiB": 10.74609375
+            },
+            {
+              "samplesNs": [
+                56100,
+                55700,
+                55900,
+                55500,
+                55300
+              ],
+              "peakWorkingSetMiB": 10.74609375
+            },
+            {
+              "samplesNs": [
+                65100,
+                71000,
+                69200,
+                68400,
+                63600
+              ],
+              "peakWorkingSetMiB": 10.74609375
+            },
+            {
+              "samplesNs": [
+                67800,
+                64200,
+                61700,
+                61600,
+                62100
+              ],
+              "peakWorkingSetMiB": 10.7421875
+            },
+            {
+              "samplesNs": [
+                66800,
+                63700,
+                60200,
+                60900,
+                60600
+              ],
+              "peakWorkingSetMiB": 10.75
+            },
+            {
+              "samplesNs": [
+                69300,
+                70000,
+                72900,
+                60900,
+                59000
+              ],
+              "peakWorkingSetMiB": 10.75
+            }
+          ]
+        },
+        "cpp": {
+          "medianMs": 0.0978,
+          "p95Ms": 0.2479,
+          "medianPeakWorkingSetMiB": 8.621,
+          "batches": [
+            {
+              "samplesNs": [
+                78900,
+                81000,
+                78100,
+                77800,
+                86700
+              ],
+              "peakWorkingSetMiB": 8.6171875
+            },
+            {
+              "samplesNs": [
+                118500,
+                123900,
+                112100,
+                91900,
+                84800
+              ],
+              "peakWorkingSetMiB": 8.625
+            },
+            {
+              "samplesNs": [
+                247900,
+                195300,
+                160000,
+                151000,
+                137100
+              ],
+              "peakWorkingSetMiB": 8.61328125
+            },
+            {
+              "samplesNs": [
+                135900,
+                125400,
+                98400,
+                87400,
+                83100
+              ],
+              "peakWorkingSetMiB": 8.625
+            },
+            {
+              "samplesNs": [
+                89100,
+                102800,
+                78700,
+                78100,
+                76700
+              ],
+              "peakWorkingSetMiB": 8.61328125
+            },
+            {
+              "samplesNs": [
+                148400,
+                97200,
+                88900,
+                85900,
+                82100
+              ],
+              "peakWorkingSetMiB": 8.62109375
+            },
+            {
+              "samplesNs": [
+                269400,
+                126200,
+                88200,
+                78900,
+                79200
+              ],
+              "peakWorkingSetMiB": 8.62109375
+            },
+            {
+              "samplesNs": [
+                272700,
+                156100,
+                127300,
+                112300,
+                98400
+              ],
+              "peakWorkingSetMiB": 8.62890625
+            }
+          ]
+        },
+        "gdscript": {
+          "medianMs": 2.2585,
+          "p95Ms": 3.561,
+          "medianPeakWorkingSetMiB": 103.941,
+          "batches": [
+            {
+              "samplesNs": [
+                2535000,
+                2575000,
+                2319000,
+                2866000,
+                2639000
+              ],
+              "peakWorkingSetMiB": 104.42578125
+            },
+            {
+              "samplesNs": [
+                2073000,
+                2256000,
+                2029000,
+                2006000,
+                2103000
+              ],
+              "peakWorkingSetMiB": 104.0390625
+            },
+            {
+              "samplesNs": [
+                1972000,
+                2523000,
+                2039000,
+                2002000,
+                2017000
+              ],
+              "peakWorkingSetMiB": 103.9140625
+            },
+            {
+              "samplesNs": [
+                2220000,
+                4536000,
+                3561000,
+                3403000,
+                2261000
+              ],
+              "peakWorkingSetMiB": 103.6796875
+            },
+            {
+              "samplesNs": [
+                2812000,
+                3325000,
+                2616000,
+                3807000,
+                3121000
+              ],
+              "peakWorkingSetMiB": 104.015625
+            },
+            {
+              "samplesNs": [
+                2091000,
+                2015000,
+                2030000,
+                2200000,
+                1992000
+              ],
+              "peakWorkingSetMiB": 103.96875
+            },
+            {
+              "samplesNs": [
+                2794000,
+                2196000,
+                2601000,
+                2162000,
+                2133000
+              ],
+              "peakWorkingSetMiB": 103.703125
+            },
+            {
+              "samplesNs": [
+                2151000,
+                2900000,
+                2529000,
+                2275000,
+                2106000
+              ],
+              "peakWorkingSetMiB": 103.8359375
+            }
+          ]
+        },
+        "csharp": {
+          "medianMs": 0.17075,
+          "p95Ms": 0.2367,
+          "medianPeakWorkingSetMiB": 111.217,
+          "batches": [
+            {
+              "samplesNs": [
+                191300,
+                242200,
+                170900,
+                152300,
+                200200
+              ],
+              "peakWorkingSetMiB": 111.54296875
+            },
+            {
+              "samplesNs": [
+                172100,
+                210200,
+                171300,
+                158100,
+                166500
+              ],
+              "peakWorkingSetMiB": 111.421875
+            },
+            {
+              "samplesNs": [
+                134700,
+                132700,
+                128400,
+                128700,
+                129800
+              ],
+              "peakWorkingSetMiB": 111.09765625
+            },
+            {
+              "samplesNs": [
+                229800,
+                236700,
+                260200,
+                190800,
+                145100
+              ],
+              "peakWorkingSetMiB": 111.08203125
+            },
+            {
+              "samplesNs": [
+                185500,
+                181200,
+                187500,
+                172100,
+                170600
+              ],
+              "peakWorkingSetMiB": 111.1875
+            },
+            {
+              "samplesNs": [
+                142800,
+                143800,
+                138600,
+                134700,
+                131200
+              ],
+              "peakWorkingSetMiB": 111.1640625
+            },
+            {
+              "samplesNs": [
+                190300,
+                191600,
+                190300,
+                190800,
+                185700
+              ],
+              "peakWorkingSetMiB": 111.3671875
+            },
+            {
+              "samplesNs": [
+                144000,
+                142400,
+                142900,
+                136900,
+                133400
+              ],
+              "peakWorkingSetMiB": 111.24609375
+            }
+          ]
+        }
+      }
+    },
+    {
+      "kernel": "move",
+      "count": 1000000,
+      "sha256": {
+        "a": "4fe1a7b06a041600ae263394f6d17522cdf75fef16eea1e481ae6db911ad6011",
+        "b": "07080dc1b1ed7371c6c5148840c0dd1291744a3ac283113e3a1fc94e6856c932",
+        "r": "e6b22573b2da6f2c888d4581eeeb5dba9a80e7a1411c259f53013696a94bdda2"
+      },
+      "results": {
+        "xts": {
+          "medianMs": 1.41995,
+          "p95Ms": 2.1241,
+          "medianPeakWorkingSetMiB": 51.947,
+          "batches": [
+            {
+              "samplesNs": [
+                1418800,
+                1201600,
+                1387300,
+                1095800,
+                1148400
+              ],
+              "peakWorkingSetMiB": 51.94921875
+            },
+            {
+              "samplesNs": [
+                934400,
+                938400,
+                926100,
+                881800,
+                1030300
+              ],
+              "peakWorkingSetMiB": 51.94921875
+            },
+            {
+              "samplesNs": [
+                1836000,
+                1075600,
+                879300,
+                1038300,
+                935800
+              ],
+              "peakWorkingSetMiB": 51.9453125
+            },
+            {
+              "samplesNs": [
+                937900,
+                1201200,
+                1063600,
+                963900,
+                939500
+              ],
+              "peakWorkingSetMiB": 51.94140625
+            },
+            {
+              "samplesNs": [
+                2304600,
+                2054100,
+                1443200,
+                2124100,
+                1588800
+              ],
+              "peakWorkingSetMiB": 51.94921875
+            },
+            {
+              "samplesNs": [
+                1452200,
+                1574200,
+                1631100,
+                1590700,
+                1493900
+              ],
+              "peakWorkingSetMiB": 51.94921875
+            },
+            {
+              "samplesNs": [
+                1510000,
+                1478200,
+                1805400,
+                1724500,
+                1333800
+              ],
+              "peakWorkingSetMiB": 51.9453125
+            },
+            {
+              "samplesNs": [
+                2032300,
+                2236000,
+                1832700,
+                1603600,
+                1421100
+              ],
+              "peakWorkingSetMiB": 51.9453125
+            }
+          ]
+        },
+        "cpp": {
+          "medianMs": 1.3803,
+          "p95Ms": 2.2814,
+          "medianPeakWorkingSetMiB": 49.834,
+          "batches": [
+            {
+              "samplesNs": [
+                1368000,
+                1204200,
+                1787800,
+                1036100,
+                1422700
+              ],
+              "peakWorkingSetMiB": 49.8359375
+            },
+            {
+              "samplesNs": [
+                990400,
+                981700,
+                1146100,
+                909500,
+                913100
+              ],
+              "peakWorkingSetMiB": 49.83984375
+            },
+            {
+              "samplesNs": [
+                954000,
+                1051300,
+                944700,
+                1314800,
+                1018900
+              ],
+              "peakWorkingSetMiB": 49.82421875
+            },
+            {
+              "samplesNs": [
+                1023100,
+                974900,
+                981600,
+                1478800,
+                989000
+              ],
+              "peakWorkingSetMiB": 49.83203125
+            },
+            {
+              "samplesNs": [
+                1626200,
+                1495300,
+                1793300,
+                1370500,
+                3079700
+              ],
+              "peakWorkingSetMiB": 49.83203125
+            },
+            {
+              "samplesNs": [
+                1052600,
+                1817600,
+                1390100,
+                1148900,
+                1700000
+              ],
+              "peakWorkingSetMiB": 49.8359375
+            },
+            {
+              "samplesNs": [
+                1912200,
+                1515200,
+                1405000,
+                1560000,
+                1929400
+              ],
+              "peakWorkingSetMiB": 49.82421875
+            },
+            {
+              "samplesNs": [
+                1527000,
+                2281400,
+                2543100,
+                1920300,
+                2037600
+              ],
+              "peakWorkingSetMiB": 49.8359375
+            }
+          ]
+        },
+        "gdscript": {
+          "medianMs": 21.0295,
+          "p95Ms": 31.175,
+          "medianPeakWorkingSetMiB": 144.729,
+          "batches": [
+            {
+              "samplesNs": [
+                19665000,
+                19909000,
+                21943000,
+                20307000,
+                21667000
+              ],
+              "peakWorkingSetMiB": 144.55078125
+            },
+            {
+              "samplesNs": [
+                19789000,
+                18867000,
+                19102000,
+                21368000,
+                19241000
+              ],
+              "peakWorkingSetMiB": 144.70703125
+            },
+            {
+              "samplesNs": [
+                18918000,
+                18317000,
+                19268000,
+                18801000,
+                18084000
+              ],
+              "peakWorkingSetMiB": 144.85546875
+            },
+            {
+              "samplesNs": [
+                19101000,
+                18825000,
+                18791000,
+                18943000,
+                18836000
+              ],
+              "peakWorkingSetMiB": 144.7265625
+            },
+            {
+              "samplesNs": [
+                19144000,
+                23747000,
+                21476000,
+                19947000,
+                20691000
+              ],
+              "peakWorkingSetMiB": 145.14453125
+            },
+            {
+              "samplesNs": [
+                33080000,
+                28879000,
+                32343000,
+                31097000,
+                28381000
+              ],
+              "peakWorkingSetMiB": 144.73046875
+            },
+            {
+              "samplesNs": [
+                29610000,
+                22650000,
+                30318000,
+                27854000,
+                27358000
+              ],
+              "peakWorkingSetMiB": 144.765625
+            },
+            {
+              "samplesNs": [
+                22876000,
+                29586000,
+                31175000,
+                28171000,
+                25595000
+              ],
+              "peakWorkingSetMiB": 144.4375
+            }
+          ]
+        },
+        "csharp": {
+          "medianMs": 1.5775,
+          "p95Ms": 2.6473,
+          "medianPeakWorkingSetMiB": 152.182,
+          "batches": [
+            {
+              "samplesNs": [
+                1396000,
+                1387200,
+                1424800,
+                1355400,
+                1366700
+              ],
+              "peakWorkingSetMiB": 152.203125
+            },
+            {
+              "samplesNs": [
+                1612700,
+                1639000,
+                1741700,
+                1543100,
+                1640600
+              ],
+              "peakWorkingSetMiB": 152.25390625
+            },
+            {
+              "samplesNs": [
+                1409700,
+                1412900,
+                1461700,
+                1414000,
+                1406800
+              ],
+              "peakWorkingSetMiB": 151.94921875
+            },
+            {
+              "samplesNs": [
+                1391900,
+                1537600,
+                1401300,
+                1505200,
+                1569700
+              ],
+              "peakWorkingSetMiB": 152.21484375
+            },
+            {
+              "samplesNs": [
+                1882400,
+                1576100,
+                1731400,
+                1834800,
+                1603600
+              ],
+              "peakWorkingSetMiB": 152.296875
+            },
+            {
+              "samplesNs": [
+                1518600,
+                1578900,
+                1493000,
+                1514000,
+                1653500
+              ],
+              "peakWorkingSetMiB": 152.16015625
+            },
+            {
+              "samplesNs": [
+                2647300,
+                2369100,
+                2184100,
+                2345400,
+                2039600
+              ],
+              "peakWorkingSetMiB": 152.125
+            },
+            {
+              "samplesNs": [
+                1946500,
+                2394400,
+                2456200,
+                3729700,
+                4085300
+              ],
+              "peakWorkingSetMiB": 151.92578125
+            }
+          ]
+        }
+      }
+    },
+    {
+      "kernel": "collide",
+      "count": 10000,
+      "sha256": {
+        "a": "ab9814a17174b4c0a19652d5986fedba0d4152a6b59ea0bc8cab030333bee978",
+        "b": "0fce4d302ac95f622e3887a86a8b3a8bafb94cc662e4fc3f2965a218e7be86ec",
+        "r": "b9fae958f6793cadbe208e13ac3a114c465c3d73b6095fdecb2a2450b00373a4"
+      },
+      "results": {
+        "xts": {
+          "medianMs": 0.0153,
+          "p95Ms": 0.0171,
+          "medianPeakWorkingSetMiB": 7.041,
+          "batches": [
+            {
+              "samplesNs": [
+                14700,
+                16000,
+                16900,
+                16400,
+                16300
+              ],
+              "peakWorkingSetMiB": 7.046875
+            },
+            {
+              "samplesNs": [
+                15400,
+                15300,
+                16900,
+                17100,
+                16900
+              ],
+              "peakWorkingSetMiB": 7.04296875
+            },
+            {
+              "samplesNs": [
+                8800,
+                8800,
+                8900,
+                8800,
+                8800
+              ],
+              "peakWorkingSetMiB": 7.0390625
+            },
+            {
+              "samplesNs": [
+                8800,
+                8800,
+                8800,
+                8800,
+                9200
+              ],
+              "peakWorkingSetMiB": 7.0390625
+            },
+            {
+              "samplesNs": [
+                8500,
+                8600,
+                8500,
+                8500,
+                8500
+              ],
+              "peakWorkingSetMiB": 7.0390625
+            },
+            {
+              "samplesNs": [
+                16800,
+                16600,
+                15300,
+                16300,
+                17300
+              ],
+              "peakWorkingSetMiB": 7.046875
+            },
+            {
+              "samplesNs": [
+                14100,
+                14400,
+                42600,
+                16000,
+                14200
+              ],
+              "peakWorkingSetMiB": 7.05859375
+            },
+            {
+              "samplesNs": [
+                16900,
+                16300,
+                16800,
+                16600,
+                17000
+              ],
+              "peakWorkingSetMiB": 7.0390625
+            }
+          ]
+        },
+        "cpp": {
+          "medianMs": 0.0074,
+          "p95Ms": 0.0089,
+          "medianPeakWorkingSetMiB": 4.635,
+          "batches": [
+            {
+              "samplesNs": [
+                8200,
+                7800,
+                7400,
+                7400,
+                7500
+              ],
+              "peakWorkingSetMiB": 4.640625
+            },
+            {
+              "samplesNs": [
+                7300,
+                7200,
+                7200,
+                7300,
+                7200
+              ],
+              "peakWorkingSetMiB": 4.625
+            },
+            {
+              "samplesNs": [
+                7300,
+                7200,
+                7200,
+                7300,
+                7200
+              ],
+              "peakWorkingSetMiB": 4.640625
+            },
+            {
+              "samplesNs": [
+                8500,
+                9100,
+                8400,
+                7600,
+                7600
+              ],
+              "peakWorkingSetMiB": 4.6328125
+            },
+            {
+              "samplesNs": [
+                7400,
+                7300,
+                7300,
+                7300,
+                7300
+              ],
+              "peakWorkingSetMiB": 4.63671875
+            },
+            {
+              "samplesNs": [
+                7400,
+                7300,
+                7200,
+                7300,
+                7300
+              ],
+              "peakWorkingSetMiB": 4.62890625
+            },
+            {
+              "samplesNs": [
+                7900,
+                8100,
+                8000,
+                8100,
+                7900
+              ],
+              "peakWorkingSetMiB": 4.6328125
+            },
+            {
+              "samplesNs": [
+                9100,
+                8800,
+                8900,
+                8600,
+                8700
+              ],
+              "peakWorkingSetMiB": 4.63671875
+            }
+          ]
+        },
+        "gdscript": {
+          "medianMs": 0.4525,
+          "p95Ms": 0.602,
+          "medianPeakWorkingSetMiB": 104.178,
+          "batches": [
+            {
+              "samplesNs": [
+                427000,
+                452000,
+                449000,
+                438000,
+                452000
+              ],
+              "peakWorkingSetMiB": 103.9453125
+            },
+            {
+              "samplesNs": [
+                321000,
+                436000,
+                492000,
+                458000,
+                421000
+              ],
+              "peakWorkingSetMiB": 104.171875
+            },
+            {
+              "samplesNs": [
+                631000,
+                526000,
+                477000,
+                480000,
+                643000
+              ],
+              "peakWorkingSetMiB": 103.95703125
+            },
+            {
+              "samplesNs": [
+                602000,
+                530000,
+                595000,
+                412000,
+                441000
+              ],
+              "peakWorkingSetMiB": 104.32421875
+            },
+            {
+              "samplesNs": [
+                499000,
+                436000,
+                453000,
+                379000,
+                322000
+              ],
+              "peakWorkingSetMiB": 104.1875
+            },
+            {
+              "samplesNs": [
+                331000,
+                314000,
+                319000,
+                314000,
+                314000
+              ],
+              "peakWorkingSetMiB": 104.23046875
+            },
+            {
+              "samplesNs": [
+                546000,
+                519000,
+                515000,
+                347000,
+                415000
+              ],
+              "peakWorkingSetMiB": 104.18359375
+            },
+            {
+              "samplesNs": [
+                513000,
+                489000,
+                512000,
+                500000,
+                532000
+              ],
+              "peakWorkingSetMiB": 103.9453125
+            }
+          ]
+        },
+        "csharp": {
+          "medianMs": 0.0193,
+          "p95Ms": 0.0262,
+          "medianPeakWorkingSetMiB": 106.271,
+          "batches": [
+            {
+              "samplesNs": [
+                23700,
+                21200,
+                23000,
+                23400,
+                23000
+              ],
+              "peakWorkingSetMiB": 106.17578125
+            },
+            {
+              "samplesNs": [
+                14000,
+                17200,
+                18500,
+                18400,
+                18200
+              ],
+              "peakWorkingSetMiB": 106.35546875
+            },
+            {
+              "samplesNs": [
+                23800,
+                24700,
+                26700,
+                26700,
+                26200
+              ],
+              "peakWorkingSetMiB": 106.375
+            },
+            {
+              "samplesNs": [
+                23600,
+                22600,
+                21200,
+                22600,
+                21700
+              ],
+              "peakWorkingSetMiB": 106.1953125
+            },
+            {
+              "samplesNs": [
+                13000,
+                12900,
+                13000,
+                12900,
+                12900
+              ],
+              "peakWorkingSetMiB": 106.0390625
+            },
+            {
+              "samplesNs": [
+                13100,
+                12900,
+                12700,
+                12700,
+                12700
+              ],
+              "peakWorkingSetMiB": 106.34765625
+            },
+            {
+              "samplesNs": [
+                21000,
+                19100,
+                19600,
+                18800,
+                19500
+              ],
+              "peakWorkingSetMiB": 106.35546875
+            },
+            {
+              "samplesNs": [
+                20400,
+                20400,
+                19000,
+                19000,
+                16900
+              ],
+              "peakWorkingSetMiB": 106.12890625
+            }
+          ]
+        }
+      }
+    },
+    {
+      "kernel": "collide",
+      "count": 100000,
+      "sha256": {
+        "a": "aa07a153ead6fa27e4f306579bcc5863ebcfde898763b09a712a084c7dd8655a",
+        "b": "2ab5f646e34b48967043de916832e3554b17d82ef4f1678ada31b097f5b68069",
+        "r": "a5d9d9397f8a7d9d62952a0a1cb2e53274fdbdadf52690f2c8cc5af23e0d931a"
+      },
+      "results": {
+        "xts": {
+          "medianMs": 0.0999,
+          "p95Ms": 0.1639,
+          "medianPeakWorkingSetMiB": 8.641,
+          "batches": [
+            {
+              "samplesNs": [
+                95600,
+                102600,
+                117300,
+                138400,
+                94700
+              ],
+              "peakWorkingSetMiB": 8.640625
+            },
+            {
+              "samplesNs": [
+                130800,
+                100400,
+                98800,
+                106700,
+                94900
+              ],
+              "peakWorkingSetMiB": 8.6484375
+            },
+            {
+              "samplesNs": [
+                100000,
+                93700,
+                115300,
+                119300,
+                94700
+              ],
+              "peakWorkingSetMiB": 8.640625
+            },
+            {
+              "samplesNs": [
+                92800,
+                92700,
+                93100,
+                92600,
+                89400
+              ],
+              "peakWorkingSetMiB": 8.64453125
+            },
+            {
+              "samplesNs": [
+                156100,
+                152300,
+                156400,
+                151100,
+                153600
+              ],
+              "peakWorkingSetMiB": 8.63671875
+            },
+            {
+              "samplesNs": [
+                96900,
+                113500,
+                99800,
+                90500,
+                87700
+              ],
+              "peakWorkingSetMiB": 8.640625
+            },
+            {
+              "samplesNs": [
+                164000,
+                177000,
+                163900,
+                162100,
+                160800
+              ],
+              "peakWorkingSetMiB": 8.64453125
+            },
+            {
+              "samplesNs": [
+                96700,
+                96300,
+                94200,
+                97900,
+                94500
+              ],
+              "peakWorkingSetMiB": 8.640625
+            }
+          ]
+        },
+        "cpp": {
+          "medianMs": 0.0909,
+          "p95Ms": 0.1053,
+          "medianPeakWorkingSetMiB": 6.533,
+          "batches": [
+            {
+              "samplesNs": [
+                88200,
+                88600,
+                86300,
+                81900,
+                78900
+              ],
+              "peakWorkingSetMiB": 6.53515625
+            },
+            {
+              "samplesNs": [
+                100900,
+                100500,
+                100900,
+                101600,
+                101500
+              ],
+              "peakWorkingSetMiB": 6.5390625
+            },
+            {
+              "samplesNs": [
+                100300,
+                105300,
+                98200,
+                97000,
+                97600
+              ],
+              "peakWorkingSetMiB": 6.52734375
+            },
+            {
+              "samplesNs": [
+                91700,
+                92200,
+                90200,
+                91100,
+                86800
+              ],
+              "peakWorkingSetMiB": 6.53515625
+            },
+            {
+              "samplesNs": [
+                207300,
+                179700,
+                93400,
+                83300,
+                83600
+              ],
+              "peakWorkingSetMiB": 6.53125
+            },
+            {
+              "samplesNs": [
+                98400,
+                84700,
+                90200,
+                92300,
+                89400
+              ],
+              "peakWorkingSetMiB": 6.5390625
+            },
+            {
+              "samplesNs": [
+                101900,
+                90700,
+                91500,
+                79300,
+                80000
+              ],
+              "peakWorkingSetMiB": 6.52734375
+            },
+            {
+              "samplesNs": [
+                81000,
+                81900,
+                80800,
+                79000,
+                81000
+              ],
+              "peakWorkingSetMiB": 6.53125
+            }
+          ]
+        },
+        "gdscript": {
+          "medianMs": 4.6525,
+          "p95Ms": 6.486,
+          "medianPeakWorkingSetMiB": 104.035,
+          "batches": [
+            {
+              "samplesNs": [
+                5612000,
+                4264000,
+                5820000,
+                5810000,
+                5513000
+              ],
+              "peakWorkingSetMiB": 104.02734375
+            },
+            {
+              "samplesNs": [
+                3980000,
+                4898000,
+                5832000,
+                5916000,
+                5772000
+              ],
+              "peakWorkingSetMiB": 104.09765625
+            },
+            {
+              "samplesNs": [
+                5164000,
+                5394000,
+                5405000,
+                5390000,
+                3935000
+              ],
+              "peakWorkingSetMiB": 104.48046875
+            },
+            {
+              "samplesNs": [
+                3794000,
+                3484000,
+                3414000,
+                3728000,
+                5119000
+              ],
+              "peakWorkingSetMiB": 104.04296875
+            },
+            {
+              "samplesNs": [
+                4183000,
+                4228000,
+                3860000,
+                3210000,
+                3733000
+              ],
+              "peakWorkingSetMiB": 104.0234375
+            },
+            {
+              "samplesNs": [
+                5153000,
+                8437000,
+                6914000,
+                6172000,
+                5313000
+              ],
+              "peakWorkingSetMiB": 104.29296875
+            },
+            {
+              "samplesNs": [
+                6486000,
+                4314000,
+                4398000,
+                4480000,
+                4711000
+              ],
+              "peakWorkingSetMiB": 103.8515625
+            },
+            {
+              "samplesNs": [
+                3552000,
+                4028000,
+                3832000,
+                3504000,
+                4594000
+              ],
+              "peakWorkingSetMiB": 103.68359375
+            }
+          ]
+        },
+        "csharp": {
+          "medianMs": 0.1349,
+          "p95Ms": 0.2402,
+          "medianPeakWorkingSetMiB": 108.424,
+          "batches": [
+            {
+              "samplesNs": [
+                135400,
+                133400,
+                132800,
+                129300,
+                126900
+              ],
+              "peakWorkingSetMiB": 108.3359375
+            },
+            {
+              "samplesNs": [
+                139800,
+                136100,
+                132600,
+                139300,
+                133100
+              ],
+              "peakWorkingSetMiB": 108.49609375
+            },
+            {
+              "samplesNs": [
+                246200,
+                234000,
+                240200,
+                241400,
+                238300
+              ],
+              "peakWorkingSetMiB": 108.33203125
+            },
+            {
+              "samplesNs": [
+                137800,
+                134700,
+                134100,
+                139400,
+                168500
+              ],
+              "peakWorkingSetMiB": 108.17578125
+            },
+            {
+              "samplesNs": [
+                135200,
+                134900,
+                134400,
+                133500,
+                132500
+              ],
+              "peakWorkingSetMiB": 108.4140625
+            },
+            {
+              "samplesNs": [
+                133800,
+                132500,
+                136500,
+                135200,
+                133500
+              ],
+              "peakWorkingSetMiB": 108.43359375
+            },
+            {
+              "samplesNs": [
+                136200,
+                135100,
+                130600,
+                128900,
+                128500
+              ],
+              "peakWorkingSetMiB": 108.71484375
+            },
+            {
+              "samplesNs": [
+                149700,
+                137200,
+                134900,
+                133400,
+                134000
+              ],
+              "peakWorkingSetMiB": 108.453125
+            }
+          ]
+        }
+      }
+    },
+    {
+      "kernel": "allocate",
+      "count": 1000000,
+      "sha256": {
+        "a": "4fe1a7b06a041600ae263394f6d17522cdf75fef16eea1e481ae6db911ad6011",
+        "b": "07080dc1b1ed7371c6c5148840c0dd1291744a3ac283113e3a1fc94e6856c932",
+        "r": "4fe1a7b06a041600ae263394f6d17522cdf75fef16eea1e481ae6db911ad6011"
+      },
+      "results": {
+        "xts": {
+          "medianMs": 28.7044,
+          "p95Ms": 36.3192,
+          "medianPeakWorkingSetMiB": 51.984,
+          "batches": [
+            {
+              "samplesNs": [
+                28731400,
+                29422900,
+                33851600,
+                28677400,
+                31712800
+              ],
+              "peakWorkingSetMiB": 51.98046875
+            },
+            {
+              "samplesNs": [
+                26789200,
+                26716000,
+                37728800,
+                26648400,
+                26431300
+              ],
+              "peakWorkingSetMiB": 51.984375
+            },
+            {
+              "samplesNs": [
+                31729400,
+                27466900,
+                26008100,
+                25891400,
+                27664500
+              ],
+              "peakWorkingSetMiB": 51.98828125
+            },
+            {
+              "samplesNs": [
+                34359900,
+                27132900,
+                29057500,
+                29573800,
+                28102400
+              ],
+              "peakWorkingSetMiB": 51.984375
+            },
+            {
+              "samplesNs": [
+                30816200,
+                31315000,
+                31211500,
+                35435800,
+                31350600
+              ],
+              "peakWorkingSetMiB": 51.984375
+            },
+            {
+              "samplesNs": [
+                28398600,
+                28118100,
+                27496400,
+                29101100,
+                28558000
+              ],
+              "peakWorkingSetMiB": 51.984375
+            },
+            {
+              "samplesNs": [
+                36122400,
+                36319200,
+                33060000,
+                30363200,
+                38424700
+              ],
+              "peakWorkingSetMiB": 51.984375
+            },
+            {
+              "samplesNs": [
+                25518900,
+                25237100,
+                25240900,
+                25149000,
+                24972400
+              ],
+              "peakWorkingSetMiB": 51.99609375
+            }
+          ]
+        },
+        "cpp": {
+          "medianMs": 31.54475,
+          "p95Ms": 44.2986,
+          "medianPeakWorkingSetMiB": 49.861,
+          "batches": [
+            {
+              "samplesNs": [
+                35521500,
+                36668200,
+                31699600,
+                32961000,
+                30955600
+              ],
+              "peakWorkingSetMiB": 49.86328125
+            },
+            {
+              "samplesNs": [
+                29812500,
+                29488100,
+                27589300,
+                28236700,
+                32159800
+              ],
+              "peakWorkingSetMiB": 49.8515625
+            },
+            {
+              "samplesNs": [
+                27468600,
+                27945700,
+                28375200,
+                28826300,
+                35001700
+              ],
+              "peakWorkingSetMiB": 49.85546875
+            },
+            {
+              "samplesNs": [
+                34891600,
+                31073600,
+                42048400,
+                27875700,
+                28451300
+              ],
+              "peakWorkingSetMiB": 49.875
+            },
+            {
+              "samplesNs": [
+                44298600,
+                31389900,
+                34126200,
+                38658900,
+                31833100
+              ],
+              "peakWorkingSetMiB": 49.85546875
+            },
+            {
+              "samplesNs": [
+                31092600,
+                32596100,
+                31729800,
+                29168300,
+                37015500
+              ],
+              "peakWorkingSetMiB": 49.87109375
+            },
+            {
+              "samplesNs": [
+                48824600,
+                47723200,
+                38306500,
+                34543100,
+                38935400
+              ],
+              "peakWorkingSetMiB": 49.8671875
+            },
+            {
+              "samplesNs": [
+                26720000,
+                27258300,
+                27292500,
+                27461100,
+                28051300
+              ],
+              "peakWorkingSetMiB": 49.859375
+            }
+          ]
+        },
+        "gdscript": {
+          "medianMs": 684.893,
+          "p95Ms": 839.059,
+          "medianPeakWorkingSetMiB": 145.182,
+          "batches": [
+            {
+              "samplesNs": [
+                732557000,
+                794142000,
+                777900000,
+                766780000,
+                693425000
+              ],
+              "peakWorkingSetMiB": 144.9140625
+            },
+            {
+              "samplesNs": [
+                653445000,
+                688231000,
+                666247000,
+                622535000,
+                625412000
+              ],
+              "peakWorkingSetMiB": 145.30859375
+            },
+            {
+              "samplesNs": [
+                727753000,
+                713390000,
+                660780000,
+                613313000,
+                620698000
+              ],
+              "peakWorkingSetMiB": 145.11328125
+            },
+            {
+              "samplesNs": [
+                635539000,
+                614912000,
+                628510000,
+                614145000,
+                643088000
+              ],
+              "peakWorkingSetMiB": 144.99609375
+            },
+            {
+              "samplesNs": [
+                839059000,
+                939751000,
+                793541000,
+                696038000,
+                705297000
+              ],
+              "peakWorkingSetMiB": 145.25
+            },
+            {
+              "samplesNs": [
+                811947000,
+                738948000,
+                816014000,
+                887649000,
+                737040000
+              ],
+              "peakWorkingSetMiB": 145.33984375
+            },
+            {
+              "samplesNs": [
+                747969000,
+                832463000,
+                681555000,
+                678533000,
+                621410000
+              ],
+              "peakWorkingSetMiB": 145.3203125
+            },
+            {
+              "samplesNs": [
+                666284000,
+                665490000,
+                649640000,
+                643546000,
+                622712000
+              ],
+              "peakWorkingSetMiB": 145.0859375
+            }
+          ]
+        },
+        "csharp": {
+          "medianMs": 7.1101,
+          "p95Ms": 10.0895,
+          "medianPeakWorkingSetMiB": 168.447,
+          "batches": [
+            {
+              "samplesNs": [
+                7471800,
+                7422100,
+                6912800,
+                6539300,
+                6324000
+              ],
+              "peakWorkingSetMiB": 168.3828125
+            },
+            {
+              "samplesNs": [
+                7149500,
+                9544000,
+                10089500,
+                10147200,
+                7070700
+              ],
+              "peakWorkingSetMiB": 168.328125
+            },
+            {
+              "samplesNs": [
+                6356400,
+                6945200,
+                6833800,
+                6385600,
+                6340500
+              ],
+              "peakWorkingSetMiB": 168.5390625
+            },
+            {
+              "samplesNs": [
+                7176300,
+                7006600,
+                6967800,
+                7736400,
+                7995100
+              ],
+              "peakWorkingSetMiB": 168.5859375
+            },
+            {
+              "samplesNs": [
+                8799100,
+                8029800,
+                7442400,
+                8690100,
+                7301400
+              ],
+              "peakWorkingSetMiB": 168.51171875
+            },
+            {
+              "samplesNs": [
+                6514800,
+                7405400,
+                6746600,
+                6412100,
+                6349100
+              ],
+              "peakWorkingSetMiB": 168.95703125
+            },
+            {
+              "samplesNs": [
+                8735800,
+                9602800,
+                11203100,
+                7165400,
+                7489800
+              ],
+              "peakWorkingSetMiB": 168.328125
+            },
+            {
+              "samplesNs": [
+                5969400,
+                5994900,
+                5897400,
+                6080800,
+                6229000
+              ],
+              "peakWorkingSetMiB": 168.33203125
+            }
+          ]
+        }
+      }
+    }
+  ]
+}

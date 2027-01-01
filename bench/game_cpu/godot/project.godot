@@ -1,0 +1,15 @@
+config_version=5
+
+[application]
+config/name="GameCpu"
+run/main_scene="res://main.tscn"
+config/features=PackedStringArray("4.7", "C#")
+
+[debug]
+file_logging/enable_file_logging=false
+
+[dotnet]
+project/assembly_name="GameCpu"
+
+[rendering]
+renderer/rendering_method="gl_compatibility"
