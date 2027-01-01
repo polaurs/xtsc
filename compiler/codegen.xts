@@ -195,11 +195,6 @@ fn nativeSymbol(file: ParsedSource, name: usize, linkName: usize): Bytes {
 // Only trusted libraries can bind to static functions in their runtime unit.
 fn isPrivateRuntimePrimitive(graph: Graph, module: usize, symbol: Bytes): boolean {
   if (module == 0) { return false; }
-  if (module == graph.windowModule && isWindows()) {
-    unsafe(() => {
-      return symbol.length >= 11 && matches({ data: symbol.data, length: 11, capacity: 0 }, "xts_window_");
-    });
-  }
   if (module != graph.stringsModule && module != graph.pathModule && module != graph.bytesModule) { return false; }
   let length: usize = 9;
   if (module == graph.bytesModule) { length = 10; }
@@ -4699,6 +4694,9 @@ fn emitHostRuntime(root: Emitter): void {
       if (root.types.graph.osModule != 0) { std.print("#include \"runtime/windows_os.c\"\n"); }
       if (root.types.graph.timeModule != 0) { std.print("#include \"runtime/windows_time.c\"\n"); }
       if (root.types.graph.jwtModule != 0) { std.print("#include \"runtime/windows_jwt.c\"\n"); }
+      // Preprocessing precedes splitting. Keep Win32 headers in the host unit
+      // so window, fs and metrics share declarations without burdening other units.
+      if (root.types.graph.windowModule != 0) { std.print("#include \"runtime/window.c\"\n"); }
     }
     if (root.text.fsStreams) { std.print("#include \"runtime/fs_stream.c\"\n"); }
   });
@@ -4728,8 +4726,7 @@ fn writeSplitProject(root: Emitter, entry: usize): void {
       }
       if (root.text.stringTools && module == root.types.graph.stringsModule) { std.print("#include \"runtime/text.c\"\n"); }
       if (root.text.pathTools && module == root.types.graph.pathModule) { std.print("#include \"runtime/path.c\"\n"); }
-      if (isWindows() && module != 0 && module == root.types.graph.windowModule) { std.print("#include \"runtime/window.c\"\n"); }
-    if (root.text.byteTools && module == root.types.graph.bytesModule) { std.print("#include \"runtime/bytes.c\"\n"); }
+      if (root.text.byteTools && module == root.types.graph.bytesModule) { std.print("#include \"runtime/bytes.c\"\n"); }
       emitUnitInterface(state, addressOf(uses));
       if (root.text.jsonEncode) {
         const writers = jsonWriters(state, module, module);
@@ -4818,7 +4815,6 @@ fn writeProject(types: TypeContext, project: Emitter, entry: usize): void {
     // The string primitives have internal linkage in the unit containing their wrappers.
     if (!split && root.text.stringTools) { std.print("#include \"runtime/text.c\"\n"); }
     if (!split && root.text.pathTools) { std.print("#include \"runtime/path.c\"\n"); }
-    if (!split && isWindows() && root.types.graph.windowModule != 0) { std.print("#include \"runtime/window.c\"\n"); }
     if (!split && root.text.byteTools) { std.print("#include \"runtime/bytes.c\"\n"); }
     if (split) {
       free(writers.ids as Ptr<u8>); free(writers.marks);

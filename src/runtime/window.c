@@ -1,4 +1,5 @@
-/* Private to the Windows window module, including in split builds. */
+/* The host unit owns the Win32 state. std.window calls its native entry
+   points through the same C ABI as the other Windows services. */
 #ifndef WIN32_LEAN_AND_MEAN
 #define WIN32_LEAN_AND_MEAN
 #endif
@@ -234,8 +235,10 @@ static bool xts_win_rect(uint32_t width, uint32_t height, DWORD style, RECT *rec
   return AdjustWindowRectEx(rect, style, FALSE, 0) != 0;
 }
 
-static size_t xts_window_open(xts_string text, uint32_t width, uint32_t height,
-                              bool visible, bool resizable) {
+#define XTS_WINDOW_INTERNAL __attribute__((visibility("hidden")))
+
+XTS_WINDOW_INTERNAL size_t xts_window_open(xts_string text, uint32_t width, uint32_t height,
+                                           bool visible, bool resizable) {
   DWORD style = WS_OVERLAPPEDWINDOW;
   if (!resizable) style &= ~(WS_THICKFRAME | WS_MAXIMIZEBOX);
   RECT rect;
@@ -281,7 +284,7 @@ static size_t xts_window_open(xts_string text, uint32_t width, uint32_t height,
   return w->id;
 }
 
-static void xts_window_close(size_t id) {
+XTS_WINDOW_INTERNAL void xts_window_close(size_t id) {
   xts_win_state **slot = &xts_win_list;
   while (*slot && (*slot)->id != id) slot = &(*slot)->next;
   if (!*slot) return;
@@ -292,7 +295,7 @@ static void xts_window_close(size_t id) {
   free(w);
 }
 
-static bool xts_window_title(size_t id, xts_string text) {
+XTS_WINDOW_INTERNAL bool xts_window_title(size_t id, xts_string text) {
   xts_win_state *w = xts_win_find(id);
   if (!w || !w->hwnd) return false;
   WCHAR *title = xts_win_title_copy(text);
@@ -302,7 +305,7 @@ static bool xts_window_title(size_t id, xts_string text) {
   return ok;
 }
 
-static bool xts_window_size(size_t id, uint32_t width, uint32_t height) {
+XTS_WINDOW_INTERNAL bool xts_window_size(size_t id, uint32_t width, uint32_t height) {
   xts_win_state *w = xts_win_find(id);
   if (!w || !w->hwnd) return false;
   RECT rect;
@@ -311,26 +314,26 @@ static bool xts_window_size(size_t id, uint32_t width, uint32_t height) {
                       SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE) != 0;
 }
 
-static bool xts_window_show(size_t id, bool visible) {
+XTS_WINDOW_INTERNAL bool xts_window_show(size_t id, bool visible) {
   xts_win_state *w = xts_win_find(id);
   if (!w || !w->hwnd) return false;
   ShowWindow(w->hwnd, visible ? SW_SHOWNOACTIVATE : SW_HIDE);
   return true;
 }
 
-static void xts_window_request(size_t id) {
+XTS_WINDOW_INTERNAL void xts_window_request(size_t id) {
   xts_win_state *w = xts_win_find(id);
   if (w) xts_win_request(w);
 }
 
-static size_t xts_window_handle(size_t id) {
+XTS_WINDOW_INTERNAL size_t xts_window_handle(size_t id) {
   xts_win_state *w = xts_win_find(id);
   return w ? (size_t)w->hwnd : 0;
 }
 
 /* Keep the pending edges separately: resizing, focus and capture callbacks
    can run synchronously between frames. Bound work even under continuous input. */
-static bool xts_window_poll(size_t id, uint32_t timeout) {
+XTS_WINDOW_INTERNAL bool xts_window_poll(size_t id, uint32_t timeout) {
   xts_win_state *w = xts_win_find(id);
   if (!w || !w->hwnd) return false;
   if (timeout && !w->closing && !w->pending_input)
@@ -353,7 +356,7 @@ static bool xts_window_poll(size_t id, uint32_t timeout) {
   return !w->closing;
 }
 
-static int32_t xts_window_query(size_t id, uint32_t field, uint32_t index) {
+XTS_WINDOW_INTERNAL int32_t xts_window_query(size_t id, uint32_t field, uint32_t index) {
   xts_win_state *w = xts_win_find(id);
   if (!w || !w->hwnd) return 0;
   switch (field) {
@@ -377,7 +380,7 @@ static int32_t xts_window_query(size_t id, uint32_t field, uint32_t index) {
   }
 }
 
-static uint32_t xts_window_event(size_t id, int32_t *a, int32_t *b, int32_t *c) {
+XTS_WINDOW_INTERNAL uint32_t xts_window_event(size_t id, int32_t *a, int32_t *b, int32_t *c) {
   xts_win_state *w = xts_win_find(id);
   if (!w) return 0;
   if (!w->count) {

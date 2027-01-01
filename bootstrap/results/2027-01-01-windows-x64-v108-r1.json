@@ -1,0 +1,95 @@
+{
+  "phase": "Windows x64 v108-r1",
+  "date": "2027-01-01",
+  "scope": "Local candidate only. Existing Windows v108 installation unchanged. No other host tested.",
+  "baseRevision": "e830ca6b895f1abb5dd3a9e707b746c8bba9e5b9",
+  "osVersion": "10.0.26300",
+  "python": "3.11.9",
+  "build": {
+    "seed": {
+      "name": "seed-windows-x64-v1-r2",
+      "sha256": "9d6643b267bebf283c3bccf791bd61bb63353707db3b53bba2dd4ea84dbe4eaf",
+      "sourceSha256": "b8be25a38c0881cbb6d84fb2fc7c28d899125d740816a03ca37fa846627f0dfc"
+    },
+    "seedInput": {
+      "kind": "seed",
+      "sha256": "9d6643b267bebf283c3bccf791bd61bb63353707db3b53bba2dd4ea84dbe4eaf"
+    },
+    "previousBundle": "xtsc-windows-x64-v108",
+    "previousInput": {
+      "kind": "stage2",
+      "reportSha256": "36f75df222012fa08a8d32d4f0afa6aa0b4a93a1909135bb8d0a81f0cb8831e9",
+      "sha256": "be2c55afc5f8568c1d1a113b9e5ba6e5c493daf52e8435060510b3d89f41ae10"
+    },
+    "llvmMingwSha256": "89853ceeae5863c9e69b13576d0da910b586aff5b250a3a4c2951cd71b497158",
+    "sourceFiles": 206,
+    "sourceTreeSha256": "6853b6a9ce2821ea310e59e6515d0cad69149bbb7dc35d4af6f6bfdf1f9ac55a",
+    "runtimeSha256": "8796160384716dbaa5de44a9acfc9434bb2aeacc12929767245cd0f106017c24",
+    "identicalArtifactsAcrossBothStagesAndInputs": {
+      "check.json": "406e98b68398b56c5012e2d7098a1fe7c237d5021f4cebab6da33e1fc59d5cce",
+      "driver.c": "2399ae145d3aa7b2ef5bb2f87d25e3a0f8fc6dfac7011914bbf6525322f465b9",
+      "driver.h": "63f0e77c40868a8293e2b4291f648a3addff73af0c65fee6169409a2581b09c0",
+      "invalid.check.json": "767029174b6fd1e1151e29f7772ec22d180e6cdb4cd83d055eee50266260a34c",
+      "xtsc.exe": "e51eeef829f57d9b9133bb32972a0a420a45cd11607585ffb2714515de2913c2",
+      "xtsc.h": "63f0e77c40868a8293e2b4291f648a3addff73af0c65fee6169409a2581b09c0"
+    }
+  },
+  "portable": {
+    "file": "xtsc-windows-x64-v108-r1.zip",
+    "bytes": 196906261,
+    "entries": 9291,
+    "sha256": "afd40dba87b740ea57c7be9bd1b9ba4c38f7132b32b42c949af8f91d7dd452ff",
+    "verifiedContents": true
+  },
+  "verification": {
+    "regression": "v108 loses HWND when compiling window with --incremental and --metrics or fs",
+    "window": {
+      "stages": [
+        "stage2",
+        "stage3"
+      ],
+      "incrementalRelease": [
+        "fs.stat",
+        "--metrics cold and hot",
+        "net DLL export isolation"
+      ],
+      "smoke": true,
+      "visible": true,
+      "asanUbsan": true,
+      "physicalInput": false
+    },
+    "windows": {
+      "modes": [
+        "whole",
+        "incremental"
+      ],
+      "examplesPerMode": 90,
+      "outputsPerMode": 46,
+      "incrementalPeMatchedCleanColdWarm": 90
+    },
+    "extraChecks": [
+      "verify_when",
+      "verify_graphics_math --sanitize",
+      "verify_windows_cache",
+      "verify_standard_registry",
+      "verify_check_server"
+    ],
+    "d3d11": {
+      "stages": [
+        "stage2",
+        "stage3"
+      ],
+      "drivers": [
+        "WARP",
+        "hardware"
+      ],
+      "framesPerRun": 6,
+      "visibleStage2": true,
+      "warpAsanUbsan": true
+    },
+    "bootstrapUnittest": {
+      "passed": 39,
+      "skipped": 2
+    }
+  }
+}

@@ -1,6 +1,8 @@
 #!/usr/bin/env python3
 """Use actual Win32 windows. Deliver input only to the current test's own HWNDs."""
+import json
 import os
+import sys
 from pathlib import Path
 
 from async_tcp_test import LINK_LIBS, native_flags, sanitizer_flags, toolchain
@@ -50,10 +52,37 @@ fn main(): void { std.println(window.open("test", 320, 240) == null); }
     hot = t.output(events, "window input ok\n", "--incremental", "--release", "--cache-dir", "cache",
                    "--verbose", "--link", helper)
     require(b"0 compiled" in hot, hot)
+    # Win32 declarations must survive preprocessing when the window module
+    # shares a program with another Win32 service (metrics or fs).
+    split = ("--incremental", "--release", "--cache-dir", "shared")
+    mixed = t.write("window-fs.xts", """import { window, fs } from "std";
+fn main(): i32 {
+  const entry = fs.stat(".");
+  if (!entry.ok) { return 1; }
+  std.println(window.available() && entry.isDirectory);
+  return 0;
+}
+""")
+    t.output(mixed, "true\n", *split)
+    for attempt in range(2):
+        build = t.run(example, "--feature", "smoke", *split, "--metrics", "--verbose", "-o", "measured.exe")
+        if attempt:
+            require(b"0 compiled" in build.stderr, build.stderr)
+        measured = t.native(t.work / "measured.exe")
+        require(measured.stdout.endswith(b"window ok\n"), measured)
+        metrics = json.loads(measured.stderr)
+        require(metrics["memory"]["rss"] > 0 and not any(metrics["resources"].values()), metrics)
+    # Sharing the host unit with Winsock must not export native window helpers
+    # as part of an application's DLL interface.
+    library = t.write("window-net.xts", """import { window, net } from "std";
+export fn hasWindow(): boolean { return window.available(); }
+""")
+    t.run(library, *split, "--emit=dll", "-o", "window-net.dll")
+    t.native(sys.executable, "-c", "import ctypes,sys; dll = ctypes.WinDLL(sys.argv[1]); "
+             "sys.exit(int(hasattr(dll, 'xts_window_open')))", t.work / "window-net.dll")
     t.run(events, "--emit=c", "--no-cache", "-o", "events.c")
     require((t.work / "events.c").read_bytes().count(b"runtime/window.c") == 1, "window runtime missing")
-    # Compile the same private runtime in the fixture translation unit. No
-    # extra symbols or cross-thread calls are exposed to regular XTS programs.
+    # Include the same host runtime so the fixture can also check thread isolation.
     runtime = t.sources / "src"
     cc = toolchain(t.sources.parent)
     flags = sanitizer_flags() if t.sanitize else native_flags()
