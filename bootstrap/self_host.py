@@ -106,6 +106,9 @@ def source_paths(root):
     paths = [root / file for file in (*FIXTURES, invalid, ENTRY, "stdlib/std.xts")]
     for directory, suffixes in [("compiler", {".xts"}), ("stdlib", {".xts"}), ("examples", {".xts"}), ("src/runtime", {".c", ".h"})]:
         paths.extend(path for path in (root / directory).rglob("*") if path.is_file() and path.suffix in suffixes)
+    # Keep the example's relative dependency graph intact in portable bundles.
+    for name in ("xts.json", "xts.lock"):
+        paths.extend(path for path in (root / "examples/packages").rglob(name) if path.is_file())
     return sorted({path.relative_to(root).as_posix() for path in paths})
 
 

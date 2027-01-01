@@ -74,6 +74,14 @@ fn writeNewFile(path: Ptr<u8>, content: Bytes): NewFile {
   });
 }
 
+export fn createNewFile(path: Ptr<u8>, content: Bytes): boolean {
+  unsafe(() => {
+    const result = writeNewFile(path, content);
+    if (result.created && !result.written) { unlink(path); }
+    return result.written;
+  });
+}
+
 fn reportInitError(message: string, target: Bytes): i32 {
   unsafe(() => {
     errorText("error: ");

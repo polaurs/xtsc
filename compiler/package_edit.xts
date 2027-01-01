@@ -1,0 +1,212 @@
+// Edit one dependency in the current directory. Keep all other manifest
+// bytes, including the user's formatting, Unicode escapes and line endings.
+import * as std from "std";
+import { Bytes, emptyBytes, appendByte, appendAscii, byteAt, matches } from "./buffer.xts";
+import { cBytes, appendRange, reportManifest } from "./loader.xts";
+import { Manifest, item, member, lookup, readManifest, disposeManifest, same } from "./manifest.xts";
+import { packageManifest, dependencyPath, packageName, declaredDependency } from "./package_schema.xts";
+import { packageFile, canonicalFile } from "./module_files.xts";
+import { report } from "./driver_common.xts";
+import { ascii, disposeBytes, concatenateDirectory } from "./driver_bytes.xts";
+import { lockDirectory, unlockDirectory } from "./driver_posix.xts";
+import { createNewFile } from "./init.xts";
+import { writeFile } from "./format_io.xts";
+import { validUTF8 } from "./lexer.xts";
+import { isWindows } from "./target.xts";
+import { realpath } from "./host.xts";
+import { free, putchar } from "./platform.xts";
+
+export fn quoted(buffer: Bytes, value: Bytes): Bytes {
+  unsafe(() => {
+    let out = appendByte(buffer, 34);
+    for (let i: usize = 0; i < value.length; i++) {
+      const c = byteAt(value, i);
+      if (c == 34 || c == 92) { out = appendByte(out, 92); }
+      out = appendByte(out, c);
+    }
+    return appendByte(out, 34);
+  });
+}
+
+fn newline(buffer: Bytes, crlf: boolean): Bytes {
+  unsafe(() => {
+    if (crlf) { return appendAscii(buffer, "\r\n"); }
+    return appendByte(buffer, 10);
+  });
+}
+
+fn addition(doc: Manifest, name: Bytes, path: Bytes, version: Bytes): Bytes {
+  unsafe(() => {
+    let crlf = false;
+    for (let i: usize = 1; i < doc.source.length; i++) {
+      if (byteAt(doc.source, i) == 10) { crlf = byteAt(doc.source, i - 1) == 13; break; }
+    }
+    const deps = member(doc, 0, "dependencies");
+    const parent = item(doc, deps);
+    let at = parent.start + 1;
+    for (let i = deps + 1; i < parent.next; i = item(doc, i).next) { at = item(doc, i).end; }
+    let out = appendRange(emptyBytes(), doc.source, 0, at);
+    if (at != parent.start + 1) { out = appendByte(out, 44); }
+    if (deps == 0) { out = appendAscii(newline(out, crlf), "  \"dependencies\": {"); }
+    out = quoted(appendAscii(newline(out, crlf), "    "), name);
+    out = quoted(appendAscii(out, ": { \"path\": "), path);
+    if (version.length != 0) { out = quoted(appendAscii(out, ", \"version\": "), version); }
+    out = appendAscii(out, " }");
+    if (deps == 0) { out = appendAscii(newline(out, crlf), "  }"); }
+    if (at + 1 == parent.end) {
+      out = newline(out, crlf);
+      if (deps != 0) { out = appendAscii(out, "  "); }
+    }
+    return appendRange(out, doc.source, at, doc.source.length);
+  });
+}
+
+fn removal(doc: Manifest, deps: usize, index: usize): Bytes {
+  unsafe(() => {
+    const entry = item(doc, index);
+    const parent = item(doc, deps);
+    let start = entry.offset;
+    let end = entry.end;
+    if (entry.next < parent.next) { end = item(doc, entry.next).offset; }
+    else if (index == deps + 1) { start = parent.start + 1; end = parent.end - 1; }
+    else {
+      for (let i = deps + 1; i < index; i = item(doc, i).next) { start = item(doc, i).end; }
+    }
+    return appendRange(appendRange(emptyBytes(), doc.source, 0, start), doc.source, end, doc.source.length);
+  });
+}
+
+fn save(doc: Manifest, text: Bytes, create: boolean, name: Bytes): i32 {
+  unsafe(() => {
+    let ok = false;
+    if (create) { ok = createNewFile(doc.path.data, text); }
+    else { ok = writeFile(doc.path.data, text); }
+    free(text.data);
+    if (!ok) { return report(doc.path, "manifest_write", "cannot publish the updated xts.json"); }
+    std.print("Updated xts.json for ");
+    for (let i: usize = 0; i < name.length; i++) { putchar(byteAt(name, i) as i32); }
+    std.print("\n");
+    return 0;
+  });
+}
+
+fn add(doc: Manifest, create: boolean, path: Bytes, target: Manifest): i32 {
+  unsafe(() => {
+    if (target.error != 0) { reportManifest(target, target.cursor, target.error); return 1; }
+    const name = item(target, member(target, 0, "name")).value;
+    const version = item(target, member(target, 0, "version")).value;
+    const entries = member(target, 0, "exports");
+    if (name.length == 0 || entries == 0 || item(target, entries).next == entries + 1) {
+      return report(target.path, "invalid_package", "a dependency needs a name and at least one public export");
+    }
+    if (same(name, item(doc, member(doc, 0, "name")).value) || same(doc.path, target.path)) {
+      return report(doc.path, "package_cycle", "a package cannot depend on itself");
+    }
+    const existing = lookup(doc, member(doc, 0, "dependencies"), name);
+    if (existing != 0) {
+      const old = declaredDependency(doc, existing);
+      if (same(old.path, path) && (old.version.length == 0 || same(old.version, version))) {
+        std.println("Already declared");
+        return 0;
+      }
+      return report(doc.path, "dependency_exists", "remove the existing dependency before changing its path or version");
+    }
+    return save(doc, addition(doc, name, path, version), create, name);
+  });
+}
+
+fn update(doc: Manifest, create: boolean, value: Bytes, remove: boolean): i32 {
+  unsafe(() => {
+    if (doc.error != 0) { reportManifest(doc, doc.cursor, doc.error); return 1; }
+    if (remove) {
+      const deps = member(doc, 0, "dependencies");
+      const index = lookup(doc, deps, value);
+      if (index == 0) { return report(doc.path, "unknown_package", "dependency is not declared in this xts.json"); }
+      return save(doc, removal(doc, deps, index), false, value);
+    }
+    const manifest = packageFile(doc.path, value, true);
+    if (manifest.length == 0) { return report(value, "missing_package", "cannot resolve the dependency's xts.json"); }
+    const target = packageManifest(manifest);
+    const status = add(doc, create, value, target);
+    disposeManifest(target);
+    return status;
+  });
+}
+
+// Lock the directory that will actually be edited. Never follow a redirected
+// manifest into an unrelated project when running add, remove or lock.
+export fn projectLock(): i32 {
+  unsafe(() => {
+    const cwd = ascii(".");
+    const lock = lockDirectory(cwd.data);
+    disposeBytes(cwd);
+    return lock;
+  });
+}
+
+export fn redirected(file: Bytes): boolean {
+  unsafe(() => {
+    if (file.length == 0) { return false; }
+    const cwd = ascii(".");
+    const parent = realpath(cwd.data, nullPtr());
+    disposeBytes(cwd);
+    if (ptrIsNull(parent)) { return true; }
+    const expected = concatenateDirectory(cBytes(parent), "xts.json");
+    const different = !same(file, expected);
+    free(parent);
+    disposeBytes(expected);
+    return different;
+  });
+}
+
+export fn editDependencies(remove: boolean): i32 {
+  unsafe(() => {
+    if (argumentCount() != 3) {
+      report(emptyBytes(), "invalid_arguments", "usage: xtsc add <relative-directory> or xtsc remove <package>");
+      return 2;
+    }
+    const arg = cBytes(argument(2));
+    if (matches(arg, "--help") || matches(arg, "-h")) {
+      std.print("xtsc add <relative-directory>\nxtsc remove <package>\n");
+      return 0;
+    }
+    let value = appendRange(emptyBytes(), arg, 0, arg.length);
+    if (isWindows()) {
+      for (let i: usize = 0; i < value.length; i++) {
+        if (byteAt(value, i) == 92) { ptrWrite(ptrOffset(value.data, i), 47 as u8); }
+      }
+    }
+    if (value.length == 0 || byteAt(value, 0) == 45 || !validUTF8(value)
+    || (remove && !packageName(value)) || (!remove && !dependencyPath(value))) {
+      free(value.data);
+      report(emptyBytes(), "invalid_arguments", "expected a relative package directory for add or a dependency name for remove");
+      return 2;
+    }
+    const lock = projectLock();
+    if (lock < 0) { free(value.data); return report(emptyBytes(), "manifest_write", "cannot lock the project directory"); }
+    const file = ascii("xts.json");
+    const resolved = canonicalFile(file.data);
+    const create = resolved.length == 0;
+    let status: i32 = 0;
+    if (redirected(resolved)) {
+      status = report(file, "manifest_write", "refusing to edit a redirected xts.json");
+      free(resolved.data);
+      disposeBytes(file);
+    } else if (create && remove) {
+      status = report(file, "missing_manifest", "no xts.json in the current directory");
+      disposeBytes(file);
+    } else if (create) {
+      const doc = readManifest(file, true);
+      status = update(doc, true, value, false);
+      disposeManifest(doc);
+    } else {
+      disposeBytes(file);
+      const doc = packageManifest(resolved);
+      status = update(doc, false, value, remove);
+      disposeManifest(doc);
+    }
+    free(value.data);
+    if (unlockDirectory(lock) != 0) { return report(emptyBytes(), "manifest_write", "cannot release the project directory lock"); }
+    return status;
+  });
+}

@@ -1,0 +1,7 @@
+{
+  "name": "geometry",
+  "version": "1.0.0",
+  "exports": {
+    "./point": "./src/point.xts"
+  }
+}

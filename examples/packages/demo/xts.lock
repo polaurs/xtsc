@@ -1,0 +1,7 @@
+{
+  "format": "xts-local-1",
+  "packages": [
+    { "name": "$root", "dependencies": {"geometry": "../geometry"} },
+    { "name": "geometry", "version": "1.0.0", "dependencies": {} }
+  ]
+}

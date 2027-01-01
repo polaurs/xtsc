@@ -10,6 +10,9 @@ import { complete } from "./completion.xts";
 import { runFormatCommand, runLintCommand } from "./format.xts";
 import { runCheckServer } from "./check_server.xts";
 import { runInitCommand } from "./init.xts";
+import { printDependencies, packageInput, attachPackageLinks } from "./driver_packages.xts";
+import { editDependencies } from "./package_edit.xts";
+import { runLockCommand, checkLock } from "./package_lock.xts";
 import { readStdin, validUTF8 } from "./lexer.xts";
 import { calloc, free, close, memcmp, fopen, fgetc, fclose, exit } from "./platform.xts";
 import { isWindows } from "./target.xts";
@@ -22,7 +25,7 @@ fn emptyOptions(): Options {
     const empty = emptyBytes();
     return { input: empty, output: empty, compiler: empty, stdPath: empty, runtime: empty, xcrunClang: empty,
       nativeEnvironment: emptyNativeEnvironment(), release: false,
-      kind: 0, check: false, explain: false, noGc: false, noAlloc: false, json: false, launch: false, completion: empty, definition: empty,
+      kind: 0, deps: false, locked: false, check: false, explain: false, noGc: false, noAlloc: false, json: false, launch: false, completion: empty, definition: empty,
       cacheDir: empty, noCache: false, verbose: false, incremental: false, metrics: false,
       links: nullPtr() as Ptr<Ptr<u8>>, linkCount: 0,
       sourceFlag: 0, typescript: false, project: false, convertedOutput: false, runFlag: 0,
@@ -40,6 +43,7 @@ fn parseOptions(): Options {
     let index: usize = 1;
     while (index < count) {
       const flag = cBytes(argument(index));
+      if (index == 1 && matches(flag, "deps")) { result.deps = true; index++; continue; }
       if (result.launch && matches(flag, "--")) { result.firstProgramArgument = index + 1; break; }
       if (matches(flag, "run") && (index == 1 || (index == 2 && result.sourceFlag == 1))) {
         result.launch = true; result.runFlag = index; index++; continue;
@@ -92,6 +96,7 @@ fn parseOptions(): Options {
       else if (matches(flag, "--emit=header")) { result.kind = 4; }
       else if (matches(flag, "--emit=decl")) { result.kind = 5; }
       else if (matches(flag, "--check")) { result.check = true; }
+      else if (matches(flag, "--locked")) { result.locked = true; }
       else if (matches(flag, "--no-gc")) { result.noGc = true; }
       else if (matches(flag, "--no-alloc")) { result.noGc = true; result.noAlloc = true; }
       else if (matches(flag, "--explain-alloc")) { result.explain = true; }
@@ -112,6 +117,17 @@ fn parseOptions(): Options {
       result.error = "--project and --out-dir require --source=ts";
     }
     else if (result.input.length == 0 && !result.project) { result.error = "expected an input module"; }
+    else if (result.locked && (result.typescript || result.deps || result.definition.length != 0 || result.completion.length != 0)) {
+      result.error = "--locked requires an XTS build, run or check";
+    }
+    else if (result.deps) {
+      if (result.typescript || explicitEmit || result.kind != 0 || result.launch || result.check || result.explain
+      || result.noGc || result.output.length != 0 || result.linkCount != 0 || result.metrics || result.incremental
+      || result.definition.length != 0 || result.completion.length != 0 || result.cacheDir.length != 0
+      || result.compiler.length != 0 || result.runtime.length != 0 || result.noCache || result.verbose) {
+        result.error = "deps accepts an XTS entry, --json, --std, profile and feature options";
+      }
+    }
     else if (result.noGc && (result.typescript || result.explain || result.kind > 1 || result.linkCount != 0
     || (result.check && explicitEmit))) {
       if (result.noAlloc) { result.error = "--no-alloc requires an XTS executable entry with build, run, --emit=c or --check, without --link"; }
@@ -177,6 +193,10 @@ fn printUsage(): void {
   std.print("       xtsc fmt [--check | --stdin] <input.xts>\n");
   std.print("       xtsc lint [--json] <input.xts>\n");
   std.print("       xtsc init [directory]\n");
+  std.print("       xtsc add <relative-directory> | xtsc remove <package>\n");
+  std.print("       xtsc lock [--check]  record or check all local dependencies in xts.lock\n");
+  std.print("       --locked verifies xts.lock before an XTS build, run or check\n");
+  std.print("       xtsc deps <input.xts> [--json] [--release] [--feature <name> ...]\n");
   std.print("       resource options: --std <file> --runtime-dir <directory>\n");
   std.print("       link options: --cc <clang> --link <artifact>\n");
   if (isWindows()) { std.print("       Windows x64: LLVM-MinGW, --emit=dll, --incremental --cache-dir <directory> --no-cache --verbose\n"); }
@@ -359,7 +379,7 @@ fn bundleSources(): Bytes {
 fn resourceDefaults(context: Ptr<Options>): void {
   unsafe(() => {
     let options = ptrRead(context);
-    const needsCompiler = !options.explain && !options.check && options.completion.length == 0 && options.definition.length == 0
+    const needsCompiler = !options.deps && !options.explain && !options.check && options.completion.length == 0 && options.definition.length == 0
         && (options.kind == 0 || options.kind == 2 || options.kind == 3);
     const needsRuntime = options.runtime.length == 0 && needsCompiler;
     if (options.stdPath.length != 0 && !needsCompiler) { return; }
@@ -408,7 +428,7 @@ fn matchesSource(graph: Graph, output: Bytes): boolean {
     const resolved = realpath(output.data, nullPtr());
     if (ptrIsNull(resolved)) { return false; }
     const path = cBytes(resolved);
-    let conflict = false;
+    let conflict = packageInput(graph.packages, path);
     for (let module: usize = 1; module <= graph.moduleCount; module++) {
       const input = moduleAt(graph, module).path;
       if (path.length == input.length && memcmp(path.data, input.data, path.length) == 0) { conflict = true; break; }
@@ -595,6 +615,8 @@ fn main(): i32 {
       if (matches(command, "fmt")) { return runFormatCommand(); }
       if (matches(command, "lint")) { return runLintCommand(); }
       if (matches(command, "init")) { return runInitCommand(); }
+      if (matches(command, "lock")) { return runLockCommand(); }
+      if (matches(command, "add") || matches(command, "remove")) { return editDependencies(matches(command, "remove")); }
       if (matches(command, "check-server")) {
         let server = emptyOptions();
         server.check = true;
@@ -618,8 +640,14 @@ fn main(): i32 {
     }
     const project = loadProject(options.input, options.stdPath);
     let status = project.status;
+    if (status == 0 && options.locked) { status = checkLock(project.graph.packages); }
     if (status == 0) {
-      if (options.explain) {
+      if (options.deps) { printDependencies(project.graph, options.json); }
+      else if (options.noGc && !ptrIsNull(project.graph.packages) && ptrRead(project.graph.packages).linkCount != 0) {
+        report(options.input, "invalid_arguments", "no-gc and no-alloc cannot verify package native links");
+        status = 2;
+      }
+      else if (options.explain) {
         status = explainAllocations(project.graph, options.json);
         if (status == 74) { report(options.input, "allocation_output", "could not redirect compiler output for allocation analysis"); }
       }
@@ -637,6 +665,11 @@ fn main(): i32 {
         if (!options.noCache && options.cacheDir.length == 0) { options.cacheDir = environment("XTSC_CACHE_DIR"); }
         if (options.output.length == 0 && !options.launch) {
           options.output = defaultOutput(moduleAt(project.graph, 1).path, options.kind);
+        }
+        if (options.kind == 0 || options.kind == 3) {
+          const links = attachPackageLinks(project.graph.packages, { data: options.links, count: options.linkCount });
+          options.links = links.data;
+          options.linkCount = links.count;
         }
         status = build(project.graph, options);
       }

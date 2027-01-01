@@ -71,6 +71,14 @@ class BundleTests(unittest.TestCase):
                 self_host.previous_stage(bundle, identity)
             runtime.write_bytes(original_runtime)
 
+            for name in ("demo/xts.json", "demo/xts.lock", "geometry/xts.json"):
+                path = source / "examples/packages" / name
+                original = path.read_bytes()
+                path.write_bytes(original + b"\n")
+                with self.subTest(name=name), self.assertRaisesRegex(ValueError, "digest mismatch"):
+                    self_host.previous_stage(bundle, identity)
+                path.write_bytes(original)
+
             (bundle / "stage2" / self_host.EXE).write_bytes(b"changed")
             with self.assertRaisesRegex(ValueError, "stage2/stage3 mismatch in xtsc"):
                 self_host.previous_stage(bundle, identity)

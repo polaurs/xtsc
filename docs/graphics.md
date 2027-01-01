@@ -116,4 +116,48 @@ xtsc run examples/d3d11/main.xts --release --feature warp --feature smoke --link
 
 [C 桥接代码](../examples/d3d11/bridge.c) 只为该示例链接，运行时从系统目录加载 `d3d11.dll` 和 `d3dcompiler_47.dll`。要求 D3D 功能级别 11.0，使用双缓冲的 RGBA8 交换链和内嵌 HLSL。成功翻转后每帧重新绑定目标。尺寸变化时先解绑并释放旧视图，再调整交换链缓冲区并创建新视图。最小化或客户区为空时暂停绘制，退出时先释放图形资源，再关窗口。相关接口见微软的 [Present](https://learn.microsoft.com/en-us/windows/win32/api/dxgi/nf-dxgi-idxgiswapchain-present) 和 [ResizeBuffers](https://learn.microsoft.com/en-us/windows/win32/api/dxgi/nf-dxgi-idxgiswapchain-resizebuffers) 说明。
 
-v109 的桥接代码每线程只支持一个窗口，设备丢失时报告错误并退出。公开图形模块、可复用资源接口和设备恢复仍待设计。[验收命令](../bootstrap/README.md#windows-v109-d3d11) · [硬件与 WARP 记录](../bootstrap/results/2027-01-01-windows-x64-v109-d3d11.json)
+v109 的桥接代码每线程只支持一个窗口，设备丢失时报告错误并退出。[验收命令](../bootstrap/README.md#windows-v109-d3d11) · [硬件与 WARP 记录](../bootstrap/results/2027-01-01-windows-x64-v109-d3d11.json)
+
+## XFrame 图形资源
+
+按 [ADR 0010](adr/0010-xframe.md)，v110 的可复用 GPU 接口、示例和测试在独立的 XFrame 仓库中。普通程序和上面的三角形示例可以单独构建。框架内的示例用相对导入和 `--link` 保持 v108 兼容。v111.1 起，外部项目可执行 `xtsc add ../xframe`，再通过 `import * as gpu from "xframe/gpu";` 导入公开模块。编译器读取[包清单](packages.md#xframe-和原生链接)并按需链接原生后端。
+
+在 **XFrame 仓库根目录** 运行以下命令。单击灯塔岛窗口切换昼夜，Esc 退出。加 `-Warp` 指定软件设备。
+
+```powershell
+./build.ps1 test
+./build.ps1 run -Example island
+```
+
+XFrame 的 `src/gpu.xts` 提供顶点缓冲区、HLSL 着色器、RGBA8 纹理和深度测试。接口约定见该仓库的 `docs/gpu.md`。使用 `tests/verify_gpu.py` 可在同一自举包的 stage2 和 stage3 上检查硬件与 WARP，原始记录位于 `tests/results/2027-01-01-windows-x64-gpu.json`。设备丢失后的自动恢复尚未提供。
+
+## XFrame 批量绘制
+
+在 XFrame 仓库运行 `./build.ps1 run -Example tiles`。单击切换 GPU 实例化、逐个绘制与 CPU 合批，Esc 退出。示例使用 `gpu.createQuadBatch`、`gpu.createTexturedShader` 和 `gpu.fillInstances`，一张纹理驱动 2,560 个方块。也可以传入自定义网格和着色器。
+
+v111 的独立基准使用 1024 × 1024 的规则网格，在 1 到 16,384 个对象下对照三条路径。先在硬件和 WARP 上逐像素回读并核对绘制次数、顶点数与上传量，再在硬件上单独计时。CPU 准备、提交与 GPU 时间戳区间分别报告。动态更新和静态常驻数据分开比较。完整基准同时检查整程序与分模块的 XTS 内存分配，使用 [v108-r1](../bootstrap/README.md#windows-v108-r1)。
+
+```powershell
+# 在与 xtsc 平级的 XFrame 仓库中运行
+$bundle = (Resolve-Path ..\xtsc\dist\xtsc-windows-x64-v108-r1).Path
+py -3 -B bench/batches.py --bundle $bundle --measure --runs 5 --visible --sanitize --output build/batches.json
+py -3 -B bench/samples.py build/batches.json
+```
+
+在 Ryzen 9 9955HX 和 RTX 5070 Ti Laptop GPU 上，两批各 9,000 个样本。16,384 个动态方块使用实例化时，CPU 准备与提交的合计中位数分别为 279 和 328 微秒，较逐个绘制减少 72% 和 68%。静态方块复用已上传的网格时，合批的 GPU 区间更短。这里的计时排除了显示和等待，不能用来推算应用帧率。
+
+在 v108-r1 上，同一组矩阵的回调填充与手写循环配对耗时相差约 1% 到 3%。分模块构建下，以直接填写记录字段替代逐项调用数学构造函数，16,384 个对象的填充时间减少约 32% 到 39%。整程序构建下两种写法接近。原始方法、P95 和样本见 XFrame 的 `docs/batches.md`。与 Godot 的现有对照仅涵盖 [CPU 工作负载](performance-v108-1.md)，MultiMesh 渲染对照另行验收。
+
+## 跨模块构造成本
+
+**可以保留 `math.scaling(math.vec3(...))` 和 `math.vec4(...)` 的写法。** 从 v111.1 起，分模块 Release 编译可把小型、纯数值或布尔记录的简单构造函数放到调用方供 Clang 内联。该优化也适用于用户包。Debug、取函数地址和导出 ABI 保留原入口。
+
+复测使用 XFrame 原有的 `bench/fill.xts`，统一标准库路径、运行库和 Clang。每种构建轮换执行 10 个进程，每种规模有 1,200 组配对样本。表中是 16,384 个实例的 CPU 时间，单位为微秒。每次填充后校验矩阵字节，计时段内没有 GPU 指令或回读。
+
+| 构建 | 构造函数中位数 | 构造函数 P95 | 直接填字段中位数 | 同一轮字段耗时 / 构造耗时的中位数 |
+| --- | ---: | ---: | ---: | ---: |
+| v108-r1 分模块 | 497.70 | 608.30 | 338.80 | 0.6802 |
+| v111.1 分模块 | 323.45 | 384.80 | 321.60 | 1.0024 |
+| 两版整程序，EXE 相同 | 252.10 | 283.10 | 252.65 | 1.0023 |
+
+分模块下，构造函数写法的中位数缩短了约 35%。在 XFrame 的 `bench/compare_fill.py` 上独立复测，相同的三份程序得到 397.60 → 212.50 微秒，直接写字段为 212.70 微秒。两轮绝对耗时有波动，新版的字段与构造配对比值分别为 1.0024 和 0.9981。两轮分模块仍分别比整程序多用约 71 和 38 微秒，跨模块回调等成本需要单独测量。这些数字只描述矩阵填充，不能外推为整帧或 GPU 加速。[编译器专项及复现](../bootstrap/README.md#windows-v1111) · [本机记录](../bootstrap/results/2027-01-01-windows-x64-v111-1.json)

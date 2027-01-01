@@ -17,7 +17,7 @@ export fn emptyNativeEnvironment(): NativeEnvironment {
 export type Options = {
   input: Bytes; output: Bytes; compiler: Bytes; stdPath: Bytes; runtime: Bytes;
   xcrunClang: Bytes; nativeEnvironment: NativeEnvironment;
-  release: boolean; kind: i32; check: boolean; explain: boolean; noGc: boolean; noAlloc: boolean; json: boolean; launch: boolean;
+  release: boolean; kind: i32; deps: boolean; locked: boolean; check: boolean; explain: boolean; noGc: boolean; noAlloc: boolean; json: boolean; launch: boolean;
   completion: Bytes; definition: Bytes;
   cacheDir: Bytes; noCache: boolean; verbose: boolean; incremental: boolean; metrics: boolean;
   links: Ptr<Ptr<u8>>; linkCount: usize;

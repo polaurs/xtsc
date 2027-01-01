@@ -96,6 +96,18 @@ On Windows x64 with the v108 compiler, run the [D3D11 triangle](docs/graphics.md
 
 The Windows compiler defaults to whole-program compilation. Use `--incremental` to compile executables and DLLs by module. Add `--cache-dir` to reuse unchanged modules. The [portable Windows build](bootstrap/README.md#windows-分模块构建) links cached executables directly with LLD when the bundled toolchain matches and there are no extra link inputs. The compiler looks for Clang in the order `--cc`, `XTSC_CC`, bundled LLVM-MinGW, then `PATH`. The portable build needs no system-wide Clang installation. See [Windows bootstrap and runtime coverage](bootstrap/README.md#windows-x64) for details.
 
+### Local XTS packages
+
+The [Windows v111.1 bootstrap build](bootstrap/README.md#windows-v1111) resolves local packages from `xts.json`. The [example application](examples/packages/demo/main.xts) imports `geometry/point` from a sibling library and prints `42`. From the repository root, run
+
+```powershell
+$xtsc = (Resolve-Path .\dist\xtsc-windows-x64-v111-1\stage2\xtsc.exe).Path
+& $xtsc deps examples/packages/demo/main.xts --json
+& $xtsc run examples/packages/demo/main.xts --release --incremental --locked
+```
+
+In your own project, use `xtsc add ../geometry`, then `xtsc lock`. Use `xtsc lock --check` in CI to verify all direct and transitive paths and versions. Local sources remain editable. Use `xtsc remove geometry` to remove the declaration. See the [package guide](docs/packages.md) for public entry points, target-specific native inputs and the XFrame example.
+
 ### macOS arm64
 
 On macOS arm64 with the [bootstrap toolchain](bootstrap/README.md#离线自编与复用-stage2), build a local bundle in a fresh directory on first setup. If you already have a verified bundle, point `xtsc` at its `stage2/xtsc`.

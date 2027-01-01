@@ -1,0 +1,90 @@
+// A successful lookup owns a canonical, NUL-terminated UTF-8 file name.
+import { Bytes, emptyBytes, byteAt, appendByte, appendAscii } from "./buffer.xts";
+import { validUTF8 } from "./lexer.xts";
+import { free, memcmp, strlen } from "./platform.xts";
+import { isRegularFile, realpath } from "./host.xts";
+import { isWindows } from "./target.xts";
+
+export fn canonicalFile(path: Ptr<u8>): Bytes {
+  unsafe(() => {
+    if (!isRegularFile(path)) { return emptyBytes(); }
+    const resolved = realpath(path, nullPtr());
+    if (ptrIsNull(resolved)) { return emptyBytes(); }
+    const bytes: Bytes = { data: resolved, length: strlen(resolved), capacity: 0 };
+    if (validUTF8(bytes)) { return bytes; }
+    free(resolved);
+    return emptyBytes();
+  });
+}
+
+export fn pathSeparator(byte: u8): boolean {
+  return byte == 47 || (byte == 92 && isWindows());
+}
+
+export fn filenameStart(path: Bytes, end: usize): usize {
+  unsafe(() => {
+    let start = end;
+    while (start > 0 && !pathSeparator(byteAt(path, start - 1))) { start--; }
+    return start;
+  });
+}
+
+export fn appendRange(buffer: Bytes, source: Bytes, start: usize, end: usize): Bytes {
+  unsafe(() => {
+    let result = buffer;
+    for (let index = start; index < end; index++) { result = appendByte(result, byteAt(source, index)); }
+    return result;
+  });
+}
+
+export fn part(source: Bytes, start: usize, end: usize): Bytes {
+  unsafe(() => {
+    if (start == end) { return emptyBytes(); }
+    return { data: ptrOffset(source.data, start), length: end - start, capacity: 0 };
+  });
+}
+
+fn resolve(path: Bytes): Bytes {
+  unsafe(() => {
+    const candidate = appendByte(path, 0);
+    const result = canonicalFile(candidate.data);
+    free(candidate.data);
+    return result;
+  });
+}
+
+fn findManifest(entry: Bytes, stop: usize): Bytes {
+  unsafe(() => {
+    let end = filenameStart(entry, entry.length);
+    while (end > stop) {
+      const path = resolve(appendAscii(appendRange(emptyBytes(), entry, 0, end), "xts.json"));
+      if (path.length != 0) { return path; }
+      end = filenameStart(entry, end - 1);
+    }
+    return emptyBytes();
+  });
+}
+
+export fn nearestManifest(entry: Bytes): Bytes {
+  unsafe(() => { return findManifest(entry, 0); });
+}
+
+export fn packageFile(manifest: Bytes, file: Bytes, dependency: boolean): Bytes {
+  unsafe(() => {
+    const folder = appendRange(emptyBytes(), manifest, 0, filenameStart(manifest, manifest.length));
+    let path = appendRange(folder, file, 0, file.length);
+    if (dependency) { path = appendAscii(path, "/xts.json"); }
+    return resolve(path);
+  });
+}
+
+export fn insidePackage(manifest: Bytes, path: Bytes): boolean {
+  unsafe(() => {
+    const end = filenameStart(manifest, manifest.length);
+    if (path.length <= end || memcmp(path.data, manifest.data, end) != 0) { return false; }
+    // A vendored child with its own manifest has its own public boundary.
+    const child = findManifest(path, end);
+    free(child.data);
+    return child.length == 0;
+  });
+}

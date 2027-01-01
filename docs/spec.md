@@ -1,6 +1,6 @@
 # XTS v0.1 技术规格
 
-**状态** macOS arm64 与 Windows x64 已本机自举，正式发布待验收 · 2026-12-13
+**状态** macOS arm64 与 Windows x64 已本机自举，正式发布待验收 · 2027-01-01
 
 XTS 编译器已能从 `.xts` 模块经静态检查生成 C11，再交由 Clang 生成原生产物。macOS arm64 和 Windows x64 均使用各自的固定 Rust seed，两个宿主也可从各自已验证的 stage2 重建。`.xts` 统一承载实现和原生声明。当前验收与后续推进见[项目状态](status.md)。
 
@@ -18,7 +18,7 @@ XTS 的原生语义由本规格定义。语言特性以 `.xts` 程序在 `xtsc` 
 | v0.1 原生互操作 | 宿主指针和内联汇编、静态归档 `.a`、动态加载 `.dylib`。 |
 | v0.1 npm 兼容 | 显式适配器、常驻 Node.js 子进程、CJS、ESM 和与目标匹配的 Node-API `.node`。 |
 | 轻量 FaaS（设计中，尚未实现） | 先验证受信原生调用的上下文、挂起与清理，后续再验收共享调度和隔离。见 [FaaS 隔离 ADR](adr/0002-faas-runtime-isolation.md)。 |
-| Windows x64 | LLVM-MinGW UCRT 宿主，支持整程序缓存、分模块增量构建、`.exe`、`.obj`、`.dll` 与 C ABI 导出。默认使用固定 seed 离线恢复，`.lib` 待验收。[Windows 自举](../bootstrap/README.md#windows-离线恢复) |
+| Windows x64 | LLVM-MinGW UCRT 宿主，支持整程序缓存、分模块增量构建、`.exe`、`.obj`、`.dll` 与 C ABI 导出。已验证通过包清单使用 `.lib` 和 `.a` 静态归档，DLL 导入库发布待验收。默认使用固定 seed 离线恢复。[Windows 自举](../bootstrap/README.md#windows-离线恢复) |
 | 后续平台 | Linux `.so` 由目标宿主工具链与测试环境验收。 |
 | 后续高级抽象 | 扩展引用类字段类型、动态接口分派和闭包，按需链接托管运行库。 |
 
@@ -49,8 +49,10 @@ NodeNext 的 ESM → CommonJS 具名与 namespace 导入保留合成命名空间
 - 同名函数通过不同的参数个数或参数类型重载。调用先匹配参数个数，再按每个实参比较匹配程度，精确类型优于现有隐式转换。若多个候选中有唯一候选在所有参数位置均不劣于其他候选，且对每个其他候选至少有一处更优，即选定该签名。其他多解情形报告歧义并列出候选。返回类型只用于检查调用结果。未标注的整数形式字面量以 `number` 参与匹配。
 - 普通导入可见同名函数中标记 `export` 的重载。`--emit=decl` 为每个导出的实现生成一条原生声明。同名的多个 XTS 实现使用带参数签名后缀的链接符号，新增首个重载时需要同步更新对应二进制和声明。多个 `declare fn` 重载可通过 `from` 绑定各自的原生符号，选定原生重载后按原生调用规则检查 `unsafe`。
 - 编译入口和相对导入只读取 `.xts` 源文件。无扩展名的 `foo` 依次查找 `foo.xts` 和 `foo/index.xts`。显式路径必须使用 `.xts` 扩展名。
-- `--emit=decl` 生成导出实现的原生 ABI 声明及签名所需的记录布局，无法跨 ABI 的签名会报错。默认输出 `<输入名>.d.xts`，也可用 `-o` 指定其他 `.xts` 路径。生成文件使用普通 `.xts` 语义，调用方通过相对导入读取声明，并链接对应的原生产物。包名、版本、依赖、目标平台和链接参数属于独立的包清单，当前包系统尚待实现。
-- 原生模块使用可静态解析的相对 ESM 导入和编译器内建模块。导出限于函数、类型和编译期常量。npm 入口通过适配器显式绑定，由 Node.js 解析包内依赖。
+- `--emit=decl` 生成导出实现的原生 ABI 声明及签名所需的记录布局，无法跨 ABI 的签名会报错。默认输出 `<输入名>.d.xts`，也可用 `-o` 指定其他 `.xts` 路径。生成文件使用普通 `.xts` 语义，调用方导入声明并链接对应的原生产物。
+- 原生模块使用可静态解析的相对导入、编译器内建模块和[本地依赖包](packages.md)。导出限于函数、类型和编译期常量。npm 入口通过适配器显式绑定，由 Node.js 解析包内依赖。
+- 自举驱动从入口文件向上查找最近的 `xts.json`。包名区分大小写，标准模块名保留。按名称访问自身或直接依赖时，`pkg` 与 `pkg/path` 分别精确匹配 `exports` 的 `.` 和 `./path`。相对导入限于所属包，不能进入嵌套包。每条依赖路径相对于声明它的清单，同名包须指向同一目录。显式版本必须精确匹配。
+- 普通编译按条件选择后的导入解析包。通过包名导入时，`native` 按当前目标和实际加载的模块选取包内文件与系统库。`xtsc deps` 显示本次的解析和链接计划。`xtsc lock` 记录全部声明的依赖及传递依赖，`--locked` 要求 `xts.lock` 与解析结果一致。锁定范围为名称、相对路径、版本和依赖关系，源码仍可修改。
 - 标准库根命名空间 `std` 默认可用，`std.println(1)` 和 `std.json.parse("{}")` 无需导入。裸函数名仍需导入。支持 `import { collect, fs, json, res } from "std"`，保留 `import * as std from "std"`、`import * as lib from "std"` 和独立模块导入。见[标准库入口与大小写](#标准库入口与大小写)。
 - `std` 还导出 `abs`、`min`、`max`、`floor`、`ceil`、`round`、`trunc`、`sqrt`、`cbrt`、`pow`、`exp`、`log`、`log2`、`log10`、`sin`、`cos`、`tan`、`asin`、`acos`、`atan`、`atan2`、`hypot` 和 `fmod`，浮点函数沿用宿主 C 数学库的非有限值、定义域和舍入行为。`abs` 有 `number` 与 `i32` 重载，`i32` 的最小值 `-2147483648` 触发语言级整数溢出 trap，不调用 C 的未定义行为。相对模块也支持命名空间导入。可通过 `alias.function(...)` 调用导出的函数，通过 `alias.Type` 引用导出的类型，也可直接具名导入。标准库导入进入静态依赖图。基础运算、模板插值和基本类型的 `.toString()` 属于语言语义。
 - `time` 提供 `unixMillis`、`monotonicNanos`、`utcFromUnixSeconds`、`utcFromUnixMillis`、`unixSecondsFromUtc`、`utcIso` 和 `formatUtc`。`unixSecondsFromUtc` 用 `UnixSecondsResult` 返回成功秒值或 1 到 5 的稳定字段错误码，多个字段同时非法时按 `1 > 5 > 2 > 3 > 4` 选择代码。`utcIso` 对 9999 年以后的扩展年份添加 ISO 8601 正号。格式化函数信任调用方提供的 `DateTime` 字段。`DateTime` 是用于注解和记录字段的类型，通过 UTC 工厂构造，不能作为函数直接调用。`std`、`time`、`os`、`fs` 的函数只在当前 XTS 编译单元内使用。
@@ -58,7 +60,7 @@ NodeNext 的 ESM → CommonJS 具名与 namespace 导入保留合成命名空间
 - 目录与文件系统变更沿用同一错误表，并新增 9 已存在、10 目录非空、11 跨设备重命名。`listDirectory(path: Slice<u8>, destination: Ptr<u8>, capacity: usize): DirEntryListResult` 以单个 `0x00` 分隔完整条目名，跳过 `.` 和 `..`，顺序为宿主目录顺序且不排序。POSIX 文件名不能包含 NUL，因此含换行或任意其他非 NUL 字节的名称都能无歧义恢复。条目要么完整写入，要么不写，`truncated` 表示至少还有一个条目放不下，成功结果同时返回 `bytesWritten` 与 `entryCount`。目标参数使用指针加容量，调用方必须在 `unsafe` 中承担可写存储与生存期责任；这是固定数组到 `MutSlice<T>` 的安全构造落实前的显式边界。`makeDirectory` 只创建一级目录，权限为 `0777` 经进程 umask 过滤；`removeFile` 先以 `O_DIRECTORY|O_CLOEXEC` 固定父目录，再对最终组件执行 `fstatat(AT_SYMLINK_NOFOLLOW)` 和 `unlinkat`，因此父路径符号链接在操作期间改向不会把删除重定向到另一个目录。它接受普通文件和任意目标的符号链接，目录及以 `/` 结尾的路径返回 4；最终名字仍受同目录内名字替换竞态影响，因为 Darwin 没有按 descriptor 删除名字的操作。`removeDirectory` 只删除空目录，否则返回 10；`renamePath` 在同一文件系统内原子替换目标，跨设备返回 11。Darwin arm64 按原生目录项布局读取名称长度与偏移，Windows 使用独立的 Win32 实现。查询条目属性见[文件元数据](#文件元数据)。不提供追加、流式或偏移读写、递归删除、元数据修改、符号链接创建或父目录同步；目标写入会改变 inode，不保留所有者、ACL、扩展属性或时间戳。
 - `fs.readFileInto(path, destination: Ptr<u8>, capacity: usize)` 在 `unsafe` 中读取到调用方保证有效的存储。空指针仅与零容量组合，违规时返回码 1。`fs.writeFile(path, data, length)` 原子发布 `data` 的前 `length` 字节。`length` 大于切片长度时返回码 1，磁盘文件保持原样。零长度写入发布一个空文件。
 - 进程执行接口属于 `os`。`runCommand(tokens: Slice<u8>): ProcessResult` 和 `runCommandCapture(tokens: Slice<u8>, output: Ptr<u8>, capacity: usize): ProcessCaptureResult` 接受以 NUL 分隔的 UTF-8 argv 字节切片，空段被忽略，不经过 shell 解析。参数在调用期间复制到固定栈存储，最多 16 个非空参数，复制内容与各自终止符合计最多 512 字节。超限返回码 6，空参数列表返回码 1，程序不存在返回码 2，权限拒绝返回码 3，其余启动、管道、读取或等待失败返回码 7。普通退出返回 0 到 255，信号退出返回 `128 + signal`。两个调用都阻塞到子进程结束，子进程继承标准输入、标准输出、标准错误、环境变量和当前工作目录。`runCommandCapture` 只把标准输出重定向到管道，调用方存储由指针和容量描述，NULL 只允许与零容量组合。达到容量后实现仍继续排空管道，`truncated` 表示丢弃过输出。当前实现只在 macOS arm64 验收，使用 `posix_spawnp`、`pipe`、`read` 和 `waitpid`，不提供 shell 展开、超时、进程组、信号转发、异步等待、独立标准错误捕获或显式环境覆盖。
-- XTS 的静态导入图必须是有向无环图。函数和类型导入都计入该图，直接自导入和间接循环均在模块加载时报告编译错误。包系统实现后，XTS 包依赖图遵循同一规则。同一模块内的函数可以递归或相互递归。
+- XTS 的静态导入图必须是有向无环图。函数和类型导入都计入该图，直接自导入和间接循环均在模块加载时报告编译错误。包依赖图同样禁止成环，即使涉及不同的公开入口。普通编译检查实际引用的包依赖，锁定时检查全部声明。同一模块内的函数可以递归或相互递归。
 - 自举编译器支持具名引用类、`new`、单个构造器和直接实例方法。类按声明区分。每次构造独立实例，复制绑定、传参和返回共享同一实例。经 `const` 绑定的实例仍可更新其可写字段。字段支持 `string`、`boolean`、`number`、固定宽度或原生整数，以及叶子全部为数值或布尔值的具名记录。v21 的字符串字段保存不可变文本：动态名字可以跨构造函数和方法返回，别名对字段的重新赋值可见，先前读出的字符串仍保留原值。C 调用者借用的文本在保存到字段时获得足够长的存储寿命。记录继续按值复制。类实例的直接相等比较、继承、接口转换、类引用字段与自动克隆留待后续。装饰器仍会收到解析诊断。[类的别名示例](../examples/Counter.xts) · [字符串字段示例](../examples/Player.xts) · [具名组合 ADR](adr/0004-composition.md)
 - 类的具名记录字段按声明类型内联，支持多层嵌套。整体赋值和读取都按值复制。通过实例别名写入 `player.position.x` 会直接更新同一玩家。构造器须先整体初始化记录字段，再读写子字段。`readonly position: Point` 限制重新绑定整个坐标，嵌套字段的写权限由该字段自身决定。类内字段或其子字段禁止取原生地址。JSON 保留具名层次，C ABI 可传递受支持的记录，类对象布局属于编译器内部。[可运行示例](../examples/player-position.xts)
 - 构造实参自左向右各求值一次，字段初始化器按声明顺序执行，随后进入构造器体。构造器开头用直接的 `this.field = ...` 写入剩余必填字段，右侧可读取已经初始化的字段。所有字段就绪后才允许普通语句和传出 `this`。类的 `readonly` 字段可通过声明初始化器或构造器直接赋值初始化一次。之后的赋值、自增、自减和 `addressOf` 会报告 `readonly_field_assignment`，经实例别名访问时遵循同一规则。省略构造器时，所有字段需要声明初始化器。空类可直接 `new`。

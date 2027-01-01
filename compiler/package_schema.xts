@@ -1,0 +1,195 @@
+import * as std from "std";
+import { Bytes, byteAt, matches } from "./buffer.xts";
+import { Manifest, item, member, lookup, readManifest } from "./manifest.xts";
+import { part } from "./module_files.xts";
+import { namespaceIndex } from "./standard.xts";
+import { isWindows, isLinux } from "./target.xts";
+
+fn lower(c: u8): boolean { return c >= 97 && c <= 122; }
+fn digit(c: u8): boolean { return c >= 48 && c <= 57; }
+
+export fn packageName(text: Bytes): boolean {
+  unsafe(() => {
+    if (text.length == 0 || !lower(byteAt(text, 0)) || matches(text, "std") || matches(text, "result")
+    || namespaceIndex(text) != 0) { return false; }
+    for (let i: usize = 1; i < text.length; i++) {
+      const c = byteAt(text, i);
+      if (!lower(c) && !digit(c) && c != 45 && c != 95) { return false; }
+    }
+    return true;
+  });
+}
+
+// Versions are exact labels. In particular, ranges never silently become pins.
+fn label(text: Bytes): boolean {
+  unsafe(() => {
+    for (let i: usize = 0; i < text.length; i++) {
+      const c = byteAt(text, i);
+      if (lower(c) || digit(c) || (c >= 65 && c <= 90)) { continue; }
+      if (i == 0 || (c != 43 && c != 45 && c != 46 && c != 95)) { return false; }
+    }
+    return text.length != 0;
+  });
+}
+
+export fn subpath(text: Bytes, start: usize): boolean {
+  unsafe(() => {
+    if (start >= text.length) { return false; }
+    let segment = start;
+    for (let i = start; i <= text.length; i++) {
+      if (i == text.length || byteAt(text, i) == 47) {
+        const name = part(text, segment, i);
+        if (name.length == 0 || matches(name, ".") || matches(name, "..")) { return false; }
+        segment = i + 1;
+      } else if (byteAt(text, i) == 92 || byteAt(text, i) == 58 || byteAt(text, i) < 32) { return false; }
+    }
+    return true;
+  });
+}
+
+fn local(text: Bytes): boolean {
+  unsafe(() => {
+    return text.length > 2 && byteAt(text, 0) == 46 && byteAt(text, 1) == 47 && subpath(text, 2);
+  });
+}
+
+fn modulePath(text: Bytes): boolean {
+  unsafe(() => { return local(text) && text.length > 6 && matches(part(text, text.length - 4, text.length), ".xts"); });
+}
+
+export fn dependencyPath(text: Bytes): boolean {
+  unsafe(() => {
+    if (text.length == 0 || byteAt(text, 0) == 47) { return false; }
+    for (let i: usize = 0; i < text.length; i++) {
+      const c = byteAt(text, i);
+      if (c < 32 || c == 92 || c == 58) { return false; }
+    }
+    return true;
+  });
+}
+
+export fn library(text: Bytes): boolean {
+  unsafe(() => { return text.length > 4 && matches(part(text, 0, 4), "lib:"); });
+}
+
+fn nativeInput(text: Bytes): boolean {
+  unsafe(() => {
+    if (library(text)) { return label(part(text, 4, text.length)); }
+    return local(text) && nativeFile(text);
+  });
+}
+
+export fn nativeFile(text: Bytes): boolean {
+  unsafe(() => {
+    let start = text.length;
+    while (start > 0 && byteAt(text, start - 1) != 46) { start--; }
+    const ext = part(text, start, text.length);
+    return matches(ext, "c") || matches(ext, "o") || matches(ext, "a") || matches(ext, "obj") || matches(ext, "lib");
+  });
+}
+
+fn nativeTarget(): string {
+  if (isWindows()) { return "windows"; }
+  if (isLinux()) { return "linux"; }
+  return "macos";
+}
+
+export fn printNativeTarget(): void { std.print(nativeTarget()); }
+
+export fn nativeRulesFor(doc: Manifest, native: usize): usize {
+  unsafe(() => { return member(doc, native, nativeTarget()); });
+}
+
+fn invalid(input: Manifest, index: usize, message: i32): Manifest {
+  unsafe(() => {
+    let doc = input;
+    doc.cursor = item(doc, index).offset;
+    doc.error = message;
+    return doc;
+  });
+}
+
+fn nativeRules(doc: Manifest, section: usize): Manifest {
+  unsafe(() => {
+    for (let os = section + 1; os < item(doc, section).next; os = item(doc, os).next) {
+      const target = item(doc, os);
+      if (target.kind != 123 || (!matches(target.key, "windows") && !matches(target.key, "linux") && !matches(target.key, "macos"))) {
+        return invalid(doc, os, 4);
+      }
+      for (let i = os + 1; i < target.next; i = item(doc, i).next) {
+        const rule = item(doc, i);
+        if (!modulePath(rule.key) || rule.kind != 91 || rule.next == i + 1) {
+          return invalid(doc, i, 5);
+        }
+        for (let j = i + 1; j < rule.next; j = item(doc, j).next) {
+          if (!nativeInput(item(doc, j).value)) {
+            return invalid(doc, j, 6);
+          }
+        }
+      }
+    }
+    return doc;
+  });
+}
+
+// A short path and an object without a version have identical semantics.
+export type Dependency = { path: Bytes; version: Bytes; };
+export fn declaredDependency(doc: Manifest, index: usize): Dependency {
+  unsafe(() => {
+    let path = item(doc, index).value;
+    if (item(doc, index).kind == 123) { path = item(doc, member(doc, index, "path")).value; }
+    return { path: path, version: item(doc, member(doc, index, "version")).value };
+  });
+}
+
+fn dependency(doc: Manifest, index: usize): Manifest {
+  unsafe(() => {
+    const dep = item(doc, index);
+    if (!packageName(dep.key)) { return invalid(doc, index, 7); }
+    if (dep.kind == 123) {
+      for (let i = index + 1; i < dep.next; i = item(doc, i).next) {
+        const field = item(doc, i);
+        if (matches(field.key, "version") && label(field.value)) { continue; }
+        if (matches(field.key, "path") && dependencyPath(field.value)) { continue; }
+        return invalid(doc, i, 8);
+      }
+      if (member(doc, index, "path") != 0) { return doc; }
+    } else if (dependencyPath(dep.value)) { return doc; }
+    return invalid(doc, index, 9);
+  });
+}
+
+export fn packageManifest(path: Bytes): Manifest {
+  unsafe(() => {
+    let doc = readManifest(path, false);
+    if (doc.error != 0) { return doc; }
+    for (let i: usize = 1; i < doc.count; i = item(doc, i).next) {
+      const field = item(doc, i);
+      if (matches(field.key, "name")) {
+        if (!packageName(field.value)) { return invalid(doc, i, 10); }
+      } else if (matches(field.key, "version")) {
+        if (!label(field.value)) { return invalid(doc, i, 11); }
+      } else if (field.kind != 123) { return invalid(doc, i, 12); }
+      else if (matches(field.key, "dependencies")) {
+        for (let j = i + 1; j < field.next; j = item(doc, j).next) {
+          doc = dependency(doc, j);
+          if (doc.error != 0) { return doc; }
+        }
+      } else if (matches(field.key, "exports")) {
+        for (let j = i + 1; j < field.next; j = item(doc, j).next) {
+          const entry = item(doc, j);
+          if ((!matches(entry.key, ".") && !local(entry.key)) || !modulePath(entry.value)) {
+            return invalid(doc, j, 13);
+          }
+        }
+      } else if (matches(field.key, "native")) {
+        doc = nativeRules(doc, i);
+        if (doc.error != 0) { return doc; }
+      } else { return invalid(doc, i, 14); }
+    }
+    const own = item(doc, member(doc, 0, "name")).value;
+    const self = lookup(doc, member(doc, 0, "dependencies"), own);
+    if (self != 0) { return invalid(doc, self, 23); }
+    return doc;
+  });
+}

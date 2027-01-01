@@ -1,0 +1,166 @@
+// xts.lock is a portable resolution snapshot, independent of the entry,
+// profile and module traversal order. Local source files stay editable.
+import * as std from "std";
+import { Bytes, emptyBytes, byteAt, appendAscii, matches } from "./buffer.xts";
+import { cBytes, manifestError } from "./loader.xts";
+import { Package, Packages, packageAt, openManifest, disposePackages, resolveAllPackages } from "./packages.xts";
+import { item, member, readManifest, disposeManifest, same } from "./manifest.xts";
+import { declaredDependency } from "./package_schema.xts";
+import { canonicalFile, filenameStart, appendRange } from "./module_files.xts";
+import { quoted, projectLock, redirected } from "./package_edit.xts";
+import { ascii, terminate, disposeBytes } from "./driver_bytes.xts";
+import { unlockDirectory } from "./driver_posix.xts";
+import { report } from "./driver_common.xts";
+import { createNewFile } from "./init.xts";
+import { writeFile } from "./format_io.xts";
+import { free, calloc, memcmp, exit } from "./platform.xts";
+
+type Key = { name: Bytes; index: usize; };
+
+fn insert(keys: Ptr<Key>, count: usize, name: Bytes, index: usize): void {
+  unsafe(() => {
+    let at = count;
+    while (at != 0) {
+      const previous = ptrRead(ptrOffset(keys, at - 1));
+      let length = previous.name.length;
+      if (name.length < length) { length = name.length; }
+      const order = memcmp(previous.name.data, name.data, length);
+      if (order < 0 || (order == 0 && previous.name.length <= name.length)) { break; }
+      ptrWrite(ptrOffset(keys, at), previous);
+      at--;
+    }
+    const key: Key = { name: name, index: index };
+    ptrWrite(ptrOffset(keys, at), key);
+  });
+}
+
+fn record(buffer: Bytes, pkg: Package, keys: Ptr<Key>): Bytes {
+  unsafe(() => {
+    let out = appendAscii(buffer, "    { \"name\": ");
+    if (pkg.name.length == 0) { out = appendAscii(out, "\"$root\""); }
+    else { out = quoted(out, pkg.name); }
+    if (pkg.version.length != 0) { out = quoted(appendAscii(out, ", \"version\": "), pkg.version); }
+    out = appendAscii(out, ", \"dependencies\": {");
+    let count: usize = 0;
+    if (pkg.dependencies != 0) {
+      for (let i = pkg.dependencies + 1; i < item(pkg.doc, pkg.dependencies).next; i = item(pkg.doc, i).next) {
+        insert(keys, count, item(pkg.doc, i).key, i);
+        count++;
+      }
+    }
+    for (let i: usize = 0; i < count; i++) {
+      const key = ptrRead(ptrOffset(keys, i));
+      if (i != 0) { out = appendAscii(out, ", "); }
+      out = quoted(out, key.name);
+      out = quoted(appendAscii(out, ": "), declaredDependency(pkg.doc, key.index).path);
+    }
+    return appendAscii(out, "} }");
+  });
+}
+
+fn snapshot(set: Ptr<Packages>): Bytes {
+  unsafe(() => {
+    const count = ptrRead(set).count;
+    // One name resolves to one package. The same array can hold each
+    // package's sorted direct dependencies after the package list.
+    const key: Key = { name: emptyBytes(), index: 0 };
+    const keys = calloc(2 * count, sizeOf(key)) as Ptr<Key>;
+    if (ptrIsNull(keys)) { exit(70); }
+    for (let i: usize = 2; i <= count; i++) {
+      insert(keys, i - 2, packageAt(set, i).name, i);
+    }
+    const scratch = ptrOffset(keys, count);
+    let out = appendAscii(emptyBytes(), "{\n  \"format\": \"xts-local-1\",\n  \"packages\": [\n");
+    out = record(out, packageAt(set, 1), scratch);
+    for (let i: usize = 0; i + 1 < count; i++) {
+      const pkg = packageAt(set, ptrRead(ptrOffset(keys, i)).index);
+      out = record(appendAscii(out, ",\n"), pkg, scratch);
+    }
+    free(keys as Ptr<u8>);
+    return appendAscii(out, "\n  ]\n}\n");
+  });
+}
+
+fn equivalent(actual: Bytes, expected: Bytes): boolean {
+  unsafe(() => {
+    // Git can check an LF file out as CRLF.
+    let j: usize = 0;
+    for (let i: usize = 0; i < expected.length; i++) {
+      if (byteAt(expected, i) == 10 && j < actual.length && byteAt(actual, j) == 13) { j++; }
+      if (j >= actual.length || byteAt(actual, j) != byteAt(expected, i)) { return false; }
+      j++;
+    }
+    return j == actual.length;
+  });
+}
+
+fn publish(path: Bytes, text: Bytes, check: boolean): i32 {
+  unsafe(() => {
+    const old = canonicalFile(path.data);
+    if (old.length == 0) {
+      if (check) { return report(path, "missing_lock", "run xtsc lock in the project directory"); }
+      if (createNewFile(path.data, text)) { return 0; }
+    } else {
+      const doc = readManifest(old, false);
+      const current = equivalent(doc.source, text);
+      const replace = doc.error == 0 && same(path, old) && matches(item(doc, member(doc, 0, "format")).value, "xts-local-1");
+      disposeManifest(doc);
+      if (current) { return 0; }
+      if (check) { return report(path, "stale_lock", "dependencies changed or xts.lock was edited; run xtsc lock"); }
+      if (!replace) { return report(path, "invalid_lock", "refusing to replace an unrecognized or redirected xts.lock"); }
+      if (writeFile(path.data, text)) { return 0; }
+    }
+    return report(path, "lock_write", "cannot publish xts.lock");
+  });
+}
+
+fn processLock(set: Ptr<Packages>, check: boolean): i32 {
+  unsafe(() => {
+    if (ptrIsNull(set)) { return report(emptyBytes(), "missing_manifest", "a project with xts.json is required"); }
+    if (!resolveAllPackages(set)) { manifestError(set); return 1; }
+    const file = packageAt(set, 1).doc.path;
+    const base = appendRange(emptyBytes(), file, 0, filenameStart(file, file.length));
+    const path = terminate(appendAscii(base, "xts.lock"));
+    const text = snapshot(set);
+    const status = publish(path, text, check);
+    disposeBytes(path);
+    disposeBytes(text);
+    return status;
+  });
+}
+
+export fn checkLock(set: Ptr<Packages>): i32 {
+  unsafe(() => { return processLock(set, true); });
+}
+
+export fn runLockCommand(): i32 {
+  unsafe(() => {
+    const count = argumentCount();
+    const check = count == 3 && matches(cBytes(argument(2)), "--check");
+    if (count == 3 && (matches(cBytes(argument(2)), "--help") || matches(cBytes(argument(2)), "-h"))) {
+      std.println("xtsc lock [--check]");
+      return 0;
+    }
+    if (count != 2 && !check) {
+      report(emptyBytes(), "invalid_arguments", "usage: xtsc lock [--check]");
+      return 2;
+    }
+    const lock = projectLock();
+    if (lock < 0) { return report(emptyBytes(), "lock_write", "cannot lock the project directory"); }
+    const file = ascii("xts.json");
+    const path = canonicalFile(file.data);
+    disposeBytes(file);
+    let status: i32 = 0;
+    if (redirected(path)) {
+      status = report(path, "manifest_write", "refusing to lock a redirected xts.json");
+      free(path.data);
+    } else {
+      const set = openManifest(path);
+      status = processLock(set, check);
+      disposePackages(set);
+    }
+    if (unlockDirectory(lock) != 0) { return report(emptyBytes(), "lock_write", "cannot release the project directory lock"); }
+    if (status == 0) { std.println("xts.lock OK"); }
+    return status;
+  });
+}

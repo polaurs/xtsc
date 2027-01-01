@@ -1,0 +1,290 @@
+// Per-load registry. Package IDs and module IDs are independent. Every path
+// in this table is canonical, every dependency is relative to its own manifest.
+import { Bytes, emptyBytes, byteAt, appendByte, appendAscii } from "./buffer.xts";
+import { Manifest, item, member, lookup, same, disposeManifest } from "./manifest.xts";
+import { packageManifest, packageName, subpath, nativeRulesFor, library, nativeFile, declaredDependency } from "./package_schema.xts";
+import { part, appendRange, nearestManifest, packageFile, filenameStart, insidePackage } from "./module_files.xts";
+import { free, calloc, realloc, exit } from "./platform.xts";
+
+export type Package = {
+  doc: Manifest; name: Bytes; version: Bytes; dependencies: usize; exports: usize; native: usize;
+  targets: Ptr<usize>; active: boolean;
+};
+export type Packages = {
+  entries: Ptr<Package>; count: usize; capacity: usize;
+  links: Ptr<Bytes>; linkCount: usize; linkCapacity: usize;
+  error: i32; errorFile: usize; offset: usize;
+};
+export type PackageImport = { owner: usize; path: Bytes; };
+
+export fn packageAt(set: Ptr<Packages>, id: usize): Package {
+  unsafe(() => { return ptrRead(ptrOffset(ptrRead(set).entries, id - 1)); });
+}
+
+fn reject(set: Ptr<Packages>, id: usize, offset: usize, error: i32): usize {
+  unsafe(() => {
+    let state = ptrRead(set);
+    state.error = error;
+    state.errorFile = id;
+    state.offset = offset;
+    ptrWrite(set, state);
+    return 0;
+  });
+}
+
+fn addPackage(set: Ptr<Packages>, path: Bytes): usize {
+  unsafe(() => {
+    let state = ptrRead(set);
+    for (let i: usize = 1; i <= state.count; i++) {
+      if (same(packageAt(set, i).doc.path, path)) { free(path.data); return i; }
+    }
+    const doc = packageManifest(path);
+    let pkg: Package = { doc: doc, name: emptyBytes(), version: emptyBytes(), dependencies: 0, exports: 0,
+      native: 0, targets: nullPtr() as Ptr<usize>, active: false };
+    if (doc.error == 0) {
+      pkg.name = item(doc, member(doc, 0, "name")).value;
+      pkg.version = item(doc, member(doc, 0, "version")).value;
+      pkg.dependencies = member(doc, 0, "dependencies");
+      pkg.exports = member(doc, 0, "exports");
+      const native = member(doc, 0, "native");
+      if (native != 0) { pkg.native = nativeRulesFor(doc, native); }
+      if (pkg.dependencies != 0) {
+        pkg.targets = calloc(doc.count, sizeOf(state.count)) as Ptr<usize>;
+        if (ptrIsNull(pkg.targets)) { exit(70); }
+      }
+    }
+    if (state.count == state.capacity) {
+      state.capacity = state.capacity * 2 + 4;
+      state.entries = realloc(state.entries as Ptr<u8>, state.capacity * sizeOf(pkg)) as Ptr<Package>;
+      if (ptrIsNull(state.entries)) { exit(70); }
+    }
+    ptrWrite(ptrOffset(state.entries, state.count), pkg);
+    state.count++;
+    ptrWrite(set, state);
+    if (doc.error != 0) { return reject(set, state.count, doc.cursor, doc.error); }
+    return state.count;
+  });
+}
+
+export fn openManifest(path: Bytes): Ptr<Packages> {
+  unsafe(() => {
+    if (path.length == 0) { return nullPtr() as Ptr<Packages>; }
+    const state: Packages = { entries: nullPtr() as Ptr<Package>, count: 0, capacity: 0,
+      links: nullPtr() as Ptr<Bytes>, linkCount: 0, linkCapacity: 0, error: 0, errorFile: 0, offset: 0 };
+    const set = calloc(1, sizeOf(state)) as Ptr<Packages>;
+    if (ptrIsNull(set)) { exit(70); }
+    ptrWrite(set, state);
+    addPackage(set, path);
+    return set;
+  });
+}
+
+export fn openPackages(entry: Bytes): Ptr<Packages> {
+  unsafe(() => { return openManifest(nearestManifest(entry)); });
+}
+
+export fn disposePackages(set: Ptr<Packages>): void {
+  unsafe(() => {
+    if (ptrIsNull(set)) { return; }
+    const state = ptrRead(set);
+    for (let i: usize = 1; i <= state.count; i++) {
+      const pkg = packageAt(set, i);
+      disposeManifest(pkg.doc);
+      free(pkg.targets as Ptr<u8>);
+    }
+    for (let i: usize = 0; i < state.linkCount; i++) { free(ptrRead(ptrOffset(state.links, i)).data); }
+    free(state.links as Ptr<u8>);
+    free(state.entries as Ptr<u8>);
+    free(set as Ptr<u8>);
+  });
+}
+
+fn dependency(set: Ptr<Packages>, owner: usize, name: Bytes): usize {
+  unsafe(() => {
+    const pkg = packageAt(set, owner);
+    if (same(pkg.name, name)) { return owner; }
+    const index = lookup(pkg.doc, pkg.dependencies, name);
+    if (index == 0) { return reject(set, 0, 0, 15); }
+    const slot = ptrOffset(pkg.targets, index);
+    if (ptrRead(slot) != 0) { return ptrRead(slot); }
+    const dep = item(pkg.doc, index);
+    const spec = declaredDependency(pkg.doc, index);
+    const path = packageFile(pkg.doc.path, spec.path, true);
+    if (path.length == 0) {
+      return reject(set, owner, dep.offset, 16);
+    }
+    const id = addPackage(set, path);
+    if (id == 0) { return 0; }
+    const target = packageAt(set, id);
+    if (!same(name, target.name)) {
+      return reject(set, owner, dep.offset, 17);
+    }
+    if (spec.version.length != 0 && !same(spec.version, target.version)) {
+      return reject(set, owner, dep.offset, 18);
+    }
+    for (let i: usize = 1; i <= ptrRead(set).count; i++) {
+      if (i != id && same(name, packageAt(set, i).name)) {
+        return reject(set, owner, dep.offset, 19);
+      }
+    }
+    ptrWrite(slot, id);
+    return id;
+  });
+}
+
+export fn resolvePackage(set: Ptr<Packages>, owner: usize, specifier: Bytes): PackageImport {
+  unsafe(() => {
+    const failed: PackageImport = { owner: 0, path: emptyBytes() };
+    if (ptrIsNull(set) || owner == 0) { return failed; }
+    let end: usize = 0;
+    while (end < specifier.length && byteAt(specifier, end) != 47) { end++; }
+    const name = part(specifier, 0, end);
+    if (!packageName(name) || (end < specifier.length && !subpath(specifier, end + 1))) {
+      reject(set, 0, 0, 20);
+      return failed;
+    }
+    const id = dependency(set, owner, name);
+    if (id == 0) { return failed; }
+    const slot = ptrOffset(ptrRead(set).entries, id - 1);
+    let pkg = ptrRead(slot);
+    pkg.active = true;
+    ptrWrite(slot, pkg);
+    const key = appendRange(appendByte(emptyBytes(), 46), specifier, end, specifier.length);
+    const index = lookup(pkg.doc, pkg.exports, key);
+    free(key.data);
+    if (index == 0) {
+      reject(set, 0, 0, 21);
+      return failed;
+    }
+    const entry = item(pkg.doc, index);
+    const path = packageFile(pkg.doc.path, entry.value, false);
+    if (path.length == 0 || !insidePackage(pkg.doc.path, path)) {
+      free(path.data);
+      reject(set, id, entry.offset, 22);
+      return failed;
+    }
+    return { owner: id, path: path };
+  });
+}
+
+// Only reached dependency edges participate. Module cycles are diagnosed by
+// the loader, but a package cycle can also pass through different exports.
+export fn acyclicPackages(set: Ptr<Packages>): boolean {
+  unsafe(() => {
+    const count = ptrRead(set).count;
+    const incoming = calloc(count + 1, sizeOf(count)) as Ptr<usize>;
+    const queue = calloc(count, sizeOf(count)) as Ptr<usize>;
+    if (ptrIsNull(incoming) || ptrIsNull(queue)) { exit(70); }
+    let length: usize = 0;
+    for (let i: usize = 1; i <= count; i++) {
+      const pkg = packageAt(set, i);
+      if (pkg.dependencies == 0) { continue; }
+      for (let j = pkg.dependencies + 1; j < item(pkg.doc, pkg.dependencies).next; j = item(pkg.doc, j).next) {
+        const target = ptrRead(ptrOffset(pkg.targets, j));
+        if (target != 0) {
+          const slot = ptrOffset(incoming, target);
+          ptrWrite(slot, ptrRead(slot) + 1);
+        }
+      }
+    }
+    for (let i: usize = 1; i <= count; i++) {
+      if (ptrRead(ptrOffset(incoming, i)) == 0) { ptrWrite(ptrOffset(queue, length), i); length++; }
+    }
+    for (let i: usize = 0; i < length; i++) {
+      const pkg = packageAt(set, ptrRead(ptrOffset(queue, i)));
+      if (pkg.dependencies == 0) { continue; }
+      for (let j = pkg.dependencies + 1; j < item(pkg.doc, pkg.dependencies).next; j = item(pkg.doc, j).next) {
+        const target = ptrRead(ptrOffset(pkg.targets, j));
+        if (target == 0) { continue; }
+        const slot = ptrOffset(incoming, target);
+        ptrWrite(slot, ptrRead(slot) - 1);
+        if (ptrRead(slot) == 0) { ptrWrite(ptrOffset(queue, length), target); length++; }
+      }
+    }
+    if (length != count) {
+      for (let i: usize = 1; i <= count; i++) {
+        if (ptrRead(ptrOffset(incoming, i)) != 0) {
+          reject(set, i, 0, 23);
+          break;
+        }
+      }
+    }
+    free(incoming as Ptr<u8>);
+    free(queue as Ptr<u8>);
+    return length == count;
+  });
+}
+
+// Locks include every declared edge, even if no current module uses it.
+// Loading an edge can grow entries. IDs and each document remain stable.
+export fn resolveAllPackages(set: Ptr<Packages>): boolean {
+  unsafe(() => {
+    if (ptrRead(set).error != 0) { return false; }
+    for (let i: usize = 1; i <= ptrRead(set).count; i++) {
+      const pkg = packageAt(set, i);
+      if (pkg.dependencies == 0) { continue; }
+      for (let j = pkg.dependencies + 1; j < item(pkg.doc, pkg.dependencies).next; j = item(pkg.doc, j).next) {
+        if (dependency(set, i, item(pkg.doc, j).key) == 0) { return false; }
+      }
+    }
+    return acyclicPackages(set);
+  });
+}
+
+fn addLink(set: Ptr<Packages>, path: Bytes): void {
+  unsafe(() => {
+    let state = ptrRead(set);
+    for (let i: usize = 0; i < state.linkCount; i++) {
+      if (same(ptrRead(ptrOffset(state.links, i)), path)) { free(path.data); return; }
+    }
+    if (state.linkCount == state.linkCapacity) {
+      state.linkCapacity = state.linkCapacity * 2 + 4;
+      state.links = realloc(state.links as Ptr<u8>, state.linkCapacity * sizeOf(path)) as Ptr<Bytes>;
+      if (ptrIsNull(state.links)) { exit(70); }
+    }
+    // Keep file inputs ahead of -l options in both the plan and the linker.
+    let slot = state.linkCount;
+    if (byteAt(path, 0) != 45) {
+      while (slot != 0 && byteAt(ptrRead(ptrOffset(state.links, slot - 1)), 0) == 45) {
+        ptrWrite(ptrOffset(state.links, slot), ptrRead(ptrOffset(state.links, slot - 1)));
+        slot--;
+      }
+    }
+    ptrWrite(ptrOffset(state.links, slot), path);
+    state.linkCount++;
+    ptrWrite(set, state);
+  });
+}
+
+// Select native files by the actual module reached after when filtering.
+// A relative-only build of the library's own probes keeps its explicit --link.
+export fn selectNative(set: Ptr<Packages>, id: usize, module: Bytes): boolean {
+  unsafe(() => {
+    if (id == 0) { return true; }
+    const pkg = packageAt(set, id);
+    if (!pkg.active || pkg.native == 0) { return true; }
+    const base = filenameStart(pkg.doc.path, pkg.doc.path.length);
+    const key = appendRange(appendAscii(emptyBytes(), "./"), module, base, module.length);
+    const rule = lookup(pkg.doc, pkg.native, key);
+    free(key.data);
+    if (rule == 0) { return true; }
+    for (let i = rule + 1; i < item(pkg.doc, rule).next; i++) {
+      const input = item(pkg.doc, i);
+      if (library(input.value)) {
+        let arg = appendRange(appendAscii(emptyBytes(), "-l"), input.value, 4, input.value.length);
+        arg = appendByte(arg, 0);
+        arg.length--;
+        addLink(set, arg);
+      } else {
+        const path = packageFile(pkg.doc.path, input.value, false);
+        if (path.length == 0 || !nativeFile(path) || !insidePackage(pkg.doc.path, path)) {
+          free(path.data);
+          reject(set, id, input.offset, 24);
+          return false;
+        }
+        addLink(set, path);
+      }
+    }
+    return true;
+  });
+}

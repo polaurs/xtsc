@@ -1,0 +1,240 @@
+// xts.json uses only objects, arrays and nonempty strings. Keep byte offsets
+// for diagnostics and own the decoded fields until the module graph is dropped.
+// The fixed bootstrap seed must be able to build this without std.json.
+import { Bytes, emptyBytes, byteAt, appendByte, appendAscii, matches } from "./buffer.xts";
+import { Span, readSource } from "./lexer.xts";
+import { free, memcmp, realloc, exit } from "./platform.xts";
+
+// Object and array children occupy [index + 1, next) in preorder. The kind
+// is the opening JSON byte (double quote, left brace or left bracket).
+export type Item = { key: Bytes; value: Bytes; offset: usize; start: usize; end: usize; kind: u8; next: usize; };
+export type Manifest = {
+  path: Bytes; source: Bytes; items: Ptr<Item>; count: usize; capacity: usize;
+  cursor: usize; error: i32;
+};
+
+export fn same(a: Bytes, b: Bytes): boolean {
+  unsafe(() => { return a.length == b.length && (a.length == 0 || memcmp(a.data, b.data, a.length) == 0); });
+}
+
+export fn item(doc: Manifest, index: usize): Item {
+  unsafe(() => { return ptrRead(ptrOffset(doc.items, index)); });
+}
+
+export fn member(doc: Manifest, parent: usize, name: string): usize {
+  unsafe(() => {
+    const end = item(doc, parent).next;
+    for (let i = parent + 1; i < end; i = item(doc, i).next) {
+      if (matches(item(doc, i).key, name)) { return i; }
+    }
+    return 0;
+  });
+}
+
+export fn lookup(doc: Manifest, parent: usize, name: Bytes): usize {
+  unsafe(() => {
+    if (parent == 0) { return 0; }
+    const end = item(doc, parent).next;
+    for (let i = parent + 1; i < end; i = item(doc, i).next) {
+      if (same(item(doc, i).key, name)) { return i; }
+    }
+    return 0;
+  });
+}
+
+fn nextByte(doc: Manifest): u8 {
+  unsafe(() => {
+    if (doc.cursor >= doc.source.length) { return 0; }
+    return byteAt(doc.source, doc.cursor);
+  });
+}
+
+fn skip(reader: Ptr<Manifest>): u8 {
+  unsafe(() => {
+    let doc = ptrRead(reader);
+    let c = nextByte(doc);
+    while (c == 32 || c == 9 || c == 10 || c == 13) { doc.cursor++; c = nextByte(doc); }
+    ptrWrite(reader, doc);
+    return c;
+  });
+}
+
+fn hexUnit(reader: Ptr<Manifest>): usize {
+  unsafe(() => {
+    let doc = ptrRead(reader);
+    let value: usize = 0;
+    for (let i: usize = 0; i < 4; i++) {
+      const c = nextByte(doc) as usize;
+      value = value * 16;
+      if (c >= 48 && c <= 57) { value = value + c - 48; }
+      else if (c >= 65 && c <= 70) { value = value + c - 55; }
+      else if (c >= 97 && c <= 102) { value = value + c - 87; }
+      else { return 0; }
+      doc.cursor++;
+    }
+    ptrWrite(reader, doc);
+    return value;
+  });
+}
+
+fn utf8(text: Bytes, code: usize): Bytes {
+  unsafe(() => {
+    let out = text;
+    if (code < 128) { return appendByte(out, code as u8); }
+    if (code < 2048) { out = appendByte(out, (code / 64 + 192) as u8); }
+    else {
+      if (code < 65536) { out = appendByte(out, (code / 4096 + 224) as u8); }
+      else {
+        out = appendByte(out, (code / 262144 + 240) as u8);
+        out = appendByte(out, (code / 4096 % 64 + 128) as u8);
+      }
+      out = appendByte(out, (code / 64 % 64 + 128) as u8);
+    }
+    return appendByte(out, (code % 64 + 128) as u8);
+  });
+}
+
+fn readString(reader: Ptr<Manifest>): Bytes {
+  unsafe(() => {
+    let doc = ptrRead(reader);
+    let text = emptyBytes();
+    if (nextByte(doc) != 34) { return text; }
+    doc.cursor++;
+    while (nextByte(doc) >= 32) {
+      let c = nextByte(doc);
+      doc.cursor++;
+      if (c == 34) { ptrWrite(reader, doc); return text; }
+      if (c == 92) {
+        c = nextByte(doc);
+        doc.cursor++;
+        if (c == 117) {
+          let code = hexUnit(addressOf(doc));
+          if (code >= 55296 && code <= 56319) {
+            if (nextByte(doc) != 92) { break; }
+            doc.cursor++;
+            if (nextByte(doc) != 117) { break; }
+            doc.cursor++;
+            const low = hexUnit(addressOf(doc));
+            if (low < 56320 || low > 57343) { break; }
+            code = 65536 + (code - 55296) * 1024 + (low - 56320);
+          }
+          if (code < 32 || (code >= 55296 && code <= 57343)) { break; }
+          text = utf8(text, code);
+          continue;
+        }
+        if (c != 34 && c != 47 && c != 92) { break; }
+      }
+      text = appendByte(text, c);
+    }
+    free(text.data);
+    return emptyBytes();
+  });
+}
+
+fn readItem(reader: Ptr<Manifest>, key: Bytes, offset: usize, depth: usize): boolean {
+  unsafe(() => {
+    const c = skip(reader);
+    let doc = ptrRead(reader);
+    const index = doc.count;
+    let entry: Item = { key: key, value: emptyBytes(), offset: offset, start: doc.cursor, end: 0, kind: c, next: index + 1 };
+    if (doc.count == doc.capacity) {
+      doc.capacity = doc.capacity * 2 + 8;
+      doc.items = realloc(doc.items as Ptr<u8>, doc.capacity * sizeOf(entry)) as Ptr<Item>;
+      if (ptrIsNull(doc.items)) { exit(70); }
+    }
+    ptrWrite(ptrOffset(doc.items, index), entry);
+    doc.count++;
+    ptrWrite(reader, doc);
+    if (c == 34) {
+      entry.value = readString(reader);
+      entry.end = ptrRead(reader).cursor;
+      ptrWrite(ptrOffset(doc.items, index), entry);
+      return entry.value.length != 0;
+    }
+    if ((c != 123 && c != 91) || depth >= 6) { return false; }
+    let end: u8 = 125;
+    if (c == 91) { end = 93; }
+    doc.cursor++;
+    if (skip(addressOf(doc)) != end) {
+      while (true) {
+        const start = doc.cursor;
+        let name = emptyBytes();
+        if (c == 123) {
+          name = readString(addressOf(doc));
+          if (name.length == 0 || skip(addressOf(doc)) != 58) { free(name.data); ptrWrite(reader, doc); return false; }
+          for (let i = index + 1; i < doc.count; i = item(doc, i).next) {
+            if (same(item(doc, i).key, name)) {
+              free(name.data);
+              doc.error = 1;
+              doc.cursor = start;
+              ptrWrite(reader, doc);
+              return false;
+            }
+          }
+          doc.cursor++;
+        }
+        ptrWrite(reader, doc);
+        if (!readItem(reader, name, start, depth + 1)) { return false; }
+        doc = ptrRead(reader);
+        const separator = skip(addressOf(doc));
+        if (separator == end) { break; }
+        if (separator != 44) { ptrWrite(reader, doc); return false; }
+        doc.cursor++;
+        skip(addressOf(doc));
+      }
+    }
+    doc.cursor++;
+    entry.next = doc.count;
+    entry.end = doc.cursor;
+    ptrWrite(ptrOffset(doc.items, index), entry);
+    ptrWrite(reader, doc);
+    return true;
+  });
+}
+
+export fn readManifest(path: Bytes, create: boolean): Manifest {
+  unsafe(() => {
+    let doc: Manifest = { path: path, source: emptyBytes(), items: nullPtr() as Ptr<Item>, count: 0,
+      capacity: 0, cursor: 0, error: 0 };
+    if (create) {
+      doc.source = appendAscii(emptyBytes(), "{}\n");
+    } else {
+      const input = readSource(path.data);
+      if (input.error != 0) { doc.error = 2; return doc; }
+      doc.source = input.bytes;
+    }
+    if (doc.source.length >= 3 && nextByte(doc) == 239 && byteAt(doc.source, 1) == 187 && byteAt(doc.source, 2) == 191) {
+      doc.cursor = 3;
+    }
+    if (skip(addressOf(doc)) != 123 || !readItem(addressOf(doc), emptyBytes(), doc.cursor, 0)
+    || skip(addressOf(doc)) != 0 || doc.cursor != doc.source.length) {
+      if (doc.error == 0) { doc.error = 3; }
+    }
+    return doc;
+  });
+}
+
+export fn manifestSpan(doc: Manifest, offset: usize): Span {
+  unsafe(() => {
+    let span: Span = { start: offset, end: offset, line: 1, column: 1 };
+    for (let i: usize = 0; i < offset; i++) {
+      const c = byteAt(doc.source, i);
+      if (c == 10) { span.line++; span.column = 1; }
+      else if (c < 128 || c >= 192) { span.column++; }
+    }
+    if (offset < doc.source.length) { span.end++; }
+    return span;
+  });
+}
+
+export fn disposeManifest(doc: Manifest): void {
+  unsafe(() => {
+    for (let i: usize = 0; i < doc.count; i++) {
+      free(item(doc, i).key.data);
+      free(item(doc, i).value.data);
+    }
+    free(doc.items as Ptr<u8>);
+    free(doc.source.data);
+    free(doc.path.data);
+  });
+}

@@ -1,0 +1,640 @@
+{
+  "phase": "Windows x64 v111.1",
+  "date": "2027-01-01",
+  "osVersion": "10.0.26300",
+  "cpu": "AMD Ryzen 9 9955HX 16-Core Processor",
+  "python": "3.11.9",
+  "scope": "Local portable candidate. Windows x64 only. No system install, remote registry or source pinning.",
+  "baseRevision": "e830ca6b895f1abb5dd3a9e707b746c8bba9e5b9",
+  "build": {
+    "seed": {
+      "name": "seed-windows-x64-v1-r2",
+      "sha256": "9d6643b267bebf283c3bccf791bd61bb63353707db3b53bba2dd4ea84dbe4eaf",
+      "sourceSha256": "b8be25a38c0881cbb6d84fb2fc7c28d899125d740816a03ca37fa846627f0dfc"
+    },
+    "seedInput": {
+      "kind": "seed",
+      "sha256": "9d6643b267bebf283c3bccf791bd61bb63353707db3b53bba2dd4ea84dbe4eaf"
+    },
+    "previousBundle": "xtsc-windows-x64-v108-r1",
+    "previousInput": {
+      "kind": "stage2",
+      "reportSha256": "e339089275397e581fa856dc6c882eb8e5a9a16e9285b72d98cb2512d4faab43",
+      "sha256": "e51eeef829f57d9b9133bb32972a0a420a45cd11607585ffb2714515de2913c2"
+    },
+    "llvmMingwSha256": "89853ceeae5863c9e69b13576d0da910b586aff5b250a3a4c2951cd71b497158",
+    "sourceFiles": 219,
+    "sourceTreeSha256": "fe632015d564da3029517fb132afee82d3e97d8208a4c70c0727aa289218bb76",
+    "runtimeSha256": "8796160384716dbaa5de44a9acfc9434bb2aeacc12929767245cd0f106017c24",
+    "identicalArtifactsAcrossBothStagesAndInputs": {
+      "check.json": "aba1a155f7294d54e196d486cacbd9f7d8e83108d17f12b6721e0ed3463f0b56",
+      "driver.c": "273b58073a649d50efd4bcc14dd8e8bf4f3a0fb6380bbf9f9b804b51c47cbfaa",
+      "driver.h": "71cbec4aea2a5addf43fd45cc6a3a5c99720c22b9cd3b62b85d968a6e4d4e472",
+      "invalid.check.json": "767029174b6fd1e1151e29f7772ec22d180e6cdb4cd83d055eee50266260a34c",
+      "xtsc.exe": "bcb11eacddaf84dc13d609b31036b5e0c7e673bbccf28589767e530f4e8a46e2",
+      "xtsc.h": "71cbec4aea2a5addf43fd45cc6a3a5c99720c22b9cd3b62b85d968a6e4d4e472"
+    }
+  },
+  "portable": {
+    "file": "xtsc-windows-x64-v111-1.zip",
+    "sha256": "a30139fa68d5f33a18b4ed43add58163a1d575d8efcc883eb0c0e2848c1051c3",
+    "entries": 9304,
+    "bytes": 197168558,
+    "verifiedContents": true,
+    "relocationTest": "Unicode path with spaces, both stages, System32-only PATH, lock --check plus locked release incremental no-alloc demo printed 42"
+  },
+  "verification": {
+    "stages": [
+      "stage2",
+      "stage3"
+    ],
+    "windows": {
+      "wholeExamples": 90,
+      "splitExamples": 90,
+      "outputsPerMode": 46,
+      "cleanColdWarmPeParity": 90,
+      "cacheAndRelink": true,
+      "registrySlots": 44,
+      "identicalServerRequestsPerStage": 41
+    },
+    "rust": {
+      "passed": 117
+    },
+    "python": {
+      "passed": 39,
+      "macOSOnlySkipped": 2
+    },
+    "editorNode": {
+      "passed": 109,
+      "skipped": 0
+    },
+    "compilerTests": [
+      "verify_when",
+      "verify_graphics_math --sanitize",
+      "verify_constructors",
+      "verify_packages",
+      "verify_init",
+      "verify_windows",
+      "verify_windows --compare-cache",
+      "verify_windows_cache",
+      "verify_standard_registry",
+      "verify_check_server",
+      "verify_window --sanitize with XTSC_TEST_VISIBLE=1",
+      "verify_d3d11 --hardware --visible --sanitize"
+    ],
+    "compilerInstrumentedSeparately": "ASan and UBSan driver built with v108-r1 from this source snapshot passed verify_constructors and verify_packages, including static archives and symlinks",
+    "constructors": [
+      "actual COFF relocation inspection",
+      "no-alloc",
+      "signed zero",
+      "argument order and side effects",
+      "function value ABI",
+      "recursive fallback",
+      "private helper invalidation",
+      "clean and warm PE equality"
+    ],
+    "localPackages": [
+      "standalone application and private boundaries",
+      "nested vendor package",
+      "conditional links",
+      "direct and transitive dependencies",
+      "cycle and version diagnostics",
+      "name conflicts",
+      "check-server reload",
+      "completion and definition",
+      "incremental relink on C and manifest changes",
+      "edits and concurrent add",
+      "portable lock and read-only checks",
+      "symbolic link boundaries",
+      "generated declarations with LLVM-MinGW .obj, .a and static .lib"
+    ],
+    "desktop": "Win32 show and hide, scripted input, D3D11 WARP and hardware, six frames per run"
+  },
+  "constructors": {
+    "instances": 16384,
+    "bytesPerMatrix": 64,
+    "warmup": 12,
+    "runs": 8,
+    "sourceSha256": "1622773653277dde0279fdd1be62afc71ecfd519b39baeebf5dc5c5cab4fe8bf",
+    "variants": {
+      "baselineWhole": {
+        "split": false,
+        "builds": [
+          {
+            "buildMs": 385.553
+          },
+          {
+            "buildMs": 365.274
+          },
+          {
+            "buildMs": 341.959
+          },
+          {
+            "buildMs": 315.428
+          },
+          {
+            "buildMs": 316.013
+          },
+          {
+            "buildMs": 338.11
+          },
+          {
+            "buildMs": 370.798
+          },
+          {
+            "buildMs": 322.532
+          }
+        ],
+        "compilerSha256": "e51eeef829f57d9b9133bb32972a0a420a45cd11607585ffb2714515de2913c2",
+        "sha256": "a8268035793bfea369d31afbc22024d3ab17186c58b6b3b8c6d90e684c70963d",
+        "size": 303104,
+        "pairs": 960,
+        "constructorUs": {
+          "median": 20.4,
+          "p95": 25.1
+        },
+        "fieldsUs": {
+          "median": 21.4,
+          "p95": 25.6
+        },
+        "fieldsOverConstructor": {
+          "median": 1.020534,
+          "p95": 1.221477
+        },
+        "buildMedianMs": {
+          "buildMs": 340.0345
+        }
+      },
+      "baselineSplit": {
+        "split": true,
+        "builds": [
+          {
+            "buildMs": 420.268,
+            "warmMs": 236.635
+          },
+          {
+            "buildMs": 333.931,
+            "warmMs": 210.386
+          },
+          {
+            "buildMs": 326.77,
+            "warmMs": 213.18
+          },
+          {
+            "buildMs": 298.462,
+            "warmMs": 202.022
+          },
+          {
+            "buildMs": 319.684,
+            "warmMs": 204.103
+          },
+          {
+            "buildMs": 341.06,
+            "warmMs": 209.258
+          },
+          {
+            "buildMs": 348.951,
+            "warmMs": 236.175
+          },
+          {
+            "buildMs": 319.862,
+            "warmMs": 205.363
+          }
+        ],
+        "compilerSha256": "e51eeef829f57d9b9133bb32972a0a420a45cd11607585ffb2714515de2913c2",
+        "sha256": "ab2bed3d7e59f20c5cfe06c83fee9ad6e1d261f38b48f755a14b9bf9e62be796",
+        "size": 303616,
+        "pairs": 960,
+        "constructorUs": {
+          "median": 250.5,
+          "p95": 277.7
+        },
+        "fieldsUs": {
+          "median": 22.9,
+          "p95": 26.5
+        },
+        "fieldsOverConstructor": {
+          "median": 0.090909,
+          "p95": 0.099599
+        },
+        "buildMedianMs": {
+          "buildMs": 330.3505,
+          "warmMs": 209.822
+        }
+      },
+      "candidateWhole": {
+        "split": false,
+        "builds": [
+          {
+            "buildMs": 427.326
+          },
+          {
+            "buildMs": 347.463
+          },
+          {
+            "buildMs": 399.03
+          },
+          {
+            "buildMs": 306.536
+          },
+          {
+            "buildMs": 347.127
+          },
+          {
+            "buildMs": 360.168
+          },
+          {
+            "buildMs": 355.76
+          },
+          {
+            "buildMs": 358.464
+          }
+        ],
+        "compilerSha256": "bcb11eacddaf84dc13d609b31036b5e0c7e673bbccf28589767e530f4e8a46e2",
+        "sha256": "a8268035793bfea369d31afbc22024d3ab17186c58b6b3b8c6d90e684c70963d",
+        "size": 303104,
+        "pairs": 960,
+        "constructorUs": {
+          "median": 21.1,
+          "p95": 29.4
+        },
+        "fieldsUs": {
+          "median": 22.2,
+          "p95": 29.2
+        },
+        "fieldsOverConstructor": {
+          "median": 1.039565,
+          "p95": 1.170984
+        },
+        "buildMedianMs": {
+          "buildMs": 357.112
+        }
+      },
+      "candidateSplit": {
+        "split": true,
+        "builds": [
+          {
+            "buildMs": 363.842,
+            "warmMs": 219.857
+          },
+          {
+            "buildMs": 333.57,
+            "warmMs": 214.089
+          },
+          {
+            "buildMs": 356.815,
+            "warmMs": 237.48
+          },
+          {
+            "buildMs": 330.844,
+            "warmMs": 224.472
+          },
+          {
+            "buildMs": 328.072,
+            "warmMs": 218.699
+          },
+          {
+            "buildMs": 366.615,
+            "warmMs": 205.551
+          },
+          {
+            "buildMs": 339.11,
+            "warmMs": 216.71
+          },
+          {
+            "buildMs": 320.664,
+            "warmMs": 216.888
+          }
+        ],
+        "compilerSha256": "bcb11eacddaf84dc13d609b31036b5e0c7e673bbccf28589767e530f4e8a46e2",
+        "sha256": "87ba1aabd47c7f9e1b92ada09932f47a9a196f9668e78f8d9db7576736e26230",
+        "size": 303104,
+        "pairs": 960,
+        "constructorUs": {
+          "median": 20.4,
+          "p95": 24.5
+        },
+        "fieldsUs": {
+          "median": 21.5,
+          "p95": 27.0
+        },
+        "fieldsOverConstructor": {
+          "median": 1.035221,
+          "p95": 1.215596
+        },
+        "buildMedianMs": {
+          "buildMs": 336.34,
+          "warmMs": 217.7935
+        }
+      }
+    }
+  },
+  "packages": {
+    "compilerSha256": "bcb11eacddaf84dc13d609b31036b5e0c7e673bbccf28589767e530f4e8a46e2",
+    "runs": 45,
+    "warmup": 3,
+    "cases": [
+      {
+        "dependencies": 1,
+        "exeSha256": "449b9fe5c4131d1879705ce01a60cd001df76bd15e2958d7550116f401439c64",
+        "checkMs": {
+          "relative": {
+            "median": 29.58,
+            "p95": 40.974
+          },
+          "packages": {
+            "median": 28.744,
+            "p95": 38.522
+          },
+          "locked": {
+            "median": 29.604,
+            "p95": 42.368
+          }
+        }
+      },
+      {
+        "dependencies": 16,
+        "exeSha256": "f29351fa46a797a3c695ed379dea71da8418f9f305cc68cabd7fb412e5738d9e",
+        "checkMs": {
+          "relative": {
+            "median": 34.605,
+            "p95": 44.262
+          },
+          "packages": {
+            "median": 39.885,
+            "p95": 44.983
+          },
+          "locked": {
+            "median": 39.299,
+            "p95": 49.364
+          }
+        }
+      },
+      {
+        "dependencies": 64,
+        "exeSha256": "5ffefea32c800fe8e855864a848388197491988be82a89e884537951ecfc4dee",
+        "checkMs": {
+          "relative": {
+            "median": 54.77,
+            "p95": 65.023
+          },
+          "packages": {
+            "median": 69.077,
+            "p95": 81.639
+          },
+          "locked": {
+            "median": 71.543,
+            "p95": 87.749
+          }
+        }
+      }
+    ],
+    "test": "CLI --check --json, rotating order. Within each case all three split Release builds produced the same PE and output."
+  },
+  "xframe": {
+    "version": "0.2.0-dev",
+    "sourceSha256": {
+      "xts.json": "154c49bb8091ab074488b374b6f5305ad38231867ea79c80b47776f30b610274",
+      "tests/verify_package.py": "9f4901824af8c921394c52efdf86686984da66b40a2be73b0e3f01f74f30e928",
+      "bench/compare_fill.py": "488bb3522335d5e7983093bad6c3c67443c8c431d40ad4608f3701e612803cc9",
+      "bench/grid.xts": "b66e5313b1b1195585944a4e3634ebdea7a9730153881ed84b2c3f52d698ca3a",
+      "bench/fill.xts": "726085f8e2a8f24c3c53cb5e1013d5b05f9015d0d8b337fb75ec6a1242a721d3",
+      "bench/batch_probe.c": "da3f7b76df1205ed9009ad3f02b2843c54640cca051bc86f8188904697ce383d",
+      "bench/samples.py": "ca0dec24e6a9edc2451aedc22623c257d9e27cdd90c4794795e767101169e1a3"
+    },
+    "packageConsumer": {
+      "stages": {
+        "stage2": "whole",
+        "stage3": "incremental"
+      },
+      "runs": 12,
+      "cases": [
+        "window only",
+        "no canvas backend",
+        "no GPU backend",
+        "canvas",
+        "WARP tiles",
+        "canvas and GPU"
+      ],
+      "operations": [
+        "add",
+        "lock",
+        "lock --check",
+        "deps --json",
+        "--locked build",
+        "PE import table",
+        "run",
+        "remove"
+      ]
+    },
+    "graphics": {
+      "adapters": [
+        "adapter WARP 1414:008c Microsoft Basic Render Driver",
+        "adapter hardware 10de:2f18 NVIDIA GeForce RTX 5070 Ti Laptop GPU"
+      ],
+      "batchFramesPerAdapterAndMode": 60,
+      "stage2Whole": true,
+      "stage3Split": true,
+      "warpSanitizers": true,
+      "hardwareAndWarpIsland": true,
+      "legacyBuildScriptTest": true
+    },
+    "gridObject": {
+      "baseline": {
+        "relocations": {
+          "vec3": 2,
+          "scaling": 2,
+          "vec4": 3
+        },
+        "count": 7,
+        "objectBytes": 5561
+      },
+      "candidate": {
+        "relocations": {},
+        "count": 0,
+        "objectBytes": 4414
+      },
+      "hotObjectsReused": 11,
+      "coldObjectsBuilt": 11
+    },
+    "methodology": "Release, metrics, WARP, same Clang, stdlib and runtime. CPU fill only. The three executables run in alternating forward and reverse order across trials. Each process cycles all six permutations of direct, callback and literal construction and compares transform bytes. No GPU commands inside the timed region.",
+    "comparisons": [
+      {
+        "summary": "tests/results/2027-01-01-windows-x64-constructors.json",
+        "summarySha256": "7896c732cabc224efada36dc094c16572fb34ec6e63f173da7736f42bd26e9ef",
+        "raw": {
+          "file": "2027-01-01-windows-x64-constructors.samples.json",
+          "sha256": "1559147003336cfb1c29ef3aa1dc40e0a396c58dc3cf68f6655b8fdeb96439e8"
+        },
+        "warmupPerProcess": 12,
+        "runs": 10,
+        "timing": {
+          "candidateSplit": {
+            "count": 16384,
+            "pairs": 1200,
+            "directUs": {
+              "median": 303.6,
+              "p95": 365.0
+            },
+            "callbackUs": {
+              "median": 323.45,
+              "p95": 384.8
+            },
+            "columnsUs": {
+              "median": 321.6,
+              "p95": 385.6
+            },
+            "callbackOverDirect": {
+              "median": 1.056882,
+              "p95": 1.234039
+            },
+            "columnsOverCallback": {
+              "median": 1.002404,
+              "p95": 1.23469
+            }
+          },
+          "whole": {
+            "count": 16384,
+            "pairs": 1200,
+            "directUs": {
+              "median": 256.4,
+              "p95": 288.2
+            },
+            "callbackUs": {
+              "median": 252.1,
+              "p95": 283.1
+            },
+            "columnsUs": {
+              "median": 252.65,
+              "p95": 282.5
+            },
+            "callbackOverDirect": {
+              "median": 0.985337,
+              "p95": 1.112537
+            },
+            "columnsOverCallback": {
+              "median": 1.002304,
+              "p95": 1.121594
+            }
+          },
+          "baselineSplit": {
+            "count": 16384,
+            "pairs": 1200,
+            "directUs": {
+              "median": 485.15,
+              "p95": 576.9
+            },
+            "callbackUs": {
+              "median": 497.7,
+              "p95": 608.3
+            },
+            "columnsUs": {
+              "median": 338.8,
+              "p95": 389.5
+            },
+            "callbackOverDirect": {
+              "median": 1.028532,
+              "p95": 1.134717
+            },
+            "columnsOverCallback": {
+              "median": 0.680193,
+              "p95": 0.733863
+            }
+          }
+        },
+        "splitConstructorMedianReductionPercent": 35.011
+      },
+      {
+        "summary": "tests/results/2027-01-01-windows-x64-constructors-repeat.json",
+        "summarySha256": "bf502c4785264493ac8909614427efc9418c8ac640ea517aebdb4e2b0caad6de",
+        "raw": {
+          "file": "2027-01-01-windows-x64-constructors-repeat.samples.json",
+          "sha256": "7ff743c31e266fc13c2f23d688e9d89124f11314f81fc41daf442a114afd3798"
+        },
+        "warmupPerProcess": 12,
+        "runs": 10,
+        "timing": {
+          "candidateSplit": {
+            "count": 16384,
+            "pairs": 1200,
+            "directUs": {
+              "median": 204.0,
+              "p95": 233.0
+            },
+            "callbackUs": {
+              "median": 212.5,
+              "p95": 227.6
+            },
+            "columnsUs": {
+              "median": 212.7,
+              "p95": 226.4
+            },
+            "callbackOverDirect": {
+              "median": 1.04333,
+              "p95": 1.107708
+            },
+            "columnsOverCallback": {
+              "median": 0.998145,
+              "p95": 1.060143
+            }
+          },
+          "whole": {
+            "count": 16384,
+            "pairs": 1200,
+            "directUs": {
+              "median": 176.6,
+              "p95": 188.8
+            },
+            "callbackUs": {
+              "median": 175.0,
+              "p95": 186.0
+            },
+            "columnsUs": {
+              "median": 174.7,
+              "p95": 185.7
+            },
+            "callbackOverDirect": {
+              "median": 0.991573,
+              "p95": 1.047181
+            },
+            "columnsOverCallback": {
+              "median": 0.997123,
+              "p95": 1.05896
+            }
+          },
+          "baselineSplit": {
+            "count": 16384,
+            "pairs": 1200,
+            "directUs": {
+              "median": 391.05,
+              "p95": 430.6
+            },
+            "callbackUs": {
+              "median": 397.6,
+              "p95": 439.0
+            },
+            "columnsUs": {
+              "median": 210.75,
+              "p95": 235.2
+            },
+            "callbackOverDirect": {
+              "median": 1.019033,
+              "p95": 1.067568
+            },
+            "columnsOverCallback": {
+              "median": 0.52854,
+              "p95": 0.571793
+            }
+          }
+        },
+        "splitConstructorMedianReductionPercent": 46.554
+      }
+    ],
+    "exeSha256": {
+      "baselineWhole": "a843eeb60812fd812c627c1aa2540b3cf42d8fb619494eeca3f54a1f3fc97a7a",
+      "baselineSplit": "0eae0fc7fa87c78466885772c7145bd43802ebc3c330abb1fefe32cbfdce2371",
+      "candidateWhole": "a843eeb60812fd812c627c1aa2540b3cf42d8fb619494eeca3f54a1f3fc97a7a",
+      "candidateSplit": "02b78471441c864198b0c87b3601ab34f8dc8166fb93e0100bf3b2b541b0638c"
+    }
+  }
+}

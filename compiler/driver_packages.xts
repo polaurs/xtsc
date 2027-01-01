@@ -1,0 +1,116 @@
+import * as std from "std";
+import { Bytes, emptyBytes, byteAt, matches } from "./buffer.xts";
+import { filenameStart, part } from "./module_files.xts";
+import { quoteBytes } from "./lexer.xts";
+import { Graph, appendRange, cBytes } from "./loader.xts";
+import { terminate } from "./driver_bytes.xts";
+import { item, same } from "./manifest.xts";
+import { printNativeTarget } from "./package_schema.xts";
+import { packageAt, Package, Packages } from "./packages.xts";
+import { exit, realloc, putchar } from "./platform.xts";
+
+export fn packageInput(set: Ptr<Packages>, path: Bytes): boolean {
+  unsafe(() => {
+    if (ptrIsNull(set)) { return false; }
+    const state = ptrRead(set);
+    const start = filenameStart(path, path.length);
+    const lock = matches(part(path, start, path.length), "xts.lock");
+    for (let i: usize = 1; i <= state.count; i++) {
+      const file = packageAt(set, i).doc.path;
+      if (same(file, path)) { return true; }
+      if (lock && start == filenameStart(file, file.length) && same(part(file, 0, start), part(path, 0, start))) { return true; }
+    }
+    for (let i: usize = 0; i < state.linkCount; i++) {
+      if (same(ptrRead(ptrOffset(state.links, i)), path)) { return true; }
+    }
+    return false;
+  });
+}
+
+export type Links = { data: Ptr<Ptr<u8>>; count: usize; };
+
+// An input also supplied explicitly is linked once.
+export fn attachPackageLinks(set: Ptr<Packages>, input: Links): Links {
+  unsafe(() => {
+    if (ptrIsNull(set) || ptrRead(set).linkCount == 0) { return input; }
+    const state = ptrRead(set);
+    let links = input;
+    const capacity = input.count + state.linkCount;
+    links.data = realloc(input.data as Ptr<u8>, capacity * sizeOf(input.data)) as Ptr<Ptr<u8>>;
+    if (ptrIsNull(links.data)) { exit(70); }
+    for (let i: usize = 0; i < state.linkCount; i++) {
+      const link = ptrRead(ptrOffset(state.links, i));
+      let explicit = false;
+      for (let j: usize = 0; j < input.count; j++) {
+        if (same(link, cBytes(ptrRead(ptrOffset(links.data, j))))) { explicit = true; break; }
+      }
+      if (explicit) { continue; }
+      const owned = terminate(appendRange(emptyBytes(), link, 0, link.length));
+      ptrWrite(ptrOffset(links.data, links.count), owned.data);
+      links.count++;
+    }
+    return links;
+  });
+}
+
+fn show(value: Bytes, json: boolean): void {
+  unsafe(() => {
+    if (json) { quoteBytes(value, 0, value.length); }
+    else {
+      for (let i: usize = 0; i < value.length; i++) { putchar(byteAt(value, i) as i32); }
+    }
+  });
+}
+
+fn showPackage(pkg: Package, json: boolean): void {
+  unsafe(() => {
+    if (json) {
+      std.print("{\"name\":"); show(pkg.name, true);
+      std.print(",\"version\":"); show(pkg.version, true);
+      std.print(",\"manifest\":"); show(pkg.doc.path, true);
+      std.print(",\"dependencies\":[");
+    } else {
+      if (pkg.name.length == 0) { std.print("<root>"); } else { show(pkg.name, false); }
+      if (pkg.version.length != 0) { std.print("@"); show(pkg.version, false); }
+      std.print("  "); show(pkg.doc.path, false); std.print("\n");
+    }
+    if (pkg.dependencies != 0) {
+      let comma = false;
+      for (let i = pkg.dependencies + 1; i < item(pkg.doc, pkg.dependencies).next; i = item(pkg.doc, i).next) {
+        if (ptrRead(ptrOffset(pkg.targets, i)) == 0) { continue; }
+        if (!json) { std.print("  -> "); }
+        else if (comma) { std.print(","); }
+        show(item(pkg.doc, i).key, json);
+        if (!json) { std.print("\n"); }
+        comma = true;
+      }
+    }
+    if (json) { std.print("]}"); }
+  });
+}
+
+export fn printDependencies(graph: Graph, json: boolean): void {
+  unsafe(() => {
+    const set = graph.packages;
+    if (json) {
+      std.print("{\"version\":1,\"success\":true,\"target\":\""); printNativeTarget();
+      std.print("\",\"packages\":[");
+    } else { std.print("target "); printNativeTarget(); std.print("\n"); }
+    if (!ptrIsNull(set)) {
+      for (let i: usize = 1; i <= ptrRead(set).count; i++) {
+        if (json && i > 1) { std.print(","); }
+        showPackage(packageAt(set, i), json);
+      }
+    }
+    if (json) { std.print("],\"links\":["); }
+    if (!ptrIsNull(set)) {
+      for (let i: usize = 0; i < ptrRead(set).linkCount; i++) {
+        if (!json) { std.print("link "); }
+        else if (i != 0) { std.print(","); }
+        show(ptrRead(ptrOffset(ptrRead(set).links, i)), json);
+        if (!json) { std.print("\n"); }
+      }
+    }
+    if (json) { std.print("]}\n"); }
+  });
+}

@@ -6,11 +6,15 @@ import { Span, readSource, validUTF8, printDiagnosticSpan, quoteBytes } from "./
 import { ParsedSource, ImportRef, parseSource, firstModuleItem, nextImport, printAstFields, printSyntaxDiagnostic, disposeParsedSource, nodeAt, tokenAt, linkAt, builtinTypeKind, collectionArity, collectionPair, specializeCollection } from "./parser.xts";
 import { malloc, calloc, realloc, free, exit, strlen, memcmp } from "./platform.xts";
 import { isWindows } from "./target.xts";
-import { realpath, isRegularFile, fileLength } from "./host.xts";
+import { fileLength } from "./host.xts";
+import * as files from "./module_files.xts";
+import { Manifest, manifestSpan } from "./manifest.xts";
+import { Packages, openPackages, disposePackages, packageAt, resolvePackage, acyclicPackages, selectNative } from "./packages.xts";
 
-export type LoadedModule = { path: Bytes; file: ParsedSource; cursor: usize; pending: usize; memberCursor: usize; seen: Ptr<u8>; library: boolean; parent: usize; loading: boolean; reportErrors: boolean; borrowed: boolean; };
+export type LoadedModule = { path: Bytes; file: ParsedSource; cursor: usize; pending: usize; memberCursor: usize; seen: Ptr<u8>; library: boolean; parent: usize; packageId: usize; loading: boolean; reportErrors: boolean; borrowed: boolean; };
 export type Edge = { importer: usize; node: usize; target: usize; };
 export type Graph = {
+  packages: Ptr<Packages>;
   modules: Ptr<LoadedModule>; moduleCount: usize; moduleCapacity: usize;
   edges: Ptr<Edge>; edgeCount: usize; edgeCapacity: usize;
   pathSlots: Ptr<usize>; pathCapacity: usize;
@@ -28,11 +32,7 @@ export fn cBytes(data: Ptr<u8>): Bytes {
 }
 
 export fn appendRange(buffer: Bytes, source: Bytes, start: usize, end: usize): Bytes {
-  unsafe(() => {
-    let result = buffer;
-    for (let index = start; index < end; index++) { result = appendByte(result, byteAt(source, index)); }
-    return result;
-  });
+  unsafe(() => { return files.appendRange(buffer, source, start, end); });
 }
 
 fn appendSuffix(buffer: Bytes, suffix: Slice<u8>): Bytes {
@@ -43,20 +43,8 @@ fn appendSuffix(buffer: Bytes, suffix: Slice<u8>): Bytes {
   });
 }
 
-fn canonicalFile(path: Ptr<u8>): Bytes {
-  unsafe(() => {
-    if (!isRegularFile(path)) { return emptyBytes(); }
-    const resolved = realpath(path, nullPtr());
-    if (ptrIsNull(resolved)) { return emptyBytes(); }
-    const bytes = cBytes(resolved);
-    if (validUTF8(bytes)) { return bytes; }
-    free(resolved);
-    return emptyBytes();
-  });
-}
-
 export fn pathSeparator(byte: u8): boolean {
-  return byte == 47 || (byte == 92 && isWindows());
+  return files.pathSeparator(byte);
 }
 
 fn filenameEnd(path: Bytes): usize {
@@ -71,38 +59,30 @@ fn filenameEnd(path: Bytes): usize {
   });
 }
 
-fn filenameStart(path: Bytes, end: usize): usize {
-  unsafe(() => {
-    let start = end;
-    while (start > 0 && !pathSeparator(byteAt(path, start - 1))) { start--; }
-    return start;
-  });
-}
-
 // The returned path, when present, is an owned canonical filename.
 export fn resolveInput(path: Bytes): ResolvedInput {
   unsafe(() => {
     const end = filenameEnd(path);
-    const start = filenameStart(path, end);
+    const start = files.filenameStart(path, end);
     let dot = end;
     while (dot > start && byteAt(path, dot - 1) != 46) { dot--; }
     const parent = end - start == 2 && dot == end && byteAt(path, start) == 46 && byteAt(path, start + 1) == 46;
     if (dot > start + 1 && !parent) {
       if (end - dot == 3 && byteAt(path, dot) == 120 && byteAt(path, dot + 1) == 116 && byteAt(path, dot + 2) == 115) {
-        return { path: canonicalFile(path.data), invalidExtension: false };
+        return { path: files.canonicalFile(path.data), invalidExtension: false };
       }
       return { path: emptyBytes(), invalidExtension: true };
     }
     if (end > start && !parent && !(end - start == 1 && dot == end)) {
       const suffix: Array<u8, 5> = [46, 120, 116, 115, 0];
       const withExtension = appendSuffix(appendRange(emptyBytes(), path, 0, end), suffix);
-      const resolved = canonicalFile(withExtension.data);
+      const resolved = files.canonicalFile(withExtension.data);
       free(withExtension.data);
       if (resolved.length != 0) { return { path: resolved, invalidExtension: false }; }
     }
     const index: Array<u8, 11> = [47, 105, 110, 100, 101, 120, 46, 120, 116, 115, 0];
     const entry = appendSuffix(appendRange(emptyBytes(), path, 0, path.length), index);
-    const resolved = canonicalFile(entry.data);
+    const resolved = files.canonicalFile(entry.data);
     free(entry.data);
     return { path: resolved, invalidExtension: false };
   });
@@ -120,7 +100,7 @@ fn resolveRelative(importer: Bytes, specifier: Bytes): Bytes {
     for (let index: usize = 0; index < specifier.length; index++) {
       if (byteAt(specifier, index) == 0) { return emptyBytes(); }
     }
-    const directoryEnd = filenameStart(importer, importer.length);
+    const directoryEnd = files.filenameStart(importer, importer.length);
     let candidate = appendRange(emptyBytes(), importer, 0, directoryEnd);
     candidate = appendRange(candidate, specifier, 0, specifier.length);
     candidate = appendByte(candidate, 0);
@@ -367,7 +347,22 @@ fn libraryPath(standard: Bytes, index: usize): Bytes {
 
 export fn resolveImportPath(importer: Bytes, specifier: Bytes, stdPath: Bytes): Bytes {
   unsafe(() => {
-    if (isRelative(specifier)) { return resolveRelative(importer, specifier); }
+    if (isRelative(specifier)) {
+      const path = resolveRelative(importer, specifier);
+      const manifest = files.nearestManifest(importer);
+      const allowed = manifest.length == 0 || path.length == 0 || files.insidePackage(manifest, path);
+      free(manifest.data);
+      if (allowed) { return path; }
+      free(path.data);
+      return emptyBytes();
+    }
+    if (!matches(specifier, "std") && packageIndex(specifier) == 0) {
+      const set = openPackages(importer);
+      let path = emptyBytes();
+      if (!ptrIsNull(set) && ptrRead(set).error == 0) { path = resolvePackage(set, 1, specifier).path; }
+      disposePackages(set);
+      return path;
+    }
     if (stdPath.length == 0 || !validUTF8(stdPath)) { return emptyBytes(); }
     const standard = resolveInput(stdPath).path;
     if (standard.length == 0 || matches(specifier, "std")) { return standard; }
@@ -380,6 +375,7 @@ export fn resolveImportPath(importer: Bytes, specifier: Bytes, stdPath: Bytes): 
 export fn emptyGraph(): Graph {
   unsafe(() => {
     return {
+      packages: nullPtr() as Ptr<Packages>,
       modules: nullPtr() as Ptr<LoadedModule>, moduleCount: 0, moduleCapacity: 0,
       edges: nullPtr() as Ptr<Edge>, edgeCount: 0, edgeCapacity: 0,
       pathSlots: nullPtr() as Ptr<usize>, pathCapacity: 0, active: 0, stdModule: 0, jsonModule: 0,
@@ -446,7 +442,7 @@ fn pushModule(graph: Graph, path: Bytes, file: ParsedSource, reportErrors: boole
     const seen = calloc(graph.libraryCount + 1, 1);
     if (ptrIsNull(seen)) { exit(70); return graph; }
     const entry: LoadedModule = { path: path, file: file, cursor: firstModuleItem(file), pending: 0, memberCursor: 0,
-      seen: seen, library: false, parent: next.active, loading: true, reportErrors: reportErrors, borrowed: borrowed };
+      seen: seen, library: false, parent: next.active, packageId: 0, loading: true, reportErrors: reportErrors, borrowed: borrowed };
     if (next.moduleCount == next.moduleCapacity) {
       let capacity: usize = 16;
       if (next.moduleCapacity != 0) { capacity = next.moduleCapacity * 2; }
@@ -483,6 +479,7 @@ fn appendEdge(graph: Graph, importer: usize, node: usize, target: usize): Graph 
 
 export fn disposeGraph(graph: Graph): void {
   unsafe(() => {
+    disposePackages(graph.packages);
     for (let index: usize = 1; index <= graph.moduleCount; index++) {
       const module = moduleAt(graph, index);
       if (!module.borrowed) { disposeParsedSource(module.file); }
@@ -741,6 +738,86 @@ fn identifyLibraries(graph: Graph, paths: Ptr<Bytes>): Graph {
   });
 }
 
+fn assignPackage(graph: Graph, id: usize): void {
+  unsafe(() => {
+    const slot = ptrOffset(graph.modules, graph.active - 1);
+    let module = ptrRead(slot);
+    module.packageId = id;
+    ptrWrite(slot, module);
+  });
+}
+
+fn packageCode(error: i32): string {
+  if (error == 15) { return "unknown_package"; }
+  if (error == 16) { return "missing_package"; }
+  if (error == 17) { return "package_name_mismatch"; }
+  if (error == 18) { return "package_version_mismatch"; }
+  if (error == 19) { return "package_conflict"; }
+  if (error == 20) { return "invalid_package_import"; }
+  if (error == 21) { return "package_not_exported"; }
+  if (error == 22) { return "invalid_package_export"; }
+  if (error == 23) { return "package_cycle"; }
+  if (error == 24) { return "invalid_native_input"; }
+  return "invalid_manifest";
+}
+
+fn packageMessage(error: i32): string {
+  if (error == 1) { return "duplicate key in xts.json"; }
+  if (error == 2) { return "cannot read UTF-8 xts.json"; }
+  if (error == 3) { return "expected a JSON object containing objects, arrays or nonempty strings without control characters"; }
+  if (error == 4) { return "native targets must be windows, macos or linux module maps"; }
+  if (error == 5) { return "native rules map ./module.xts to a nonempty array of link inputs"; }
+  if (error == 6) { return "expected a package-local C source, object, archive or lib:name"; }
+  if (error == 7) { return "invalid or reserved dependency name"; }
+  if (error == 8) { return "expected a relative path or an exact version label"; }
+  if (error == 9) { return "local dependencies need a relative directory path with forward slashes"; }
+  if (error == 10) { return "invalid or reserved package name"; }
+  if (error == 11) { return "expected an exact version label"; }
+  if (error == 12) { return "expected a dependencies, exports or native object"; }
+  if (error == 13) { return "exports map . or ./subpath to a package-local ./module.xts file"; }
+  if (error == 14) { return "unknown xts.json field"; }
+  if (error == 15) { return "package is not declared in the importing package's dependencies"; }
+  if (error == 16) { return "cannot resolve xts.json in the dependency directory"; }
+  if (error == 17) { return "dependency name does not match the target manifest"; }
+  if (error == 18) { return "dependency version does not match the exact version in xts.json"; }
+  if (error == 19) { return "the same package name resolves to two different directories"; }
+  if (error == 20) { return "expected a package name or package/subpath"; }
+  if (error == 21) { return "package does not export this entry"; }
+  if (error == 22) { return "export must resolve to an existing module inside its package"; }
+  if (error == 23) { return "cycle in package dependencies"; }
+  if (error == 24) { return "native input must be an existing file inside its package"; }
+  return "cannot resolve package";
+}
+
+export fn reportManifest(doc: Manifest, offset: usize, error: i32): void {
+  unsafe(() => {
+    beginDiagnostic(doc.path, packageCode(error));
+    std.print(","); printDiagnosticSpan(doc.source, manifestSpan(doc, offset));
+    printMessage(packageMessage(error));
+    endDiagnostic();
+  });
+}
+
+export fn manifestError(set: Ptr<Packages>): void {
+  unsafe(() => {
+    const state = ptrRead(set);
+    const doc = packageAt(set, state.errorFile).doc;
+    reportManifest(doc, state.offset, state.error);
+  });
+}
+
+fn finishPackages(graph: Graph): boolean {
+  unsafe(() => {
+    if (ptrIsNull(graph.packages)) { return true; }
+    if (!acyclicPackages(graph.packages)) { return false; }
+    for (let i: usize = 1; i <= graph.moduleCount; i++) {
+      const module = moduleAt(graph, i);
+      if (!selectNative(graph.packages, module.packageId, module.path)) { return false; }
+    }
+    return true;
+  });
+}
+
 fn loadDependencies(graph: Ptr<Graph>, libraries: Ptr<Bytes>, previous: Ptr<Graph>): i32 {
   unsafe(() => {
     let state = ptrRead(graph);
@@ -757,24 +834,43 @@ fn loadDependencies(graph: Ptr<Graph>, libraries: Ptr<Bytes>, previous: Ptr<Grap
       const specifier = reference.path;
       const syntax = nodeAt(module.file, reference.node).syntax;
       let path = emptyBytes();
+      let owner: usize = 0;
       let standard = false;
       if (syntax.kind == "import" && isRelative(specifier)) {
         path = resolveRelative(module.path, specifier);
+        owner = module.packageId;
+        if (owner != 0 && path.length != 0 && !files.insidePackage(packageAt(state.packages, owner).doc.path, path)) {
+          free(path.data);
+          if (module.reportErrors) { printImportError(module, reference, "package_boundary", "relative imports must stay inside the package"); }
+          return 1;
+        }
       } else {
         let index: usize = 0;
         if (syntax.kind == "import") { index = packageIndex(specifier); }
         else { index = namespaceIndex(specifier); }
         if (index == 0 && syntax.kind == "import" && !matches(specifier, "std")) {
-          if (module.reportErrors) {
-            printImportError(module, reference, "unknown_package", "unknown package; use std, a registered standard module or a relative module path");
+          const resolved = resolvePackage(state.packages, module.packageId, specifier);
+          if (resolved.owner == 0) {
+            if (module.reportErrors) {
+              if (module.packageId == 0) {
+                printImportError(module, reference, "unknown_package", "unknown package; check the module name or declare a local dependency with xtsc add");
+              } else {
+                const issue = ptrRead(state.packages);
+                if (issue.errorFile != 0) { manifestError(state.packages); }
+                else { printImportError(module, reference, packageCode(issue.error), packageMessage(issue.error)); }
+              }
+            }
+            return 1;
           }
-          return 1;
-        }
-        standard = index == 0;
-        const target = ptrRead(ptrOffset(libraries, index));
-        if (target.length != 0) {
-          path = appendByte(appendRange(path, target, 0, target.length), 0);
-          path.length--;
+          path = resolved.path;
+          owner = resolved.owner;
+        } else {
+          standard = index == 0;
+          const target = ptrRead(ptrOffset(libraries, index));
+          if (target.length != 0) {
+            path = appendByte(appendRange(path, target, 0, target.length), 0);
+            path.length--;
+          }
         }
       }
       if (path.length == 0) {
@@ -788,8 +884,13 @@ fn loadDependencies(graph: Ptr<Graph>, libraries: Ptr<Bytes>, previous: Ptr<Grap
         if (status != 0) { return status; }
         state = ptrRead(graph);
         target = state.active;
+        if (owner != 0) { assignPackage(state, owner); }
       } else {
         free(path.data);
+        if (moduleAt(state, target).packageId != owner) {
+          if (module.reportErrors) { printImportError(module, reference, "package_boundary", "module was reached through two different package scopes"); }
+          return 1;
+        }
         if (moduleAt(state, target).loading) {
           if (module.reportErrors) { printCycle(state, reference, target); }
           return 1;
@@ -936,6 +1037,15 @@ fn loadEntryProject(entry: Bytes, stdPath: Bytes, overlay: Bytes, useOverlay: bo
     let status: i32 = 0;
     if (useOverlay) { status = parseLoadedSource(addressOf(graph), path, overlay, false); }
     else { status = loadSource(addressOf(graph), path, true, root, true, previous); }
+    if (status == 0) {
+      graph.packages = openPackages(path);
+      if (!ptrIsNull(graph.packages)) {
+        if (ptrRead(graph.packages).error != 0) {
+          if (!useOverlay) { manifestError(graph.packages); }
+          status = 1;
+        } else { assignPackage(graph, 1); }
+      }
+    }
     let standard: ResolvedInput = { path: emptyBytes(), invalidExtension: false };
     if (status == 0) {
       let next = graph;
@@ -957,6 +1067,10 @@ fn loadEntryProject(entry: Bytes, stdPath: Bytes, overlay: Bytes, useOverlay: bo
         ptrWrite(ptrOffset(libraries, index), libraryPath(standard.path, index));
       }
       status = loadDependencies(addressOf(graph), libraries, previous);
+      if (status == 0 && !finishPackages(graph)) {
+        if (!useOverlay) { manifestError(graph.packages); }
+        status = 1;
+      }
       if (status == 0) {
         const loaded = identifyLibraries(ptrRead(addressOf(graph)), libraries);
         ptrWrite(addressOf(graph), loaded);
