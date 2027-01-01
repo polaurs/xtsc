@@ -10,6 +10,8 @@ xtsc run examples/window.xts
 
 第一条命令在 Windows 调试构建中依次打印 `windows` 和 `11`。第二条依次打印 `4 12 64 5 12 3 0`，每项占一行。第三条打开一个 800 × 480 的空白窗口。左键点击会在标题栏显示客户区坐标，调整大小会在终端打印尺寸。按 Escape 或点击关闭按钮退出。加上 `--feature smoke` 可以在桌面会话中创建隐藏窗口，处理一帧、打印 `window ok` 后退出。
 
+要复现 XTS 与 C++、Godot GDScript 和 C# 的向量、变换、位置更新、碰撞与分配测试，见 [Windows CPU 基准](performance-v108-1.md)。
+
 ## 按目标选择代码
 
 [条件编译示例](../examples/when.xts)在模块层选择导入和实现，在函数内按构建配置选择语句。可以在不同分支提供同名函数。只有选中的分支会加载依赖、检查类型并生成代码。所有分支都要满足 XTS 语法。
@@ -93,4 +95,25 @@ fn main(): void {
 - `nextEvent(w)` 每次取出一条事件，取空后返回 `null`。按 `event.kind` 区分 `close`、`resize`、`focus`、`keyDown`、`keyUp`、`text`、`mouseMove`、`mouseDown`、`mouseUp`、`wheel`、`overflow`。键盘自动重复由 `keyDown.repeat` 表示，输入文本读取 `text.codepoint`。
 - 每个窗口的队列独立于帧状态，最多保留 512 条事件。溢出期间丢弃后续事件，读完已保留的事件后报告一次 `overflow`。仍可查询按键状态和关闭请求。需要完整事件流的程序应逐帧排空队列。
 
-[完整循环](../examples/window.xts) · [Win32 消息测试](../bootstrap/windows/window_test.xts)。v108 提供窗口和输入，绘制、交换链与 GPU 资源管理留给后续图形后端。
+[完整循环](../examples/window.xts) · [Win32 消息测试](../bootstrap/windows/window_test.xts)
+
+## D3D11 首帧
+
+在 Windows x64 桌面会话中，从仓库根目录运行。使用 v108 自举包即可。第一条命令显示一个旋转的渐变三角形，空格暂停或继续，Esc 或关闭按钮退出。第二条使用 WARP 软件设备，在隐藏窗口中完成清屏、绘制、旋转和缩放后自动退出。
+
+```powershell
+xtsc run examples/d3d11/main.xts --release --link examples/d3d11/bridge.c
+xtsc run examples/d3d11/main.xts --release --feature warp --feature smoke --link examples/d3d11/bridge.c
+```
+
+| 路径 | 行为 |
+| --- | --- |
+| 默认 | 首选硬件设备。仅在创建设备或交换链失败时尝试 WARP，输出实际选用的路径。 |
+| `--feature warp` | 指定 WARP，适合没有独立 GPU 的环境。 |
+| `--feature smoke` | 固定帧序列，禁止自动切换设备。可与 `warp` 组合。 |
+
+[XTS 主程序](../examples/d3d11/main.xts) 负责窗口、按键、顶点、变换、清屏色和提交顺序。三个顶点分别含两个 `Vec3`，每顶点 24 字节。每帧把 64 字节的列主序 `Mat4` 写入常量缓冲区，顶点着色器执行 `mul(transform, float4(position, 1))`。以客户区短边为基准修正宽高比，横竖切换时保持三角形比例。
+
+[C 桥接代码](../examples/d3d11/bridge.c) 只为该示例链接，运行时从系统目录加载 `d3d11.dll` 和 `d3dcompiler_47.dll`。要求 D3D 功能级别 11.0，使用双缓冲的 RGBA8 交换链和内嵌 HLSL。成功翻转后每帧重新绑定目标。尺寸变化时先解绑并释放旧视图，再调整交换链缓冲区并创建新视图。最小化或客户区为空时暂停绘制，退出时先释放图形资源，再关窗口。相关接口见微软的 [Present](https://learn.microsoft.com/en-us/windows/win32/api/dxgi/nf-dxgi-idxgiswapchain-present) 和 [ResizeBuffers](https://learn.microsoft.com/en-us/windows/win32/api/dxgi/nf-dxgi-idxgiswapchain-resizebuffers) 说明。
+
+v109 的桥接代码每线程只支持一个窗口，设备丢失时报告错误并退出。公开图形模块、可复用资源接口和设备恢复仍待设计。[验收命令](../bootstrap/README.md#windows-v109-d3d11) · [硬件与 WARP 记录](../bootstrap/results/2027-01-01-windows-x64-v109-d3d11.json)

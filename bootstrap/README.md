@@ -87,6 +87,44 @@ code --install-extension .\dist\static-ts-vscode-0.1.89.vsix
 code --list-extensions --show-versions | Select-String static-ts
 ```
 
+### Windows v108.1 游戏 CPU 基准
+
+[四组实现与测量方法](../docs/performance-v108-1.md) · [原始记录](results/2027-01-01-windows-x64-v108-1-game-cpu.json) · [驱动脚本](../bench/game_cpu.py)
+
+v108.1 沿用 v108 自举包，编译器和标准库无须升级。原生检查只需要 64 位 Python 3.11 和包内工具链。
+
+```powershell
+$bundle = (Resolve-Path .\dist\xtsc-windows-x64-v108).Path
+py -3 -B bench/test_game_cpu.py
+py -3 bench/game_cpu.py --bundle $bundle --native-only --smoke --sanitize
+py -3 bench/game_cpu.py --bundle $bundle --native-only --output target/game-native.json
+```
+
+四组对照还需要 .NET 10 SDK、[Godot 4.7.2 .NET 编辑器和 .NET 导出模板](https://godotengine.org/download/archive/4.7.2-stable/)。首次发布可能需要从 NuGet 还原 Windows x64 运行时包。设置实际文件路径，使用主程序和同目录的 `GodotSharp`。模板可传原始 `.tpz` 或取出的 `windows_release_x86_64.exe`。脚本在临时目录复制编辑器、导出项目，校验模板与发布程序的摘要，无须将模板安装到用户目录。
+
+```powershell
+$godot = 'C:\Program Files\Godot\Godot_v4.7.2-stable_mono_win64\Godot_v4.7.2-stable_mono_win64.exe'
+$templates = "$HOME\Downloads\Godot_v4.7.2-stable_mono_export_templates.tpz"
+py -3 bench/game_cpu.py --bundle $bundle --godot $godot --templates $templates --smoke
+py -3 bench/game_cpu.py --bundle $bundle --godot $godot --templates $templates --output target/game-cpu.json
+```
+
+`--smoke` 覆盖五种负载，每种 10,000 项，并故意改错期望结果的最后一个字节，要求每个程序退出并报告校验失败。该模式不写性能数据。`--sanitize` 仅用于检查，覆盖 XTS 生成的 C 和 C++ 参照程序。正式运行时保持机器供电与负载稳定，避免并行构建。未指定 `--native-only` 时，缺少任一 Godot 实现都会导致任务失败。
+
+### Windows v109 D3D11
+
+使用 [v108 自举包](#windows-v108)和仓库内的[图形示例](../docs/graphics.md#d3d11-首帧)，在 Windows x64 桌面会话中执行。无需重建编译器或另装图形 SDK。
+
+```powershell
+$bundle = (Resolve-Path .\dist\xtsc-windows-x64-v108).Path
+py -3 bootstrap/verify_d3d11.py --bundle $bundle
+py -3 bootstrap/verify_d3d11.py --bundle $bundle --hardware --visible --sanitize --capture-dir target/d3d11 --output target/d3d11.json
+```
+
+默认在隐藏窗口中运行 WARP。stage2 整程序和 stage3 分模块构建都要通过。加 `--hardware` 后还要求硬件设备，通过适配器标记核对路径。`--visible` 会短暂显示示例窗口，用真实最小化和恢复替代单纯投递尺寸消息，另用 WARP 验证空格暂停、继续和 Esc 退出。`--sanitize` 在两代 WARP 路径上增加 ASan 和 UBSan 检查。
+
+[测试桥](windows/d3d11_probe.c) 在 Present 前把实际后缓冲区复制到可读纹理，按行距读回 RGBA。[验收脚本](verify_d3d11.py) 对六帧依次核对清屏、居中三角形、旋转和平移、竖屏缩放、恢复、同一 HWND 销毁并重新创建设备后的画面。检查尺寸、覆盖面积和根据顶点位置推导出的多点插值颜色。设备间允许颜色舍入差异，同一设备恢复与重建后的图像要求一致。可选的 `--capture-dir` 存放 PNG。回读只用于验收，不衡量渲染性能。[本机记录](results/2027-01-01-windows-x64-v109-d3d11.json)
+
 ### Windows 标准库入口和命名
 
 `std` 根入口、组合导入、兼容拼写和大小写反例见[标准库规格](../docs/spec.md#标准库入口与大小写)。单独运行 `bootstrap/test_standard_library.py` 会检查两平台的标准库命名。设置 `XTSC_TEST_BUNDLE` 后还会对 stage2 和 stage3 复验 `res.Result`、`std.collect.Map`、类型定义位置、局部同名变量、旧 `result` 路径、常驻诊断、异步任务及分模块数量。

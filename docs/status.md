@@ -42,6 +42,8 @@ devbox-k3s 的 Linux x86_64 验证以 v95-r1 为引导输入。Linux 自编两�
 | 条件编译 | v106 提供模块和语句级 `when`，支持 `target`、`build` 和 `feature`，未选中导入不加载。 | [语法](spec.md#when-条件编译) · [示例](../examples/when.xts) |
 | 图形数学 | v107 增加 binary32 `f32` 和 `math` 模块，支持向量、矩阵、仿射变换、相机与投影。 | [约定](graphics.md#在-cpu-上变换坐标) · [示例](../examples/graphics-math.xts) |
 | 原生窗口 | v108 在 Windows x64 提供 `window`、非阻塞轮询与限时等待、键鼠帧状态及事件队列。其他宿主暂未提供窗口后端。 | [用法](graphics.md#驱动窗口和输入) · [示例](../examples/window.xts) |
+| 游戏 CPU 基准 | v108.1 在 Windows 上用相同输入实测 XTS、C++、Godot GDScript 和 C#。 | [两次测量与限制](performance-v108-1.md) |
+| D3D11 示例 | v109 通过独立 C 桥在硬件和 WARP 上渲染三角形，已验证缩放、暂停和最小化恢复。图形接口暂限示例。 | [运行方法](graphics.md#d3d11-首帧) · [像素验收](../bootstrap/results/2027-01-01-windows-x64-v109-d3d11.json) |
 | 数值与字符串 | 支持 binary32 `f32`、binary64 `number`、`u8`、`u32`、`i32`、`usize`、`boolean` 和 UTF-16 `string`。`as f32` 按单精度舍入。其他转换遵守原有检查。`u8`、`u32`、`i32` 可无损转为 `number`，`usize` 仅在不超过 `2^53` 时转为 `number`；整数之间检查符号与范围，`number` 转整数检查有限、整数及目标范围。整数支持位运算与移位，移位量越界时触发 trap。基本类型支持 `.toString()`、字符串 `+` 和模板插值，表达式按源码顺序求值。 | [位运算示例](../examples/bitwise.xts) · [标量生成](../compiler/c_scalar.xts) · [C 生成验收](../bootstrap/verify_codegen.py) |
 | JSON | 原生 `json.stringify` 支持类、记录、标量容器和[字符串键 Map](../examples/map-json.xts)。`parse` 返回判别联合，容器按需访问。 | [JSON 规格](spec.md#25-json-标准模块) · [OC 示例](../examples/json.xts) · [JSON 专项](../bootstrap/verify_json.py) |
 | TCP | `net` 在 macOS arm64 和 Windows x64 提供同步 IPv4 和 IPv6 TCP。支持监听、连接、接受连接、按字节数读写、EOF 和关闭。句柄由同一运行库实例的当前线程入口持有，入口正常返回时清理仍打开的套接字。 | [IPv6 回环](../examples/net-ipv6-loopback.xts) · [IPv4 回环](../examples/net-loopback.xts) · [接口规格](spec.md#28-原生-tcp-标准模块) |

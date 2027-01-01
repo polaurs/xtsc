@@ -12,6 +12,7 @@ Windows x64 v108 [安装与验证](../bootstrap/README.md#windows-v108) · [使�
 | `xtsc run examples/graphics-math.xts --no-alloc` | `f32`、`Vec3`、`Mat4` 的大小分别为 4、12、64 字节。向量长度为 5，变换后坐标为 (12, 3, 0)。 |
 | `xtsc run examples/window.xts` | 显示原生窗口，左键点击更新标题，调整大小打印客户区尺寸，按 Escape 或点击关闭按钮退出。 |
 | `xtsc run examples/window.xts --feature smoke` | 在 Windows 桌面会话中创建隐藏窗口，打印 `window ok` 后自动关闭。 |
+| `xtsc run examples/d3d11/main.xts --release --link examples/d3d11/bridge.c` | 显示[旋转的 D3D11 三角形](../docs/graphics.md#d3d11-首帧)。空格暂停或继续，Esc 退出。加 `--feature warp --feature smoke` 用软件设备运行隐藏窗口检查。 |
 
 ## 其他原生示例
 

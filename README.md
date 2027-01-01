@@ -88,6 +88,12 @@ $xtsc = ".\dist\xtsc-windows-x64\stage2\xtsc.exe"
 & $xtsc examples/api.xts --emit=dll -o .\dist\api.dll
 ```
 
+On Windows x64 with the v108 compiler, run the [D3D11 triangle](docs/graphics.md#d3d11-首帧) from the repository root. Press Space to pause or resume and Escape to close. Add `--feature warp --feature smoke` for a hidden software-rendered check that exits automatically. The [game CPU benchmarks](docs/performance-v108-1.md) compare XTS, C++, Godot C# and GDScript separately from rendering.
+
+```powershell
+& $xtsc run examples/d3d11/main.xts --release --link examples/d3d11/bridge.c
+```
+
 The Windows compiler defaults to whole-program compilation. Use `--incremental` to compile executables and DLLs by module. Add `--cache-dir` to reuse unchanged modules. The [portable Windows build](bootstrap/README.md#windows-分模块构建) links cached executables directly with LLD when the bundled toolchain matches and there are no extra link inputs. The compiler looks for Clang in the order `--cc`, `XTSC_CC`, bundled LLVM-MinGW, then `PATH`. The portable build needs no system-wide Clang installation. See [Windows bootstrap and runtime coverage](bootstrap/README.md#windows-x64) for details.
 
 ### macOS arm64

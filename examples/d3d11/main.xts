@@ -1,0 +1,152 @@
+// xtsc run examples/d3d11/main.xts --release --link examples/d3d11/bridge.c
+// Space freezes the rotation. Escape closes. Use --feature warp for software.
+when (target.windows) {
+  import { math, time, window } from "std";
+
+  type Vertex = { position: math.Vec3; color: math.Vec3; };
+  type Triangle = { a: Vertex; b: Vertex; c: Vertex; };
+
+  declare fn openDevice(handle: usize, data: Ptr<u8>, size: usize, warp: boolean): i32 from "demo_open";
+  declare fn clear(width: u32, height: u32, red: f32, green: f32, blue: f32): boolean from "demo_clear";
+  declare fn triangle(data: Ptr<u8>, size: usize): boolean from "demo_triangle";
+  declare fn present(): i32 from "demo_present";
+  declare fn closeDevice(): void from "demo_close";
+
+  when (feature.readback && feature.smoke) {
+    declare fn capture(frame: u32): boolean from "probe_frame";
+    declare fn minimize(minimized: boolean, visible: boolean): boolean from "probe_minimize";
+  }
+  when (feature.readback && !feature.smoke) {
+    declare fn capture(frame: u32): boolean from "probe_controls";
+  }
+
+  fn open(w: window.Window, warp: boolean): i32 {
+    let vertices: Triangle = {
+      a: { position: math.vec3(0, 0.8, 0.5), color: math.vec3(0.14, 0.94, 0.86) },
+      b: { position: math.vec3(0.78, -0.56, 0.5), color: math.vec3(1, 0.28, 0.57) },
+      c: { position: math.vec3(-0.78, -0.56, 0.5), color: math.vec3(0.26, 0.42, 1) }
+    };
+    unsafe(() => {
+      return openDevice(window.nativeHandle(w), addressOf(vertices) as Ptr<u8>, sizeOf(vertices), warp);
+    });
+  }
+
+  // Project into a square centered in the client area, even in portrait mode.
+  fn transform(width: u32, height: u32, angle: f32, shift: f32): math.Mat4 {
+    let x: f32 = 1;
+    let y: f32 = 1;
+    if (width > height) { x = (height as f32) / (width as f32); }
+    else { y = (width as f32) / (height as f32); }
+    const scale = math.scaling(math.vec3(x, y, 1));
+    const move = math.translation(math.vec3(shift, 0, 0));
+    return math.mul(move, math.mul(scale, math.rotationZ(angle)));
+  }
+
+  // 0 presented, 1 occluded, 2 suspended, negative on failure.
+  fn frame(w: window.Window, angle: f32, shift: f32, index: u32): i32 {
+    const width = window.width(w);
+    const height = window.height(w);
+    if (window.minimized(w) || width == 0 || height == 0) { return 2; }
+    unsafe(() => {
+      if (!clear(width, height, 0.04, 0.065, 0.12)) { return -1; }
+      if (index != 0) {
+        let matrix = transform(width, height, angle, shift);
+        if (!triangle(addressOf(matrix) as Ptr<u8>, sizeOf(matrix))) { return -1; }
+      }
+      when (feature.readback) {
+        if (!capture(index)) { return -1; }
+      }
+      return present();
+    });
+  }
+
+  when (feature.smoke) {
+    fn testFrame(w: window.Window, angle: f32, shift: f32, index: u32): boolean {
+      const result = frame(w, angle, shift, index);
+      if (result == 1) {
+        std.println("occluded");
+        when (!feature.visible) { return true; }
+      }
+      return result == 0;
+    }
+
+    fn run(w: window.Window, warp: boolean): i32 {
+      if (!window.poll(w) || !testFrame(w, 0, 0, 0)) { return 10; }
+      if (!testFrame(w, 0, 0, 1) || !testFrame(w, math.radians(90), 0.25, 2)) { return 11; }
+      if (!window.setSize(w, 360, 540) || !window.poll(w)) { return 12; }
+      if (!window.resized(w) || window.width(w) != 360 || window.height(w) != 540) { return 13; }
+      if (!testFrame(w, math.radians(-30), 0.125, 3)) { return 14; }
+      when (feature.readback) {
+        let visible = false;
+        when (feature.visible) { visible = true; }
+        unsafe(() => {
+          if (!minimize(true, visible) || !window.poll(w) || !window.minimized(w)) { return 15; }
+          if (frame(w, 0, 0, 4) != 2) { return 16; }
+          if (!minimize(false, visible) || !window.poll(w) || window.minimized(w)) { return 17; }
+        });
+        if (!testFrame(w, 0, 0, 4)) { return 18; }
+        // Reattach to the same HWND to catch a retained flip swap chain.
+        unsafe(() => { closeDevice(); closeDevice(); });
+        if (open(w, warp) != 0 || !testFrame(w, 0, 0, 5)) { return 19; }
+      }
+      window.requestClose(w);
+      if (window.poll(w) || window.nativeHandle(w) == 0) { return 20; }
+      std.println("triangle ok");
+      return 0;
+    }
+  } else {
+    fn run(w: window.Window, warp: boolean): i32 {
+      const keys = window.keys();
+      let paused = false;
+      let angle: f32 = 0;
+      let last = time.monotonicNanos();
+      let wait: u32 = 0;
+      while (window.wait(w, wait)) {
+        if (window.keyPressed(w, keys.escape)) { break; }
+        if (window.keyPressed(w, keys.space)) { paused = !paused; }
+        while (window.nextEvent(w) != null) {}
+        const now = time.monotonicNanos();
+        if (!paused && wait == 0) {
+          angle = (angle + ((now - last) as f32) * 0.00000045) % (2 * math.pi());
+        }
+        last = now;
+        const result = frame(w, angle, 0, 1);
+        if (result < 0) { return 21; }
+        wait = 0;
+        if (result != 0 || paused) { wait = 100; }
+      }
+      return 0;
+    }
+  }
+
+  fn main(): i32 {
+    let warp = false;
+    when (feature.warp) { warp = true; }
+    const options: window.Options = {
+      title: "XTS · D3D11     Space  pause     Esc  close",
+      width: 960, height: 540, visible: false, resizable: true
+    };
+    const w = window.open(options);
+    if (w == null) { return 1; }
+    let status = open(w, warp);
+    when (!feature.smoke && !feature.warp) {
+      if (status == 2) {
+        warp = true;
+        status = open(w, true);
+      }
+    }
+    if (status == 0) {
+      if (warp) { std.println("D3D11 WARP"); }
+      else { std.println("D3D11 hardware"); }
+      when (!feature.smoke || feature.visible) {
+        if (!window.show(w, true)) { status = 3; }
+      }
+      if (status == 0) { status = run(w, warp); }
+      unsafe(() => { closeDevice(); });
+    }
+    window.close(w);
+    return status;
+  }
+} else {
+  fn main(): void { std.println("D3D11 requires Windows."); }
+}

@@ -1,0 +1,320 @@
+{
+  "phase": "v109 D3D11",
+  "date": "2027-01-01",
+  "osVersion": "10.0.26300",
+  "stage2Sha256": "be2c55afc5f8568c1d1a113b9e5ba6e5c493daf52e8435060510b3d89f41ae10",
+  "sources": {
+    "main.xts": "a9baf14779870b8ef909683d217bfc4ebfe8887b4955b3618ca8af4efd86ad97",
+    "bridge.c": "e3743285b4b4618b9492f94ea82433fa55866ed1c400a14bb23e26e3f32b03b1",
+    "d3d11_probe.c": "2bac49a7ec869a7195ea4c531568f37827b114f8318ea4a4c920a650bf2e2390",
+    "verify_d3d11.py": "7ff5781f4ddb20eb2a48365e318c6551a7ac5d863670f5e2ebea61eb2a3e1eb1"
+  },
+  "interactiveKeys": true,
+  "stages": {
+    "stage2": {
+      "WARP": {
+        "adapter": "adapter software 1414:008c Microsoft Basic Render Driver",
+        "visible": false,
+        "occluded": 0,
+        "frames": [
+          {
+            "width": 960,
+            "height": 540,
+            "coveredPixels": 0,
+            "rgbaSha256": "b0d5512da6db2ad9c1398553bef3440ed36efe5bf83c28bff5b481e730d333cb"
+          },
+          {
+            "width": 960,
+            "height": 540,
+            "coveredPixels": 77246,
+            "rgbaSha256": "7204624ef66882f3586c9d54c59e3e6260bfaa5eef5e06aacb678c93e03c9e4b"
+          },
+          {
+            "width": 960,
+            "height": 540,
+            "coveredPixels": 77246,
+            "rgbaSha256": "e60a217327852c8a085abff8b2da4d2e773abdaf7b94b0f7a9f3dcee66a1178a"
+          },
+          {
+            "width": 360,
+            "height": 540,
+            "coveredPixels": 34342,
+            "rgbaSha256": "cda09a857dcf509c30465d493ba481dc0e0409f487461dc55a7ea6f338bbf8b6"
+          },
+          {
+            "width": 360,
+            "height": 540,
+            "coveredPixels": 34424,
+            "rgbaSha256": "64372429f9d7f6206ce665b3b53893dd302dca6887f6080fbe5c74a4df752b49"
+          },
+          {
+            "width": 360,
+            "height": 540,
+            "coveredPixels": 34424,
+            "rgbaSha256": "64372429f9d7f6206ce665b3b53893dd302dca6887f6080fbe5c74a4df752b49"
+          }
+        ]
+      },
+      "hardware": {
+        "adapter": "adapter hardware 10de:2f18 NVIDIA GeForce RTX 5070 Ti Laptop GPU",
+        "visible": false,
+        "occluded": 0,
+        "frames": [
+          {
+            "width": 960,
+            "height": 540,
+            "coveredPixels": 0,
+            "rgbaSha256": "b0d5512da6db2ad9c1398553bef3440ed36efe5bf83c28bff5b481e730d333cb"
+          },
+          {
+            "width": 960,
+            "height": 540,
+            "coveredPixels": 77246,
+            "rgbaSha256": "8a92f6051059380942fd1737f32a044842dd60a7911846d55d2806adcfae3cad"
+          },
+          {
+            "width": 960,
+            "height": 540,
+            "coveredPixels": 77246,
+            "rgbaSha256": "f368710cb5668a6b3c8537d31d6b9fab619decfaae26ad81a0f808ac0f005be9"
+          },
+          {
+            "width": 360,
+            "height": 540,
+            "coveredPixels": 34342,
+            "rgbaSha256": "aedc44b4e13bb178628fcfbca006ecca16b590c5134e953eaaa5333d31d6033c"
+          },
+          {
+            "width": 360,
+            "height": 540,
+            "coveredPixels": 34424,
+            "rgbaSha256": "b23a9fc98d40188bf0ff73c9b7a55c10c03697a8c285c69902994ea28fffc896"
+          },
+          {
+            "width": 360,
+            "height": 540,
+            "coveredPixels": 34424,
+            "rgbaSha256": "b23a9fc98d40188bf0ff73c9b7a55c10c03697a8c285c69902994ea28fffc896"
+          }
+        ]
+      },
+      "visible": {
+        "adapter": "adapter hardware 10de:2f18 NVIDIA GeForce RTX 5070 Ti Laptop GPU",
+        "visible": true,
+        "occluded": 0,
+        "frames": [
+          {
+            "width": 960,
+            "height": 540,
+            "coveredPixels": 0,
+            "rgbaSha256": "b0d5512da6db2ad9c1398553bef3440ed36efe5bf83c28bff5b481e730d333cb"
+          },
+          {
+            "width": 960,
+            "height": 540,
+            "coveredPixels": 77246,
+            "rgbaSha256": "8a92f6051059380942fd1737f32a044842dd60a7911846d55d2806adcfae3cad"
+          },
+          {
+            "width": 960,
+            "height": 540,
+            "coveredPixels": 77246,
+            "rgbaSha256": "f368710cb5668a6b3c8537d31d6b9fab619decfaae26ad81a0f808ac0f005be9"
+          },
+          {
+            "width": 360,
+            "height": 540,
+            "coveredPixels": 34342,
+            "rgbaSha256": "aedc44b4e13bb178628fcfbca006ecca16b590c5134e953eaaa5333d31d6033c"
+          },
+          {
+            "width": 360,
+            "height": 540,
+            "coveredPixels": 34424,
+            "rgbaSha256": "b23a9fc98d40188bf0ff73c9b7a55c10c03697a8c285c69902994ea28fffc896"
+          },
+          {
+            "width": 360,
+            "height": 540,
+            "coveredPixels": 34424,
+            "rgbaSha256": "b23a9fc98d40188bf0ff73c9b7a55c10c03697a8c285c69902994ea28fffc896"
+          }
+        ]
+      },
+      "sanitized": {
+        "adapter": "adapter software 1414:008c Microsoft Basic Render Driver",
+        "visible": false,
+        "occluded": 0,
+        "frames": [
+          {
+            "width": 960,
+            "height": 540,
+            "coveredPixels": 0,
+            "rgbaSha256": "b0d5512da6db2ad9c1398553bef3440ed36efe5bf83c28bff5b481e730d333cb"
+          },
+          {
+            "width": 960,
+            "height": 540,
+            "coveredPixels": 77246,
+            "rgbaSha256": "7204624ef66882f3586c9d54c59e3e6260bfaa5eef5e06aacb678c93e03c9e4b"
+          },
+          {
+            "width": 960,
+            "height": 540,
+            "coveredPixels": 77246,
+            "rgbaSha256": "e60a217327852c8a085abff8b2da4d2e773abdaf7b94b0f7a9f3dcee66a1178a"
+          },
+          {
+            "width": 360,
+            "height": 540,
+            "coveredPixels": 34342,
+            "rgbaSha256": "cda09a857dcf509c30465d493ba481dc0e0409f487461dc55a7ea6f338bbf8b6"
+          },
+          {
+            "width": 360,
+            "height": 540,
+            "coveredPixels": 34424,
+            "rgbaSha256": "64372429f9d7f6206ce665b3b53893dd302dca6887f6080fbe5c74a4df752b49"
+          },
+          {
+            "width": 360,
+            "height": 540,
+            "coveredPixels": 34424,
+            "rgbaSha256": "64372429f9d7f6206ce665b3b53893dd302dca6887f6080fbe5c74a4df752b49"
+          }
+        ]
+      }
+    },
+    "stage3": {
+      "WARP": {
+        "adapter": "adapter software 1414:008c Microsoft Basic Render Driver",
+        "visible": false,
+        "occluded": 0,
+        "frames": [
+          {
+            "width": 960,
+            "height": 540,
+            "coveredPixels": 0,
+            "rgbaSha256": "b0d5512da6db2ad9c1398553bef3440ed36efe5bf83c28bff5b481e730d333cb"
+          },
+          {
+            "width": 960,
+            "height": 540,
+            "coveredPixels": 77246,
+            "rgbaSha256": "7204624ef66882f3586c9d54c59e3e6260bfaa5eef5e06aacb678c93e03c9e4b"
+          },
+          {
+            "width": 960,
+            "height": 540,
+            "coveredPixels": 77246,
+            "rgbaSha256": "e60a217327852c8a085abff8b2da4d2e773abdaf7b94b0f7a9f3dcee66a1178a"
+          },
+          {
+            "width": 360,
+            "height": 540,
+            "coveredPixels": 34342,
+            "rgbaSha256": "cda09a857dcf509c30465d493ba481dc0e0409f487461dc55a7ea6f338bbf8b6"
+          },
+          {
+            "width": 360,
+            "height": 540,
+            "coveredPixels": 34424,
+            "rgbaSha256": "64372429f9d7f6206ce665b3b53893dd302dca6887f6080fbe5c74a4df752b49"
+          },
+          {
+            "width": 360,
+            "height": 540,
+            "coveredPixels": 34424,
+            "rgbaSha256": "64372429f9d7f6206ce665b3b53893dd302dca6887f6080fbe5c74a4df752b49"
+          }
+        ]
+      },
+      "hardware": {
+        "adapter": "adapter hardware 10de:2f18 NVIDIA GeForce RTX 5070 Ti Laptop GPU",
+        "visible": false,
+        "occluded": 0,
+        "frames": [
+          {
+            "width": 960,
+            "height": 540,
+            "coveredPixels": 0,
+            "rgbaSha256": "b0d5512da6db2ad9c1398553bef3440ed36efe5bf83c28bff5b481e730d333cb"
+          },
+          {
+            "width": 960,
+            "height": 540,
+            "coveredPixels": 77246,
+            "rgbaSha256": "8a92f6051059380942fd1737f32a044842dd60a7911846d55d2806adcfae3cad"
+          },
+          {
+            "width": 960,
+            "height": 540,
+            "coveredPixels": 77246,
+            "rgbaSha256": "f368710cb5668a6b3c8537d31d6b9fab619decfaae26ad81a0f808ac0f005be9"
+          },
+          {
+            "width": 360,
+            "height": 540,
+            "coveredPixels": 34342,
+            "rgbaSha256": "aedc44b4e13bb178628fcfbca006ecca16b590c5134e953eaaa5333d31d6033c"
+          },
+          {
+            "width": 360,
+            "height": 540,
+            "coveredPixels": 34424,
+            "rgbaSha256": "b23a9fc98d40188bf0ff73c9b7a55c10c03697a8c285c69902994ea28fffc896"
+          },
+          {
+            "width": 360,
+            "height": 540,
+            "coveredPixels": 34424,
+            "rgbaSha256": "b23a9fc98d40188bf0ff73c9b7a55c10c03697a8c285c69902994ea28fffc896"
+          }
+        ]
+      },
+      "sanitized": {
+        "adapter": "adapter software 1414:008c Microsoft Basic Render Driver",
+        "visible": false,
+        "occluded": 0,
+        "frames": [
+          {
+            "width": 960,
+            "height": 540,
+            "coveredPixels": 0,
+            "rgbaSha256": "b0d5512da6db2ad9c1398553bef3440ed36efe5bf83c28bff5b481e730d333cb"
+          },
+          {
+            "width": 960,
+            "height": 540,
+            "coveredPixels": 77246,
+            "rgbaSha256": "7204624ef66882f3586c9d54c59e3e6260bfaa5eef5e06aacb678c93e03c9e4b"
+          },
+          {
+            "width": 960,
+            "height": 540,
+            "coveredPixels": 77246,
+            "rgbaSha256": "e60a217327852c8a085abff8b2da4d2e773abdaf7b94b0f7a9f3dcee66a1178a"
+          },
+          {
+            "width": 360,
+            "height": 540,
+            "coveredPixels": 34342,
+            "rgbaSha256": "cda09a857dcf509c30465d493ba481dc0e0409f487461dc55a7ea6f338bbf8b6"
+          },
+          {
+            "width": 360,
+            "height": 540,
+            "coveredPixels": 34424,
+            "rgbaSha256": "64372429f9d7f6206ce665b3b53893dd302dca6887f6080fbe5c74a4df752b49"
+          },
+          {
+            "width": 360,
+            "height": 540,
+            "coveredPixels": 34424,
+            "rgbaSha256": "64372429f9d7f6206ce665b3b53893dd302dca6887f6080fbe5c74a4df752b49"
+          }
+        ]
+      }
+    }
+  }
+}
