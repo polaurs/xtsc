@@ -64,6 +64,22 @@ class InstallTests(unittest.TestCase):
         self.assertEqual(staging.rename.call_count, 3)
 
     @patch("install.subprocess.run")
+    def test_package_check_requires_lock_only_for_bundles_with_packages(self, run):
+        good = subprocess.CompletedProcess([], 0, '{"version":1,"success":true}', "")
+        bad = subprocess.CompletedProcess([], 1, "", "unknown package")
+        run.return_value = good
+        install.check_resources(self.command, self.bundle)
+        self.assertEqual(run.call_count, 2)
+        demo = self.bundle / "sources/examples/packages/demo/main.xts"
+        demo.parent.mkdir(parents=True)
+        demo.touch()
+        run.side_effect = [good, good, bad]
+        with self.assertRaisesRegex(ValueError, "unknown package"):
+            install.check_resources(self.command, self.bundle)
+        self.assertEqual(run.call_args.args[0],
+                         [str(self.command), str(demo), "--check", "--json", "--locked"])
+
+    @patch("install.subprocess.run")
     def test_check_before_activation_and_idempotent_reinstall(self, run):
         old = self.root / "old"
         old.write_bytes(b"previous")

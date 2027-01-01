@@ -2,7 +2,7 @@
 
 更新于 2027-01-01。XTS 是面向系统编程的静态 TypeScript 方言。自举宿主包括 macOS arm64 和 Windows x64。两个宿主都可以从固定 Rust seed 离线恢复，也可以从同平台已验证的 stage2 自编。正式发布流程仍待切换。
 
-[Windows x64 v108 候选包](../bootstrap/README.md#windows-v108) 已验证 stage2 与 stage3 产物一致、诊断及格式化、原生 `.exe`、`.obj`、`.dll` 和 C 头文件导出。文件、进程、时钟、异步任务、TCP、UDP 和 HTTP 的本机示例由 [Windows 验收脚本](../bootstrap/verify_windows.py) 覆盖。下文的 Darwin 缓存、POSIX 接口和 macOS 验收记录仍限于原宿主。
+[Windows x64 v111.1 候选包](../bootstrap/README.md#windows-v1111) 支持[本地依赖包](packages.md)，改善了分模块构建的[记录构造性能](graphics.md#跨模块构造成本)。已验证 stage2 与 stage3 产物一致、诊断及格式化、原生 `.exe`、`.obj`、`.dll` 和 C 头文件导出。文件、进程、时钟、异步任务、TCP、UDP 和 HTTP 的本机示例由 [Windows 验收脚本](../bootstrap/verify_windows.py) 覆盖。下文的 Darwin 缓存、POSIX 接口和 macOS 验收记录仍限于原宿主。
 
 devbox-k3s 的 Linux x86_64 验证以 v95-r1 为引导输入。Linux 自编两代产物一致，通过常驻检查、格式化、无动态分配样例、ELF 共享库、单工作线程 TCP 读等待和 HTTP 服务回环。当前使用整程序构建。 [Linux 构建与验收](../bootstrap/linux/README.md)
 
@@ -43,7 +43,9 @@ devbox-k3s 的 Linux x86_64 验证以 v95-r1 为引导输入。Linux 自编两�
 | 图形数学 | v107 增加 binary32 `f32` 和 `math` 模块，支持向量、矩阵、仿射变换、相机与投影。 | [约定](graphics.md#在-cpu-上变换坐标) · [示例](../examples/graphics-math.xts) |
 | 原生窗口 | v108 在 Windows x64 提供 `window`、非阻塞轮询与限时等待、键鼠帧状态及事件队列。其他宿主暂未提供窗口后端。 | [用法](graphics.md#驱动窗口和输入) · [示例](../examples/window.xts) |
 | 游戏 CPU 基准 | v108.1 在 Windows 上用相同输入实测 XTS、C++、Godot GDScript 和 C#。 | [两次测量与限制](performance-v108-1.md) |
-| D3D11 示例 | v109 通过独立 C 桥在硬件和 WARP 上渲染三角形，已验证缩放、暂停和最小化恢复。图形接口暂限示例。 | [运行方法](graphics.md#d3d11-首帧) · [像素验收](../bootstrap/results/2027-01-01-windows-x64-v109-d3d11.json) |
+| 本地包管理 | `add`、`remove`、`deps`、`lock`、`--locked`。支持公共子入口、精确版本、传递依赖、包边界和按目标模块链接。外部应用可以直接导入 XFrame。 | [使用方法](packages.md) · [示例](../examples/packages/demo/main.xts) · [专项](../bootstrap/verify_packages.py) |
+| 跨模块记录构造 | 分模块 Release 可以内联简单的纯数值和布尔记录构造。调试模式和取函数地址保留原符号。XFrame 填充 16,384 个实例时，两轮构造写法的中位数分别缩短 35.0% 和 46.6%。 | [实测](graphics.md#跨模块构造成本) · [专项](../bootstrap/verify_constructors.py) |
+| D3D11 示例 | v109 通过独立 C 桥在硬件和 WARP 上渲染三角形，已验证缩放、暂停和最小化恢复。独立的 XFrame 仓库已验证资源复用、逐个绘制、CPU 合批和 GPU 实例化。 | [首帧](graphics.md#d3d11-首帧) · [像素验收](../bootstrap/results/2027-01-01-windows-x64-v109-d3d11.json) · [XFrame 资源](graphics.md#xframe-图形资源) · [批量绘制](graphics.md#xframe-批量绘制) |
 | 数值与字符串 | 支持 binary32 `f32`、binary64 `number`、`u8`、`u32`、`i32`、`usize`、`boolean` 和 UTF-16 `string`。`as f32` 按单精度舍入。其他转换遵守原有检查。`u8`、`u32`、`i32` 可无损转为 `number`，`usize` 仅在不超过 `2^53` 时转为 `number`；整数之间检查符号与范围，`number` 转整数检查有限、整数及目标范围。整数支持位运算与移位，移位量越界时触发 trap。基本类型支持 `.toString()`、字符串 `+` 和模板插值，表达式按源码顺序求值。 | [位运算示例](../examples/bitwise.xts) · [标量生成](../compiler/c_scalar.xts) · [C 生成验收](../bootstrap/verify_codegen.py) |
 | JSON | 原生 `json.stringify` 支持类、记录、标量容器和[字符串键 Map](../examples/map-json.xts)。`parse` 返回判别联合，容器按需访问。 | [JSON 规格](spec.md#25-json-标准模块) · [OC 示例](../examples/json.xts) · [JSON 专项](../bootstrap/verify_json.py) |
 | TCP | `net` 在 macOS arm64 和 Windows x64 提供同步 IPv4 和 IPv6 TCP。支持监听、连接、接受连接、按字节数读写、EOF 和关闭。句柄由同一运行库实例的当前线程入口持有，入口正常返回时清理仍打开的套接字。 | [IPv6 回环](../examples/net-ipv6-loopback.xts) · [IPv4 回环](../examples/net-loopback.xts) · [接口规格](spec.md#28-原生-tcp-标准模块) |
@@ -82,11 +84,15 @@ devbox-k3s 的 Linux x86_64 验证以 v95-r1 为引导输入。Linux 自编两�
 
 ## 当前自举包和复现
 
-Windows x64 当前便携包为 **`dist/xtsc-windows-x64-v108.zip`**。解压后运行 `stage2/xtsc.exe`。固定 seed 和 v104 stage2 两条引导路径的 205 项源码输入一致，源码摘要以 `22cf950dcdc5` 开头。四份编译器的 SHA-256 均以 `be2c55afc5f8` 开头，C、头文件和正反例诊断一致。[复现与安装](../bootstrap/README.md#windows-v108) · [完整验收记录](../bootstrap/results/2027-01-01-windows-x64-v108.json)
+Windows x64 本地候选包为 **`dist/xtsc-windows-x64-v111-1.zip`**。解压后使用 `stage2/xtsc.exe`。固定 seed 和 v108-r1 stage2 两条引导路径的 219 项输入一致，源码摘要以 `fe632015d564` 开头。四份编译器的 SHA-256 均以 `bcb11eacddaf` 开头，C、头文件和正反例诊断一致。包内保留 `sources/examples/packages` 的相对目录、清单和锁文件。[复现步骤](../bootstrap/README.md#windows-v1111) · [验证记录](../bootstrap/results/2027-01-01-windows-x64-v111-1.json)
 
-整程序和分模块各构建 90 个示例并核对 46 个运行输出。分模块的无缓存、冷缓存、热缓存 PE 全部逐字节一致。两代都通过 [`when`](../bootstrap/verify_when.py)、[图形数学](../bootstrap/verify_graphics_math.py)和 [Win32 窗口](../bootstrap/verify_window.py)专项。实测真实 HWND 的显示与隐藏，键鼠由测试程序向自己的窗口投递消息。尚未验证物理输入和 GPU 绘制。
+此前的 [v108-r1](../bootstrap/results/2027-01-01-windows-x64-v108-r1.json) 解决了分模块构建中 `window` 与性能指标、文件系统或网络共用 Win32 声明的问题。该修订作为构造性能对照基线保留。[原版记录](../bootstrap/results/2027-01-01-windows-x64-v108.json)
 
-Windows 当前用户已安装 v108 和 VS Code 扩展 0.1.89。Rust 117 项、Python 39 项和 Node 109 项通过，Python 另有 2 项 macOS 专项跳过。VS Code 1.151.1 在临时工作区分别验证候选包和用户安装，切换 feature 后补全、提示与定义跳转符合预期。[安装记录](../work/work-19.md#windows-v106-v108)
+整程序和分模块各构建 90 个示例并核对 46 个运行输出。分模块的无缓存、冷缓存、热缓存 PE 全部逐字节一致。两代都通过 [`when`](../bootstrap/verify_when.py)、[图形数学](../bootstrap/verify_graphics_math.py)和 [Win32 窗口](../bootstrap/verify_window.py)专项。实测真实 HWND 的显示与隐藏，并用 [D3D11 示例](../bootstrap/verify_d3d11.py) 在硬件和 WARP 上核对绘制。键鼠由测试程序向自己的窗口投递消息，未验证物理输入。
+
+Windows 当前用户的全局 `xtsc` 已更新到 v111.1，PATH 命令与候选包的 stage2 摘要一致。VS Code 扩展 0.1.89 的检查客户端通过全局命令检查 XMediaBar 的 29 个源文件，包含 24 个导入 `xframe/graphics` 的文件，诊断数为零。仓库外的应用通过 `--locked` Release 整程序和分模块链接。此次未启动应用。
+
+此前 v108 验收通过 Rust 117 项、Python 39 项和 Node 109 项，Python 另有 2 项 macOS 专项跳过。VS Code 1.151.1 在临时工作区分别验证候选包和用户安装，切换 feature 后补全、提示与定义跳转符合预期。[安装记录](../work/work-19.md#windows-v106-v108)
 
 v105 的[有界整数容器实验](adr/0005-collections.md#v105-有界整数容器实验)在 [macOS arm64](../bootstrap/results/2026-12-29-macos-arm64-v105-layouts.json) 和 [Windows x64](../bootstrap/results/2026-12-31-windows-x64-v105-layouts.json) 分别以 v104-r1、v104 生成的哈希表作对照。两端的 C 探针、14 组输入与 95 个组合的存储记账一致。`collect` 公开接口和自举基线保持不变。
 
@@ -400,7 +406,8 @@ macOS 首次引导可使用 `python3 bootstrap/self_host.py --seed seed-v3-switc
 - **构建速度与发布。** 52 模块真实构建使用等效参数比较 Apple Clang 系统入口和直连入口。直连使两轮私有编辑 p95 下降，无改动 p95 的变化方向随轮次翻转。直连结果仍高于无改动 100 ms 和私有编辑 300 ms 的目标。Windows 自举驱动的编辑器检查已支持常驻服务，检查缓存只在当前会话内有效。正式发布还需独立宿主与 CI 验收、完整性能记录、更广的固定 seed 诊断语料和连续发布验证。 [Clang 对照](../work/work-1.md#同一-apple-clang-的两种入口) · [发布门禁](adr/0001-self-hosting.md#发布门禁)
 - **类型与工具链。** 当前接口值支持只读字段访问，以及单基和多基 `extends`。类到接口的转换、动态方法分派、泛型约束和逃逸闭包的细粒度回收待推进。HTTP 请求头、查询参数、路径参数的同步借用及整数解析已落地，守卫继续由普通函数实现。解密用例、装饰器与通用泛型约束见[语言与 HTTP 待办](roadmap.md#语言与-http-待办)。派生暂缓。ECS 反射与存储策略见[讨论提案](roadmap.md#ecs-装饰器提案讨论中)。Formatter 和 lint 已覆盖花括号缩进、行尾空白、行内运算符间距和行尾规则，自动折行与更复杂的续行排版待推进。 [接口协作记录](../work/work-3.md) · [接口验收](../bootstrap/verify_interface.py)
 - **标准库。** 下一步在 Windows x64 原生复验 `fs.stat`、目录联接、文件流和工作池 I/O。本地时区、时区数据库、日期解析与本地化格式、数学常量、随机数、追加写和按偏移读写、递归删除等功能待实现。
-- **原生和 npm 兼容。** 包清单、带操作数和寄存器约束的内联汇编、从 XTS 主动加载动态库、静态库专门验收及 Node.js 兼容进程待推进。Linux `.so`、Windows `.lib`、Node-API `.node` 分别需要目标平台或宿主 ABI 验收。 [原生加载与 npm 规格](spec.md#4-原生调用与加载)
+- **包管理。** 已支持本地路径依赖。后续验证依赖随项目分发、离线重建和内容校验。尚未实现远程包源、版本范围求解和发布。
+- **原生和 npm 兼容。** Windows x64 已验证通过包清单链接 LLVM-MinGW 的目标文件和静态归档。DLL 导入库发布、其他工具链互操作、带操作数和寄存器约束的内联汇编、从 XTS 主动加载动态库及 Node.js 兼容进程待推进。[原生加载与 npm 规格](spec.md#4-原生调用与加载)
 - **网络、异步与部署。** `net` 支持同步 IPv4/IPv6 TCP 和 UDP，两端自举包都支持异步 TCP 主动连接、接入、收发和连接与读写超时。HTTP 提供回调路由、固定长度与分块请求正文、持久连接和异步 GET。工作任务外部取消、独立 DNS 和 TLS 仍在路线图上。[轻量 FaaS](roadmap.md#faas-lite) 已恢复设计。首项为受信原生调用上下文和取消收尾，尚未实现宿主或多租户隔离。裸机、MMIO 与 QEMU 后续走单独的实验轨道。 [项目路线图](roadmap.md) · [FaaS ADR](adr/0002-faas-runtime-isolation.md)
 
 每次变更语言行为、ABI、工具链或引导入口时，同步更新这里对应的一行和验收入口。测量结果保存在自举工程文档中。接续开发时以当前代码和可复现的验收结果校对本页。

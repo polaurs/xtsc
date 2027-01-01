@@ -48,16 +48,74 @@ $env:XTSC_TEST_CHECK_SERVER = (Resolve-Path .\target\debug\xtsc.exe).Path
 npm test --prefix editors/vscode
 ```
 
+### Windows v111.1
+
+[本地包用法](../docs/packages.md) · [矩阵填充对照](../docs/graphics.md#跨模块构造成本) · [验证与性能记录](results/2027-01-01-windows-x64-v111-1.json)
+
+本版从固定种子和 v108-r1 的 stage2 分别引导。两条路径共用同一份 LLVM-MinGW。输出目录必须尚不存在。使用已解压的便携包时，从设置 `$bundle` 开始。
+
+```powershell
+py -3 bootstrap/self_host.py --llvm-mingw $archive --output dist/xtsc-windows-x64-v111-1
+py -3 bootstrap/self_host.py --from-stage dist/xtsc-windows-x64-v108-r1 --output target/self-host/windows-v111-1-verify
+$bundle = (Resolve-Path .\dist\xtsc-windows-x64-v111-1).Path
+$xtsc = "$bundle\stage2\xtsc.exe"
+$env:Path = "$bundle\toolchain\bin;$env:Path"
+& $xtsc run "$bundle\sources\examples\packages\demo\main.xts" --locked --release --incremental --no-alloc
+py -3 bootstrap/verify_packages.py --bundle $bundle
+py -3 bootstrap/verify_constructors.py --bundle $bundle
+py -3 bootstrap/verify_init.py --bundle $bundle
+py -3 bench/constructors.py --bundle $bundle --baseline dist/xtsc-windows-x64-v108-r1 --runs 8
+py -3 bench/packages.py --bundle $bundle --runs 45
+```
+
+窗口、图形数学、条件编译、缓存及其余回归沿用[通用命令](#windows-v108)，保持 `$bundle` 指向 v111.1。外部 XFrame 项目与 xtsc 平级时，可在 Windows 桌面执行 `py -3 ../xframe/tests/verify_package.py --bundle $bundle`。该项使用独立的消费项目，无需把 XFrame 加入编译器源码或标准模块列表。
+
+验收通过后，在新的 PowerShell 会话中从仓库根目录更新当前用户的全局命令。使用本轮验收目录，确保 `$HOME\.local\bin` 已在 PATH 中。安装器在替换链接前用新编译器检查随包提供的本地包示例及锁文件。最后一条命令应输出 `42`。
+
+```powershell
+$bundle = (Resolve-Path .\dist\xtsc-windows-x64-v111-1).Path
+py -3 -B bootstrap/install.py --bundle $bundle
+if ($LASTEXITCODE -ne 0) { throw "xtsc installation failed" }
+$command = (Get-Command xtsc -ErrorAction Stop).Source
+if ((Get-FileHash $command).Hash -ne (Get-FileHash "$bundle\stage2\xtsc.exe").Hash) {
+    throw "PATH resolves to a different compiler: $command"
+}
+xtsc run examples/packages/demo/main.xts --locked --release --incremental --no-alloc
+```
+
+**分模块构造。** [构造分析](../compiler/constructors.xts)只接受普通同步函数的单条返回语句，以及可证明安全的标量、字段读取、纯数值或布尔记录、同模块构造调用。每次分析最多检查 64 个表达式和参数，限制为 4 层、8 个函数。无法证明时沿用普通调用。Release 的分模块调用方可获得 `static inline` 实现，Debug、函数值和原有 ABI 保留原符号。内联内容进入调用方的预处理缓存键。更改构造用到的私有函数会重编调用方，只拿函数地址的模块可继续命中缓存。
+
+[专项](verify_constructors.py)读取实际 COFF 重定位表，验证参数顺序、回调、递归回退、负零、`--no-alloc` 和编辑后的 PE 一致性。[独立基准](../bench/constructors.py)使用同一份标准库、运行库和 Clang，轮换构建和计时顺序。每轮交替填充两个预先写入不同字节的 1 MiB 缓冲区，比较 16,384 个矩阵的全部字节。8 个进程各预热 12 对、记录 120 对。该负载只含矩阵构造，实际应用见 [XFrame 对照](../docs/graphics.md#跨模块构造成本)。
+
+| 分模块 Release | 构造中位数 µs | 直接写字段 µs | 冷构建中位数 ms | 热构建中位数 ms | EXE 字节 |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| v108-r1 | 250.5 | 22.9 | 330.35 | 209.82 | 303,616 |
+| v111.1 | 20.4 | 21.5 | 336.34 | 217.79 | 303,104 |
+
+这个小项目的冷、热构建中位数各增加约 6 和 8 毫秒。整程序 EXE 在两版中逐字节一致，运行中位数分别为 20.4 和 21.1 微秒。独立测试省去了设备、批次检查和回调，不能用其加速倍数估计整帧收益。
+
+**本地包。** [专项](verify_packages.py)在两代编译器上核对随包分发的示例、导入边界、精确版本、传递依赖、清单编辑、锁文件、常驻检查和原生重新链接。清单与锁文件随示例一起计入源码快照。[开销对照](../bench/packages.py)为每个规模构建等价程序，核对输出和分模块 Release 的 PE 摘要，再按轮换顺序运行 `--check --json`。下表含进程启动和 JSON 输出，每组预热 3 次、测量 45 次。
+
+| 直接依赖数 | 相对导入中位数 ms | 包导入中位数 ms | 包导入加 `--locked` 中位数 ms |
+| ---: | ---: | ---: | ---: |
+| 1 | 29.58 | 28.74 | 29.60 |
+| 16 | 34.61 | 39.89 | 39.30 |
+| 64 | 54.77 | 69.08 | 71.54 |
+
+三组各自的三份 EXE 完全一致。当前每次检查重新解析项目清单，保证修改即时生效。后续如需缩短大型项目的重复检查时间，可先测量常驻检查会话的清单读取和目录查询。
+
+另用生成的 `.d.xts` 分别链接 LLVM-MinGW 的 `.obj`、`.lib` 和 `.a`，在两个编译阶段、整程序与分模块模式下核对返回值。这里的 `.lib` 是静态归档。符号链接边界测试需要创建临时文件链接的权限，缺少权限时脚本会明确报告跳过。
+
 ### Windows v108
 
 [验证记录](results/2027-01-01-windows-x64-v108.json) · [条件编译](../docs/spec.md#when-条件编译) · [数学与窗口示例](../docs/graphics.md)
 
-从上节的 LLVM-MinGW 压缩包或同平台的 v104 stage2 引导。输出目录必须尚不存在。两条路径应得到相同的 `sourceFiles`、`sourceTreeSha256` 和 `runtimeSha256`，两份 `report.json` 的 `artifacts.stage2` 与 `artifacts.stage3` 四组摘要逐项相同。复用便携包时可直接从设置 `$bundle` 开始。
+原版 v108 用 v104 stage2 和固定种子交叉验证。以下构建命令针对 [v108-r1 窗口修复](#windows-v108-r1) 的历史快照。当前源码请使用 [v111.1](#windows-v1111) 的构建命令。输出目录必须尚不存在。两条路径应得到相同的 `sourceFiles`、`sourceTreeSha256` 和 `runtimeSha256`，两份 `report.json` 的 `artifacts.stage2` 与 `artifacts.stage3` 四组摘要逐项相同。复用便携包时可直接设置对应版本的 `$bundle`。
 
 ```powershell
-py -3 bootstrap/self_host.py --llvm-mingw $archive --output dist/xtsc-windows-x64-v108
-py -3 bootstrap/self_host.py --from-stage dist/xtsc-windows-x64-v104 --output target/self-host/windows-v108-prev
-$bundle = (Resolve-Path .\dist\xtsc-windows-x64-v108).Path
+py -3 bootstrap/self_host.py --llvm-mingw $archive --output dist/xtsc-windows-x64-v108-r1
+py -3 bootstrap/self_host.py --from-stage dist/xtsc-windows-x64-v108 --output target/self-host/windows-v108-r1-prev
+$bundle = (Resolve-Path .\dist\xtsc-windows-x64-v108-r1).Path
 $env:XTSC_TEST_BUNDLE = $bundle
 $env:XTSC_TEST_CHECK_SERVER = "$bundle\stage2\xtsc.exe"
 $env:Path = "$bundle\toolchain\bin;$env:Path"
@@ -85,6 +143,17 @@ py -3 -B bootstrap/install.py --bundle $bundle
 & "$HOME\.local\bin\xtsc.exe" run examples/when.xts --feature trace
 code --install-extension .\dist\static-ts-vscode-0.1.89.vsix
 code --list-extensions --show-versions | Select-String static-ts
+```
+
+### Windows v108-r1
+
+分模块构建先预处理整个项目，再切成独立的 C 单元。原版 v108 中，入口单元的 `--metrics`、`fs` 或网络运行库可先展开 Win32 头文件，使后续窗口单元缺少 `HWND` 等声明。修复后窗口原生实现和其他 Windows 服务共用宿主单元，窗口模块通过普通 C ABI 调用。其他单元无需重复解析 Windows SDK。未导入窗口的程序保持原有依赖。
+
+用上面的新包运行以下命令。第一条同时覆盖分模块、性能指标和隐藏窗口。第二条在两代编译器上检查文件系统组合、冷热缓存、指标 JSON、网络组合的 DLL 导出及原先的窗口生命周期。可设置 `$env:XTSC_TEST_VISIBLE = "1"` 验证短暂显示和隐藏。[本机验收记录](results/2027-01-01-windows-x64-v108-r1.json)
+
+```powershell
+& "$bundle\stage2\xtsc.exe" run examples/window.xts --feature smoke --release --incremental --metrics
+py -3 -B bootstrap/verify_window.py --bundle $bundle --sanitize
 ```
 
 ### Windows v108.1 游戏 CPU 基准

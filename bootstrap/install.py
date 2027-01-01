@@ -52,10 +52,15 @@ def version_name(bundle, report):
 
 
 def check_resources(command, bundle):
-    for example in ("main.xts", "map.xts"):
-        sample = bundle / "sources/examples" / example
+    examples = bundle / "sources/examples"
+    checks = [("main.xts", []), ("map.xts", [])]
+    # Bundles predating local packages have neither this demo nor --locked.
+    if (examples / "packages").is_dir():
+        checks.append(("packages/demo/main.xts", ["--locked"]))
+    for example, flags in checks:
+        sample = examples / example
         checked = subprocess.run(
-            [str(command), str(sample), "--check", "--json"],
+            [str(command), str(sample), "--check", "--json", *flags],
             capture_output=True, encoding="utf-8", timeout=30,
         )
         if checked.returncode != 0:
