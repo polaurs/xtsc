@@ -442,14 +442,14 @@ POSITIVE_CASES = (
 
 NEGATIVE_CASES = (
     NegativeCase(
-        name="selector_non_union",
+        name="selector_number_field",
         files=single_file(
             """
-            type State = { kind: string; };
+            type State = { kind: number; };
 
             fn read(state: State): u32 {
               switch (state.kind) {
-                case "ready": {
+                case 1: {
                   return 1;
                 }
               }

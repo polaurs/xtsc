@@ -196,6 +196,10 @@ fn markSyntaxEdges(file: ParsedSource, edges: Ptr<u8>): void {
         ptrWrite(ptrOffset(edges, tokenAtOrAfter(tokens, node.span.start)), 3);
         continue;
       }
+      if (syntax.kind == "parameter" && syntax.borrowed) {
+        ptrWrite(ptrOffset(edges, syntax.name - 1), 3);
+        continue;
+      }
       if (syntax.kind == "block" && syntax.statements != 0 && byteAt(file.lexer.source, node.span.start) == 105) {
         // A lowered if header starts with the source's `if`, not an opening brace.
         const binding = nodeAt(file, linkAt(file, syntax.statements).node);
@@ -203,6 +207,10 @@ fn markSyntaxEdges(file: ParsedSource, edges: Ptr<u8>): void {
         if (binding.syntax.kind == "binding" && condition != 0 && tokenAt(tokens, condition - 1).kind == 9) {
           ptrWrite(ptrOffset(edges, condition - 1), 3);
         }
+        continue;
+      }
+      if (syntax.kind == "switch" || (syntax.kind == "switch_case" && syntax.label != 0)) {
+        ptrWrite(ptrOffset(edges, tokenAtOrAfter(tokens, node.span.start)), 3);
         continue;
       }
       if (syntax.kind == "if") {
@@ -436,15 +444,15 @@ fn layoutSource(source: Bytes): Layout {
       const line = token.span.line - 1;
       if (line >= totalLines) { continue; }
       if (ptrRead(ptrOffset(seenNonCloseByLine, line)) == 0) {
-        if (token.kind == 4) { // CloseBrace
+        if (token.kind == 4 || token.kind == 8) { // Closing brace or bracket.
           ptrWrite(ptrOffset(leadingCloseByLine, line), ptrRead(ptrOffset(leadingCloseByLine, line)) + 1);
         } else {
           ptrWrite(ptrOffset(seenNonCloseByLine, line), 1);
         }
       }
       const delta = ptrRead(ptrOffset(depthByLine, line));
-      if (token.kind == 3) { ptrWrite(ptrOffset(depthByLine, line), delta + 1); } // OpenBrace
-      else if (token.kind == 4) { ptrWrite(ptrOffset(depthByLine, line), delta - 1); } // CloseBrace
+      if (token.kind == 3 || token.kind == 7) { ptrWrite(ptrOffset(depthByLine, line), delta + 1); }
+      else if (token.kind == 4 || token.kind == 8) { ptrWrite(ptrOffset(depthByLine, line), delta - 1); }
     }
 
     let depth: i32 = 0;

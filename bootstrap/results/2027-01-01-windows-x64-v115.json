@@ -1,0 +1,475 @@
+{
+  "phase": "Windows x64 v115",
+  "date": "2027-01-01",
+  "osVersion": "10.0.26300",
+  "cpu": "AMD Ryzen 9 9955HX 16-Core Processor",
+  "python": "3.11.9",
+  "scope": "Self-hosted Windows x64 compiler. Local portable build and current-user installation.",
+  "baseRevision": "047be0b075b988e3c84f1555e37f9c8b373c23d7",
+  "build": {
+    "seed": {
+      "name": "seed-windows-x64-v1-r2",
+      "sha256": "9d6643b267bebf283c3bccf791bd61bb63353707db3b53bba2dd4ea84dbe4eaf",
+      "sourceSha256": "b8be25a38c0881cbb6d84fb2fc7c28d899125d740816a03ca37fa846627f0dfc"
+    },
+    "seedInput": {
+      "kind": "seed",
+      "sha256": "9d6643b267bebf283c3bccf791bd61bb63353707db3b53bba2dd4ea84dbe4eaf"
+    },
+    "previousBundle": "xtsc-windows-x64-v114",
+    "previousInput": {
+      "kind": "stage2",
+      "reportSha256": "cf239d577dc7026387dfd5cb283ec62e3f240c717e25d559bfc5bae9e2e677dc",
+      "sha256": "a181e342d16802f2c04235e5c4c16517009785f6db44a2a0e4dd9b32a6c047d7"
+    },
+    "llvmMingwSha256": "89853ceeae5863c9e69b13576d0da910b586aff5b250a3a4c2951cd71b497158",
+    "sourceFiles": 227,
+    "sourceTreeSha256": "fbd50c20d2ad200ffe1cb643004e2f65a96a01b63f3cf2671a1747e8a51c6c74",
+    "runtimeSha256": "8796160384716dbaa5de44a9acfc9434bb2aeacc12929767245cd0f106017c24",
+    "identicalArtifactsAcrossBothStagesAndInputs": {
+      "check.json": "34bc946659a780a23d40cfc957eabfc61271a7ee998b413157cb9d716bb4be20",
+      "driver.c": "85895e9be538d128ee31b5cb64a6453a0755f5adb33eb47391f90eea5114f7ed",
+      "driver.h": "40807b632df23a57bb15a1da686fbc80638f791665234fb07bde4e3e9ba8c4a1",
+      "invalid.check.json": "767029174b6fd1e1151e29f7772ec22d180e6cdb4cd83d055eee50266260a34c",
+      "xtsc.exe": "19c45dcb14a5dbec617ad57f2ba882cbdb2f6e16fe1bb44df05e18dd78d2ae3a",
+      "xtsc.h": "40807b632df23a57bb15a1da686fbc80638f791665234fb07bde4e3e9ba8c4a1"
+    }
+  },
+  "portable": {
+    "file": "xtsc-windows-x64-v115.zip",
+    "sha256": "b71ac193566dcfbeb43c7a0ac15d780355ad93c6575180ea2334f420a326768a",
+    "entries": 9312,
+    "bytes": 197299099,
+    "verifiedContents": true,
+    "relocationTest": "Unicode path with spaces, System32-only PATH, both stages, lock --check, release incremental --no-alloc package, string equality, module constants and record arrays examples plus native string reader in release incremental mode"
+  },
+  "verification": {
+    "stages": [
+      "stage2",
+      "stage3"
+    ],
+    "windows": {
+      "wholeExamples": 93,
+      "splitExamples": 93,
+      "outputsPerMode": 49,
+      "cleanColdWarmPeParity": 93,
+      "cacheAndRelink": true,
+      "registrySlots": 44,
+      "identicalServerRequestsPerStage": 41
+    },
+    "rust": {
+      "passed": 117
+    },
+    "python": {
+      "passed": 40,
+      "macOSOnlySkipped": 2
+    },
+    "editorNode": {
+      "passed": 115,
+      "skipped": 0
+    },
+    "compilerTests": [
+      "verify_nullable",
+      "verify_borrowed_records",
+      "verify_callable_records",
+      "verify_native_imports",
+      "verify_strings",
+      "verify_no_alloc",
+      "verify_no_gc",
+      "verify_when",
+      "verify_format",
+      "verify_if_initializer",
+      "verify_generics",
+      "verify_generic_functions",
+      "verify_functions",
+      "verify_local_closure",
+      "verify_packages",
+      "verify_constructors",
+      "verify_init",
+      "verify_standard_registry",
+      "verify_check_server"
+    ],
+    "asanAndUbsan": [
+      "verify_native_borrow",
+      "verify_arrays",
+      "verify_callback_borrow",
+      "verify_callback_return",
+      "verify_scoped_storage",
+      "verify_constants",
+      "verify_string_equality",
+      "verify_string_borrow",
+      "verify_string_return",
+      "verify_record_return",
+      "verify_async_lifetime",
+      "verify_graphics_math",
+      "verify_window",
+      "verify_d3d11 (WARP)"
+    ],
+    "windowsDesktop": {
+      "window": "hidden windows and synthetic messages",
+      "d3d11FramesPerDriverPerStage": 6,
+      "adapters": [
+        "adapter software 1414:008c Microsoft Basic Render Driver",
+        "adapter hardware 10de:2f18 NVIDIA GeForce RTX 5070 Ti Laptop GPU"
+      ],
+      "xframeExternalConsumerRuns": 12
+    },
+    "installed": {
+      "stage2PathDigestMatches": true,
+      "previousVersionsRetained": true,
+      "packageDemo": 42,
+      "stringEquality": [
+        true,
+        true,
+        false
+      ],
+      "moduleConstants": [
+        "Views",
+        9,
+        42
+      ],
+      "outsideRepositoryRuns": true,
+      "editorVersion": "1.151.1",
+      "extensionVersion": "0.1.92",
+      "extensionVsixSha256": "5a272dd3b8be52b9fcf7076189f556bc23b42d4b401c30ebe17d3afd92a7a5b6",
+      "recordArrays": [
+        3,
+        true
+      ],
+      "nativeTextExample": 48890,
+      "installedHost": "native signature, definition, per-argument storage, formatting and diagnostics"
+    }
+  },
+  "nativeBorrow": {
+    "scope": "Explicit non-retaining synchronous native string inputs. Per-parameter trust does not change the C ABI, allocation or GC contracts.",
+    "fixtures": [
+      "examples/native-borrow",
+      "bootstrap/verify_native_borrow.py",
+      "bootstrap/verify_window_text.py"
+    ],
+    "checks": [
+      "Both stages build the standalone parser and binder. Contextual names, AST spans and cross-module bindings validated.",
+      "An annotation cannot distinguish overloads. Passing a temporary record text field used 16 managed bytes without the contract and zero with it in both build modes.",
+      "An additional C reader checked every decimal digit and percent sign in both loop sizes for both declarations.",
+      "Unmarked and marked variants of one C reader behind a cross-module XTS wrapper, including a literal-only caller.",
+      "Optional, nullable, non-string and non-native annotations rejected. Native returns and unsafe checks unchanged.",
+      "Immutable aliases, mixed native positions, shared values, pointer operations, captures, async locals and indirect calls.",
+      "Identical C header, symbol and matching .d.xts with an explicit borrowed parameter, reimported and linked with a compiled object.",
+      "Equal-width declaration edits, server parity, cold/warm split cache, no-gc and no-alloc rejections, ASan and UBSan."
+    ],
+    "boundary": {
+      "iterations": 2000,
+      "utf16Units": [
+        64,
+        65
+      ],
+      "embeddedZero": true,
+      "surrogatePairs": true,
+      "comparedEveryCall": true,
+      "allocatedBytes": 260000,
+      "activeTextBytesPerCall": 130,
+      "activeBlockCapacityBytesPerCall": 2048,
+      "finalHeapUsed": 0,
+      "finalHeapCapacity": 0
+    },
+    "mixed": {
+      "joins": 6,
+      "local": 2,
+      "managed": 4,
+      "allocatedBytes": 42,
+      "heapUsed": 42
+    },
+    "benchmark": "bench/native_borrow.py --runs 41 --count 10000 and --count 1000000",
+    "methodology": "Stage2 Release. Rotated fresh processes, four warmups. Native loop time excludes startup and printing. XTS memory measured separately with --metrics. Outputs checked for every run. No claim about native allocations or application frame time.",
+    "benchmarks": [
+      {
+        "calls": 10000,
+        "totalUtf16Units": 48890,
+        "warmups": 4,
+        "processesPerVariant": 41,
+        "results": {
+          "ordinary-whole": {
+            "allocatedBytes": 97780,
+            "heapUsed": 97780,
+            "medianUs": 122.8,
+            "p95Us": 130.5
+          },
+          "ordinary-split": {
+            "allocatedBytes": 97780,
+            "heapUsed": 97780,
+            "medianUs": 124.6,
+            "p95Us": 136.3
+          },
+          "borrow-whole": {
+            "allocatedBytes": 0,
+            "heapUsed": 0,
+            "medianUs": 86.1,
+            "p95Us": 93.2
+          },
+          "borrow-split": {
+            "allocatedBytes": 0,
+            "heapUsed": 0,
+            "medianUs": 86.2,
+            "p95Us": 93.9
+          }
+        }
+      },
+      {
+        "calls": 1000000,
+        "totalUtf16Units": 6888890,
+        "warmups": 4,
+        "processesPerVariant": 41,
+        "results": {
+          "ordinary-whole": {
+            "allocatedBytes": 13777780,
+            "heapUsed": 13777780,
+            "medianUs": 12173.9,
+            "p95Us": 13473.3
+          },
+          "ordinary-split": {
+            "allocatedBytes": 13777780,
+            "heapUsed": 13777780,
+            "medianUs": 12402.7,
+            "p95Us": 13811.2
+          },
+          "borrow-whole": {
+            "allocatedBytes": 0,
+            "heapUsed": 0,
+            "medianUs": 9500.5,
+            "p95Us": 10639.4
+          },
+          "borrow-split": {
+            "allocatedBytes": 0,
+            "heapUsed": 0,
+            "medianUs": 9416.6,
+            "p95Us": 10390.5
+          }
+        }
+      }
+    ]
+  },
+  "xframe": {
+    "revision": "09e71db6543fd655569283412326be2d7c675929",
+    "scope": "Temporary Windows package copy. Added borrow to fontFamily, measure and label only. Inspected the private layout cache, family and rendered DIB in the test copy.",
+    "hiddenWindows": true,
+    "labels": 128,
+    "verifiedCacheEntries": 64,
+    "secondLookups": 64,
+    "pixels": "Rolling 32-bit checksum over RGB after EndDraw",
+    "results": [
+      {
+        "stage": "stage2",
+        "mode": "ordinary",
+        "split": false,
+        "pixels": 2939831368,
+        "allocatedBytes": 1260,
+        "heapUsed": 1260
+      },
+      {
+        "stage": "stage2",
+        "mode": "ordinary",
+        "split": true,
+        "pixels": 2939831368,
+        "allocatedBytes": 1260,
+        "heapUsed": 1260
+      },
+      {
+        "stage": "stage2",
+        "mode": "borrow",
+        "split": false,
+        "pixels": 2939831368,
+        "allocatedBytes": 0,
+        "heapUsed": 0
+      },
+      {
+        "stage": "stage2",
+        "mode": "borrow",
+        "split": true,
+        "pixels": 2939831368,
+        "allocatedBytes": 0,
+        "heapUsed": 0
+      },
+      {
+        "stage": "stage3",
+        "mode": "ordinary",
+        "split": false,
+        "pixels": 2939831368,
+        "allocatedBytes": 1260,
+        "heapUsed": 1260
+      },
+      {
+        "stage": "stage3",
+        "mode": "ordinary",
+        "split": true,
+        "pixels": 2939831368,
+        "allocatedBytes": 1260,
+        "heapUsed": 1260
+      },
+      {
+        "stage": "stage3",
+        "mode": "borrow",
+        "split": false,
+        "pixels": 2939831368,
+        "allocatedBytes": 0,
+        "heapUsed": 0
+      },
+      {
+        "stage": "stage3",
+        "mode": "borrow",
+        "split": true,
+        "pixels": 2939831368,
+        "allocatedBytes": 0,
+        "heapUsed": 0
+      }
+    ]
+  },
+  "checkTiming": {
+    "versions": [
+      "v114",
+      "v115"
+    ],
+    "warmup": 4,
+    "runs": 20,
+    "mode": "Alternating one-shot --check --json. Same v115 driver and unmodified application inputs. Includes process startup, stdout discarded.",
+    "medianMs": {
+      "driver": [
+        1018.214,
+        1019.109
+      ],
+      "xmediabar": [
+        209.573,
+        218.044
+      ]
+    }
+  },
+  "checkTimingRepeat": {
+    "versions": [
+      "v114",
+      "v115"
+    ],
+    "warmupPairs": 4,
+    "pairs": 64,
+    "unit": "ms",
+    "method": "Alternating one-shot --check --json for unchanged XMediaBar, independent repeat with no benchmark jobs in parallel.",
+    "p114": {
+      "p25": 208.036,
+      "median": 217.094,
+      "p75": 225.541
+    },
+    "p115": {
+      "p25": 209.911,
+      "median": 217.478,
+      "p75": 228.688
+    },
+    "diff": {
+      "p25": -6.991,
+      "median": 0.619,
+      "p75": 8.56
+    }
+  },
+  "languageReview": {
+    "cases": 68,
+    "ran": 41,
+    "emittedC": 7,
+    "rejectedAtCheck": 20,
+    "rejectedAtBuild": 0,
+    "addedPassingCases": [
+      "ffi-borrow"
+    ],
+    "requiredCases": [
+      "ffi-check",
+      "ffi-borrow",
+      "string-eq",
+      "string-ne",
+      "string-strict",
+      "string-strict-ne",
+      "string-literal",
+      "string-dynamic",
+      "string-value",
+      "const-scalar",
+      "export-const",
+      "array-const-size",
+      "const-string-table",
+      "const-table",
+      "array-record",
+      "array-record-write",
+      "array-entry",
+      "array-win",
+      "array-nullable-win",
+      "slice-record",
+      "array-infer-size",
+      "array-entry-table",
+      "array-point-slice",
+      "array-optional-slot",
+      "sized-nullable-scalar"
+    ],
+    "allocationProbe": {
+      "iterations": [
+        10000,
+        1000000
+      ],
+      "unannotatedCTextInputBytes": [
+        97780,
+        13777780
+      ],
+      "borrowedCTextInputBytes": [
+        0,
+        0
+      ],
+      "scope": "Standalone length checks. Both sizes verified by verify_native_borrow.py. The review harness additionally exercises 10000 borrowed calls."
+    }
+  },
+  "xmediabar": {
+    "revision": "f97519636c8757ea773588ca3c62f23e2b02ac01",
+    "editorClient": {
+      "files": 29,
+      "graphics": 24,
+      "diagnostics": 0,
+      "transport": "server"
+    },
+    "isolatedCopy": true,
+    "originalAppLaunched": false,
+    "sceneNameCases": 31,
+    "migration": {
+      "files": 29,
+      "symbols": [
+        "fontFamily",
+        "measure",
+        "label"
+      ],
+      "applicationEdits": 0,
+      "backendBefore": "a009799343045fd96c1ae6f2b3a53f2418a5867a24f7f36154ead75b55795db1",
+      "backendMarked": "eeb8e39dfd81162a56d3ca6d5aa51b6a7e7a19d682b4a1abdbf1bc307b6d7462"
+    },
+    "releaseLocked": {
+      "plan": {
+        "library-call/unknown": 117,
+        "native-call/unknown": 47,
+        "string-borrow/borrowed": 874,
+        "string-result/managed": 117
+      },
+      "whole": [
+        633856,
+        "369bc10eb86be732d6442879c6ec38c10e53856d4286f422ad92633fb1cd80e9"
+      ],
+      "incremental": [
+        650752,
+        "c836cfc2b34fecf4ee41944b1deb9728c434da260f1bfc18b47331e3c4078ec9"
+      ],
+      "hot": [
+        650752,
+        "c836cfc2b34fecf4ee41944b1deb9728c434da260f1bfc18b47331e3c4078ec9"
+      ]
+    },
+    "originalPlan": {
+      "library-call/unknown": 117,
+      "native-call/unknown": 47,
+      "string-result/managed": 117
+    },
+    "wholePeUnchanged": true,
+    "splitPeUnchanged": true,
+    "afterCleanAndWarmPeIdentical": true,
+    "candidateAndInstalledAgree": true,
+    "scope": "No application source changes. Marked three native reader parameters in a dependency copy. Static argument sites only. No dynamic string joins in the original app. No observed change to managed results or claim of runtime savings."
+  }
+}

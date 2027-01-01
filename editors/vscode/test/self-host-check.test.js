@@ -65,6 +65,17 @@ fn main(): i32 {
     assert.deepEqual(failed.diagnostics[0].end, { line: 5, character: 3 });
     assert.equal(failed.diagnostics[0].path, path.join(directory, "多行.xts"));
 
+    if (fs.existsSync(path.resolve(bundle, "sources/examples/string-equality.xts"))) {
+      const equals = check("equal.xts", 'fn main(): void {\n  const equal = "甲😀" === "甲😀";\n}\n', 0);
+      assert.equal(equals.hints[0].label, ": boolean");
+      check("mixed.xts", 'fn f(): boolean { return "1" == 1; }', 1, "invalid_operator");
+      const prefix = "// 🍊\r\n";
+      const bad = check("native.xts", prefix + "declare fn read(): string;\r\n", 1, "unsupported_c_extern");
+      assert.deepEqual(bad.diagnostics[0].start, { line: 1, character: 0 });
+      check("native.xts", prefix + 'declare fn f(): i32 from "bad-name";\r\n', 1, "invalid_c_extern_symbol");
+      check("native.xts", prefix + "declare fn read(out: Ptr<string>): void;\r\n", 0);
+    }
+
     if (fs.existsSync(path.resolve(bundle, "sources/examples/collection-order.xts"))) {
       const collections = 'import { Map, Set } from "collect";\nfn f(m: Map<string, i32>, s: Set<i32>): void {\n';
       check("visits.xts", collections + "  m.forEach((v, k) => {}); s.forEach((v) => {});\n}", 0);
@@ -105,6 +116,13 @@ fn main(): i32 {
         "fn main(): void { const head: i32 = 200; const body: Array<u8, 1> = [1]; item({ head, body }); }\n", 0);
       check("shorthand-name.xts", point + "fn main(): void { const x: i32 = 1; const p: Point = { x, y }; }\n",
         1, "unknown_value");
+    }
+    if (fs.existsSync(path.resolve(bundle, "sources/examples/record-arrays.xts"))) {
+      const entries = "type Entry = { title: string; page: i32; };\n" +
+        'const rows: Array<Entry> = [{ title: "设置", page: 3 },];\n';
+      check("record-table.xts", entries + "fn main(): void { std.println(rows[0].title); }", 0);
+      check("record-write.xts", entries + "fn f(): void { rows[0].page = 4; }", 1, "invalid_assignment");
+      check("record-lifetime.xts", entries + "fn f(): void { let rows: Array<Entry, 1>; }", 1, "array_text_lifetime");
     }
     if (fs.existsSync(path.resolve(bundle, "sources/examples/callable-records.xts"))) {
       const callable = "type Handler = (value: i32) => i32;\n" +

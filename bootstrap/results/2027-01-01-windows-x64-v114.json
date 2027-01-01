@@ -1,0 +1,484 @@
+{
+  "phase": "Windows x64 v114",
+  "date": "2027-01-01",
+  "osVersion": "10.0.26300",
+  "cpu": "AMD Ryzen 9 9955HX 16-Core Processor",
+  "python": "3.11.9",
+  "scope": "Self-hosted Windows x64 compiler. Local portable build and current-user installation.",
+  "baseRevision": "047be0b075b988e3c84f1555e37f9c8b373c23d7",
+  "build": {
+    "seed": {
+      "name": "seed-windows-x64-v1-r2",
+      "sha256": "9d6643b267bebf283c3bccf791bd61bb63353707db3b53bba2dd4ea84dbe4eaf",
+      "sourceSha256": "b8be25a38c0881cbb6d84fb2fc7c28d899125d740816a03ca37fa846627f0dfc"
+    },
+    "seedInput": {
+      "kind": "seed",
+      "sha256": "9d6643b267bebf283c3bccf791bd61bb63353707db3b53bba2dd4ea84dbe4eaf"
+    },
+    "previousBundle": "xtsc-windows-x64-v113",
+    "previousInput": {
+      "kind": "stage2",
+      "reportSha256": "38ee30e95d3553672e6dc16b47dd9438d9b2c7fab366d1e164c899a3fb490ae0",
+      "sha256": "3b1ec757e6b16a7dd7790ae7d7bfb03266a815d9ce040f39b3bdd6ab721f7deb"
+    },
+    "llvmMingwSha256": "89853ceeae5863c9e69b13576d0da910b586aff5b250a3a4c2951cd71b497158",
+    "sourceFiles": 224,
+    "sourceTreeSha256": "d7d8fce95f21ee6fa25ad734a99022685b558b4b59ea176afc4595d4a830b5b3",
+    "runtimeSha256": "8796160384716dbaa5de44a9acfc9434bb2aeacc12929767245cd0f106017c24",
+    "identicalArtifactsAcrossBothStagesAndInputs": {
+      "check.json": "49f31d597dfd54fa5c08d80e88ba31a1e07bc1dc1d282afdd1580d04c9654cdc",
+      "driver.c": "d069a77851461807603479066e0b21fbd308e302b757bd61ca27faf4114ce0a6",
+      "driver.h": "40807b632df23a57bb15a1da686fbc80638f791665234fb07bde4e3e9ba8c4a1",
+      "invalid.check.json": "767029174b6fd1e1151e29f7772ec22d180e6cdb4cd83d055eee50266260a34c",
+      "xtsc.exe": "a181e342d16802f2c04235e5c4c16517009785f6db44a2a0e4dd9b32a6c047d7",
+      "xtsc.h": "40807b632df23a57bb15a1da686fbc80638f791665234fb07bde4e3e9ba8c4a1"
+    }
+  },
+  "portable": {
+    "file": "xtsc-windows-x64-v114.zip",
+    "sha256": "935e6d69909486324d8881edd028f15e4c8f01f1205d54015a0e6e4314714e39",
+    "entries": 9309,
+    "bytes": 197289658,
+    "verifiedContents": true,
+    "relocationTest": "Unicode path with spaces, System32-only PATH, both stages, lock --check, release incremental --no-alloc package, string equality, module constants and record arrays examples"
+  },
+  "verification": {
+    "stages": [
+      "stage2",
+      "stage3"
+    ],
+    "windows": {
+      "wholeExamples": 93,
+      "splitExamples": 93,
+      "outputsPerMode": 49,
+      "cleanColdWarmPeParity": 93,
+      "cacheAndRelink": true,
+      "registrySlots": 44,
+      "identicalServerRequestsPerStage": 41
+    },
+    "rust": {
+      "passed": 117
+    },
+    "python": {
+      "passed": 40,
+      "macOSOnlySkipped": 2
+    },
+    "editorNode": {
+      "passed": 113,
+      "skipped": 0
+    },
+    "compilerTests": [
+      "verify_nullable",
+      "verify_borrowed_records",
+      "verify_callable_records",
+      "verify_native_imports",
+      "verify_strings",
+      "verify_no_alloc",
+      "verify_no_gc",
+      "verify_when",
+      "verify_format",
+      "verify_if_initializer",
+      "verify_generics",
+      "verify_generic_functions",
+      "verify_functions",
+      "verify_local_closure",
+      "verify_packages",
+      "verify_constructors",
+      "verify_init",
+      "verify_standard_registry",
+      "verify_check_server"
+    ],
+    "asanAndUbsan": [
+      "verify_arrays",
+      "verify_callback_borrow",
+      "verify_callback_return",
+      "verify_scoped_storage",
+      "verify_constants",
+      "verify_string_equality",
+      "verify_string_borrow",
+      "verify_string_return",
+      "verify_record_return",
+      "verify_async_lifetime",
+      "verify_graphics_math",
+      "verify_window",
+      "verify_d3d11 (WARP)"
+    ],
+    "windowsDesktop": {
+      "window": "hidden windows and synthetic messages",
+      "d3d11FramesPerDriverPerStage": 6,
+      "adapters": [
+        "adapter software 1414:008c Microsoft Basic Render Driver",
+        "adapter hardware 10de:2f18 NVIDIA GeForce RTX 5070 Ti Laptop GPU"
+      ],
+      "xframeExternalConsumerRuns": 12,
+      "windowSlots": {
+        "maxWindows": 9,
+        "failedOpenIndex": 4,
+        "stages": 2,
+        "modes": [
+          "whole",
+          "split"
+        ],
+        "redrawAfterRecreate": true,
+        "reverseClose": true
+      }
+    },
+    "installed": {
+      "stage2PathDigestMatches": true,
+      "previousVersionsRetained": true,
+      "packageDemo": 42,
+      "stringEquality": [
+        true,
+        true,
+        false
+      ],
+      "moduleConstants": [
+        "Views",
+        9,
+        42
+      ],
+      "outsideRepositoryRuns": true,
+      "editorVersion": "1.151.1",
+      "extensionVersion": "0.1.91",
+      "extensionVsixSha256": "8f4434404b8d5b364c81c1f3f5a1f4838a8955c17ed31a7b0b913fdd968d1e7f",
+      "recordArrays": [
+        3,
+        true
+      ],
+      "installedHost": "table length, field completion and definition across imports"
+    }
+  },
+  "arrays": {
+    "scope": "Fixed arrays and read-only slices of plain value records, nullable slots and static tables. XTS source modules only.",
+    "checks": [
+      "Copy and field writes, nested records, generic cases, nullable lift and clearing, side-effect order",
+      "Single backing table across aliases, UTF-16 including embedded zero, inferred length and checked overflow",
+      "Readonly enforcement, text lifetimes, unsupported layout and C ABI diagnostics, runtime bounds trap",
+      "Package feature changes, completion, definitions, formatting, same-width table edits and length changes",
+      "Standalone binder accepts the example and rejects nested slices. Both stages tested on Windows."
+    ],
+    "benchmark": "bench/record_arrays.py --runs 48 with and without --search ../xmediabar/src/prefs/search.xts",
+    "methodology": "Four warmups then rotating native Release processes. Internal loop time in microseconds, independent allocation probes. Lookups read three lengths and two page fields. Match variants rotate all 41 titles, exactly 40000 hits. Parallel and pair store two integers. Optional holds a nullable pair. Slots hold a nullable record with a window and a nullable canvas including owner. No native search or rendering is timed.",
+    "generated": {
+      "fixture": "generated",
+      "lookups": 1640000,
+      "updates": 1800000,
+      "warmups": 4,
+      "processesPerVariant": 48,
+      "results": {
+        "branches-whole": {
+          "allocatedBytes": 0,
+          "heapUsed": 0,
+          "medianUs": 3368.5,
+          "p95Us": 4238.2
+        },
+        "branches-split": {
+          "allocatedBytes": 0,
+          "heapUsed": 0,
+          "medianUs": 3304.2,
+          "p95Us": 4712.9
+        },
+        "table-whole": {
+          "allocatedBytes": 0,
+          "heapUsed": 0,
+          "medianUs": 2343.55,
+          "p95Us": 3112.5
+        },
+        "table-split": {
+          "allocatedBytes": 0,
+          "heapUsed": 0,
+          "medianUs": 2342.85,
+          "p95Us": 2911.6
+        },
+        "branches-match-whole": {
+          "allocatedBytes": 0,
+          "heapUsed": 0,
+          "medianUs": 7079.8,
+          "p95Us": 8493.0
+        },
+        "branches-match-split": {
+          "allocatedBytes": 0,
+          "heapUsed": 0,
+          "medianUs": 6858.05,
+          "p95Us": 9215.5
+        },
+        "table-match-whole": {
+          "allocatedBytes": 0,
+          "heapUsed": 0,
+          "medianUs": 6549.4,
+          "p95Us": 8152.3
+        },
+        "table-match-split": {
+          "allocatedBytes": 0,
+          "heapUsed": 0,
+          "medianUs": 6266.5,
+          "p95Us": 7723.1
+        },
+        "parallel-whole": {
+          "allocatedBytes": 0,
+          "heapUsed": 0,
+          "medianUs": 2202.8,
+          "p95Us": 2704.7
+        },
+        "parallel-split": {
+          "allocatedBytes": 0,
+          "heapUsed": 0,
+          "medianUs": 2246.45,
+          "p95Us": 3274.9
+        },
+        "pair-whole": {
+          "allocatedBytes": 0,
+          "heapUsed": 0,
+          "medianUs": 2842.2,
+          "p95Us": 3499.3
+        },
+        "pair-split": {
+          "allocatedBytes": 0,
+          "heapUsed": 0,
+          "medianUs": 2865.95,
+          "p95Us": 3833.8
+        },
+        "optional-whole": {
+          "allocatedBytes": 0,
+          "heapUsed": 0,
+          "medianUs": 2339.4,
+          "p95Us": 3282.0
+        },
+        "optional-split": {
+          "allocatedBytes": 0,
+          "heapUsed": 0,
+          "medianUs": 2399.6,
+          "p95Us": 3088.4
+        },
+        "slots-whole": {
+          "allocatedBytes": 0,
+          "heapUsed": 0,
+          "medianUs": 3174.3,
+          "p95Us": 4019.0
+        },
+        "slots-split": {
+          "allocatedBytes": 0,
+          "heapUsed": 0,
+          "medianUs": 3136.6,
+          "p95Us": 4124.9
+        }
+      }
+    },
+    "applicationData": {
+      "fixture": "application",
+      "lookups": 1640000,
+      "updates": 1800000,
+      "warmups": 4,
+      "processesPerVariant": 48,
+      "results": {
+        "branches-whole": {
+          "allocatedBytes": 0,
+          "heapUsed": 0,
+          "medianUs": 2290.4,
+          "p95Us": 2834.3
+        },
+        "branches-split": {
+          "allocatedBytes": 0,
+          "heapUsed": 0,
+          "medianUs": 2356.25,
+          "p95Us": 2788.6
+        },
+        "table-whole": {
+          "allocatedBytes": 0,
+          "heapUsed": 0,
+          "medianUs": 2829.65,
+          "p95Us": 3546.5
+        },
+        "table-split": {
+          "allocatedBytes": 0,
+          "heapUsed": 0,
+          "medianUs": 2701.6,
+          "p95Us": 3827.4
+        },
+        "branches-match-whole": {
+          "allocatedBytes": 0,
+          "heapUsed": 0,
+          "medianUs": 3276.1,
+          "p95Us": 4345.7
+        },
+        "branches-match-split": {
+          "allocatedBytes": 0,
+          "heapUsed": 0,
+          "medianUs": 3580.1,
+          "p95Us": 4426.0
+        },
+        "table-match-whole": {
+          "allocatedBytes": 0,
+          "heapUsed": 0,
+          "medianUs": 3257.4,
+          "p95Us": 4183.0
+        },
+        "table-match-split": {
+          "allocatedBytes": 0,
+          "heapUsed": 0,
+          "medianUs": 3434.25,
+          "p95Us": 4206.5
+        },
+        "parallel-whole": {
+          "allocatedBytes": 0,
+          "heapUsed": 0,
+          "medianUs": 2478.1,
+          "p95Us": 3566.9
+        },
+        "parallel-split": {
+          "allocatedBytes": 0,
+          "heapUsed": 0,
+          "medianUs": 2579.65,
+          "p95Us": 2999.7
+        },
+        "pair-whole": {
+          "allocatedBytes": 0,
+          "heapUsed": 0,
+          "medianUs": 3203.2,
+          "p95Us": 4025.0
+        },
+        "pair-split": {
+          "allocatedBytes": 0,
+          "heapUsed": 0,
+          "medianUs": 3141.05,
+          "p95Us": 4043.6
+        },
+        "optional-whole": {
+          "allocatedBytes": 0,
+          "heapUsed": 0,
+          "medianUs": 2670.0,
+          "p95Us": 3198.6
+        },
+        "optional-split": {
+          "allocatedBytes": 0,
+          "heapUsed": 0,
+          "medianUs": 2634.4,
+          "p95Us": 3382.6
+        },
+        "slots-whole": {
+          "allocatedBytes": 0,
+          "heapUsed": 0,
+          "medianUs": 3533.7,
+          "p95Us": 4176.1
+        },
+        "slots-split": {
+          "allocatedBytes": 0,
+          "heapUsed": 0,
+          "medianUs": 3489.7,
+          "p95Us": 4023.9
+        }
+      }
+    }
+  },
+  "checkTiming": {
+    "versions": [
+      "v113",
+      "v114"
+    ],
+    "warmup": 4,
+    "runs": 20,
+    "mode": "Alternating one-shot --check --json. Same v114 driver and unmodified application inputs. Includes process startup, stdout discarded.",
+    "medianMs": {
+      "driver": [
+        995.177,
+        987.549
+      ],
+      "xmediabar": [
+        206.111,
+        207.484
+      ]
+    }
+  },
+  "languageReview": {
+    "cases": 68,
+    "ran": 41,
+    "emittedC": 6,
+    "rejectedAtCheck": 21,
+    "rejectedAtBuild": 0,
+    "addedPassingCases": [
+      "const-string-table",
+      "const-table",
+      "array-record",
+      "array-record-write",
+      "array-entry",
+      "array-win",
+      "array-nullable-win",
+      "slice-record",
+      "array-infer-size",
+      "array-entry-table",
+      "array-point-slice",
+      "array-optional-slot",
+      "sized-nullable-scalar"
+    ],
+    "allocationProbe": {
+      "iterations": [
+        10000,
+        1000000
+      ],
+      "unannotatedCTextInputBytes": [
+        97780,
+        13777780
+      ],
+      "scope": "Standalone dynamic formatting and C length read. No FFI borrow guarantee."
+    }
+  },
+  "xmediabar": {
+    "editorClient": {
+      "files": 29,
+      "graphics": 24,
+      "diagnostics": 0,
+      "transport": "server"
+    },
+    "isolatedCopy": true,
+    "originalAppLaunched": false,
+    "migration": {
+      "files": 29,
+      "changed": 2,
+      "rows": 41,
+      "fields": 205,
+      "fallback": 19,
+      "edges": [
+        -1,
+        41
+      ],
+      "searchSha256": "7e0e84de1aa618e9b2351ec1bd3e65698b01f7005def1dae88c4cfcd2a045eef",
+      "mainSha256": "b4a5edde71f483b6ff8aad39243e7d00bd253a55e35bd4bf4b4e99d192f949e3",
+      "beforeSearchBytes": 11106,
+      "afterSearchBytes": 11437,
+      "beforeMainBytes": 3682,
+      "afterMainBytes": 3892,
+      "allocatedBytes": 0
+    },
+    "migrationScope": "Two isolated source files. Use a static table for 40 explicit IDs plus the fallback row at 19. Replace parallel handle arrays with nullable Window and Canvas slots.",
+    "contentChecks": {
+      "rows": 41,
+      "fields": 205,
+      "allMatch": true,
+      "edges": [
+        -1,
+        41
+      ],
+      "allocatedBytes": 0,
+      "heapUsed": 0
+    },
+    "sceneNameCases": 31,
+    "releaseLocked": {
+      "wholeExeBytes": [
+        633856,
+        625152
+      ],
+      "splitExeBytes": [
+        650752,
+        643584
+      ],
+      "afterEditObjectHits": 36,
+      "afterEditObjectsCompiled": 2,
+      "afterWarmObjectHits": 38,
+      "afterWarmObjectsCompiled": 0,
+      "afterCleanAndWarmPeIdentical": true,
+      "afterSplitSha256": "01e18eb64d2eab5c4000fef4716cdd230c4b0b10d2b55f68d12138b179b944ec",
+      "candidateAndGlobalIdentical": true
+    }
+  }
+}

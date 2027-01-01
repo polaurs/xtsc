@@ -84,6 +84,7 @@ export fn standardRoot(file: ParsedSource, name: Bytes): boolean {
       } else {
         let token: usize = 0;
         if (decl.kind == "function") { token = decl.name; }
+        else if (decl.kind == "constant") { token = decl.name; }
         else if (decl.kind == "type_declaration") { token = decl.name; }
         else if (decl.kind == "class_declaration") { token = decl.name; }
         else if (decl.kind == "class_template") { token = decl.name; }
@@ -97,11 +98,18 @@ export fn standardRoot(file: ParsedSource, name: Bytes): boolean {
 }
 
 export fn visibleBinding(file: ParsedSource, receiver: Span): usize {
+  unsafe(() => { return visibleBindingFrom(file, receiver, 0); });
+}
+
+// Complete ASTs are in postorder. A use in an Array bound can start at
+// its own node and stop at the enclosing function. Editor queries may
+// only have a source span, in which case they start at zero.
+export fn visibleBindingFrom(file: ParsedSource, receiver: Span, first: usize): usize {
   unsafe(() => {
     const name = sourceName(file, receiver);
     let best: usize = 0;
     let latest: usize = 0;
-    for (let index: usize = 0; index < file.ast.parser.nodes.length; index++) {
+    for (let index = first; index < file.ast.parser.nodes.length; index++) {
       const scope = nodeAt(file, index);
       if (receiver.start < scope.span.start || receiver.end > scope.span.end) { continue; }
       const syntax = scope.syntax;
@@ -130,6 +138,7 @@ export fn visibleBinding(file: ParsedSource, receiver: Span): usize {
         }
         candidate = 0;
       }
+      if (syntax.kind == "function") { break; }
     }
     return best;
   });

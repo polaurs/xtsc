@@ -175,7 +175,8 @@ def lint_json(compiler, source):
 
 def verify_operator_spacing(compiler, stage):
     source = stage / "operators.xts"
-    source.write_text(OPERATOR_SPACING, encoding="utf-8")
+    # Preserve the exact line endings being tested, including on Windows.
+    source.write_bytes(OPERATOR_SPACING.encode())
 
     checked = run([compiler, "fmt", "--check", source])
     assert checked.returncode == 1 and not checked.stderr, checked
@@ -213,7 +214,7 @@ def verify_operator_spacing(compiler, stage):
         "}\n"
     )
     expected = asserted.replace("v \t! ! == !v !||v!!=v || v!!==v", "v!! == !v! || v! != v || v! !== v")
-    source.write_text(asserted)
+    source.write_bytes(asserted.encode())
     lint, report = lint_json(compiler, source)
     issue, = report["diagnostics"]
     assert issue["code"] == "lint/operator-spacing" and "non-null assertion" in issue["message"], issue
@@ -232,10 +233,7 @@ def verify_operator_spacing(compiler, stage):
         "lint/final-newline",
     ], report
 
-    source.write_text(
-        "fn run(): i32 {\n\t// 中文😀  \n  return 0;\n}\n",
-        encoding="utf-8",
-    )
+    source.write_bytes("fn run(): i32 {\n\t// 中文😀  \n  return 0;\n}\n".encode())
     unicode, report = lint_json(compiler, source)
     assert unicode.returncode == 1 and not unicode.stderr, unicode
     assert [issue["code"] for issue in report["diagnostics"]] == [
@@ -275,7 +273,7 @@ def verify_inline_punctuation(compiler, stage):
         "}\n"
         "fn optional(value?: i32): i32 | null { return value; }\n"
     )
-    source.write_text(before)
+    source.write_bytes(before.encode())
     result, report = lint_json(compiler, source)
     assert result.returncode == 1 and not result.stderr, result
     assert [(issue["line"], issue["code"]) for issue in report["diagnostics"]] == [
@@ -369,11 +367,12 @@ def verify(compiler, directory, name):
     assert after.st_ino != before.st_ino, (before, after)
     assert aliased.read_bytes() == MESSY.encode(), aliased.read_bytes()
     assert atomic.read_bytes() == FORMATTED.encode(), atomic.read_bytes()
-    assert after.st_mode & 0o777 == 0o640, oct(after.st_mode)
+    # chmod on Windows only controls the read-only bit.
+    assert after.st_mode & 0o777 == before.st_mode & 0o777, (oct(before.st_mode), oct(after.st_mode))
     assert not list(stage.glob(".xtsc-fmt.*")), list(stage.glob(".xtsc-fmt.*"))
 
     style = stage / "style.xts"
-    style.write_text(STYLE)
+    style.write_bytes(STYLE.encode())
     style_lint, report = lint_json(compiler, style)
     assert style_lint.returncode == 1, style_lint
     assert style_lint.stderr == b"", style_lint.stderr
@@ -386,7 +385,7 @@ def verify(compiler, directory, name):
         "lint/blank-line",
     } <= codes, report
     assert all(diagnostic["severity"] == "warning" for diagnostic in report["diagnostics"]), report
-    assert all(diagnostic["path"].endswith("/style.xts") for diagnostic in report["diagnostics"]), report
+    assert all(Path(diagnostic["path"]).resolve() == style.resolve() for diagnostic in report["diagnostics"]), report
 
     style_text = run([compiler, "lint", style])
     assert style_text.returncode == 1, style_text
@@ -450,7 +449,7 @@ def verify(compiler, directory, name):
             tab_eof_blank[0]["endLine"], tab_eof_blank[0]["endColumn"]) == (4, 2, 5, 1), tab_eof_report
 
     tab = stage / "tab.xts"
-    tab.write_text(TAB_INDENT)
+    tab.write_bytes(TAB_INDENT.encode())
     tab_lint, tab_report = lint_json(compiler, tab)
     assert tab_lint.returncode == 1, tab_lint
     tab_codes = {diagnostic["code"] for diagnostic in tab_report["diagnostics"]}
@@ -483,14 +482,14 @@ def verify(compiler, directory, name):
     ], compound_report
 
     line_comment_file = stage / "line-comment.xts"
-    line_comment_file.write_text(LINE_COMMENT_MARKER)
+    line_comment_file.write_bytes(LINE_COMMENT_MARKER.encode())
     marker_lint, marker_report = lint_json(compiler, line_comment_file)
     assert marker_lint.returncode == 1, marker_lint
     marker_codes = {diagnostic["code"] for diagnostic in marker_report["diagnostics"]}
     assert "lint/indentation" in marker_codes, marker_report
 
     bad = stage / "bad.xts"
-    bad.write_text(BAD_SYNTAX)
+    bad.write_bytes(BAD_SYNTAX.encode())
     bad_format = run([compiler, "fmt", "--stdin"], BAD_SYNTAX.encode())
     assert bad_format.returncode == 1, bad_format
     assert bad_format.stdout == b"", bad_format.stdout
@@ -508,7 +507,7 @@ def verify(compiler, directory, name):
     assert diagnostic["message"], diagnostic
 
     read_only = stage / "read-only.xts"
-    read_only.write_text(TAB_INDENT)
+    read_only.write_bytes(TAB_INDENT.encode())
     read_only.chmod(0o444)
     if not os.access(read_only, os.W_OK):
         read_only_format = run([compiler, "fmt", read_only])

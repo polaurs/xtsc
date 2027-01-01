@@ -1,0 +1,43 @@
+// Only fixed-width values cross the boundary. Keep the union inside XTS.
+type Wire = { kind: i32; view: i32; first: i32; second: i32; };
+declare fn poll(index: i32, out: Ptr<Wire>): boolean from "poll_sample";
+
+type Action =
+| { kind: "range"; slider: i32; fraction: i32; }
+| { kind: "move"; source: i32; target: i32; }
+| { kind: "toggle"; pref: i32; }
+| { kind: "unknown"; };
+
+fn decode(w: Wire): Action {
+  if (w.kind == 1) { return { kind: "range", slider: w.first, fraction: w.second }; }
+  if (w.kind == 2) { return { kind: "move", source: w.first, target: w.second }; }
+  if (w.kind == 3) { return { kind: "toggle", pref: w.first }; }
+  return { kind: "unknown" };
+}
+
+fn matches(a: Action, i: i32): boolean {
+  switch (a.kind) {
+    case "range": { return i == 0 && a.slider == 4 && a.fraction == 10000; }
+    case "move": { return i == 1 && a.source == 0 && a.target == 2; }
+    case "toggle": { return i == 2 && a.pref == 37; }
+    case "unknown": { return i == 3; }
+  }
+}
+
+fn next(i: i32): Wire | null {
+  let w: Wire = { kind: 0, view: 0, first: 0, second: 0 };
+  unsafe(() => {
+    if (poll(i, addressOf(w))) { return w; }
+  });
+  return null;
+}
+
+fn main(): i32 {
+  for (let i: i32 = 0; i < 4; i++) {
+    const w = next(i);
+    if (w == null) { return 1; }
+    if (w.view != 4 || !matches(decode(w), i)) { return i + 2; }
+  }
+  if (next(4) != null) { return 6; }
+  return 0;
+}

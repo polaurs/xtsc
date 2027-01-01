@@ -8,6 +8,7 @@ import tempfile
 from pathlib import Path
 
 from bootstrap import ROOT, run
+from self_host import WINDOWS, bundle_compilers
 
 
 def shape(nodes, index):
@@ -63,7 +64,7 @@ def verify_module_ast(ast, source):
     }
     optional_refs = {
         "import": "namespace", "function": "returnType body linkName", "binding": "type initializer",
-        "parameter": "type", "arrow": "returnType",
+        "constant": "type initializer", "parameter": "type", "arrow": "returnType",
         "if": "else", "switch_case": "label", "class_declaration": "constructor",
         "for": "initializer condition update", "return": "value",
     }
@@ -137,7 +138,7 @@ def verify_module_ast(ast, source):
     assert parents == [1] * root + [0], "each non-root node must have exactly one parent"
 
 
-def verify(parser, source, compiler):
+def verify(parser, source, compiler, source_root=ROOT):
     count = 0
 
     def read_ast(path, status=0, module=False):
@@ -513,7 +514,9 @@ type Keyword = { readonly: u8; };
         ("class Box { constructor() {} constructor(x: u32) {} }", "constructor(x", "duplicate class constructor"),
         ("class Box { tick() {} }", "{} }", "expected colon"),
         ("class Box { tick(): void {} } fn f() { return this; }", "this", "this requires a supported instance method"),
-        ("const value = 1;", "const", "expected an import, type or 'fn' declaration"),
+        ("let value = 1;", "let", "expected an import, type or 'fn' declaration"),
+        ("const value = ;", ";", "expected an expression"),
+        ("fn f(){ switch (1) { case 1: { break; } } }", "break", "break and continue require an enclosing loop"),
         ("function main(): void {}", "function", "expected an import, type or 'fn' declaration"),
         ("export declare function f(): i32;", "function", "expected 'fn' after 'declare'"),
         ("fn f(value) {}", ")", "expected colon"),
@@ -626,6 +629,24 @@ fn read(x: i32 | null, y?: string, z?: Record | null): Record | null { return nu
     ast = parse("x as i32 | y")
     assert shape(ast["nodes"], ast["root"])[0] == "|"
 
+    scalar_program = '''export const Open: i32 = 1;
+fn f(i: i32) {
+  while (i > 0) {
+    switch (i) { case Open: { break; } default: { continue; } }
+  }
+}'''
+    ast = parse(scalar_program, module=True)
+    verify_module_ast(ast, scalar_program.encode())
+    nodes = ast["nodes"]
+    key, fn = [nodes[i] for i in nodes[ast["root"]]["items"]]
+    assert key["kind"] == "constant" and key["exported"] and key["name"] == "Open"
+    assert nodes[key["type"]]["name"] == "i32" and nodes[key["initializer"]]["value"] == 1
+    loop = nodes[nodes[fn["body"]]["statements"][0]]
+    dispatch = nodes[nodes[loop["body"]]["statements"][0]]
+    arms = [nodes[i] for i in dispatch["cases"]]
+    assert nodes[arms[0]["label"]]["name"] == key["name"] and arms[1]["label"] is None
+    assert [nodes[nodes[arm["body"]]["statements"][0]]["kind"] for arm in arms] == ["break", "continue"]
+
     switch_program = '''type Result =
   | { kind: "ok"; value: u32; }
   | { kind: "error"; code: u32; };
@@ -662,7 +683,7 @@ fn select(result: Result): u32 {
     assert labels == [("group", ("boolean", False)), ("group", ("group", ("boolean", True)))], labels
 
     # Candidate verification can replay pre-async source snapshots.
-    if (ROOT / "stdlib/os.xts").is_file():
+    if (source_root / "stdlib/os.xts").is_file():
         async_program = '''import * as os from "os";
 async fn main(): Promise<i32> {
   await os.sleep(5);
@@ -687,7 +708,7 @@ async fn main(): Promise<i32> {
         ):
             parse(invalid, status=1, module=True)
         awaited_result = "async fn task(): Promise<i32> { const n = await child(); return await(next(n)); }"
-        if not (ROOT / "examples/async-functions.xts").is_file():
+        if not (source_root / "examples/async-functions.xts").is_file():
             parse(awaited_result, status=1, module=True)
         else:
             ast = parse(awaited_result, module=True)
@@ -698,7 +719,7 @@ async fn main(): Promise<i32> {
             assert nodes[binding["initializer"]]["kind"] == "await"
             assert nodes[returned["value"]]["kind"] == "await"
 
-    compiler_dir = ROOT / "compiler"
+    compiler_dir = source_root / "compiler"
     sources = sorted(compiler_dir.rglob("*.xts"))
     assert compiler_dir / "parser.xts" in sources
     for path in sources:
@@ -708,30 +729,41 @@ async fn main(): Promise<i32> {
     return count, len(sources)
 
 
-def build_tool(compiler, source, binary, sanitize):
+def build_tool(compiler, source, binary, sanitize, root=ROOT):
+    host = [root / "src/runtime/windows_host.c"] if WINDOWS else []
     if sanitize:
+        from async_tcp_test import LINK_LIBS, sanitizer_flags, toolchain
+
         generated = binary.with_suffix(".c")
         run([compiler, source, "--emit=c", "--no-cache", "-o", generated])
-        run([os.environ.get("XTSC_CC", "clang"), "-std=c11", "-O1", "-g", "-fno-fast-math",
-             "-ffp-contract=off", "-fsanitize=address,undefined", "-fno-omit-frame-pointer",
-             f"-I{ROOT / 'src'}", generated, "-lm", "-o", binary])
+        cc = toolchain(root.parent) if root != ROOT else os.environ.get("XTSC_CC", "clang")
+        run([cc, *sanitizer_flags(), "-g", "-fno-fast-math", "-ffp-contract=off",
+             f"-I{root / 'src'}", generated, *host, *LINK_LIBS, "-lm", "-o", binary])
     else:
-        run([compiler, source, "--release", "--no-cache", "-o", binary])
+        links = ["--link", *host] if host else []
+        run([compiler, source, "--release", "--no-cache", *links, "-o", binary])
+
+
+def frontend_tools(name, description):
+    cli = argparse.ArgumentParser(description=description)
+    inputs = cli.add_mutually_exclusive_group()
+    inputs.add_argument("--compiler", type=Path, default=ROOT / "target/release/xtsc")
+    inputs.add_argument("--bundle", type=Path, help="test both stages against their frozen sources")
+    cli.add_argument("--sanitize", action="store_true")
+    args = cli.parse_args()
+    root = args.bundle.resolve() / "sources" if args.bundle else ROOT
+    compilers = bundle_compilers(root.parent) if args.bundle else [args.compiler.resolve()]
+    for compiler in compilers:
+        with tempfile.TemporaryDirectory(prefix=f"xts-{name}-verify-") as temporary:
+            binary = Path(temporary) / ("xts-" + name + (".exe" if WINDOWS else ""))
+            build_tool(compiler, root / "compiler" / (name + ".xts"), binary, args.sanitize, root)
+            yield compiler, binary, root, args.sanitize
 
 
 def main():
-    cli = argparse.ArgumentParser(description=__doc__)
-    cli.add_argument("--compiler", type=Path, default=ROOT / "target/release/xtsc")
-    cli.add_argument("--sanitize", action="store_true")
-    args = cli.parse_args()
-    compiler = args.compiler.resolve()
-    source = ROOT / "compiler/parser.xts"
-    with tempfile.TemporaryDirectory(prefix="xts-parser-verify-") as temporary:
-        directory = Path(temporary)
-        parser = directory / "xts-parser"
-        build_tool(compiler, source, parser, args.sanitize)
-        count, modules = verify(parser, directory / "input.xts", compiler)
-    print(f"Verified {count} parser cases including {modules} compiler modules; sanitizers={args.sanitize}")
+    for compiler, parser, root, sanitize in frontend_tools("parser", __doc__):
+        count, modules = verify(parser, parser.parent / "input.xts", compiler, root)
+        print(f"{compiler.parent.name}: Verified {count} parser cases including {modules} compiler modules, sanitizers={sanitize}")
 
 
 if __name__ == "__main__":

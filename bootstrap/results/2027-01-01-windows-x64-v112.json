@@ -1,0 +1,242 @@
+{
+  "phase": "Windows x64 v112",
+  "date": "2027-01-01",
+  "osVersion": "10.0.26300",
+  "cpu": "AMD Ryzen 9 9955HX 16-Core Processor",
+  "python": "3.11.9",
+  "scope": "Self-hosted Windows x64 compiler. Local portable build and current-user installation.",
+  "baseRevision": "047be0b075b988e3c84f1555e37f9c8b373c23d7",
+  "build": {
+    "seed": {
+      "name": "seed-windows-x64-v1-r2",
+      "sha256": "9d6643b267bebf283c3bccf791bd61bb63353707db3b53bba2dd4ea84dbe4eaf",
+      "sourceSha256": "b8be25a38c0881cbb6d84fb2fc7c28d899125d740816a03ca37fa846627f0dfc"
+    },
+    "seedInput": {
+      "kind": "seed",
+      "sha256": "9d6643b267bebf283c3bccf791bd61bb63353707db3b53bba2dd4ea84dbe4eaf"
+    },
+    "previousBundle": "xtsc-windows-x64-v111-1",
+    "previousInput": {
+      "kind": "stage2",
+      "reportSha256": "54b34ebdc6cb0c76d2d1b957b9971fc02f3f0b21aa633469b22d9e6837092f8f",
+      "sha256": "bcb11eacddaf84dc13d609b31036b5e0c7e673bbccf28589767e530f4e8a46e2"
+    },
+    "llvmMingwSha256": "89853ceeae5863c9e69b13576d0da910b586aff5b250a3a4c2951cd71b497158",
+    "sourceFiles": 220,
+    "sourceTreeSha256": "66c786d0e3b56d63f973b016e96f509bb9632046df50c8e83c1d837ce1491335",
+    "runtimeSha256": "8796160384716dbaa5de44a9acfc9434bb2aeacc12929767245cd0f106017c24",
+    "identicalArtifactsAcrossBothStagesAndInputs": {
+      "check.json": "ff82b27855049d1e4f9c47bfbb51b1646a67e0a3dc9cb57fff1c576b0eb84279",
+      "driver.c": "cc951d925592fe221ddf8855f955b76034bcf9613758041e7ac418530b476758",
+      "driver.h": "2306190c54bd94314c6b6fc3794328ad011c73b2925110d2d2c891ca58fd4f37",
+      "invalid.check.json": "767029174b6fd1e1151e29f7772ec22d180e6cdb4cd83d055eee50266260a34c",
+      "xtsc.exe": "781510cdfe9c0f0799f5bef5bdd8bba16b471ab424df45162e2cd91a99178758",
+      "xtsc.h": "2306190c54bd94314c6b6fc3794328ad011c73b2925110d2d2c891ca58fd4f37"
+    }
+  },
+  "portable": {
+    "file": "xtsc-windows-x64-v112.zip",
+    "sha256": "300787bd363633b359ecec0a7ad2cd68a7b59914baaf6b1e1d3ff35d90e8efd9",
+    "entries": 9305,
+    "bytes": 197131896,
+    "verifiedContents": true,
+    "relocationTest": "Unicode path with spaces, System32-only PATH, both stages, lock --check, release incremental --no-alloc package and string equality examples"
+  },
+  "verification": {
+    "stages": [
+      "stage2",
+      "stage3"
+    ],
+    "windows": {
+      "wholeExamples": 91,
+      "splitExamples": 91,
+      "outputsPerMode": 47,
+      "cleanColdWarmPeParity": 91,
+      "cacheAndRelink": true,
+      "registrySlots": 44,
+      "identicalServerRequestsPerStage": 41
+    },
+    "rust": {
+      "passed": 117
+    },
+    "python": {
+      "passed": 40,
+      "macOSOnlySkipped": 2
+    },
+    "editorNode": {
+      "passed": 109,
+      "skipped": 0
+    },
+    "compilerTests": [
+      "verify_native_imports",
+      "verify_strings",
+      "verify_no_alloc",
+      "verify_no_gc",
+      "verify_when",
+      "verify_packages",
+      "verify_constructors",
+      "verify_init",
+      "verify_standard_registry",
+      "verify_check_server"
+    ],
+    "asanAndUbsan": [
+      "verify_string_equality",
+      "verify_string_borrow",
+      "verify_string_return",
+      "verify_record_return",
+      "verify_async_lifetime",
+      "verify_graphics_math",
+      "verify_window",
+      "verify_d3d11 (WARP)"
+    ],
+    "windowsDesktop": {
+      "window": "hidden windows and synthetic messages",
+      "d3d11FramesPerDriverPerStage": 6,
+      "adapters": [
+        "adapter software 1414:008c Microsoft Basic Render Driver",
+        "adapter hardware 10de:2f18 NVIDIA GeForce RTX 5070 Ti Laptop GPU"
+      ],
+      "xframeExternalConsumerRuns": 12
+    },
+    "installed": {
+      "stage2PathDigestMatches": true,
+      "previousVersionsRetained": true,
+      "packageDemo": 42,
+      "stringEquality": [
+        true,
+        true,
+        false
+      ]
+    }
+  },
+  "textComparison": {
+    "benchmark": "bench/string_equality.py --runs 40",
+    "methodology": "Same v112 release compiler. One process per sample, rotating order. Time formatting and comparison inside the program. Collect --metrics separately.",
+    "labels": 10000,
+    "matches": 1,
+    "warmups": 4,
+    "processesPerVariant": 40,
+    "results": {
+      "helper-whole": {
+        "allocatedBytes": 97780,
+        "heapUsed": 97780,
+        "medianUs": 122.45,
+        "p95Us": 147.3
+      },
+      "helper-split": {
+        "allocatedBytes": 97780,
+        "heapUsed": 97780,
+        "medianUs": 143.15,
+        "p95Us": 169.5
+      },
+      "operator-whole": {
+        "allocatedBytes": 0,
+        "heapUsed": 0,
+        "medianUs": 60.25,
+        "p95Us": 69.8
+      },
+      "operator-split": {
+        "allocatedBytes": 0,
+        "heapUsed": 0,
+        "medianUs": 64.15,
+        "p95Us": 75.9
+      }
+    },
+    "boundary": {
+      "iterations": 1000,
+      "temporaryStringsPerIteration": 2,
+      "codeUnits": [
+        64,
+        65
+      ],
+      "allocatedBytes": [
+        0,
+        260000
+      ],
+      "heapUsed": [
+        0,
+        0
+      ]
+    }
+  },
+  "checkTiming": {
+    "versions": [
+      "v111.1",
+      "v112"
+    ],
+    "warmup": 4,
+    "runs": 20,
+    "mode": "Alternating one-shot --check --json, including process startup. Same sources, stdout discarded.",
+    "medianMs": {
+      "driver": [
+        1220.14,
+        1208.78
+      ],
+      "xmb": [
+        278.745,
+        282.825
+      ]
+    }
+  },
+  "languageReview": {
+    "cases": 68,
+    "ran": 25,
+    "emittedC": 6,
+    "rejectedAtCheck": 37,
+    "rejectedAtBuild": 0,
+    "newComparisonCases": 7,
+    "invalidStringReturn": "unsupported_c_extern during check",
+    "allocationProbe": {
+      "iterations": [
+        10000,
+        1000000
+      ],
+      "unannotatedCTextInputBytes": [
+        97780,
+        13777780
+      ],
+      "scope": "Standalone dynamic formatting and C length read. No FFI borrow guarantee."
+    }
+  },
+  "xmediabar": {
+    "editorClient": "0.1.89",
+    "checkedFiles": 29,
+    "graphicsImports": 24,
+    "diagnostics": 0,
+    "isolatedCopy": true,
+    "originalAppLaunched": false,
+    "helperCallsReplaced": 53,
+    "sourceBytesSaved": 358,
+    "releaseLocked": {
+      "wholeExeBytes": [
+        633856,
+        637440
+      ],
+      "splitExeBytes": [
+        650752,
+        650752
+      ],
+      "afterWarmObjectHits": 36,
+      "afterWarmObjectsCompiled": 0,
+      "afterCleanAndWarmPeIdentical": true
+    },
+    "mockDispatch": {
+      "uniqueKeys": 51,
+      "otherInputs": 10,
+      "actionsPerInput": 19,
+      "totalActionsPerBuild": 2318,
+      "mode": "whole and split, two mock host flag states, before and after, compared host and search calls byte for byte",
+      "traces": {
+        "true": {
+          "bytes": 44396,
+          "sha256": "99b8437044156cefcd7bbdfc47f00a4406b6e620aecf7d177898463149b5ad3e"
+        },
+        "false": {
+          "bytes": 45416,
+          "sha256": "3e3560622055b26cfd9067813fc0d76185f69408726e360ea7a67f0c92455f04"
+        }
+      }
+    }
+  }
+}

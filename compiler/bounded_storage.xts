@@ -6,7 +6,7 @@ import { Bytes, byteAt, matches } from "./buffer.xts";
 import { ParsedSource, nodeAt, linkAt, tokenAt, ungroup } from "./parser.xts";
 import { nameBytes } from "./binder.xts";
 import { moduleAt, isInternalLibrary } from "./loader.xts";
-import { TypeContext, typeAt, factsAt } from "./check_types.xts";
+import { TypeContext, typeAt, factsAt, constantAt } from "./check_types.xts";
 
 export type Limit = { known: boolean; units: usize; utf8: usize; };
 export type Bounds = { types: TypeContext; module: usize; file: ParsedSource; };
@@ -14,7 +14,7 @@ export type Bounds = { types: TypeContext; module: usize; file: ParsedSource; };
 export fn unknownLimit(): Limit { return { known: false, units: 0, utf8: 0 }; }
 export fn boundedLimit(units: usize, utf8: usize): Limit { return { known: true, units: units, utf8: utf8 }; }
 
-fn sourceLimit(file: ParsedSource, token: usize): Limit {
+export fn sourceLimit(file: ParsedSource, token: usize): Limit {
   unsafe(() => {
     const bytes = tokenAt(file.lexer.tokens, token).text;
     let units: usize = 0;
@@ -219,6 +219,13 @@ export fn textLimit(bounds: Bounds, node: usize, depth: usize): Limit {
     if (id == 2 || floating(id) || (id >= 5 && id <= 8)) { return numberLimit(id); }
     if (id != 4) { return unknownLimit(); }
     if (syntax.kind == "string") { return sourceLimit(bounds.file, syntax.token); }
+    const handle = ptrRead(factsAt(bounds.types, bounds.module, inner)).constant;
+    if (handle != 0) {
+      const value = constantAt(bounds.types, handle);
+      const file = moduleAt(bounds.types.graph, value.module).file;
+      const literal = nodeAt(file, value.literal).syntax;
+      if (literal.kind == "string") { return sourceLimit(file, literal.token); }
+    }
     if (syntax.kind == "template") {
       let total: Limit = { known: true, units: 0, utf8: 0 };
       let cursor = syntax.parts;

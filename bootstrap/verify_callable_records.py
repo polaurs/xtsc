@@ -8,6 +8,7 @@ from pathlib import Path
 import subprocess
 import tempfile
 
+from async_tcp_test import check_format
 from bootstrap import ROOT
 from self_host import bundle_compilers
 
@@ -101,7 +102,7 @@ def verify(compiler, sources, work):
         return result
 
     example = sources / "examples/callable-records.xts"
-    run("fmt", "--check", example)
+    check_format(compiler, example, work)
     assert run("run", example, "--release", "--no-cache", *options).stdout == "42\n"
 
     entry, library = work / "main.xts", work / "store.xts"

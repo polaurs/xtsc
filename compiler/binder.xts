@@ -1,13 +1,13 @@
-import { scalarValue } from "./type_ids.xts";
+import { scalarValue, arrayLengthFits } from "./type_ids.xts";
 import * as std from "std";
 import { Bytes, hashBytes, matches } from "./buffer.xts";
-import { namespaceIndex, visibleBinding } from "./standard.xts";
+import { namespaceIndex, visibleBinding, visibleBindingFrom } from "./standard.xts";
 import { Span, printDiagnosticSpan, quoteBytes } from "./lexer.xts";
 import { Node, ParsedSource, nodeAt, linkAt, tokenAt, qualifierRoot, firstModuleItem, builtinTypeForm, builtinTypeKind } from "./parser.xts";
 import { LoadedModule, Graph, childModule, moduleAt, loadFromArguments, disposeGraph, beginDiagnostic, endDiagnostic, printMessage, printGraphFields } from "./loader.xts";
 import { calloc, realloc, free, memcmp, exit } from "./platform.xts";
 
-// Kind zero marks an empty slot. The other kinds are type, function and namespace.
+// 0 empty, 1 type, 2 function, 3 namespace, 4 type parameter, 5 constant.
 type Symbol = {
   name: Bytes; kind: i32; origin: usize; imported: boolean; specialized: boolean;
   first: usize; last: usize; firstExport: usize; lastExport: usize; shadows: usize; genericArity: usize;
@@ -20,6 +20,7 @@ type Scope = {
   slots: Ptr<Symbol>; slotCount: usize; slotCapacity: usize;
   declarations: Ptr<Declaration>; declarationCount: usize; declarationCapacity: usize;
   resolutions: Ptr<Resolution>; resolutionCount: usize; resolutionCapacity: usize;
+  hasNamedLengths: boolean;
 };
 export type BoundProject = { scopes: Ptr<Scope>; count: usize; status: i32; };
 
@@ -262,6 +263,9 @@ fn declareSymbol(scope: Ptr<Scope>, module: LoadedModule, origin: usize, node: u
       }
       next.slotCount++;
     } else {
+      if (symbol.kind == 5 || kind == 5) {
+        return report(module, name, span, "declaration_conflict", "constant conflicts with another declaration");
+      }
       if (symbol.kind != kind) {
         return report(module, name, span, "declaration_conflict", "function name conflicts with a type declaration");
       }
@@ -347,7 +351,9 @@ fn collectDeclarations(scope: Ptr<Scope>, module: LoadedModule, origin: usize): 
     while (item != 0) {
       const link = linkAt(module.file, item);
       const syntax = nodeAt(module.file, link.node).syntax;
-      if (syntax.kind == "class_template") {
+      if (syntax.kind == "constant") {
+        if (!declareSymbol(scope, module, origin, link.node, syntax.name, 5, syntax.exported, 0)) { return false; }
+      } else if (syntax.kind == "class_template") {
         if (!declareSymbol(scope, module, origin, link.node, syntax.name, 1, true, 0)) { return false; }
       } else if (syntax.kind == "type_declaration") {
         if (!validateTypeParameters(module, syntax.typeParameters)) { return false; }
@@ -499,19 +505,28 @@ fn typeArgumentError(file: ParsedSource, form: i32, arguments: usize): string {
     if (arguments == 0) { return message; }
     const first = linkAt(file, arguments);
     const element = nodeAt(file, first.node).syntax;
-    if (element.kind != "type") { return message; }
-    const elementForm = builtinTypeForm(file, element.name);
+    // Named records and nullable values need their resolved layouts. The
+    // checker validates those after resolving aliases and field types.
+    let elementForm: i32 = 0;
+    let elementKind: usize = 0;
+    if (element.kind == "type") {
+      elementForm = builtinTypeForm(file, element.name);
+      elementKind = builtinTypeKind(file, element.name);
+    } else if (element.kind != "nullable_type" || form == 2) { return message; }
     if (form == 2 || form == 3) {
       if (first.next != 0) { return message; }
       if (form == 2 && elementForm > 2) { return "Ptr requires a scalar, pointer, record or union element type"; }
-      if (form == 3 && elementForm != 1) { return "slice requires a primitive element type"; }
+      if (form == 3 && elementForm > 1) { return "slice requires a scalar or value record element"; }
       return "";
     }
     if (first.next == 0) { return message; }
     const second = linkAt(file, first.next);
     const length = nodeAt(file, second.node).syntax;
-    if (second.next != 0 || length.kind != "number" || length.value <= 0) { return message; }
-    if (elementForm != 1) { return "Array requires a primitive element type"; }
+    if (second.next != 0) { return message; }
+    if (length.kind == "number") {
+      if (!arrayLengthFits(length.value, elementKind)) { return message; }
+    } else if (length.kind != "identifier" && length.kind != "member") { return message; }
+    if (elementForm > 1) { return "Array requires a scalar or value record element"; }
     return "";
   });
 }
@@ -587,6 +602,15 @@ fn bindTypes(scope: Ptr<Scope>, module: LoadedModule, originModule: usize, scope
         const message = typeArgumentError(module.file, form, syntax.arguments);
         if (message.length != 0) {
           return report(module, name, node.span, "invalid_type_arguments", message);
+        }
+        if (form == 4) {
+          const length = linkAt(module.file, linkAt(module.file, syntax.arguments).next).node;
+          if (nodeAt(module.file, length).syntax.kind != "number") {
+            if (!bindLength(scope, scopes, graph, module, length)) { return false; }
+            next = ptrRead(scope);
+            next.hasNamedLengths = true;
+            ptrWrite(scope, next);
+          }
         }
         continue;
       }
@@ -726,7 +750,31 @@ fn ungroup(file: ParsedSource, index: usize): Node {
   });
 }
 
-fn bindCallable(scope: Ptr<Scope>, scopes: Ptr<Scope>, graph: Graph, module: LoadedModule, node: usize, callee: usize, called: boolean): boolean {
+// Length arguments are checked before bodies. Resolve non-local names here,
+// leaving shadowing locals to the compile-time length evaluator.
+fn bindLength(scope: Ptr<Scope>, scopes: Ptr<Scope>, graph: Graph, module: LoadedModule, length: usize): boolean {
+  unsafe(() => {
+    const file = module.file;
+    let root = nodeAt(file, length);
+    while (true) {
+      const syntax = root.syntax;
+      if (syntax.kind != "member") { break; }
+      root = nodeAt(file, syntax.base);
+    }
+    if (root.syntax.kind != "identifier" || visibleBindingFrom(file, root.span, length) != 0) { return true; }
+    if (ptrRead(scope).slotCapacity == 0) { return true; }
+    let cursor = length;
+    while (true) {
+      if (!bindValue(scope, scopes, graph, module, cursor, cursor, false)) { return false; }
+      const expr = nodeAt(file, cursor).syntax;
+      if (expr.kind != "member") { break; }
+      cursor = expr.base;
+    }
+    return true;
+  });
+}
+
+fn bindValue(scope: Ptr<Scope>, scopes: Ptr<Scope>, graph: Graph, module: LoadedModule, node: usize, callee: usize, called: boolean): boolean {
   unsafe(() => {
     const next = ptrRead(scope);
     const calleeNode = ungroup(module.file, callee);
@@ -738,9 +786,12 @@ fn bindCallable(scope: Ptr<Scope>, scopes: Ptr<Scope>, graph: Graph, module: Loa
         return report(module, name, calleeNode.span, "type_not_callable",
           "type is not callable; construct a value with a factory function or a record literal");
       }
-      if (symbol.kind == 2 && symbol.shadows == 0) {
+      if (symbol.kind == 5 && symbol.shadows == 0 && called) {
+        return report(module, name, calleeNode.span, "not_callable", "constant is not callable");
+      }
+      if ((symbol.kind == 2 || symbol.kind == 5) && symbol.shadows == 0) {
         ptrWrite(scope, appendResolution(next, {
-          node: node, kind: 2, origin: symbol.origin, declarations: symbol.first, exportsOnly: symbol.imported,
+          node: node, kind: symbol.kind, origin: symbol.origin, declarations: symbol.first, exportsOnly: symbol.imported,
         }));
       }
     } else if (syntax.kind == "member") {
@@ -767,13 +818,19 @@ fn bindCallable(scope: Ptr<Scope>, scopes: Ptr<Scope>, graph: Graph, module: Loa
       const target = ptrRead(ptrOffset(scopes, origin - 1));
       if (target.slotCapacity != 0) {
         const symbol = ptrRead(symbolSlot(target, member));
+        if (symbol.kind == 5 && symbol.firstExport == 0) {
+          return report(module, member, syntax.name, "namespace_member_not_exported", "namespace does not export this constant");
+        }
         if (called && symbol.kind == 1 && symbol.firstExport != 0) {
           return report(module, member, syntax.name, "type_not_callable",
             "namespace member is a type, not a function; construct a value with a factory function or a record literal");
         }
-        if (symbol.kind == 2 && symbol.firstExport != 0) {
+        if (symbol.kind == 5 && symbol.firstExport != 0 && called) {
+          return report(module, member, syntax.name, "not_callable", "constant is not callable");
+        }
+        if ((symbol.kind == 2 || symbol.kind == 5) && symbol.firstExport != 0) {
           ptrWrite(scope, appendResolution(next, {
-            node: node, kind: 2, origin: origin, declarations: symbol.firstExport, exportsOnly: true,
+            node: node, kind: symbol.kind, origin: origin, declarations: symbol.firstExport, exportsOnly: true,
           }));
           return true;
         }
@@ -806,6 +863,8 @@ fn scheduleChildren(walk: Ptr<Walk>, file: ParsedSource, node: usize): void {
     } else if (syntax.kind == "block") {
       schedule(walk, 4, ptrRead(walk).shadowCount);
       schedule(walk, 1, syntax.statements);
+    } else if (syntax.kind == "constant") {
+      schedule(walk, 0, syntax.initializer);
     } else if (syntax.kind == "binding") {
       schedule(walk, 2, syntax.name + 1);
       schedule(walk, 0, syntax.initializer);
@@ -818,6 +877,7 @@ fn scheduleChildren(walk: Ptr<Walk>, file: ParsedSource, node: usize): void {
       schedule(walk, 0, syntax.selector + 1);
     } else if (syntax.kind == "switch_case") {
       schedule(walk, 0, syntax.body + 1);
+      schedule(walk, 0, syntax.label);
     } else if (syntax.kind == "while") {
       schedule(walk, 3, syntax.body + 1);
       schedule(walk, 0, syntax.condition + 1);
@@ -895,11 +955,11 @@ fn bindCalls(scope: Ptr<Scope>, scopes: Ptr<Scope>, graph: Graph, module: Loaded
           schedule(addressOf(walk), 1, syntax.arguments);
         } else if (syntax.kind == "call") {
           const before = ptrRead(scope).resolutionCount;
-          if (!bindCallable(scope, scopes, graph, module, index, syntax.callee, true)) { success = false; break; }
+          if (!bindValue(scope, scopes, graph, module, index, syntax.callee, true)) { success = false; break; }
           schedule(addressOf(walk), 1, syntax.arguments);
           if (ptrRead(scope).resolutionCount == before) { schedule(addressOf(walk), 0, syntax.callee + 1); }
         } else if (syntax.kind == "identifier" || syntax.kind == "member") {
-          bindCallable(scope, scopes, graph, module, index, index, false);
+          if (!bindValue(scope, scopes, graph, module, index, index, false)) { success = false; break; }
           scheduleChildren(addressOf(walk), module.file, index);
         } else { scheduleChildren(addressOf(walk), module.file, index); }
       }
@@ -933,6 +993,7 @@ export fn bindProject(graph: Graph): BoundProject {
       slots: nullPtr() as Ptr<Symbol>, slotCount: 0, slotCapacity: 0,
       declarations: nullPtr() as Ptr<Declaration>, declarationCount: 0, declarationCapacity: 0,
       resolutions: nullPtr() as Ptr<Resolution>, resolutionCount: 0, resolutionCapacity: 0,
+      hasNamedLengths: false,
     };
     const scopes = calloc(graph.moduleCount, sizeOf(empty)) as Ptr<Scope>;
     if (ptrIsNull(scopes)) { return { scopes: scopes, count: 0, status: 70 }; }
@@ -955,6 +1016,7 @@ fn printResolution(scopes: Ptr<Scope>, module: usize, file: ParsedSource, resolu
     let kind = "namespace";
     if (resolution.kind == 1) { kind = "type"; }
     else if (resolution.kind == 2) { kind = "function"; }
+    else if (resolution.kind == 5) { kind = "constant"; }
     std.print(",\"kind\":\""); std.print(kind); std.print("\",\"declarations\":[");
     const scope = ptrRead(ptrOffset(scopes, resolution.origin - 1));
     let handle = resolution.declarations;

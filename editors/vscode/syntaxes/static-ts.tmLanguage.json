@@ -10,10 +10,16 @@
       "include": "#strings"
     },
     {
+      "include": "#exported-constant"
+    },
+    {
       "include": "#generic-function-declaration"
     },
     {
       "include": "#function-declaration"
+    },
+    {
+      "include": "#borrow-parameter"
     },
     {
       "include": "#function-arrow"
@@ -175,6 +181,10 @@
         { "include": "#type-parameter-names" }
       ]
     },
+    "borrow-parameter": {
+      "name": "storage.modifier.borrow.static-ts",
+      "match": "(?<![\\w$.])borrow(?=\\s+[A-Za-z_$][\\w$]*\\s*\\??\\s*:)"
+    },
     "function-declaration": {
       "match": "\\b(fn)(\\s+)([A-Za-z_$][A-Za-z0-9_$]*)",
       "captures": {
@@ -241,6 +251,14 @@
     "types": {
       "name": "support.type.primitive.static-ts",
       "match": "\\b(?:boolean|number|f32|string|u8|u32|i32|usize|Ptr|Slice|MutSlice|Array|void|v_object|v_value)\\b"
+    },
+    "exported-constant": {
+      "match": "\\b(export)\\s+(const)\\s+([A-Za-z_$][A-Za-z0-9_$]*)(?=\\s*[:=])",
+      "captures": {
+        "1": { "name": "storage.modifier.static-ts" },
+        "2": { "name": "storage.type.static-ts" },
+        "3": { "name": "variable.other.constant.static-ts" }
+      }
     },
     "keywords": {
       "patterns": [

@@ -1,4 +1,4 @@
-import { firstInterned, f32Id } from "./type_ids.xts";
+import { firstInterned, f32Id, scalarBytes, scalarValue, maxObjectBytes } from "./type_ids.xts";
 import * as std from "std";
 import { Bytes } from "./buffer.xts";
 import { BoundProject, Declaration, Resolution, nameBytes, equalNames, overloadHead } from "./binder.xts";
@@ -13,18 +13,26 @@ import { calloc, realloc, free, putchar, exit } from "./platform.xts";
 export type TypeEntry = {
   kind: usize; element: usize; length: usize; module: usize; node: usize;
   pointerState: i32; layoutState: i32; containsNullable: boolean; containsFunction: boolean; containsClass: boolean; borrowed: boolean; jsonField: usize;
+  arrayBytes: usize; arrayAlign: u8; arrayText: boolean;
   interfaceState: i32; interfaceDepth: usize; fields: usize; methods: usize; parameters: Ptr<usize>;
   instanceStart: usize; instanceTypes: Ptr<usize>;
 };
 export type TypeMember = { module: usize; node: usize; next: usize; };
 // A capture names the original, 1-based declaration and its storage type.
 export type Capture = { declaration: usize; typeId: usize; next: usize; };
+// Scalars retain their literal for exact emission. For a table (kind 12),
+// literal names the owning declaration and value is the element count.
+// Aliases share that owner. Its resolved array type lives in NodeFacts.
+export type Constant = {
+  typeId: usize; module: usize; literal: usize; value: number; negative: boolean; single: boolean;
+};
 // annotation holds the resolved type or coerced expression type; local is a 1-based declaration node.
 export type NodeFacts = {
   binding: usize; annotation: usize; inferred: usize; target: usize; declaration: usize;
   guardLocal: usize; guardVariant: usize; local: usize; intrinsic: i32; lastRead: u32;
   field: usize; fieldModule: usize; fieldNode: usize; variant: usize;
-  tagOperand: boolean; conversion: usize; nullOperand: usize; unwrap: boolean;
+  tagOperand: boolean; stringEquality: boolean; resolvingConstant: boolean; constant: u32;
+  conversion: usize; nullOperand: usize; unwrap: boolean;
   boxed: boolean; resolvingAlias: boolean; parallelWorker: boolean; stringResult: boolean;
   scopedChunk: boolean; borrowsBuffer: boolean; bufferResult: boolean; bufferMode: u8; recordMask: u8; recordSlot: u8;
   sourceSlot: u8; passesFields: boolean; tailFields: boolean; borrowsText: boolean; textWriter: u8;
@@ -44,6 +52,7 @@ export type TypeContext = {
   layoutOrder: Ptr<usize>; layoutCount: usize; jsonValue: usize;
   members: Ptr<TypeMember>; memberCount: usize; memberCapacity: usize;
   captures: Ptr<Capture>; captureCount: usize; captureCapacity: usize;
+  constants: Ptr<Constant>; constantCount: usize; constantCapacity: usize;
   instances: Ptr<FunctionInstance>; instanceCount: usize; instanceCapacity: usize;
   instanceSlots: Ptr<usize>; instanceSlotCapacity: usize;
   activeInstances: Ptr<usize>; activeCount: usize; activeCapacity: usize;
@@ -58,7 +67,8 @@ export fn startTypes(graph: Graph, bindings: BoundProject): TypeContext {
     const example: NodeFacts = {
       binding: 0, annotation: 0, inferred: 0, target: 0, declaration: 0,
       guardLocal: 0, guardVariant: 0, local: 0, intrinsic: 0, lastRead: 0, field: 0, fieldModule: 0, fieldNode: 0,
-      variant: 0, tagOperand: false, conversion: 0, nullOperand: 0, unwrap: false,
+      variant: 0, tagOperand: false, stringEquality: false, resolvingConstant: false, constant: 0,
+      conversion: 0, nullOperand: 0, unwrap: false,
       boxed: false, resolvingAlias: false, parallelWorker: false, stringResult: false,
       scopedChunk: false, borrowsBuffer: false, bufferResult: false, bufferMode: 0, recordMask: 0, recordSlot: 0,
       sourceSlot: 0, passesFields: false, tailFields: false, borrowsText: false, textWriter: 0,
@@ -100,6 +110,7 @@ export fn startTypes(graph: Graph, bindings: BoundProject): TypeContext {
       layoutOrder: nullPtr() as Ptr<usize>, layoutCount: 0, jsonValue: 0,
       members: nullPtr() as Ptr<TypeMember>, memberCount: 0, memberCapacity: 0,
       captures: nullPtr() as Ptr<Capture>, captureCount: 0, captureCapacity: 0,
+      constants: nullPtr() as Ptr<Constant>, constantCount: 0, constantCapacity: 0,
       instances: nullPtr() as Ptr<FunctionInstance>, instanceCount: 0, instanceCapacity: 0,
       instanceSlots: nullPtr() as Ptr<usize>, instanceSlotCapacity: 0,
       activeInstances: nullPtr() as Ptr<usize>, activeCount: 0, activeCapacity: 0,
@@ -136,6 +147,7 @@ export fn disposeTypes(ctx: TypeContext): void {
     free(ctx.layoutOrder as Ptr<u8>);
     free(ctx.members as Ptr<u8>);
     free(ctx.captures as Ptr<u8>);
+    free(ctx.constants as Ptr<u8>);
   });
 }
 
@@ -164,14 +176,23 @@ export fn factsAt(ctx: TypeContext, module: usize, node: usize): Ptr<NodeFacts> 
   });
 }
 
-// Only a checked, direct synchronous XTS call can promise a short borrow.
-export fn synchronousParameters(types: TypeContext, call: NodeFacts): usize {
+fn directParameters(types: TypeContext, call: NodeFacts, native: boolean): usize {
   unsafe(() => {
     if (call.target == 0 || call.intrinsic != 0) { return 0; }
     const target = nodeAt(moduleAt(types.graph, call.target).file, call.declaration).syntax;
-    if (target.kind != "function" || target.body == 0 || target.asynchronous) { return 0; }
+    if (target.kind != "function" || (!native && target.body == 0) || target.asynchronous) { return 0; }
     return target.parameters;
   });
+}
+
+export fn synchronousParameters(types: TypeContext, call: NodeFacts): usize {
+  unsafe(() => { return directParameters(types, call, false); });
+}
+
+// Native contracts apply to individual string arguments only. Keep the
+// buffer, closure and result-slot analyses restricted to XTS implementations.
+export fn textParameters(types: TypeContext, call: NodeFacts): usize {
+  unsafe(() => { return directParameters(types, call, true); });
 }
 
 export fn functionInstanceFor(ctx: TypeContext, module: usize, node: usize): usize {
@@ -275,6 +296,7 @@ export fn instantiateFunction(ctx: Ptr<TypeContext>, module: usize, template: us
       const source = ptrRead(ptrOffset(facts.nodes, original.templateStart + i));
       let fact = ptrRead(ptrOffset(nodes, i));
       fact.binding = source.binding;
+      fact.constant = source.constant;
       ptrWrite(ptrOffset(nodes, i), fact);
     }
     const handle = state.instanceCount + 1;
@@ -359,10 +381,29 @@ export fn declarationAt(ctx: TypeContext, module: usize, handle: usize): Declara
   });
 }
 
+export fn constantAt(ctx: TypeContext, handle: u32): Constant {
+  unsafe(() => { return ptrRead(ptrOffset(ctx.constants, (handle as usize) - 1)); });
+}
+
+export fn saveConstant(ctx: Ptr<TypeContext>, value: Constant): u32 {
+  unsafe(() => {
+    let state = ptrRead(ctx);
+    if (state.constantCount == state.constantCapacity) {
+      state.constantCapacity = state.constantCapacity * 2 + 16;
+      state.constants = realloc(state.constants as Ptr<u8>, state.constantCapacity * sizeOf(value)) as Ptr<Constant>;
+      if (ptrIsNull(state.constants)) { exit(70); }
+    }
+    ptrWrite(ptrOffset(state.constants, state.constantCount), value);
+    state.constantCount++;
+    ptrWrite(ctx, state);
+    return state.constantCount as u32;
+  });
+}
+
 export fn typeAt(ctx: TypeContext, id: usize): TypeEntry {
   unsafe(() => {
     if (id < firstInterned()) {
-      return { kind: id, element: 0, length: 0, module: 0, node: 0, pointerState: 0, layoutState: 0, containsNullable: false, containsFunction: false, containsClass: false, borrowed: false, jsonField: 0,
+      return { kind: id, element: 0, length: 0, module: 0, node: 0, pointerState: 0, layoutState: 0, containsNullable: false, containsFunction: false, containsClass: false, borrowed: false, jsonField: 0, arrayBytes: 0, arrayAlign: 0, arrayText: false,
         interfaceState: 0, interfaceDepth: 0, fields: 0, methods: 0, parameters: nullPtr() as Ptr<usize>,
         instanceStart: 0, instanceTypes: nullPtr() as Ptr<usize> };
     }
@@ -454,7 +495,7 @@ fn intern(ctx: Ptr<TypeContext>, entry: TypeEntry): usize {
 export fn compositeType(ctx: Ptr<TypeContext>, kind: usize, element: usize, length: usize): usize {
   unsafe(() => {
     return intern(ctx, { kind: kind, element: element, length: length, module: 0, node: 0,
-      pointerState: 0, layoutState: 0, containsNullable: false, containsFunction: false, containsClass: false, borrowed: false, jsonField: 0, interfaceState: 0, interfaceDepth: 0, fields: 0, methods: 0,
+      pointerState: 0, layoutState: 0, containsNullable: false, containsFunction: false, containsClass: false, borrowed: false, jsonField: 0, arrayBytes: 0, arrayAlign: 0, arrayText: false, interfaceState: 0, interfaceDepth: 0, fields: 0, methods: 0,
       parameters: nullPtr() as Ptr<usize>, instanceStart: 0, instanceTypes: nullPtr() as Ptr<usize> });
   });
 }
@@ -481,7 +522,7 @@ export fn functionType(ctx: Ptr<TypeContext>, result: usize, parameters: Ptr<usi
       effect = 1;
     }
     return intern(ctx, { kind: 19, element: result, length: count, module: 0, node: effect,
-      pointerState: 0, layoutState: 0, containsNullable: false, containsFunction: false, containsClass: false, borrowed: false, jsonField: 0, interfaceState: 0, interfaceDepth: 0,
+      pointerState: 0, layoutState: 0, containsNullable: false, containsFunction: false, containsClass: false, borrowed: false, jsonField: 0, arrayBytes: 0, arrayAlign: 0, arrayText: false, interfaceState: 0, interfaceDepth: 0,
       fields: 0, methods: 0, parameters: parameters, instanceStart: layout, instanceTypes: nullPtr() as Ptr<usize> });
   });
 }
@@ -614,7 +655,7 @@ export fn aggregateType(ctx: Ptr<TypeContext>, module: usize, node: usize): usiz
     const file = moduleAt(state.graph, module).file;
     const declaration = nodeAt(file, node).syntax;
     let entry: TypeEntry = { kind: 13, element: 0, length: 0, module: module, node: node,
-      pointerState: 0, layoutState: 0, containsNullable: false, containsFunction: false, containsClass: false, borrowed: false, jsonField: 0, interfaceState: 0, interfaceDepth: 0, fields: 0, methods: 0,
+      pointerState: 0, layoutState: 0, containsNullable: false, containsFunction: false, containsClass: false, borrowed: false, jsonField: 0, arrayBytes: 0, arrayAlign: 0, arrayText: false, interfaceState: 0, interfaceDepth: 0, fields: 0, methods: 0,
       parameters: nullPtr() as Ptr<usize>, instanceStart: 0, instanceTypes: nullPtr() as Ptr<usize> };
     if (declaration.kind == "interface_declaration") { entry.kind = 15; }
     else if (declaration.kind == "class_declaration") { entry.kind = 16; }
@@ -685,7 +726,7 @@ fn instantiate(ctx: Ptr<TypeContext>, module: usize, node: usize, caller: usize,
     let kind: usize = 13;
     if (linkAt(file, declaration.variants).next != 0) { kind = 14; }
     let entry: TypeEntry = { kind: kind, element: 0, length: length, module: module, node: node,
-      pointerState: 0, layoutState: 0, containsNullable: false, containsFunction: false, containsClass: false, borrowed: false, jsonField: 0,
+      pointerState: 0, layoutState: 0, containsNullable: false, containsFunction: false, containsClass: false, borrowed: false, jsonField: 0, arrayBytes: 0, arrayAlign: 0, arrayText: false,
       interfaceState: 0, interfaceDepth: 0, fields: 0, methods: 0, parameters: parameters,
       instanceStart: declaration.templateStart, instanceTypes: nullPtr() as Ptr<usize> };
     const current = ptrRead(ctx);
@@ -786,13 +827,13 @@ fn resolveAnnotation(ctx: Ptr<TypeContext>, module: usize, node: usize, depth: u
       }
       let length: usize = 0;
       if (kind == 12) {
-        const constant = nodeAt(file, linkAt(file, first.next).node).syntax;
-        if (constant.kind == "number") {
-          // The seed stores numeric type arguments as saturating u64 values.
-          if (constant.value >= 18446744073709551616) {
-            const high: usize = 4294967295;
-            length = high * 4294967296 + high;
-          } else { length = constant.value as usize; }
+        const bound = linkAt(file, first.next).node;
+        const constant = nodeAt(file, bound).syntax;
+        if (constant.kind == "number") { length = constant.value as usize; }
+        else {
+          const handle = ptrRead(factsAt(state, module, bound)).constant;
+          if (handle == 0) { return reportAliasIssue(ctx, module, bound, 163); }
+          length = constantAt(state, handle).value as usize;
         }
       }
       id = compositeType(ctx, kind, element, length);
@@ -1044,6 +1085,59 @@ fn recordContainsPointer(ctx: Ptr<TypeContext>, ty: TypeEntry, depth: usize): bo
       cursor = variant.next;
     }
     return false;
+  });
+}
+
+export type ElementLayout = { bytes: usize; alignment: usize; text: boolean; };
+
+fn alignSize(bytes: usize, alignment: usize): usize {
+  const remainder = bytes % alignment;
+  if (remainder == 0) { return bytes; }
+  return bytes + alignment - remainder;
+}
+
+// Mirror the emitted C value layout, including tail padding and the
+// presence flag in nullable values. Cache nested records shared by fields.
+export fn elementLayout(types: TypeContext, id: usize, depth: usize): ElementLayout {
+  unsafe(() => {
+    const invalid: ElementLayout = { bytes: 0, alignment: 1, text: false };
+    if (scalarValue(id)) {
+      const width = scalarBytes(id);
+      let alignment = width;
+      if (id == 4) { alignment = 8; }
+      return { bytes: width, alignment: alignment, text: id == 4 };
+    }
+    if (id < firstInterned() || depth >= 128) { return invalid; }
+    let ty = typeAt(types, id);
+    if (ty.arrayBytes != 0) {
+      return { bytes: ty.arrayBytes, alignment: ty.arrayAlign as usize, text: ty.arrayText };
+    }
+    let shape = invalid;
+    if (ty.kind == 17) {
+      shape = elementLayout(types, ty.element, depth + 1);
+      if (shape.bytes == 0) { return invalid; }
+      shape.bytes = shape.alignment + shape.bytes;
+    } else if (ty.kind == 13 && !ty.borrowed && !ty.containsFunction && !ty.containsClass) {
+      const file = moduleAt(types.graph, ty.module).file;
+      const fields = recordFields(file, aggregateVariants(types, ty));
+      for (let cursor = fields; cursor != 0; cursor = linkAt(file, cursor).next) {
+        const field = nodeAt(file, linkAt(file, cursor).node).syntax;
+        if (field.kind != "field") { return invalid; }
+        const child = elementLayout(types, fieldAnnotation(types, ty, ty.module, field.value), depth + 1);
+        if (child.bytes == 0) { return invalid; }
+        shape.bytes = alignSize(shape.bytes, child.alignment) + child.bytes;
+        if (shape.bytes > maxObjectBytes()) { return invalid; }
+        if (child.alignment > shape.alignment) { shape.alignment = child.alignment; }
+        if (child.text) { shape.text = true; }
+      }
+      shape.bytes = alignSize(shape.bytes, shape.alignment);
+    }
+    if (shape.bytes == 0 || shape.bytes > maxObjectBytes()) { return invalid; }
+    ty.arrayBytes = shape.bytes;
+    ty.arrayAlign = shape.alignment as u8;
+    ty.arrayText = shape.text;
+    ptrWrite(ptrOffset(types.types, id - firstInterned()), ty);
+    return shape;
   });
 }
 

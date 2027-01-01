@@ -6,7 +6,7 @@ import { matches } from "./buffer.xts";
 import { ParsedSource, nodeAt, linkAt, firstModuleItem, ungroup } from "./parser.xts";
 import { nameBytes } from "./binder.xts";
 import { moduleAt } from "./loader.xts";
-import { TypeContext, synchronousParameters, NodeFacts, typeAt, factsAt, functionInstanceAt } from "./check_types.xts";
+import { TypeContext, textParameters, NodeFacts, typeAt, factsAt, functionInstanceAt } from "./check_types.xts";
 import { bufferCarrier } from "./buffer_storage.xts";
 import { calloc, free, exit } from "./platform.xts";
 
@@ -152,7 +152,7 @@ fn consumers(s: Scan, start: usize, body: usize): void {
         u.mask = calleeMask(s, i);
         if (u.mask != 0) { u.owner = i + 1; }
         const call = known(s, i);
-        let param = synchronousParameters(s.types, call);
+        let param = textParameters(s.types, call);
         for (let arg = expr.arguments; arg != 0 && param != 0; arg = linkAt(s.file, arg).next) {
           const entry = linkAt(moduleAt(s.types.graph, call.target).file, param);
           const value = linkAt(s.file, arg).node;
@@ -163,6 +163,12 @@ fn consumers(s: Scan, start: usize, body: usize): void {
           }
           param = entry.next;
         }
+      } else if (expr.kind == "binary" && known(s, i).stringEquality) {
+        // This consumes only these two reads. Any other use can still escape.
+        if (expr.left >= first) { consume(uses, first, expr.left); }
+        if (expr.right >= first) { consume(uses, first, expr.right); }
+      } else if (expr.kind == "switch" && known(s, i).stringEquality && expr.selector >= first) {
+        consume(uses, first, expr.selector);
       } else if (expr.kind == "binding" && !expr.mutable && expr.initializer > first && !known(s, i).boxed) {
         const value = expr.initializer - 1;
         if (known(s, value).conversion == 0) {

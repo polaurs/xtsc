@@ -2,6 +2,33 @@
 
 从仓库根目录执行。`xtsc` 指向本机已自举的编译器。
 
+## 整数和字符串分派
+
+Windows v116 的 [value-switch.xts](value-switch.xts) 用字符串常量匹配页面名称，再按函数返回的整数选择标题。每个分支都有独立的块。省略 `default` 时，未匹配的输入会继续执行后面的语句。下面的命令依次输出“歌词”“媒体”“主页”。
+
+```powershell
+xtsc run examples/value-switch.xts --release --no-alloc
+```
+
+## 原生字符串借用
+
+Windows v115 的[示例入口](native-borrow/main.xts)把 10,000 个动态百分比字符串传给[同步包装](native-borrow/labels.xts)。[C 函数](native-borrow/reader.c)只读取长度。下列命令输出 `48890`，运行时报告的 `allocatedBytes` 与 `heapUsed` 均为 0。
+
+```powershell
+xtsc run examples/native-borrow/main.xts --release --metrics --link examples/native-borrow/reader.c
+xtsc examples/native-borrow/main.xts --release --explain-alloc --json
+```
+
+原生端如需留存文本必须先复制。`borrow` 只约束参数寿命，调用仍需 `unsafe`。详见[原生字符串参数借用](../docs/spec.md#原生字符串参数借用)。
+
+## 记录数组和静态表
+
+`xtsc run examples/record-arrays.xts --release --no-alloc` 依次打印 `3` 和 `true`。[记录数组](record-arrays.xts) 演示静态记录表、只读切片、按表长创建可空槽位，以及取出、写回和清空槽位。
+
+## 模块常量
+
+`xtsc run examples/module-constants.xts --release --no-alloc` 依次打印 `Views`、`9` 和 `42`。[入口](module-constants.xts) 用 [视图模块](constants/views.xts) 的导出常量确定窗口数组长度。也可以用 `import { ViewCount } from "./constants/views";` 导入后写 `Array<i32, ViewCount>`。
+
 ## 条件编译和图形基础
 
 Windows x64 v108 [安装与验证](../bootstrap/README.md#windows-v108) · [使用说明](../docs/graphics.md)

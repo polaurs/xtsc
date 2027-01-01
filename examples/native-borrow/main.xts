@@ -1,0 +1,10 @@
+import { label } from "./labels";
+
+fn main(): void {
+  let total: usize = 0;
+  for (let i: i32 = 0; i < 10000; i++) {
+    const text = i.toString() + "%";
+    total = total + label(text);
+  }
+  std.println(total);
+}

@@ -7,7 +7,7 @@ from pathlib import Path
 import subprocess
 import tempfile
 
-from async_tcp_test import LINK_LIBS, check_format, sanitizer_flags, toolchain
+from async_tcp_test import LINK_LIBS, cache_transitions, check_format, sanitizer_flags, toolchain
 from self_host import bundle_compilers
 
 CHAIN = '''type Label = { readonly text: string; };
@@ -165,7 +165,10 @@ def verify(compiler, bundle, root, sanitize):
     test("64\n65\n", 201 * 65 * 2)
 
     sites = plan(ESCAPE)
-    actual = {ESCAPE[s["start"]:s["end"]]: s["storage"] for s in sites if s["kind"] == "string-result"}
+    # Allocation spans index UTF-8 bytes on disk, including Windows CRLFs.
+    data = src.read_bytes()
+    actual = {data[s["start"]:s["end"]].decode("utf-8"): s["storage"]
+              for s in sites if s["kind"] == "string-result"}
     for i in range(1, 9):
         assert actual[f"label({i})"] == ("local" if i == 1 else "managed"), actual
     test("item-2\nitem-3\n6\nitem-4\n6\n6\n6\n6\n", None)
@@ -186,8 +189,8 @@ def verify(compiler, bundle, root, sanitize):
     # summary and the caller's generated code, in both directions.
     helper = root / "helper.xts"
     changed = MODULE.replace("const a", "let a")
-    for text, state, cache in ((MODULE, "local", "miss"), (MODULE, "local", "hit"),
-                               (changed, "managed", "miss"), (MODULE, "local", "miss")):
+    for text, cache in cache_transitions(MODULE, changed):
+        state = "local" if text == MODULE else "managed"
         helper.write_text(text)
         sites = plan(CALLER)
         result, = [s for s in sites if s["kind"] == "string-result"]

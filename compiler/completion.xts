@@ -1,12 +1,14 @@
 import { scalarValue } from "./type_ids.xts";
 import { nextFeature } from "./conditions.xts";
 import * as std from "std";
-import { matchConcreteArguments } from "./binder.xts";
+import { bindProject, disposeBindings, matchConcreteArguments } from "./binder.xts";
+import { startTypes, disposeTypes, factsAt, typeAt } from "./check_types.xts";
+import { checkProjectTypes } from "./typecheck.xts";
 import { Bytes, appendAscii, appendByte, byteAt, emptyBytes, matches } from "./buffer.xts";
 import { namespaceBytes, namespaceIndex, standardRoot, visibleBinding, sourceName } from "./standard.xts";
 import { Lexer, Span, Tokens, dispose, lexForCompletion, quoteBytes, readSource } from "./lexer.xts";
 import { ParsedSource, builtinTypeKind, collectionArity, collectionPair, printScalarSpelling, specializeCollection, parseSource, parseTokens, disposeAst, disposeParsedSource, firstModuleItem, linkAt, namespaceSpecifier, qualifierRoot, nodeAt, parseClassOutline, parseExportSignatures, parseRecordOutline, tokenAt } from "./parser.xts";
-import { appendRange, asyncIntrinsicDeclaration, cBytes, isJsonStringifyDeclaration, isTaskSpawnDeclaration, printlnScalar, resolveImportPath, resolveInput, resolveLibrary } from "./loader.xts";
+import { loadProjectOverlay, moduleAt, disposeGraph, appendRange, asyncIntrinsicDeclaration, cBytes, isJsonStringifyDeclaration, isTaskSpawnDeclaration, printlnScalar, resolveImportPath, resolveInput, resolveLibrary } from "./loader.xts";
 import { calloc, exit, free, memcmp, putchar } from "./platform.xts";
 import { realpath } from "./host.xts";
 
@@ -44,7 +46,7 @@ fn memberSite(state: Lexer, cursor: usize): MemberSite {
     let lastToken = before - 2;
     while (lastToken > 0 && tokenAt(state.tokens, lastToken).kind == 20) { lastToken--; }
     const receiver = tokenAt(state.tokens, lastToken);
-    if (dot.kind != 12 || receiver.kind != 0 || dot.span.end > start) { return absent; }
+    if (dot.kind != 12 || (receiver.kind != 0 && receiver.kind != 8) || dot.span.end > start) { return absent; }
     let rootToken = lastToken;
     while (rootToken >= 1 && tokenAt(state.tokens, rootToken - 1).kind == 12) {
       if (rootToken < 2 || tokenAt(state.tokens, rootToken - 2).kind != 0) { return absent; }
@@ -111,6 +113,9 @@ fn printType(file: ParsedSource, node: usize): void {
     if (syntax.kind == "number") {
       if (syntax.value >= 18446744073709551616) { std.print("18446744073709551615"); }
       else { std.print(syntax.value as usize); }
+    } else if (syntax.kind == "identifier") { printIdentifier(file, nodeAt(file, node).span); }
+    else if (syntax.kind == "member") {
+      printType(file, syntax.base); std.print("."); printIdentifier(file, syntax.name);
     } else if (syntax.kind == "nullable_type") {
       printType(file, syntax.child);
       std.print(" | null");
@@ -149,6 +154,7 @@ fn printParameters(file: ParsedSource, first: usize, lifted: boolean): void {
       const link = linkAt(file, next);
       const parameter = nodeAt(file, link.node).syntax;
       if (parameter.kind == "parameter") {
+        if (parameter.borrowed) { std.print("borrow "); }
         printIdentifier(file, parameter.name);
         if (parameter.optional) { std.print("?"); }
         std.print(": ");
@@ -166,6 +172,18 @@ fn printParameters(file: ParsedSource, first: usize, lifted: boolean): void {
 fn printSignature(file: ParsedSource, node: usize, lifted: boolean, promise: boolean): void {
   unsafe(() => {
     const syntax = nodeAt(file, node).syntax;
+    if (syntax.kind == "constant") {
+      std.print("\"const "); printIdentifier(file, syntax.name);
+      if (syntax.typeNode != 0) { std.print(": "); printType(file, syntax.typeNode - 1); }
+      else if (syntax.initializer != 0) {
+        const value = nodeAt(file, syntax.initializer - 1).syntax;
+        if (value.kind == "boolean") { std.print(": boolean"); }
+        else if (value.kind == "number" || value.kind == "unary") { std.print(": number"); }
+        else if (value.kind == "string") { std.print(": string"); }
+      }
+      std.print("\"");
+      return;
+    }
     if (syntax.kind == "field") {
       std.print("\""); printIdentifier(file, syntax.name); std.print(": "); printType(file, syntax.value); std.print("\"");
       return;
@@ -208,6 +226,7 @@ fn collectMembers(file: ParsedSource, head: usize, prefix: Bytes, members: Ptr<M
         if (!instance && !syntax.exported) { next = link.next; continue; }
         token = syntax.name;
       }
+      else if (syntax.kind == "constant" && syntax.exported && !instance) { token = syntax.name; }
       else if (syntax.kind == "field") { token = syntax.name; }
       else { next = link.next; continue; }
       const span = tokenAt(file.lexer.tokens, token).span;
@@ -327,7 +346,8 @@ fn printMembers(file: ParsedSource, functions: usize, fields: usize, instance: b
       const start = index;
       const first = ptrRead(ptrOffset(members, index));
       std.print("{\"name\":"); quoteBytes(first.name, 0, first.name.length);
-      if (instance) {
+      if (nodeAt(file, first.node).syntax.kind == "constant") { std.print(",\"kind\":\"constant\""); }
+      else if (instance) {
         if (nodeAt(file, first.node).syntax.kind == "field") { std.print(",\"kind\":\"field\""); }
         else { std.print(",\"kind\":\"method\""); }
       }
@@ -397,7 +417,7 @@ fn namespacePath(state: Lexer, local: ParsedSource, receiver: Span, child: Span,
 
 // Read exported type names and generic parameters from the actual module.
 // In a value position, modules with functions still show callable headers.
-fn printExportedTypes(file: ParsedSource, prefix: Bytes): void {
+fn printExportedTypes(file: ParsedSource, prefix: Bytes): boolean {
   unsafe(() => {
     let next = firstModuleItem(file);
     let comma = false;
@@ -439,12 +459,12 @@ fn printExportedTypes(file: ParsedSource, prefix: Bytes): void {
       }
       std.print("\"]}");
     }
+    return comma;
   });
 }
 
 fn typeSite(state: Lexer, site: MemberSite): boolean {
   unsafe(() => {
-    if (site.prefix.length != 0 && byteAt(site.prefix, 0) >= 65 && byteAt(site.prefix, 0) <= 90) { return true; }
     if (site.rootToken == 0) { return false; }
     const before = tokenAt(state.tokens, site.rootToken - 1);
     if (before.kind == 11 || before.kind == 21) { return true; }
@@ -493,12 +513,16 @@ fn printNamespace(state: Lexer, local: ParsedSource, site: MemberSite, input: By
     free(target.data);
     if (contents.error != 0) { return; }
     const file = parseExportSignatures(contents.bytes);
-    if (!stdModule && (typeSite(state, site) || firstModuleItem(file) == 0)) {
+    const typesOnly = !stdModule && typeSite(state, site);
+    const upper = site.prefix.length != 0 && byteAt(site.prefix, 0) >= 65 && byteAt(site.prefix, 0) <= 90;
+    let comma = children;
+    if (!stdModule && (typesOnly || upper || firstModuleItem(file) == 0)) {
       const module = parseTokens(file.lexer, true);
-      if (module.status == 0) { printExportedTypes(module, site.prefix); }
+      if (module.status == 0) { comma = printExportedTypes(module, site.prefix); }
       disposeAst(module);
-    } else {
-      printMembers(file, firstModuleItem(file), 0, false, jsonModule, stdModule, library, site.prefix, children);
+    }
+    if (!typesOnly) {
+      printMembers(file, firstModuleItem(file), 0, false, jsonModule, stdModule, library, site.prefix, comma);
     }
     disposeParsedSource(file);
   });
@@ -1036,6 +1060,50 @@ fn completePredicate(state: Lexer, site: MemberSite): boolean {
 }
 
 // Takes ownership of the source read from stdin.
+// Resolve the indexed expression in its original scope. This handles both
+// local slices and tables reached through a namespace or a chain of aliases.
+fn completeIndex(state: Lexer, site: MemberSite, cursor: usize, input: Bytes, stdPath: Bytes): void {
+  unsafe(() => {
+    const dot = tokenAt(state.tokens, site.dotToken);
+    const bracket = tokenAt(state.tokens, site.lastToken);
+    let source = appendByte(appendRange(emptyBytes(), state.source, 0, dot.span.end), 120);
+    source = appendRange(source, state.source, dot.span.end, state.source.length);
+    if (cursor == state.source.length) {
+      let depth: usize = 0;
+      let parens: usize = 0;
+      for (let i: usize = 0; i < site.dotToken; i++) {
+        const kind = tokenAt(state.tokens, i).kind;
+        if (kind == 3) { depth++; }
+        if (kind == 4 && depth != 0) { depth--; }
+        if (kind == 5) { parens++; }
+        if (kind == 6 && parens != 0) { parens--; }
+      }
+      while (parens != 0) { source = appendByte(source, 41); parens--; }
+      source = appendByte(source, 59);
+      while (depth != 0) { source = appendByte(source, 125); depth--; }
+    }
+    const project = loadProjectOverlay(input, stdPath, source);
+    if (project.status == 0) {
+      const bindings = bindProject(project.graph);
+      if (bindings.status == 0) {
+        let types = startTypes(project.graph, bindings);
+        checkProjectTypes(addressOf(types));
+        const file = moduleAt(project.graph, 1).file;
+        for (let index: usize = 0; index < file.ast.parser.nodes.length; index++) {
+          const node = nodeAt(file, index);
+          if (node.span.end != bracket.span.end || node.syntax.kind != "index") { continue; }
+          const layout = typeAt(types, ptrRead(factsAt(types, 1, index)).annotation);
+          if (layout.kind == 13) { printInstanceFields(moduleAt(types.graph, layout.module).file, layout.node + 1, site.prefix); }
+          break;
+        }
+        disposeTypes(types);
+      }
+      disposeBindings(bindings);
+    }
+    disposeGraph(project.graph);
+  });
+}
+
 export fn complete(source: Bytes, cursor: usize, input: Bytes, stdPath: Bytes): void {
   unsafe(() => {
     const state = lexForCompletion(source);
@@ -1043,6 +1111,9 @@ export fn complete(source: Bytes, cursor: usize, input: Bytes, stdPath: Bytes): 
     std.print("{\"version\":1,\"items\":[");
     let thisWord: Array<u8, 4> = [116, 104, 105, 115];
     if (completePredicate(state, site)) {
+      dispose(state);
+    } else if (site.present && tokenAt(state.tokens, site.lastToken).kind == 8) {
+      completeIndex(state, site, cursor, input, stdPath);
       dispose(state);
     } else if (site.present && site.receiver.end - site.receiver.start == 4
         && memcmp(ptrOffset(source.data, site.receiver.start), addressOf(thisWord[0]), 4) == 0) {

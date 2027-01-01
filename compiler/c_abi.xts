@@ -1,6 +1,6 @@
 import { firstInterned, scalarValue } from "./type_ids.xts";
 import * as std from "std";
-import { Bytes, byteAt } from "./buffer.xts";
+import { Bytes, byteAt, matches } from "./buffer.xts";
 import { nameBytes, equalNames } from "./binder.xts";
 import { ParsedSource, builtinTypeKind, firstModuleItem, linkAt, nodeAt, tokenAt } from "./parser.xts";
 import { Graph, moduleAt, isInternalLibrary } from "./loader.xts";
@@ -477,7 +477,34 @@ fn enqueueType(id: usize, parameter: boolean, unionContext: boolean,
   });
 }
 
+export fn nativeSymbol(file: ParsedSource, name: usize, linkName: usize): Bytes {
+  unsafe(() => {
+    if (linkName != 0) {
+      const symbol = nodeAt(file, linkName - 1).syntax;
+      if (symbol.kind == "string") { return tokenAt(file.lexer.tokens, symbol.token).text; }
+    }
+    return nameBytes(file, tokenAt(file.lexer.tokens, name).span);
+  });
+}
+
+export fn validNativeSymbol(symbol: Bytes): boolean {
+  unsafe(() => {
+    if (symbol.length == 0 || matches(symbol, "main")) { return false; }
+    for (let index: usize = 0; index < symbol.length; index++) {
+      const byte = byteAt(symbol, index);
+      if (!((byte >= 65 && byte <= 90) || (byte >= 97 && byte <= 122) || byte == 95
+          || (index > 0 && byte >= 48 && byte <= 57))) { return false; }
+    }
+    return true;
+  });
+}
+
 fn typeStatus(types: TypeContext, id: usize, parameter: boolean): i32 {
+  // Primitive signatures need no traversal queue, including during editor checks.
+  if (id == 1 || scalarValue(id)) {
+    if (id == 4 && !parameter) { return 1; }
+    return 0;
+  }
   unsafe(() => {
     const slots = types.count + firstInterned();
     const states = slots * 4;
@@ -824,7 +851,10 @@ fn printExports(types: TypeContext, declaration: boolean,
           const param = nodeAt(file, argument.node).syntax;
           if (param.kind == "parameter") {
             if (parameter != syntax.parameters) { std.print(", "); }
-            if (declaration) { printIdentifier(tokenName(file, param.name), false); std.print(": "); }
+            if (declaration) {
+              if (ptrRead(factsAt(types, module, argument.node)).borrowsText) { std.print("borrow "); }
+              printIdentifier(tokenName(file, param.name), false); std.print(": ");
+            }
             const value = annotation(types, module, param.typeNode);
             if (declaration) { printType(types, value); }
             else { printHeaderType(types, value, state); }

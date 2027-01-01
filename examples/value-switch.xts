@@ -1,0 +1,34 @@
+const Lyrics = "歌词";
+const Media = "媒体";
+
+fn page(key: string): i32 {
+  switch (key) {
+    case Lyrics: {
+      return 2;
+    }
+    case Media: {
+      return 1;
+    }
+    default: {
+      return 0;
+    }
+  }
+}
+
+fn title(key: string): string {
+  switch (page(key)) {
+    case 1: {
+      return Media;
+    }
+    case 2: {
+      return Lyrics;
+    }
+  }
+  return "主页";
+}
+
+fn main(): void {
+  std.println(title(Lyrics));
+  std.println(title(Media));
+  std.println(title("未知"));
+}

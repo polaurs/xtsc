@@ -109,6 +109,9 @@ def source_paths(root):
     # Keep the example's relative dependency graph intact in portable bundles.
     for name in ("xts.json", "xts.lock"):
         paths.extend(path for path in (root / "examples/packages").rglob(name) if path.is_file())
+    reader = root / "examples/native-borrow/reader.c"
+    if reader.is_file():
+        paths.append(reader)
     return sorted({path.relative_to(root).as_posix() for path in paths})
 
 

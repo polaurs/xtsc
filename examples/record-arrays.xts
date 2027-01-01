@@ -1,0 +1,32 @@
+type Entry = { title: string; page: i32; };
+type Window = { id: usize; };
+type Canvas = { owner: usize; };
+type Slot = { window: Window; canvas: Canvas | null; };
+
+const entries: Array<Entry> = [
+  { title: "Library", page: 2 },
+  { title: "Playback", page: 3 },
+];
+
+fn find(rows: Slice<Entry>, title: string): i32 {
+  for (let i: usize = 0; i < rows.length; i++) {
+    if (rows[i].title == title) { return rows[i].page; }
+  }
+  return -1;
+}
+
+fn main(): i32 {
+  let slots: Array<Slot | null, entries.length>;
+  slots[0] = { window: { id: 7 }, canvas: null };
+  const first = slots[0];
+  if (first == null) { return 1; }
+  slots[0] = { window: first.window, canvas: { owner: first.window.id } };
+  const ready = slots[0];
+  if (ready == null) { return 2; }
+  const canvas = ready.canvas;
+  if (canvas == null || canvas.owner != ready.window.id) { return 3; }
+  slots[0] = null;
+  std.println(find(entries, "Playback"));
+  std.println(slots[0] == null);
+  return 0;
+}

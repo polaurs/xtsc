@@ -35,7 +35,7 @@ py -3 bootstrap/self_host.py --from-stage dist/xtsc-windows-x64 --output target/
 
 Windows 默认整程序构建。生成 `.exe` 或 `.dll` 时可加入 `--incremental` 按模块编译，配合 `--cache-dir` 复用目标文件。[分模块演示与测量](#windows-分模块构建)
 
-运行库通过 Win32 处理进程和文件，通过 Winsock 处理 TCP、UDP，通过 WinHTTP 工作线程处理异步 HTTP 客户端请求。文件覆盖写使用同目录临时文件和按句柄重命名，权限遵循 Windows 文件系统规则。当前覆盖本机回环网络，未覆盖外网 HTTPS、Windows ARM64、MSVC 原生 C 后端或 `.lib` 导入库发布。Windows 安装步骤见 [v108](#windows-v108)。
+运行库通过 Win32 处理进程和文件，通过 Winsock 处理 TCP、UDP，通过 WinHTTP 工作线程处理异步 HTTP 客户端请求。文件覆盖写使用同目录临时文件和按句柄重命名，权限遵循 Windows 文件系统规则。当前覆盖本机回环网络，未覆盖外网 HTTPS、Windows ARM64、MSVC 原生 C 后端或 `.lib` 导入库发布。[更新全局 xtsc](#windows-全局安装)
 
 在仓库中使用 VS Code 扩展时，可将 `staticTs.compilerPath` 设为 `${workspaceFolder}/dist/xtsc-windows-x64/stage2/xtsc.exe`。运行 Rust 和编辑器回归时，请在当前 PowerShell 会话中按顺序执行以下命令，避免两者同时使用 `target/debug/xtsc.exe`。编辑器测试还需要 Node.js 和 npm。Windows 目录联接测试需要在临时目录创建联接的权限。
 
@@ -46,6 +46,206 @@ cargo test --locked --offline
 $env:XTSC_TEST_BUNDLE = $bundle
 $env:XTSC_TEST_CHECK_SERVER = (Resolve-Path .\target\debug\xtsc.exe).Path
 npm test --prefix editors/vscode
+```
+
+### Windows v116
+
+[验证记录](results/2027-01-01-windows-x64-v116.json) · [示例](../examples/value-switch.xts) · [整数和字符串分派规则](../docs/spec.md#整数和字符串-switch)
+
+从仓库根目录使用固定种子与完整 v115 包各构建一次。两条引导路径使用上面的 LLVM-MinGW 归档或已打包工具链。已有本轮完整目录时从设置 `$bundle` 开始。
+
+```powershell
+py -3 -B bootstrap/self_host.py --llvm-mingw $archive --output dist/xtsc-windows-x64-v116
+py -3 -B bootstrap/self_host.py --from-stage dist/xtsc-windows-x64-v115 --output target/self-host/windows-v116-verify
+$bundle = (Resolve-Path .\dist\xtsc-windows-x64-v116).Path
+$env:Path = "$bundle\toolchain\bin;$env:Path"
+$env:XTSC_TEST_BUNDLE = $bundle
+$env:XTSC_TEST_CHECK_SERVER = "$bundle\stage2\xtsc.exe"
+py -3 -B bootstrap/verify_parser.py --bundle $bundle --sanitize
+py -3 -B bootstrap/verify_binder.py --bundle $bundle --sanitize
+py -3 -B bootstrap/verify_value_switch.py --bundle $bundle --sanitize
+py -3 -B bootstrap/verify_switch.py --bundle $bundle
+py -3 -B bootstrap/verify_string_equality.py --bundle $bundle --sanitize
+py -3 -B bootstrap/verify_async_lifetime.py --bundle $bundle --sanitize
+py -3 -B bootstrap/verify_windows.py --bundle $bundle
+py -3 -B bootstrap/verify_windows.py --bundle $bundle --compare-cache
+py -3 -B bootstrap/verify_windows_cache.py --bundle $bundle
+py -3 -B bootstrap/verify_check_server.py --bundle $bundle
+py -3 -B bootstrap/verify_format.py --bundle $bundle
+node --test editors/vscode/test/*.test.js
+node docs/reviews/xmediabar-language/check.mjs "$bundle\stage2\xtsc.exe" switch-i32 switch-string switch-expression switch-union
+py -3 -B bench/value_switch.py --bundle $bundle --runs 31
+```
+
+有同级 XMediaBar 源码时，可运行以下两项对照。第一项在临时目录替换宿主，比较名称、绘制函数选择和动作调用序列。第二项仅读取场景名和动作键，生成独立计时程序。省略 `--src` 的基准使用合成数据。两项都不会修改或启动应用。
+
+```powershell
+py -3 -B bootstrap/verify_value_routes.py --bundle $bundle --src ..\xmediabar\src
+py -3 -B bench/value_switch.py --bundle $bundle --src ..\xmediabar\src --runs 31
+```
+
+便携包的 `stage2` 和 `stage3` 均在带中文和空格的路径、仅含 System32 的 PATH 中验证。全局更新和安装后复验见 [Windows 全局安装](#windows-全局安装)。
+
+### Windows v115
+
+[验证记录](results/2027-01-01-windows-x64-v115.json) · [同步原生读取示例](../examples/native-borrow/main.xts) · [参数寿命规则](../docs/spec.md#原生字符串参数借用)
+
+从仓库根目录运行。使用上面的 LLVM-MinGW 归档和完整 v114 包分别自举，两个输出目录须尚不存在。已有便携包时从设置 `$bundle` 开始。
+
+```powershell
+py -3 -B bootstrap/self_host.py --llvm-mingw $archive --output dist/xtsc-windows-x64-v115
+py -3 -B bootstrap/self_host.py --from-stage dist/xtsc-windows-x64-v114 --output target/self-host/windows-v115-verify
+$bundle = (Resolve-Path .\dist\xtsc-windows-x64-v116).Path
+$env:Path = "$bundle\toolchain\bin;$env:Path"
+$env:XTSC_TEST_BUNDLE = $bundle
+$env:XTSC_TEST_CHECK_SERVER = "$bundle\stage2\xtsc.exe"
+py -3 -B bootstrap/verify_native_borrow.py --bundle $bundle --sanitize
+py -3 -B bootstrap/verify_native_imports.py --bundle $bundle
+py -3 -B bootstrap/verify_string_borrow.py --bundle $bundle --sanitize
+py -3 -B bootstrap/verify_string_return.py --bundle $bundle --sanitize
+py -3 -B bootstrap/verify_record_return.py --bundle $bundle --sanitize
+py -3 -B bootstrap/verify_no_alloc.py --bundle $bundle
+py -3 -B bootstrap/verify_no_gc.py --bundle $bundle
+py -3 -B bootstrap/verify_windows.py --bundle $bundle
+py -3 -B bootstrap/verify_windows.py --bundle $bundle --compare-cache
+py -3 -B bootstrap/verify_windows_cache.py --bundle $bundle
+py -3 -B bootstrap/verify_format.py --bundle $bundle
+py -3 -B bootstrap/verify_check_server.py --bundle $bundle
+node --test editors/vscode/test/*.test.js
+py -3 -B bench/native_borrow.py --bundle $bundle --runs 41 --count 10000
+py -3 -B bench/native_borrow.py --bundle $bundle --runs 41 --count 1000000
+```
+
+[借用验收](verify_native_borrow.py)用同一份 C 代码对比普通和借用声明，检查 64 与 65 个 UTF-16 码元的内容、连续实参、别名逃逸、异步限制、声明回链和等长编辑后的缓存。计时脚本另行编译不带 `--metrics` 的 Release 程序，轮换启动顺序，排除进程启动和结果输出。
+
+有 XFrame 代码和 Windows 桌面时，运行 `py -3 -B bootstrap/verify_window_text.py --bundle $bundle --xframe ../xframe`。[隐藏窗口测试](verify_window_text.py)针对 XFrame `09e71db`，只在临时副本中给 `fontFamily`、`measure`、`label` 增加标注。对比 128 个动态标签、64 个缓存项、画布像素校验值和 XTS 堆计数。原生布局和字体缓存的开销由 XFrame 管理。
+
+### Windows v114
+
+[验证记录](results/2027-01-01-windows-x64-v114.json) · [记录数组示例](../examples/record-arrays.xts) · [静态表和切片规则](../docs/spec.md#模块常量与定长数组)
+
+以下命令从仓库根目录执行。分别使用上方的 LLVM-MinGW 归档和 v113 完整目录，两个输出目录须尚不存在。使用便携包时从设置 `$bundle` 开始。比较两个 `report.json` 的源码清单、运行库、工具链、stage2 和 stage3 产物摘要。
+
+```powershell
+py -3 -B bootstrap/self_host.py --llvm-mingw $archive --output dist/xtsc-windows-x64-v114
+py -3 -B bootstrap/self_host.py --from-stage dist/xtsc-windows-x64-v113 --output target/self-host/windows-v114-verify
+$bundle = (Resolve-Path .\dist\xtsc-windows-x64-v114).Path
+$env:Path = "$bundle\toolchain\bin;$env:Path"
+$env:XTSC_TEST_BUNDLE = $bundle
+$env:XTSC_TEST_CHECK_SERVER = "$bundle\stage2\xtsc.exe"
+py -3 -B bootstrap/verify_arrays.py --bundle $bundle --sanitize
+py -3 -B bootstrap/verify_constants.py --bundle $bundle --sanitize
+py -3 -B bootstrap/verify_nullable.py --bundle $bundle
+py -3 -B bootstrap/verify_borrowed_records.py --bundle $bundle
+py -3 -B bootstrap/verify_callable_records.py --bundle $bundle
+py -3 -B bootstrap/verify_windows.py --bundle $bundle
+py -3 -B bootstrap/verify_windows.py --bundle $bundle --compare-cache
+py -3 -B bootstrap/verify_windows_cache.py --bundle $bundle
+py -3 -B bootstrap/verify_format.py --bundle $bundle
+py -3 -B bootstrap/verify_check_server.py --bundle $bundle
+node --test editors/vscode/test/*.test.js
+py -3 -B bench/record_arrays.py --bundle $bundle --runs 48
+```
+
+[数组验收](verify_arrays.py)核对整项复制、字段写入、索引求值次数、可空提升与收窄、边界陷阱、静态字符串、非法存储、单份表数据、补全和跨模块跳转。运行时模拟每个位置的资源创建失败。依赖表改值、增行、恢复时比较检查服务与独立诊断，并逐字节比较缓存与全新构建的 PE。
+
+如果本机有两个相邻项目，还可以在 Windows 桌面运行以下独立检查。第一项复制 XFrame 到临时目录，创建隐藏窗口、释放并重建画布，然后逆序关闭。第二项读取 XMediaBar 原有的 41 条搜索配置，按编号 19 补齐兜底项。两个项目的源码保持不变。
+
+```powershell
+py -3 -B bootstrap/verify_window_slots.py --bundle $bundle --xframe ..\xframe
+py -3 -B bench/record_arrays.py --bundle $bundle --runs 48 --search ..\xmediabar\src\prefs\search.xts
+```
+
+[基准](../bench/record_arrays.py)每组先预热 4 次，再轮换顺序，每次启动独立 Release 进程，只计程序内部循环。164 万次查找分别核对元数据总和和 4 万次精确标题命中。180 万次槽位更新用同一校验和比较并行整数数组、双字段记录、可空双字段记录、带窗口和可空画布的可空记录。分配计数单独采样，结果不包含绘图、输入或原生搜索。
+
+### Windows v113
+
+[验证记录](results/2027-01-01-windows-x64-v113.json) · [模块常量示例](../examples/module-constants.xts) · [语义和边界](../docs/spec.md#模块常量与定长数组)
+
+在仓库根目录使用上方的 LLVM-MinGW 归档和已有的 v112 目录。两条自举命令分别写入尚不存在的目录。使用便携包时可以从设置 `$bundle` 开始。两个 `report.json` 中的源码清单、运行库以及 stage2、stage3 的产物摘要应逐项相同。
+
+```powershell
+py -3 -B bootstrap/self_host.py --llvm-mingw $archive --output dist/xtsc-windows-x64-v113
+py -3 -B bootstrap/self_host.py --from-stage dist/xtsc-windows-x64-v112 --output target/self-host/windows-v113-verify
+$bundle = (Resolve-Path .\dist\xtsc-windows-x64-v113).Path
+$env:Path = "$bundle\toolchain\bin;$env:Path"
+$env:XTSC_TEST_BUNDLE = $bundle
+$env:XTSC_TEST_CHECK_SERVER = "$bundle\stage2\xtsc.exe"
+py -3 -B bootstrap/verify_constants.py --bundle $bundle --sanitize
+py -3 -B bootstrap/verify_windows.py --bundle $bundle
+py -3 -B bootstrap/verify_windows.py --bundle $bundle --compare-cache
+py -3 -B bootstrap/verify_windows_cache.py --bundle $bundle
+py -3 -B bootstrap/verify_format.py --bundle $bundle
+py -3 -B bootstrap/verify_check_server.py --bundle $bundle
+node --test editors/vscode/test/*.test.js
+py -3 -B bench/module_constants.py --bundle $bundle --runs 40
+```
+
+[常量检查](verify_constants.py)覆盖跨文件别名、前向引用、作用域、UTF-16 长度、`f32` 舍入和长度溢出。把依赖中的计数从 2 改为 3、单独改同宽字符串、最后恢复原值，核对常驻检查服务与单次诊断，比较分模块有无缓存时的 PE。另在两代编译器上使用 ASan 和 UBSan 运行生成的 C。其他语言与图形回归复用 [v112](#windows-v112) 和 [Windows 通用测试](#windows-v108) 的命令，保持 `$bundle` 指向 v113。
+
+[常量基准](../bench/module_constants.py)让同一个消费模块从四种单码元字符串中循环取值，与另一个模块的函数返回值或导出常量比较。每轮 200 万次比较，必须恰好命中 50 万次。另对 1,000 个函数做 CLI 类型检查，三个文件仅数组长度位置的 `3`、`N`、`n` 不同。预热 4 次后轮换顺序，报告中位数和 p95。分配统计独立采样，不计入运行耗时。
+
+在本机 Windows x64 上，40 轮测量的中位耗时如下。每种读取方式的独立 `--metrics` 检查都记录了 0 B 堆分配。三个 1,000 函数文件的检查中位数为 32.77、33.06 和 32.00 毫秒，包含进程启动与 JSON 输出。结果仅覆盖该比较循环和命令行检查。
+
+| Release 构建 | 跨模块函数返回字符串 | 导出字符串常量 |
+| --- | ---: | ---: |
+| 整程序 | 0.829 ms | 0.757 ms |
+| 分模块 | 4.706 ms | 0.839 ms |
+
+### Windows v112
+
+[验证记录](results/2027-01-01-windows-x64-v112.json) · [字符串比较示例](../examples/string-equality.xts) · [语言规则](../docs/spec.md#22-数值和字符串)
+
+使用上方的 LLVM-MinGW 归档和上一版便携目录，分别从固定 seed 和 v111.1 stage2 构建。两个输出目录必须尚不存在。直接使用便携包时从设置 `$bundle` 开始。对照两个 `report.json`，源码清单、运行库、两代编译器和诊断摘要均应相同。
+
+```powershell
+py -3 -B bootstrap/self_host.py --llvm-mingw $archive --output dist/xtsc-windows-x64-v112
+py -3 -B bootstrap/self_host.py --from-stage dist/xtsc-windows-x64-v111-1 --output target/self-host/windows-v112-verify
+$bundle = (Resolve-Path .\dist\xtsc-windows-x64-v112).Path
+$env:Path = "$bundle\toolchain\bin;$env:Path"
+$env:XTSC_TEST_BUNDLE = $bundle
+$env:XTSC_TEST_CHECK_SERVER = "$bundle\stage2\xtsc.exe"
+py -3 -B bootstrap/verify_native_imports.py --bundle $bundle
+py -3 -B bootstrap/verify_string_equality.py --bundle $bundle --sanitize
+py -3 -B bootstrap/verify_string_borrow.py --bundle $bundle --sanitize
+py -3 -B bootstrap/verify_string_return.py --bundle $bundle --sanitize
+py -3 -B bootstrap/verify_record_return.py --bundle $bundle --sanitize
+py -3 -B bootstrap/verify_async_lifetime.py --bundle $bundle --sanitize
+py -3 -B bootstrap/verify_no_alloc.py --bundle $bundle
+py -3 -B bootstrap/verify_no_gc.py --bundle $bundle
+py -3 -B bench/string_equality.py --bundle $bundle --runs 40
+```
+
+其余回归复用 [Windows 通用测试](#windows-v108)和 [v111.1 的本地包及构造测试](#windows-v1111)，保持 `$bundle` 指向 v112。[原生导入检查](verify_native_imports.py)比较单次检查、常驻编辑、条件编译和构建诊断。[字符串回归](verify_string_equality.py)覆盖 UTF-16、内嵌 NUL、别名、判别联合、空值收窄、求值顺序、跨模块与异步作用域。两个操作数分别生成长 65 码元的字符串时，1,000 次比较累计分配 260,000 B，循环结束后 `heapUsed` 为 0。长度为 64 时累计分配为 0。
+
+[动态标签对照](../bench/string_equality.py)在同一个 v112 stage2 下生成 `0%` 到 `9999%`，匹配 `9999%` 并验证唯一命中位置。旧写法为长度相同且 `strings.startsWith`。Release 每种写法预热 4 个进程，轮换测量 40 个进程，只计 1 万次格式化和比较的循环。分配量另开 `--metrics` 构建测量。
+
+| 构建 | 写法 | 中位数 µs | P95 µs | XTS 累计堆分配 B |
+| --- | --- | ---: | ---: | ---: |
+| 整程序 | `same` | 122.45 | 147.30 | 97,780 |
+| 整程序 | `==` | 60.25 | 69.80 | 0 |
+| 分模块 | `same` | 143.15 | 169.50 | 97,780 |
+| 分模块 | `==` | 64.15 | 75.90 | 0 |
+
+本组测量包含临时文本存储策略的差异。普通 C 调用仍可能保留传入文本。独立的原生读取实验中，1 万和 100 万次动态文本入参分别累计分配 97,780 B 和 13,777,780 B。实际应用的内存占用需要单独测量。
+
+### Windows 全局安装
+
+验收通过后，在新的 PowerShell 会话中从仓库根目录更新当前用户的全局命令。使用本轮验收目录，确保 `$HOME\.local\bin` 已在 PATH 中。安装器在替换链接前用新编译器检查随包提供的本地包示例及锁文件。本地包示例应输出 `42`，字符串示例应依次输出 `true`、`true`、`false`，模块常量示例应依次输出 `Views`、`9`、`42`，记录数组示例应依次输出 `3`、`true`，原生字符串借用示例应输出 `48890`。
+
+```powershell
+$bundle = (Resolve-Path .\dist\xtsc-windows-x64-v115).Path
+py -3 -B bootstrap/install.py --bundle $bundle
+if ($LASTEXITCODE -ne 0) { throw "xtsc installation failed" }
+$command = (Get-Command xtsc -ErrorAction Stop).Source
+if ((Get-FileHash $command).Hash -ne (Get-FileHash "$bundle\stage2\xtsc.exe").Hash) {
+    throw "PATH resolves to a different compiler: $command"
+}
+xtsc run examples/packages/demo/main.xts --locked --release --incremental --no-alloc
+xtsc run examples/string-equality.xts --release --incremental --no-alloc
+xtsc run examples/module-constants.xts --release --incremental --no-alloc
+xtsc run examples/record-arrays.xts --release --incremental --no-alloc
+xtsc run examples/native-borrow/main.xts --release --incremental --link examples/native-borrow/reader.c
 ```
 
 ### Windows v111.1
@@ -69,19 +269,6 @@ py -3 bench/packages.py --bundle $bundle --runs 45
 ```
 
 窗口、图形数学、条件编译、缓存及其余回归沿用[通用命令](#windows-v108)，保持 `$bundle` 指向 v111.1。外部 XFrame 项目与 xtsc 平级时，可在 Windows 桌面执行 `py -3 ../xframe/tests/verify_package.py --bundle $bundle`。该项使用独立的消费项目，无需把 XFrame 加入编译器源码或标准模块列表。
-
-验收通过后，在新的 PowerShell 会话中从仓库根目录更新当前用户的全局命令。使用本轮验收目录，确保 `$HOME\.local\bin` 已在 PATH 中。安装器在替换链接前用新编译器检查随包提供的本地包示例及锁文件。最后一条命令应输出 `42`。
-
-```powershell
-$bundle = (Resolve-Path .\dist\xtsc-windows-x64-v111-1).Path
-py -3 -B bootstrap/install.py --bundle $bundle
-if ($LASTEXITCODE -ne 0) { throw "xtsc installation failed" }
-$command = (Get-Command xtsc -ErrorAction Stop).Source
-if ((Get-FileHash $command).Hash -ne (Get-FileHash "$bundle\stage2\xtsc.exe").Hash) {
-    throw "PATH resolves to a different compiler: $command"
-}
-xtsc run examples/packages/demo/main.xts --locked --release --incremental --no-alloc
-```
 
 **分模块构造。** [构造分析](../compiler/constructors.xts)只接受普通同步函数的单条返回语句，以及可证明安全的标量、字段读取、纯数值或布尔记录、同模块构造调用。每次分析最多检查 64 个表达式和参数，限制为 4 层、8 个函数。无法证明时沿用普通调用。Release 的分模块调用方可获得 `static inline` 实现，Debug、函数值和原有 ABI 保留原符号。内联内容进入调用方的预处理缓存键。更改构造用到的私有函数会重编调用方，只拿函数地址的模块可继续命中缓存。
 
@@ -110,7 +297,7 @@ xtsc run examples/packages/demo/main.xts --locked --release --incremental --no-a
 
 [验证记录](results/2027-01-01-windows-x64-v108.json) · [条件编译](../docs/spec.md#when-条件编译) · [数学与窗口示例](../docs/graphics.md)
 
-原版 v108 用 v104 stage2 和固定种子交叉验证。以下构建命令针对 [v108-r1 窗口修复](#windows-v108-r1) 的历史快照。当前源码请使用 [v111.1](#windows-v1111) 的构建命令。输出目录必须尚不存在。两条路径应得到相同的 `sourceFiles`、`sourceTreeSha256` 和 `runtimeSha256`，两份 `report.json` 的 `artifacts.stage2` 与 `artifacts.stage3` 四组摘要逐项相同。复用便携包时可直接设置对应版本的 `$bundle`。
+原版 v108 用 v104 stage2 和固定种子交叉验证。以下构建命令针对 [v108-r1 窗口修复](#windows-v108-r1) 的历史快照。当前源码请使用 [v116](#windows-v116) 的构建命令。输出目录必须尚不存在。两条路径应得到相同的 `sourceFiles`、`sourceTreeSha256` 和 `runtimeSha256`，两份 `report.json` 的 `artifacts.stage2` 与 `artifacts.stage3` 四组摘要逐项相同。复用便携包时可直接设置对应版本的 `$bundle`。
 
 ```powershell
 py -3 bootstrap/self_host.py --llvm-mingw $archive --output dist/xtsc-windows-x64-v108-r1
@@ -141,7 +328,7 @@ node --test editors/vscode/test/*.test.js
 ```powershell
 py -3 -B bootstrap/install.py --bundle $bundle
 & "$HOME\.local\bin\xtsc.exe" run examples/when.xts --feature trace
-code --install-extension .\dist\static-ts-vscode-0.1.89.vsix
+code --install-extension .\dist\static-ts-vscode-0.1.93.vsix
 code --list-extensions --show-versions | Select-String static-ts
 ```
 
@@ -826,9 +1013,9 @@ python3 bootstrap/verify_switch.py --bundle target/self-host/work-1-v37-map-inli
 python3 bootstrap/verify_switch.py --compiler /path/to/xtsc
 ```
 
-`verify_switch.py` 在两代自举编译器上覆盖无 default 的全变体分派、部分 case 加 default、payload 收窄、必然退出、自动退出、嵌套 switch、跨模块联合和 Unicode 标签。负例覆盖非联合与可变 selector、非判别字段、非字符串和未知标签、重复标签、缺失变体、不可达或 misplaced default。提供 `--reference` 时，两代和 Rust reference 的 stdout、退出码、诊断码及坐标逐项比较。
+`verify_switch.py` 在两代自举编译器上覆盖无 default 的全变体分派、部分 case 加 default、payload 收窄、必然退出、自动退出、嵌套 switch、跨模块联合和 Unicode 标签。负例覆盖不支持的数值类型与可变联合 selector、非判别字段、非字符串和未知标签、重复标签、缺失变体、不可达或 misplaced default。提供 `--reference` 时，两代和 Rust reference 的 stdout、退出码、诊断码及坐标逐项比较。
 
-switch selector 必须引用不可变联合局部或参数的判别字段。case 标签使用字符串字面量，每个 case 或 default 的主体必须是独立块。分支执行完自身块后结束，没有 fallthrough，case 块也不能以 `break` 退出 switch。无 default 时必须覆盖全部变体。default 最多一个且必须最后，显式覆盖全部变体后出现的 default 不可达。每个 case 按自身标签收窄 payload，default 收窄到前面未列出的变体。所有分支均退出时，switch 本身也保证退出。
+判别联合的 switch selector 必须引用不可变联合局部或参数的判别字段。case 标签使用与判别字段同类型的字符串或布尔字面量，每个 case 或 default 的主体必须是独立块。分支执行完自身块后结束，没有 fallthrough，case 块也不能以 `break` 退出 switch。无 default 时必须覆盖全部变体。default 最多一个且必须最后，显式覆盖全部变体后出现的 default 不可达。每个 case 按自身标签收窄 payload，default 收窄到前面未列出的变体。所有分支均退出时，switch 本身也保证退出。
 
 稳定诊断及其验收编号如下。
 

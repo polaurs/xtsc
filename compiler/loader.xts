@@ -175,6 +175,15 @@ export fn isHttpView(file: ParsedSource, node: usize): boolean {
   });
 }
 
+// These declarations describe compiler intrinsics, not C imports.
+export fn isAsyncMarker(graph: Graph, module: usize, file: ParsedSource, node: usize): boolean {
+  unsafe(() => {
+    if (module == graph.taskModule && isTaskSpawnDeclaration(file, node)) { return true; }
+    return asyncIntrinsicDeclaration(file, node, module == graph.osModule,
+      module == graph.netModule, module == graph.httpModule, module == graph.fsModule) != 0;
+  });
+}
+
 // Callers establish the canonical task module before identifying its marker.
 export fn isTaskSpawnDeclaration(file: ParsedSource, node: usize): boolean {
   unsafe(() => {
@@ -262,6 +271,11 @@ export fn statementSuspends(file: ParsedSource, statement: usize): boolean {
     } else if (syntax.kind == "if") {
       return statementSuspends(file, syntax.thenBranch)
           || (syntax.elseBranch != 0 && statementSuspends(file, syntax.elseBranch - 1));
+    } else if (syntax.kind == "switch") {
+      for (let it = syntax.cases; it != 0; it = linkAt(file, it).next) {
+        const arm = nodeAt(file, linkAt(file, it).node).syntax;
+        if (arm.kind == "switch_case" && statementSuspends(file, arm.body)) { return true; }
+      }
     } else if (syntax.kind == "while") { return statementSuspends(file, syntax.body); }
     else if (syntax.kind == "for") { return statementSuspends(file, syntax.body); }
     return false;

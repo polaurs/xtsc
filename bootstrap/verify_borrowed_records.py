@@ -8,6 +8,7 @@ from pathlib import Path
 import subprocess
 import tempfile
 
+from async_tcp_test import check_format
 from bootstrap import ROOT
 from self_host import bundle_compilers
 
@@ -95,7 +96,7 @@ def verify(compiler, sources, work):
     options = ("--std", sources / "stdlib/std.xts", "--runtime-dir", sources / "src",
                "--cc", os.environ.get("XTSC_CC", "clang"))
     example = sources / "examples/borrowed-request.xts"
-    run("fmt", "--check", example)
+    check_format(compiler, example, work)
     assert run("run", example, "--release", "--no-cache", *options).stdout == "3\n"
 
     source = work / "main.xts"

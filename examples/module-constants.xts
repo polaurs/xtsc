@@ -1,0 +1,12 @@
+import * as views from "./constants/views";
+
+fn main(): void {
+  let windows: Array<i32, views.ViewCount>;
+  const last = windows.length - 1;
+  windows[last] = 42;
+  if (views.Enabled) {
+    std.println(views.Title);
+    std.println(windows.length);
+    std.println(windows[last]);
+  }
+}

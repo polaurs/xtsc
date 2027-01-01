@@ -10,8 +10,8 @@ import subprocess
 import tempfile
 
 from bootstrap import ROOT
+from async_tcp_test import WINDOWS, check_format, server_stdio, traced_server
 from self_host import bundle_compilers
-from verify_http_health import running_server
 from verify_http_router import request
 
 
@@ -145,9 +145,10 @@ def verify(compiler, sources, work, *, http):
     example = sources / "examples/http-typed-pipeline.xts"
     program = example.read_text(encoding="utf-8")
     assert PIPE_CALL in program
-    run("fmt", "--check", example)
-    server = work / "server"
-    run(example, "--release", "--no-cache", *options, "-o", server)
+    check_format(compiler, example, work)
+    server = work / ("server.exe" if WINDOWS else "server")
+    links = [arg for helper in server_stdio(work) for arg in ("--link", helper)] if http else []
+    run(example, "--release", "--no-cache", *options, *links, "-o", server)
     explicit = work / "explicit.xts"
     explicit_call = "pipe<Slice<u8>, i32, Count, InputError>(req.body, decode, validate)"
     explicit.write_text(program.replace(PIPE_CALL, explicit_call, 1), encoding="utf-8")
@@ -169,7 +170,7 @@ def verify(compiler, sources, work, *, http):
         assert (diagnostic["code"], diagnostic["path"]) == (code, str(invalid)), diagnostic
 
     if http:
-        with running_server(server, work) as port:
+        with traced_server(server, work) as (port, _):
             request(port, "POST", "/count", 201, b"42", expected=b"accepted 42")
             request(port, "POST", "/count", 400, b"4x", expected=b"expected a decimal integer")
             request(port, "POST", "/count", 400, b"1001", expected=b"count must be between 1 and 1000")

@@ -7,7 +7,7 @@ Windows x64 自举编译器从 v111.1 开始支持本地 XTS 包。应用保存 
 在 xtsc 仓库根目录打开 PowerShell。下面的例子也随便携包分发，解压后可在包的 `sources` 目录执行，把第一行的路径换成 `..\stage2\xtsc.exe`。
 
 ```powershell
-$xtsc = (Resolve-Path .\dist\xtsc-windows-x64-v111-1\stage2\xtsc.exe).Path
+$xtsc = (Resolve-Path .\dist\xtsc-windows-x64-v116\stage2\xtsc.exe).Path
 & $xtsc deps examples/packages/demo/main.xts
 & $xtsc run examples/packages/demo/main.xts --locked --release --incremental --no-alloc
 ```
@@ -35,7 +35,7 @@ fn main(): void {
 
 ## 排查旧版编译器
 
-如果已经声明依赖，仍看到 `unknown package; use std, a registered standard module or a relative module path`，先在应用目录执行 `Get-Command xtsc -All` 和 `xtsc deps <入口文件>`。旧版编译器不支持 `deps`，可按[安装步骤](../bootstrap/README.md#windows-v1111)更新全局命令。若只有 VS Code 报错，检查 `staticTs.compilerPath` 是否固定到了旧版，保存文件触发重新检查。
+如果已经声明依赖，仍看到 `unknown package; use std, a registered standard module or a relative module path`，先在应用目录执行 `Get-Command xtsc -All` 和 `xtsc deps <入口文件>`。旧版编译器不支持 `deps`，可按[安装步骤](../bootstrap/README.md#windows-全局安装)更新全局命令。若只有 VS Code 报错，检查 `staticTs.compilerPath` 是否固定到了旧版，保存文件触发重新检查。
 
 ## 添加和移除
 
@@ -108,6 +108,8 @@ fn main(): void {
 
 ## 以二进制形式提供库
 
+Windows v114 的源码包可以通过 `export const` 共享[只读记录表](spec.md#模块常量与定长数组)。从 `ui/views` 导入 `views` 后，可以用 `views.items.length` 确定本地数组的容量，也可以把表传给接受 `Slice<Item>` 的同步 XTS 函数。表和记录切片不进入生成的原生声明。需要向 C 调用方提供数据时，可显式导出受支持的标量查询函数。
+
 库作者可用 `xtsc api.xts --emit=decl` 生成 `api.d.xts`，用 `xtsc api.xts --emit=obj --release` 生成 `api.obj`。把这两个文件放在库清单旁边，声明公开入口和对应的链接项。
 
 ```json
@@ -120,4 +122,6 @@ fn main(): void {
 
 调用方使用 `import { twice } from "numeric";`，调用原生声明时仍需 `unsafe`。如果把目标文件打成静态归档，替换链接项即可。Windows x64 的专项使用同一份声明依次验证了 LLVM-MinGW 生成的 `.obj`、`.lib` 和 `.a`。发布二进制时，应同时提供匹配的声明、目标架构及工具链信息。
 
-[专项测试](../bootstrap/verify_packages.py) · [导入成本对照](../bench/packages.py) · [Windows 验收](../bootstrap/README.md#windows-v1111)
+Windows v115 起，`--emit=decl` 会保留编译器证明的[字符串借用](spec.md#原生字符串参数借用)。例如同步读取并且不保存输入的 `label` 会在生成声明中带上 `borrow text: string`。源码包也可以在原生模块的 `declare fn` 上逐参数标注。修改原生保留策略时需同步更新声明和二进制，调用方需要重新编译。原生符号和 C 头文件不会随借用标记变化。
+
+[专项测试](../bootstrap/verify_packages.py) · [导入成本对照](../bench/packages.py) · [Windows 验收](../bootstrap/README.md#windows-v116)

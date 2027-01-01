@@ -8,6 +8,7 @@ from pathlib import Path
 import subprocess
 import tempfile
 
+from async_tcp_test import check_format
 from self_host import bundle_compilers
 
 
@@ -100,7 +101,7 @@ def verify(compiler, sources, directory):
                "--cc", os.environ.get("XTSC_CC", "clang")]
     example = sources / "examples/nullable.xts"
     assert run("run", example, *options) == "(missing)\n(missing)\n\npresent\n0\n7\n"
-    run("fmt", "--check", example)
+    check_format(compiler, example, directory)
     (directory / "lib.xts").write_text(LIB)
     main = directory / "main.xts"
     main.write_text(PROGRAM)
@@ -109,7 +110,7 @@ def verify(compiler, sources, directory):
         assert run("run", main, *options, *flags) == ""
     example = sources / "examples/non-null.xts"
     assert run("run", example, *options) == "1\nnull\nnull\n"
-    run("fmt", "--check", example)
+    check_format(compiler, example, directory)
     (directory / "assert-lib.xts").write_text(ASSERT_LIB)
     main.write_text(ASSERT_MAIN)
     for flags in ([], ["--release"], split, split):
@@ -119,7 +120,9 @@ def verify(compiler, sources, directory):
     for flags in ([], ["--release"], split):
         result = subprocess.run([compiler, "run", main, *options, *flags], cwd=directory,
                                 capture_output=True, text=True, timeout=60)
-        assert result.returncode == 128 + signal.SIGABRT, (result.returncode, result.stderr)
+        # Windows propagates the native abort code. Unix reports a signal.
+        expected_exit = 0xC0000409 if os.name == "nt" else 128 + signal.SIGABRT
+        assert result.returncode == expected_exit, (result.returncode, result.stderr)
         assert f"assert-lib.xts line {line}: non-null assertion failed" in result.stderr, result.stderr
         assert not result.stdout, result.stdout
     for operand in ("null", "nothing()"):

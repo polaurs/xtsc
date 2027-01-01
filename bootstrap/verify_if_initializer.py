@@ -10,6 +10,7 @@ import subprocess
 import tempfile
 
 from bootstrap import ROOT
+from async_tcp_test import check_format
 from self_host import bundle_compilers
 
 
@@ -84,7 +85,7 @@ def verify(compiler, sources, work):
         return result
 
     example = sources / "examples/if-initializer.xts"
-    run("fmt", "--check", example)
+    check_format(compiler, example, work)
     assert run("run", example, "--release", "--no-cache", *options).stdout == "42\nparse error 2\n"
 
     entry = work / "scope.xts"

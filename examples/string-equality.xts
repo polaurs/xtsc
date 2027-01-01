@@ -1,0 +1,11 @@
+fn isPage(key: string, page: i32): boolean {
+  return key == "page-" + page;
+}
+
+fn main(): void {
+  const page: i32 = 2;
+  const key = "page-" + page;
+  std.println(isPage(key, 2));
+  std.println(key != "Page-2");
+  std.println("a\0x" === "a\0y");
+}

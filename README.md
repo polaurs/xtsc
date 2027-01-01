@@ -8,6 +8,7 @@ The XTS compiler can build itself on macOS arm64 and Windows x64. Both hosts can
 
 ## Current slice
 
+- Compare two `string` values with `==`, `!=`, `===` or `!==` in the self-hosted compiler. All four compare UTF-16 code units, including embedded NULs. Run `xtsc run examples/string-equality.xts --no-alloc`. [Example](examples/string-equality.xts) · [Language rules](docs/spec.md#22-数值和字符串)
 - Select imports, declarations and statements at compile time. Run `xtsc run examples/when.xts --feature trace` to enable a named flag, or combine it with `target.windows` and `build.debug` in a `when` condition. [Language rules](docs/spec.md#when-条件编译)
 - Use `f32` for binary32 arithmetic and `import { math, window } from "std";` for graphics programs. Run `xtsc run examples/graphics-math.xts --no-alloc` for column-vector transforms, then `xtsc run examples/window.xts` on Windows x64. Click inside the native window to update its title or press Escape to close it. [Graphics guide](docs/graphics.md) · [Window example](examples/window.xts)
 - Use `std.println(42)` and `std.json.parse("{}")` without imports, or group modules with `import { collect, json, res, strings } from "std";`. Use `collect.Map` and `res.Result` without reserving `Map`, `Result` or `result` in your code. Direct imports and namespace aliases remain available. [Example](examples/standard-library.xts) · [Names and compatibility](docs/spec.md#标准库入口与大小写)
@@ -72,7 +73,7 @@ py -3 bootstrap/verify_windows.py --bundle dist/xtsc-windows-x64
 py -3 bootstrap/verify_check_server.py --bundle dist/xtsc-windows-x64
 ```
 
-To install the verified build for your user, run `py -3 bootstrap/install.py --bundle dist/xtsc-windows-x64`. It creates a versioned copy and a command symlink at `$HOME\.local\bin\xtsc.exe`. The account needs permission to create symbolic links. The installer leaves PATH unchanged. The Windows v108 build pairs with [VS Code extension 0.1.89](editors/vscode/README.md#compile-time-selection-and-graphics).
+To install the verified build for your user, run `py -3 bootstrap/install.py --bundle dist/xtsc-windows-x64`. It creates a versioned copy and a command symlink at `$HOME\.local\bin\xtsc.exe`. The account needs permission to create symbolic links. The installer leaves PATH unchanged. Windows v116 pairs with [VS Code extension 0.1.93](editors/vscode/README.md).
 
 With an existing portable build, keep the directory intact. Run these commands from the repository in PowerShell.
 
@@ -96,12 +97,87 @@ On Windows x64 with the v108 compiler, run the [D3D11 triangle](docs/graphics.md
 
 The Windows compiler defaults to whole-program compilation. Use `--incremental` to compile executables and DLLs by module. Add `--cache-dir` to reuse unchanged modules. The [portable Windows build](bootstrap/README.md#windows-分模块构建) links cached executables directly with LLD when the bundled toolchain matches and there are no extra link inputs. The compiler looks for Clang in the order `--cc`, `XTSC_CC`, bundled LLVM-MinGW, then `PATH`. The portable build needs no system-wide Clang installation. See [Windows bootstrap and runtime coverage](bootstrap/README.md#windows-x64) for details.
 
-### Local XTS packages
+### Module constants
 
-The [Windows v111.1 bootstrap build](bootstrap/README.md#windows-v1111) resolves local packages from `xts.json`. The [example application](examples/packages/demo/main.xts) imports `geometry/point` from a sibling library and prints `42`. From the repository root, run
+The Windows v116 compiler supports private and exported scalar constants.
+An imported constant can determine a fixed array length at compile time.
+
+```typescript
+// views.xts
+export const ViewCount: usize = 9;
+```
+
+```typescript
+// main.xts
+import * as views from "./views";
+
+fn main(): void {
+  let windows: Array<i32, views.ViewCount>;
+  std.println(windows.length);
+}
+```
+
+Run [the complete example](examples/module-constants.xts) with
+`xtsc run examples/module-constants.xts --release --no-alloc`.
+See [constant expressions and array bounds](docs/spec.md#模块常量与定长数组)
+for initialization, imports and diagnostics.
+
+### Record arrays and static tables
+
+A nonempty literal gives `Array<Entry>` its fixed length. A table at module
+scope holds one read-only copy, shared by imports. Pass it to a synchronous
+XTS function as a `Slice<Entry>`.
+
+```typescript
+type Entry = { title: string; page: i32; };
+const rows: Array<Entry> = [
+  { title: "Library", page: 2 },
+  { title: "Playback", page: 3 },
+];
+
+fn pageAt(items: Slice<Entry>, i: usize): i32 { return items[i].page; }
+
+fn main(): void {
+  let ids: Array<i32 | null, rows.length>;
+  ids[0] = pageAt(rows, 1);
+  std.println(ids[1] == null);
+}
+```
+
+Use a mutable array for value records that contain numbers or booleans.
+Records containing strings require a `const` array of static elements.
+Run the [window and canvas slot example](examples/record-arrays.xts) with
+`xtsc run examples/record-arrays.xts --release --no-alloc`.
+
+### Borrowing text in native code
+
+Use `borrow` only when a native reader finishes using the string before it
+returns. The reader must copy any text it needs to keep. Mark each parameter
+independently and call the function inside `unsafe`.
+
+```ts
+declare fn readLen(borrow text: string): usize from "read_len";
+
+export fn label(text: string): usize {
+  unsafe(() => { return readLen(text); });
+}
+```
+
+The [example](examples/native-borrow/main.xts) passes 10,000 short dynamic
+strings through this wrapper. The [C reader](examples/native-borrow/reader.c)
+returns the UTF-16 length. The program prints `48890` with zero XTS heap
+bytes allocated. Native allocations remain outside the compiler's guarantee.
 
 ```powershell
-$xtsc = (Resolve-Path .\dist\xtsc-windows-x64-v111-1\stage2\xtsc.exe).Path
+xtsc run examples/native-borrow/main.xts --release --metrics --link examples/native-borrow/reader.c
+```
+
+### Local XTS packages
+
+The [Windows v116 bootstrap build](bootstrap/README.md#windows-v116) resolves local packages from `xts.json`. The [example application](examples/packages/demo/main.xts) imports `geometry/point` from a sibling library and prints `42`. From the repository root, run
+
+```powershell
+$xtsc = (Resolve-Path .\dist\xtsc-windows-x64-v116\stage2\xtsc.exe).Path
 & $xtsc deps examples/packages/demo/main.xts --json
 & $xtsc run examples/packages/demo/main.xts --release --incremental --locked
 ```
@@ -304,7 +380,9 @@ fn describe(expr: Expr): string {
 
 Object literals use the expected union type and select a variant by its tag, as in `const expr: Expr = { kind: "number", value: 42 };`. A typed `const` or parameter supports payload access when the branch resolves to a single variant. For a `let` binding, copy the value to a `const` before checking its tag. Unions are copied by value and work across source imports. Signatures containing unions are limited to XTS source modules.
 
-An exhaustive `switch` reads the discriminant once and narrows each case to its variant. Its selector must be the discriminant field of an immutable union local or function parameter. Every case label is one string literal, and every case body must be a separate block. A case ends after its block and never falls through. A case block cannot leave the switch with `break`; `break` and `continue` remain loop-only statements.
+Windows v116 also supports integer and string selectors. The [value switch example](examples/value-switch.xts) matches string constants and dispatches on a function result. The selector runs once. Cases accept constants of the selector type and integer literals that fit its range. Equal labels are rejected after resolving aliases. Without a final `default`, unmatched values continue after the switch.
+
+An exhaustive union `switch` reads the discriminant of an immutable local or parameter and narrows each case to its variant. The labels are matching string or boolean literals. Each case in either form has its own block and exits without falling through. `break` and `continue` target an enclosing loop. An async function can suspend inside a case and resume in that same block.
 
 Omitting `default` requires every variant. A single `default` may appear last and narrows to the variants not listed by earlier cases. A default after all variants are covered is rejected. When every branch of an exhaustive switch exits, the switch itself guarantees function exit.
 
@@ -743,7 +821,7 @@ The zero-dependency extension in `editors/vscode` registers `.xts`, highlights n
 ```sh
 code --extensionDevelopmentPath="$PWD/editors/vscode"
 ./editors/vscode/package-vsix.sh
-code --install-extension dist/static-ts-vscode-0.1.89.vsix
+code --install-extension dist/static-ts-vscode-0.1.93.vsix
 ```
 
 Set `staticTs.compilerPath` to the absolute path of the verified `stage2/xtsc`. When the compiler path is left as `xtsc`, the extension selects `xtsc` from `PATH`, then falls back to the workspace release or debug build. On Windows, point the extension at `stage2/xtsc.exe` in the [Windows bundle](bootstrap/README.md#windows-分模块构建). The XTS output channel shows the selected compiler and transport. Set `staticTs.checkServer` to `false` to force one process per check or lint. A packaged `.vsix` can be installed with `code --install-extension <file>.vsix`. Enable VS Code's standard `editor.formatOnSave` setting to format through the registered provider on each save.

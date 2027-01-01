@@ -1,11 +1,13 @@
-import { firstInterned, f32Id, floating, scalarValue } from "./type_ids.xts";
+import { firstInterned, f32Id, floating, scalarValue, literalFits, maxObjectBytes } from "./type_ids.xts";
+import { prepareConstants, referenceConstant, saveSwitchCase } from "./constants.xts";
 import * as std from "std";
 import { Bytes, byteAt, emptyBytes, matches } from "./buffer.xts";
 import { Span, printSpan, printDiagnosticSpan, quoteBytes } from "./lexer.xts";
 import { ParsedSource, nodeAt, nodeCount, linkAt, tokenAt, firstModuleItem, hasParameterType, builtinTypeKind } from "./parser.xts";
-import { Graph, moduleAt, loadFromArguments, loadProjectOverlay, disposeGraph, beginDiagnostic, endDiagnostic, printMessage, printlnScalar, isJsonStringifyDeclaration, asyncIntrinsicDeclaration, isHttpView, isTaskSpawnDeclaration, asyncSuspension, statementSuspends, writePath } from "./loader.xts";
+import { Graph, moduleAt, loadFromArguments, loadProjectOverlay, disposeGraph, beginDiagnostic, endDiagnostic, printMessage, printlnScalar, isJsonStringifyDeclaration, asyncIntrinsicDeclaration, isHttpView, isAsyncMarker, isTaskSpawnDeclaration, asyncSuspension, statementSuspends, writePath } from "./loader.xts";
+import { nativeSymbol, validNativeSymbol, signatureStatus } from "./c_abi.xts";
 import { Resolution, bindProject, disposeBindings, nameBytes, equalNames, sameParameters, nextTypeTemplate } from "./binder.xts";
-import { TypeContext, TypeEntry, TypeMember, AliasIssue, FunctionInstance, startTypes, disposeTypes, factsAt, addCapture, bindingAt, declarationAt, typeAt, aggregateVariants, aggregateType, recordFields, annotationType, fieldAnnotation, compositeType, functionType, functionParameter, isNoGcType, callbackLayout, orderLayouts, checkTypeAliases, containsPointer, borrowedRecord, printType, CollectionTypes, nativeCollectionTypes, isJsonValue, interfaceMemberAt, appendInterfaceMember, linkInterfaceMember, setInterfaceShape, interfaceFieldNamed, instantiateFunction, functionInstanceAt, functionInstanceFor, activateFunctionInstance } from "./check_types.xts";
+import { constantAt, elementLayout, TypeContext, TypeEntry, TypeMember, AliasIssue, FunctionInstance, startTypes, disposeTypes, factsAt, addCapture, bindingAt, declarationAt, typeAt, aggregateVariants, aggregateType, recordFields, annotationType, fieldAnnotation, compositeType, functionType, functionParameter, isNoGcType, callbackLayout, orderLayouts, checkTypeAliases, containsPointer, borrowedRecord, printType, CollectionTypes, nativeCollectionTypes, isJsonValue, interfaceMemberAt, appendInterfaceMember, linkInterfaceMember, setInterfaceShape, interfaceFieldNamed, instantiateFunction, functionInstanceAt, functionInstanceFor, activateFunctionInstance } from "./check_types.xts";
 import { malloc, calloc, realloc, free, exit } from "./platform.xts";
 import { CheckPass, restoreFunction, saveFunction, canCacheFunctions } from "./check_reuse.xts";
 
@@ -48,16 +50,6 @@ fn mismatch(site: usize, want: usize, got: usize): Checked {
 
 fn integer(typeId: usize): boolean { return typeId >= 5 && typeId <= 8; }
 fn numeric(typeId: usize): boolean { return floating(typeId) || integer(typeId); }
-
-fn literalFits(value: number, target: usize): boolean {
-  if (target == f32Id()) { return value >= -3.4028234663852886e38 && value <= 3.4028234663852886e38; }
-  if (!integer(target) || value % 1 != 0) { return false; }
-  if (target == 7) { return value >= -2147483648 && value <= 2147483647; }
-  if (value < 0) { return false; }
-  if (target == 5) { return value <= 255; }
-  if (target == 6) { return value <= 4294967295; }
-  return value < 18446744073709551616;
-}
 
 fn sameMethodParameters(types: Ptr<TypeContext>, sourceModule: usize, sourceFile: ParsedSource,
     targetModule: usize, targetFile: ParsedSource, candidate: usize, required: usize): boolean {
@@ -514,7 +506,7 @@ fn coerce(types: Ptr<TypeContext>, value: Checked, want: usize, site: usize): Ch
   });
 }
 
-fn listLength(file: ParsedSource, first: usize): usize {
+export fn listLength(file: ParsedSource, first: usize): usize {
   unsafe(() => {
     let count: usize = 0;
     let cursor = first;
@@ -849,6 +841,46 @@ fn checkUnionDeclaration(types: Ptr<TypeContext>, module: usize, file: ParsedSou
   });
 }
 
+fn constantExpression(state: Checker, node: usize, binding: Resolution, publish: boolean): Checked {
+  unsafe(() => {
+    const types = ptrRead(state.types);
+    let result = accepted(referenceConstant(types, state.module, node, binding, publish));
+    if (typeAt(types, result.typeId).kind == 12) { result.form = 3; result.place = 1; }
+    return result;
+  });
+}
+
+// Static tables and local arrays of records containing strings must not
+// outlive a temporary string buffer. Only literals and module constants
+// (recursively through record fields) have static storage in this subset.
+fn staticElement(state: Checker, node: usize, depth: usize): boolean {
+  if (depth > 128) { return false; }
+  unsafe(() => {
+    const inner = ungroupIndex(state.file, node);
+    const expr = nodeAt(state.file, inner).syntax;
+    if (expr.kind == "string" || expr.kind == "boolean" || expr.kind == "number" || expr.kind == "null") { return true; }
+    if (expr.kind == "identifier" || expr.kind == "member") {
+      const types = ptrRead(state.types);
+      const binding = bindingAt(types, state.module, inner);
+      if (binding.kind != 5) { return false; }
+      let base = inner;
+      if (expr.kind == "member") { base = ungroupIndex(state.file, expr.base); }
+      if (resolveLocal(state, nameBytes(state.file, nodeAt(state.file, base).span)).value.typeId != 0) { return false; }
+      const target = declarationAt(types, binding.origin, binding.declarations);
+      return scalarValue(ptrRead(factsAt(types, binding.origin, target.node)).annotation);
+    }
+    if (expr.kind == "unary" && byteAt(state.file.lexer.source, expr.operator.start) == 45) {
+      return nodeAt(state.file, ungroupIndex(state.file, expr.operand)).syntax.kind == "number";
+    }
+    if (expr.kind != "record") { return false; }
+    for (let cursor = expr.fields; cursor != 0; cursor = linkAt(state.file, cursor).next) {
+      const field = nodeAt(state.file, linkAt(state.file, cursor).node).syntax;
+      if (field.kind != "field" || !staticElement(state, field.value, depth + 1)) { return false; }
+    }
+    return true;
+  });
+}
+
 fn arrayLiteral(context: Ptr<Checker>, node: usize, first: usize, want: usize, depth: usize, publish: boolean): Checked {
   unsafe(() => {
     const state = ptrRead(context);
@@ -867,7 +899,17 @@ fn arrayLiteral(context: Ptr<Checker>, node: usize, first: usize, want: usize, d
       if (layout.kind != 12 || layout.length != length) { return rejected(4, node); }
       element = layout.element;
     }
-    if (!scalarValue(element)) { return rejected(4, node); }
+    if (!scalarValue(element)) {
+      const layout = elementLayout(ptrRead(state.types), element, 0);
+      if (layout.bytes == 0) { return rejected(166, node); }
+      if (length > maxObjectBytes() / layout.bytes) { return rejected(163, node); }
+      if (layout.text) {
+        for (let item = first; item != 0; item = linkAt(state.file, item).next) {
+          const value = linkAt(state.file, item).node;
+          if (!staticElement(state, value, 0)) { return rejected(167, value); }
+        }
+      }
+    }
     while (cursor != 0) {
       const entry = linkAt(state.file, cursor);
       const value = checkExpr(context, entry.node, element, depth + 1, publish);
@@ -1152,6 +1194,15 @@ fn binary(context: Ptr<Checker>, node: usize, operator: Span, left: usize, right
           && nodeAt(state.file, ungroupIndex(state.file, left)).syntax.kind == "boolean"))) {
         return checkTagTest(state, node, rhs, right, left, publish);
       }
+      if ((op == 61 || op == 33) && lhs.typeId == 4 && rhs.typeId == 4) {
+        if (publish) {
+          const slot = factsAt(ptrRead(state.types), state.module, node);
+          let fact = ptrRead(slot);
+          fact.stringEquality = true;
+          ptrWrite(slot, fact);
+        }
+        return accepted(2);
+      }
       if (lhs.typeId == 2 && rhs.typeId == 2) { return accepted(2); }
     }
     if (!numeric(lhs.typeId) || !numeric(rhs.typeId)) { return rejected(6, node); }
@@ -1351,6 +1402,7 @@ fn expression(context: Ptr<Checker>, node: usize, want: usize, depth: usize, pub
       const local = resolved.value;
       if (local.typeId == 0) {
         const binding = bindingAt(ptrRead(state.types), state.module, node);
+        if (binding.kind == 5) { return constantExpression(state, node, binding, publish); }
         if (binding.kind == 2) { return checkFunctionValue(state, node, binding, want, publish); }
         return rejected(3, node);
       }
@@ -1437,6 +1489,7 @@ fn expression(context: Ptr<Checker>, node: usize, want: usize, depth: usize, pub
       const base = nodeAt(state.file, ungroupIndex(state.file, syntax.base));
       const local = base.syntax.kind == "identifier" && resolveLocal(state, nameBytes(state.file, base.span)).value.typeId != 0;
       const binding = bindingAt(ptrRead(state.types), state.module, node);
+      if (!local && binding.kind == 5) { return constantExpression(state, node, binding, publish); }
       if (!local && binding.kind == 2) { return checkFunctionValue(state, node, binding, want, publish); }
       return memberType(context, node, syntax.base, syntax.name, depth, publish);
     }
@@ -1455,7 +1508,9 @@ fn expression(context: Ptr<Checker>, node: usize, want: usize, depth: usize, pub
       const converted = coerce(state.types, index, 8, syntax.index);
       if (converted.error != 0) { return converted; }
       if (type.kind == 12 && index.form == 1 && (index.value as usize) >= type.length) { return rejected(8, node); }
-      return accepted(type.element);
+      let result = accepted(type.element);
+      if (type.kind == 12 && base.form == 2) { result.place = 2; }
+      return result;
     }
     if (syntax.kind == "call") { return checkCall(context, node, syntax.callee, syntax.arguments, depth, publish); }
     return rejected(1, node);
@@ -3337,6 +3392,9 @@ fn checkBinding(context: Ptr<Checker>, index: usize, name: usize, annotation: us
     if (id == 1) { return rejected(19, index); }
     const ty = typeAt(ptrRead(state.types), id);
     if (ty.borrowed) { return rejected(123, index); }
+    if (ty.kind == 12 && mutable && !scalarValue(ty.element) && elementLayout(ptrRead(state.types), ty.element, 0).text) {
+      return rejected(167, index);
+    }
     if (initializer == 0) {
       if (!mutable) { return rejected(17, index); }
       if (!scalarValue(id) && ty.kind != 12) { return rejected(20, index); }
@@ -3409,6 +3467,7 @@ fn writable(context: Ptr<Checker>, index: usize, depth: usize, publish: boolean)
         return checkExpr(context, index, 0, depth, publish);
       }
     } else if (syntax.kind == "member") {
+      if (bindingAt(ptrRead(state.types), state.module, target).kind == 5) { return rejected(21, index); }
       const base = checkExpr(context, syntax.base, 0, depth + 1, publish);
       if (base.error != 0) { return base; }
       const kind = typeAt(ptrRead(state.types), base.typeId).kind;
@@ -3721,39 +3780,81 @@ fn publishSwitchVariant(state: Checker, label: usize, variant: usize): void {
   });
 }
 
-fn validateSwitchSelector(context: Ptr<Checker>, selector: usize): Checked {
+fn checkValueSwitch(context: Ptr<Checker>, index: usize, first: usize, target: usize, asyncBody: boolean): Checked {
   unsafe(() => {
     const state = ptrRead(context);
-    const syntax = nodeAt(state.file, ungroupIndex(state.file, selector)).syntax;
-    if (syntax.kind != "member") { return rejected(79, selector); }
-    const base = nodeAt(state.file, ungroupIndex(state.file, syntax.base)).syntax;
-    if (base.kind != "identifier") { return rejected(79, selector); }
-    const value = checkExpr(context, syntax.base, 0, 0, false);
-    if (value.error != 0) { return value; }
-    const types = ptrRead(state.types);
-    const type = typeAt(types, value.typeId);
-    if (value.form != 3 || value.local == 0 || type.kind != 14) {
-      return rejected(79, selector);
+    const file = state.file;
+    const slot = factsAt(ptrRead(state.types), state.module, index);
+    let known = ptrRead(slot);
+    known.annotation = target;
+    known.stringEquality = target == 4;
+    ptrWrite(slot, known);
+    let fallback = false;
+    const capacity = listLength(file, first) * 2 + 1;
+    const seen = calloc(capacity, 4) as Ptr<u32>;
+    if (ptrIsNull(seen)) { exit(70); }
+    let result = accepted(1);
+    for (let it = first; it != 0; it = linkAt(file, it).next) {
+      const entry = linkAt(file, it);
+      const arm = nodeAt(file, entry.node).syntax;
+      if (arm.kind != "switch_case") { result = rejected(170, entry.node); break; }
+      if (arm.label == 0) {
+        if (entry.next != 0) { result = rejected(84, entry.node); }
+        fallback = true;
+        break;
+      }
+      const label = arm.label - 1;
+      const value = checkExpr(context, label, target, 0, true);
+      if (value.error != 0) { result = rejected(170, label); break; }
+      const error = saveSwitchCase(state.types, state.module, entry.node, label, target, seen, capacity);
+      if (error != 0) { result = rejected(error, label); break; }
     }
-    const variantFile = moduleAt(types.graph, type.module).file;
-    const variants = aggregateVariants(types, type);
-    if (variants == 0) { return rejected(79, selector); }
-    const tag = tagField(variantFile, recordFields(variantFile, variants));
-    if (!equalNames(nameBytes(state.file, syntax.name), tag.name)) {
-      return rejected(79, selector);
+    free(seen as Ptr<u8>);
+    if (result.error != 0) { return result; }
+    // An unmatched ordinary value can reach the next statement.
+    let exits = fallback;
+    for (let it = first; it != 0; it = linkAt(file, it).next) {
+      const arm = nodeAt(file, linkAt(file, it).node).syntax;
+      if (arm.kind != "switch_case") { return rejected(170, index); }
+      const branch = checkStatement(context, arm.body, asyncBody);
+      if (branch.error != 0) { return branch; }
+      if (branch.typeId != 2) { exits = false; }
     }
+    if (exits) { return accepted(2); }
     return accepted(1);
   });
 }
 
-fn checkSwitch(context: Ptr<Checker>, index: usize, selector: usize, first: usize): Checked {
+fn checkSwitch(context: Ptr<Checker>, index: usize, selector: usize, first: usize, asyncBody: boolean): Checked {
   unsafe(() => {
     let state = ptrRead(context);
-    const selectorShape = validateSwitchSelector(context, selector);
-    if (selectorShape.error != 0) { return selectorShape; }
     const selected = checkExpr(context, selector, 0, 0, true);
+    if (selected.error == 24 || selected.error == 37) {
+      // Preserve union selector diagnostics without masking errors inside calls.
+      let part = ungroupIndex(state.file, selector);
+      while (true) {
+        if (part == selected.site) { return rejected(79, selector); }
+        const field = nodeAt(state.file, part).syntax;
+        if (field.kind != "member") { break; }
+        part = ungroupIndex(state.file, field.base);
+      }
+    }
     if (selected.error != 0) { return selected; }
-    if (selected.tagUnion == 0 || selected.local == 0) { return rejected(79, selector); }
+    if (selected.tagUnion == 0) {
+      let target = selected.typeId;
+      if (selected.form == 1 && literalFits(selected.value, 7)) {
+        target = 7;
+        publishLiteral(state, selector, target);
+      }
+      if (target != 4 && !integer(target)) { return rejected(79, selector); }
+      return checkValueSwitch(context, index, first, target, asyncBody);
+    }
+    if (selected.local == 0) { return rejected(79, selector); }
+    const member = nodeAt(state.file, ungroupIndex(state.file, selector)).syntax;
+    if (member.kind != "member" || nodeAt(state.file, ungroupIndex(state.file, member.base)).syntax.kind != "identifier") {
+      return rejected(79, selector);
+    }
+    publishValue(state, index, selected.tagUnion, selected.local);
     const types = ptrRead(state.types);
     const ty = typeAt(types, selected.tagUnion);
     const caseFile = state.file;
@@ -3822,7 +3923,7 @@ fn checkSwitch(context: Ptr<Checker>, index: usize, selector: usize, first: usiz
           matches: true,
         });
       }
-      const result = checkStatement(context, item.body, false);
+      const result = checkStatement(context, item.body, asyncBody);
       restoreRefinements(context, refinementCount);
       if (result.error != 0) { return result; }
       if (result.typeId != 2) { exits = false; }
@@ -3916,7 +4017,7 @@ fn checkStatement(context: Ptr<Checker>, index: usize, asyncBody: boolean): Chec
       if (yes.typeId == 2 || no.typeId == 2) { applyCondition(context, syntax.condition, no.typeId == 2); }
       return accepted(1);
     }
-    if (syntax.kind == "switch") { return checkSwitch(context, index, syntax.selector, syntax.cases); }
+    if (syntax.kind == "switch") { return checkSwitch(context, index, syntax.selector, syntax.cases, asyncBody); }
     if (syntax.kind == "unsafe") {
       if (state.asynchronous) { return rejected(111, index); }
       let next = state;
@@ -4123,6 +4224,13 @@ fn checkFunction(context: Ptr<Checker>, index: usize, constructorBody: boolean):
       if (param.kind == "parameter") {
         const id = annotationType(state.types, state.module, param.typeNode);
         const kind = typeAt(ptrRead(state.types), id).kind;
+        if (param.borrowed) {
+          if (syntax.body != 0 || syntax.asynchronous || param.optional || id != 4) { return rejected(169, link.node); }
+          const slot = factsAt(ptrRead(state.types), state.module, link.node);
+          let info = ptrRead(slot);
+          info.borrowsText = true;
+          ptrWrite(slot, info);
+        }
         if (syntax.asynchronous && (param.optional || !asyncParameterType(state.types, id))) { return rejected(113, link.node); }
         if (borrowedRecord(ptrRead(state.types), id) && (syntax.body == 0 || param.optional)) { return rejected(123, link.node); }
         if (syntax.body == 0 && functionBoundary(ptrRead(state.types), id)) { return rejected(105, link.node); }
@@ -4203,7 +4311,7 @@ fn errorCode(code: i32): string {
   if (code == 77) { return "interface_inheritance_depth"; }
   if (code == 78) { return "readonly_field_assignment"; }
   if (code == 79) { return "invalid_switch_selector"; }
-  if (code == 80) { return "invalid_switch_case"; }
+  if (code == 80 || code == 170) { return "invalid_switch_case"; }
   if (code == 81) { return "duplicate_switch_case"; }
   if (code == 82) { return "non_exhaustive_switch"; }
   if (code == 83) { return "unreachable_switch_default"; }
@@ -4270,6 +4378,24 @@ fn errorCode(code: i32): string {
   if (code == 148) { return "invalid_file_access"; }
   if (code == 149) { return "borrowed_file_resource"; }
   if (code == 147) { return "invalid_async_file_buffer"; }
+  if (code == 152) { return "invalid_c_extern_symbol"; }
+  if (code == 153) { return "unsupported_c_generic_extern"; }
+  if (code == 154) { return "unsupported_c_dynamic_extern"; }
+  if (code == 155) { return "unsupported_c_borrowed_record_extern"; }
+  if (code == 156) { return "unsupported_c_function_extern"; }
+  if (code == 157) { return "unsupported_c_nullable_extern"; }
+  if (code == 158) { return "unsupported_c_class_extern"; }
+  if (code == 159) { return "unsupported_c_interface_extern"; }
+  if (code == 160) { return "unsupported_c_extern"; }
+  if (code == 161) { return "invalid_constant"; }
+  if (code == 162) { return "constant_cycle"; }
+  if (code == 163) { return "invalid_array_length"; }
+  if (code == 164) { return "constant_depth"; }
+  if (code == 165) { return "invalid_constant_type"; }
+  if (code == 166) { return "invalid_array_element"; }
+  if (code == 167) { return "array_text_lifetime"; }
+  if (code == 168) { return "invalid_static_table"; }
+  if (code == 169) { return "invalid_native_borrow"; }
   return "unsupported_expression";
 }
 
@@ -4340,7 +4466,8 @@ fn errorMessage(code: i32): string {
   if (code == 76) { return "interface base appears more than once in the extends list"; }
   if (code == 77) { return "interface inheritance exceeds 128 levels"; }
   if (code == 78) { return "readonly field cannot be modified after initialization"; }
-  if (code == 79) { return "switch selector must be a discriminant field of an immutable union local or parameter"; }
+  if (code == 79) { return "switch requires an integer, string or discriminant of an immutable union local or parameter"; }
+  if (code == 170) { return "switch case must be a compile-time constant of the selector type within range"; }
   if (code == 80) { return "switch case labels must be string literals"; }
   if (code == 81) { return "duplicate switch case label"; }
   if (code == 82) { return "switch must cover every discriminated-union variant or use a default"; }
@@ -4408,6 +4535,24 @@ fn errorMessage(code: i32): string {
   if (code == 148) { return "file mode does not support this operation"; }
   if (code == 149) { return "a borrowed file or stream cannot be closed, committed or returned"; }
   if (code == 147) { return "file reads require a writable byte buffer and async transfers require local fixed byte arrays"; }
+  if (code == 152) { return "native symbol must be a C identifier other than main"; }
+  if (code == 153) { return "generic instances cannot cross the C ABI"; }
+  if (code == 154) { return "dynamic objects and values cannot cross the C ABI"; }
+  if (code == 155) { return "borrowed records cannot cross the C ABI"; }
+  if (code == 156) { return "XTS function values cannot cross the C ABI"; }
+  if (code == 157) { return "nullable types cannot cross the C ABI"; }
+  if (code == 158) { return "managed class references cannot cross the C ABI"; }
+  if (code == 159) { return "interface types cannot cross the C ABI"; }
+  if (code == 160) { return "native function has an unsupported C ABI signature"; }
+  if (code == 161) { return "module const requires a scalar literal, static table, constant reference or static length"; }
+  if (code == 162) { return "cyclic constant initializer"; }
+  if (code == 163) { return "Array length must be a positive integer constant that fits the element layout"; }
+  if (code == 164) { return "constant expression is too deep"; }
+  if (code == 165) { return "module const requires a scalar or fixed array type"; }
+  if (code == 166) { return "arrays and readonly slices require scalars or plain value records with a supported layout"; }
+  if (code == 167) { return "arrays of records containing text require a const binding and static literal elements"; }
+  if (code == 168) { return "static table elements require literals, scalar module constants or record literals"; }
+  if (code == 169) { return "borrow requires a non-optional string parameter on a synchronous declare fn"; }
   return "expression or statement is outside this checker slice";
 }
 
@@ -4419,6 +4564,7 @@ fn writeTypeError(types: TypeContext, module: usize, value: Checked): void {
     const syntax = source.syntax;
     let span = source.span;
     if (syntax.kind == "binding") { span = tokenAt(loaded.file.lexer.tokens, syntax.name).span; }
+    if (syntax.kind == "constant") { span = tokenAt(loaded.file.lexer.tokens, syntax.name).span; }
     if (syntax.kind == "non_null" && value.error == 98) { span = syntax.operator; }
     beginDiagnostic(loaded.path, errorCode(value.error));
     std.print(","); printDiagnosticSpan(loaded.file.lexer.source, span);
@@ -4752,6 +4898,26 @@ fn disposeChecker(context: Checker): void {
   });
 }
 
+// Run after the existing parameter checks so their more precise spans win.
+// Bodyless declarations are checked even when no caller references the symbol.
+fn checkNativeImport(types: TypeContext, module: usize, file: ParsedSource, node: usize, symbol: Bytes): Checked {
+  unsafe(() => {
+    if (isAsyncMarker(types.graph, module, file, node)
+        || (module == types.graph.httpModule && isHttpView(file, node))) { return accepted(1); }
+    if (!validNativeSymbol(symbol)) { return rejected(152, node); }
+    const status = signatureStatus(types, module, node);
+    if (status == 10) { return rejected(153, node); }
+    if (status == 9) { return rejected(154, node); }
+    if (status == 8) { return rejected(155, node); }
+    if (status == 6) { return rejected(156, node); }
+    if (status == 5) { return rejected(157, node); }
+    if (status == 4) { return rejected(158, node); }
+    if (status == 3) { return rejected(159, node); }
+    if (status != 0) { return rejected(160, node); }
+    return accepted(1);
+  });
+}
+
 fn checkModule(types: Ptr<TypeContext>, module: usize, pass: Ptr<CheckPass>): Checked {
   unsafe(() => {
     let context = startChecker(types, module);
@@ -4769,6 +4935,9 @@ fn checkModule(types: Ptr<TypeContext>, module: usize, pass: Ptr<CheckPass>): Ch
           if (result.error == 0) { saveFunction(pass, ptrRead(types), module, entry.node); }
         }
       } else { result = checkFunction(addressOf(context), entry.node, false); }
+      if (result.error == 0 && syntax.kind == "function" && syntax.body == 0) {
+        result = checkNativeImport(ptrRead(types), module, file, entry.node, nativeSymbol(file, syntax.name, syntax.linkName));
+      }
       if (result.error != 0) { break; }
       cursor = entry.next;
     }
@@ -4786,8 +4955,11 @@ fn writeHints(types: TypeContext): void {
         const known = ptrRead(factsAt(types, module, index));
         if (known.inferred == 0) { continue; }
         const binding = nodeAt(source.file, index).syntax;
-        if (binding.kind == "binding") {
-          const span = tokenAt(source.file.lexer.tokens, binding.name).span;
+        let name: usize = 0;
+        if (binding.kind == "binding") { name = binding.name; }
+        else if (binding.kind == "constant") { name = binding.name; }
+        if (name != 0) {
+          const span = tokenAt(source.file.lexer.tokens, name).span;
           if (comma) { std.print(","); }
           comma = true;
           std.print("{\"path\":"); writePath(source.path);
@@ -4935,6 +5107,12 @@ fn checkAnnotation(types: Ptr<TypeContext>, module: usize, file: ParsedSource, i
       if ((layout.kind >= 9 && layout.kind <= 12) || layout.kind == 17) {
         const element = typeAt(typesNow, layout.element).kind;
         if (element == 20 || element == 21) { return rejected(125, index); }
+        if (layout.kind >= 10 && layout.kind <= 12 && !scalarValue(layout.element)) {
+          if (layout.kind == 11) { return rejected(166, index); }
+          const shape = elementLayout(typesNow, layout.element, 0);
+          if (shape.bytes == 0) { return rejected(166, index); }
+          if (layout.kind == 12 && layout.length > maxObjectBytes() / shape.bytes) { return rejected(163, index); }
+        }
         if (layout.kind == 9 && typeAt(typesNow, layout.element).containsClass) { return rejected(92, index); }
         if (layout.kind == 9 || layout.kind == 17) {
           if (element == 19) { return rejected(103, index); }
@@ -4972,6 +5150,47 @@ fn checkFunctionAnnotations(types: Ptr<TypeContext>, module: usize, checkBorrows
       }
       const result = checkAnnotation(types, module, file, index, checkBorrows);
       if (result.error != 0) { return result; }
+    }
+    return accepted(1);
+  });
+}
+
+// Check owners first so forward references and imported aliases resolve
+// without rechecking a literal in a different module's scope.
+fn checkTables(types: Ptr<TypeContext>, module: usize, owners: boolean): Checked {
+  unsafe(() => {
+    const file = moduleAt(ptrRead(types).graph, module).file;
+    for (let cursor = firstModuleItem(file); cursor != 0; cursor = linkAt(file, cursor).next) {
+      const node = linkAt(file, cursor).node;
+      const decl = nodeAt(file, node).syntax;
+      if (decl.kind != "constant") { continue; }
+      const slot = factsAt(ptrRead(types), module, node);
+      let fact = ptrRead(slot);
+      const value = constantAt(ptrRead(types), fact.constant);
+      if (value.typeId != 12) { continue; }
+      const owner = value.module == module && value.literal == node;
+      if (owner != owners) { continue; }
+      let want: usize = 0;
+      if (decl.typeNode != 0) { want = annotationType(types, module, decl.typeNode - 1); }
+      const init = ungroupIndex(file, decl.initializer - 1);
+      if (!owner) {
+        fact.annotation = ptrRead(factsAt(ptrRead(types), value.module, value.literal)).annotation;
+        if (want != 0 && want != fact.annotation) { return mismatch(init, want, fact.annotation); }
+      } else {
+        let checker = startChecker(types, module);
+        const literal = nodeAt(file, init).syntax;
+        if (literal.kind != "array") { return rejected(168, init); }
+        for (let item = literal.elements; item != 0; item = linkAt(file, item).next) {
+          const element = linkAt(file, item).node;
+          if (!staticElement(checker, element, 0)) { return rejected(168, element); }
+        }
+        const result = checkExpr(addressOf(checker), init, want, 0, true);
+        disposeChecker(checker);
+        if (result.error != 0) { return result; }
+        fact.annotation = result.typeId;
+      }
+      if (decl.typeNode == 0) { fact.inferred = fact.annotation; }
+      ptrWrite(slot, fact);
     }
     return accepted(1);
   });
@@ -5183,6 +5402,11 @@ export fn checkProjectTypes(types: Ptr<TypeContext>): i32 {
 fn checkTypesWithPass(types: Ptr<TypeContext>, pass: Ptr<CheckPass>): i32 {
   unsafe(() => {
     const graph = ptrRead(types).graph;
+    const constants = prepareConstants(types);
+    if (constants.code != 0) {
+      writeTypeError(ptrRead(types), constants.module, rejected(constants.code, constants.node));
+      return 1;
+    }
     const aliasIssue = checkTypeAliases(types);
     if (aliasIssue.code != 0) {
       writeTypeError(ptrRead(types), aliasIssue.module, rejected(aliasIssue.code, aliasIssue.node));
@@ -5216,6 +5440,14 @@ fn checkTypesWithPass(types: Ptr<TypeContext>, pass: Ptr<CheckPass>): i32 {
     for (let module: usize = 1; module <= graph.moduleCount; module++) {
       const result = checkFunctionAnnotations(types, module, checkBorrows);
       if (result.error != 0) { writeTypeError(ptrRead(types), module, result); return 1; }
+    }
+    if (ptrRead(types).constantCount != 0) {
+      for (let stage: usize = 0; stage < 2; stage++) {
+        for (let module: usize = 1; module <= graph.moduleCount; module++) {
+          const result = checkTables(types, module, stage == 0);
+          if (result.error != 0) { writeTypeError(ptrRead(types), module, result); return 1; }
+        }
+      }
     }
     for (let module: usize = 1; module <= graph.moduleCount; module++) {
       const result = checkModule(types, module, pass);
@@ -5298,6 +5530,32 @@ fn writeDefinition(types: TypeContext, cursor: usize): void {
         else { continue; }
         printDefinition(target.path, tokenAt(target.file.lexer.tokens, token).span);
         return;
+      }
+      if (syntax.kind == "identifier" || syntax.kind == "member") {
+        const resolved = bindingAt(types, 1, index);
+        if (resolved.kind == 5) {
+          if (syntax.kind == "member" && cursor < syntax.name.start) { continue; }
+          const target = moduleAt(types.graph, resolved.origin);
+          const decl = nodeAt(target.file, declarationAt(types, resolved.origin, resolved.declarations).node).syntax;
+          if (decl.kind == "constant") { printDefinition(target.path, tokenAt(target.file.lexer.tokens, decl.name).span); }
+          return;
+        }
+        // Locals in Array bounds are resolved before expression checking.
+        // Leave runtime values (including callback arguments) to the existing provider.
+        const value = ptrRead(factsAt(types, 1, index));
+        if (syntax.kind == "member" && cursor >= syntax.name.start && cursor < syntax.name.end && value.field != 0) {
+          const target = moduleAt(types.graph, value.fieldModule);
+          const field = nodeAt(target.file, value.fieldNode).syntax;
+          if (field.kind == "field") { printDefinition(target.path, tokenAt(target.file.lexer.tokens, field.name).span); }
+          return;
+        }
+        if (syntax.kind == "identifier" && value.local != 0 && value.annotation == 0) {
+          const decl = nodeAt(file, value.local - 1).syntax;
+          if (decl.kind == "binding" && !decl.mutable) {
+            printDefinition(moduleAt(types.graph, 1).path, tokenAt(file.lexer.tokens, decl.name).span);
+            return;
+          }
+        }
       }
       const binding = ptrRead(factsAt(types, 1, index));
       if (binding.target == 0 || binding.annotation == 0) { continue; }

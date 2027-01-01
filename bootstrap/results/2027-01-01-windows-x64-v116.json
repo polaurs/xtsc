@@ -1,0 +1,472 @@
+{
+  "phase": "Windows x64 v116",
+  "date": "2027-01-01",
+  "osVersion": "10.0.26300",
+  "cpu": "AMD Ryzen 9 9955HX 16-Core Processor",
+  "python": "3.11.9",
+  "scope": "Self-hosted Windows x64 compiler. Local portable build and current-user installation.",
+  "baseRevision": "047be0b075b988e3c84f1555e37f9c8b373c23d7",
+  "build": {
+    "seed": {
+      "name": "seed-windows-x64-v1-r2",
+      "sha256": "9d6643b267bebf283c3bccf791bd61bb63353707db3b53bba2dd4ea84dbe4eaf",
+      "sourceSha256": "b8be25a38c0881cbb6d84fb2fc7c28d899125d740816a03ca37fa846627f0dfc"
+    },
+    "seedInput": {
+      "kind": "seed",
+      "sha256": "9d6643b267bebf283c3bccf791bd61bb63353707db3b53bba2dd4ea84dbe4eaf"
+    },
+    "previousBundle": "xtsc-windows-x64-v115",
+    "previousInput": {
+      "kind": "stage2",
+      "reportSha256": "789499c17fda8a585696d24a49f9d890ab4ddac048ebcece5e89a428b556b264",
+      "sha256": "19c45dcb14a5dbec617ad57f2ba882cbdb2f6e16fe1bb44df05e18dd78d2ae3a"
+    },
+    "llvmMingwSha256": "89853ceeae5863c9e69b13576d0da910b586aff5b250a3a4c2951cd71b497158",
+    "sourceFiles": 228,
+    "sourceTreeSha256": "c6d7800e3d8ff25f2807dbdb342a4e2126a81f703cdf8f9f45972ebcc62e536b",
+    "runtimeSha256": "8796160384716dbaa5de44a9acfc9434bb2aeacc12929767245cd0f106017c24",
+    "identicalArtifactsAcrossBothStagesAndInputs": {
+      "check.json": "b743a4fd00826c0df2ea3334e4b226239056b2fe3fa6b4211fcdbb76fc8dbb17",
+      "driver.c": "fc65eb1cd37740b1e8d3fd7209b1695aa383874e12c399760c1069f1592bc7bc",
+      "driver.h": "40807b632df23a57bb15a1da686fbc80638f791665234fb07bde4e3e9ba8c4a1",
+      "invalid.check.json": "767029174b6fd1e1151e29f7772ec22d180e6cdb4cd83d055eee50266260a34c",
+      "xtsc.exe": "05b8c4e812c30674855650a4e01a87c8dd435b115929cd0d667d5f32fc41ab01",
+      "xtsc.h": "40807b632df23a57bb15a1da686fbc80638f791665234fb07bde4e3e9ba8c4a1"
+    }
+  },
+  "portable": {
+    "file": "xtsc-windows-x64-v116.zip",
+    "sha256": "e90fce2a209443d3c6e6816a4db30a92bf2372f6d789fe3cba39d46b7e120da6",
+    "entries": 9313,
+    "bytes": 197341840,
+    "verifiedContents": true,
+    "relocationTest": "Unicode path with spaces, System32-only PATH, both stages, lock --check, release incremental --no-alloc package, string equality, module constants, record arrays and value switch examples plus native string reader in release incremental mode"
+  },
+  "verification": {
+    "stages": [
+      "stage2",
+      "stage3"
+    ],
+    "windows": {
+      "wholeExamples": 94,
+      "splitExamples": 94,
+      "outputsPerMode": 50,
+      "cleanColdWarmPeParity": 94,
+      "cacheAndRelink": true,
+      "registrySlots": 44,
+      "identicalServerRequestsPerStage": 41
+    },
+    "rust": {
+      "passed": 117
+    },
+    "python": {
+      "passed": 40,
+      "macOSOnlySkipped": 2
+    },
+    "editorNode": {
+      "passed": 117,
+      "skipped": 0
+    },
+    "compilerTests": [
+      "verify_switch",
+      "verify_value_routes",
+      "verify_nullable",
+      "verify_borrowed_records",
+      "verify_callable_records",
+      "verify_native_imports",
+      "verify_strings",
+      "verify_no_alloc",
+      "verify_no_gc",
+      "verify_when",
+      "verify_format",
+      "verify_if_initializer",
+      "verify_generics",
+      "verify_generic_functions",
+      "verify_functions",
+      "verify_local_closure",
+      "verify_packages",
+      "verify_constructors",
+      "verify_init",
+      "verify_standard_registry",
+      "verify_check_server"
+    ],
+    "standaloneFrontends": {
+      "parserCases": 170,
+      "parsedModules": 49,
+      "binderCases": 71,
+      "boundModules": 16,
+      "bindings": 3751,
+      "releaseAndSanitized": true
+    },
+    "asanAndUbsan": [
+      "verify_parser",
+      "verify_binder",
+      "verify_value_switch",
+      "verify_native_borrow",
+      "verify_arrays",
+      "verify_callback_borrow",
+      "verify_callback_return",
+      "verify_scoped_storage",
+      "verify_constants",
+      "verify_string_equality",
+      "verify_string_borrow",
+      "verify_string_return",
+      "verify_record_return",
+      "verify_async_lifetime",
+      "verify_graphics_math",
+      "verify_window",
+      "verify_d3d11 (WARP)"
+    ],
+    "windowsDesktop": {
+      "window": "hidden windows and synthetic messages",
+      "d3d11FramesPerDriverPerStage": 6,
+      "adapters": [
+        "adapter software 1414:008c Microsoft Basic Render Driver",
+        "adapter hardware 10de:2f18 NVIDIA GeForce RTX 5070 Ti Laptop GPU"
+      ],
+      "xframeExternalConsumerRuns": 12
+    },
+    "installed": {
+      "stage2PathDigestMatches": true,
+      "previousVersionsRetained": true,
+      "packageDemo": 42,
+      "stringEquality": [
+        true,
+        true,
+        false
+      ],
+      "moduleConstants": [
+        "Views",
+        9,
+        42
+      ],
+      "outsideRepositoryRuns": true,
+      "editorVersion": "1.151.1",
+      "extensionVersion": "0.1.93",
+      "extensionVsixSha256": "6a5d9cd057fc94262cbbc46ebdac97b3aced51c7951d0dde27dd7f6130f55c3d",
+      "recordArrays": [
+        3,
+        true
+      ],
+      "nativeTextExample": 48890,
+      "valueSwitch": [
+        "歌词",
+        "媒体",
+        "主页"
+      ],
+      "installedHost": "case completion and definition, formatting, same-size dependency edits and diagnostics"
+    }
+  },
+  "valueSwitch": {
+    "scope": "Native integer and exact UTF-16 value dispatch. Once-only selectors, constant case labels, block arms and optional final default.",
+    "fixtures": [
+      "examples/value-switch.xts",
+      "bootstrap/verify_value_switch.py",
+      "bootstrap/verify_switch.py",
+      "bootstrap/verify_value_routes.py"
+    ],
+    "checks": [
+      "Signed and unsigned boundaries, imported constants, immutable aliases, shadowing, generic specializations, lengths and nullable narrowing.",
+      "Duplicate values, invalid labels, unmatched return paths, fallback placement and loop-only break/continue.",
+      "Equal hashes and different UTF-16 lengths colliding in the grouping table, embedded zeros, surrogate pairs and empty strings.",
+      "Nested branches, release before entering an arm, async resume without selector reevaluation, break and continue inside loops.",
+      "Same-size package edits through an exported alias, definitions, completion, diagnostics, cache hits and PE parity after restoring values."
+    ],
+    "unionCasesPerStage": {
+      "positive": 9,
+      "negative": 12
+    },
+    "shortText": {
+      "iterations": 10000,
+      "allocatedBytes": 0,
+      "heapUsed": 0,
+      "scope": "joins, function results, formatted integers and record fields"
+    },
+    "boundary": {
+      "iterations": 1000,
+      "utf16Units": [
+        64,
+        65
+      ],
+      "allocatedBytes": [
+        0,
+        130000
+      ],
+      "heapUsed": [
+        0,
+        0
+      ]
+    },
+    "benchmark": {
+      "script": "bench/value_switch.py --bundle dist/xtsc-windows-x64-v116 --src ../xmediabar/src --runs 31",
+      "scope": "Extracted names and distinct action keys. Verify every result, rotate start and include two misses per cycle. Timed uninstrumented processes alternate order. Separate metrics runs. Action targets return an ID. No drawing, device or application timing.",
+      "data": {
+        "scene": {
+          "labels": 29,
+          "missesPerCycle": 2,
+          "calls": 1240000,
+          "warmups": 4,
+          "processesPerVariant": 31,
+          "results": {
+            "if-whole": {
+              "allocatedBytes": 0,
+              "heapUsed": 0,
+              "medianUs": 2539.8,
+              "p95Us": 3077.8,
+              "exeBytes": 304128,
+              "dispatchSourceBytes": 1259
+            },
+            "if-split": {
+              "allocatedBytes": 0,
+              "heapUsed": 0,
+              "medianUs": 2503.6,
+              "p95Us": 3156.7,
+              "exeBytes": 307200,
+              "dispatchSourceBytes": 1259
+            },
+            "switch-whole": {
+              "allocatedBytes": 0,
+              "heapUsed": 0,
+              "medianUs": 2515.8,
+              "p95Us": 3313.7,
+              "exeBytes": 304128,
+              "dispatchSourceBytes": 1220
+            },
+            "switch-split": {
+              "allocatedBytes": 0,
+              "heapUsed": 0,
+              "medianUs": 2529.5,
+              "p95Us": 3268.8,
+              "exeBytes": 307200,
+              "dispatchSourceBytes": 1220
+            }
+          }
+        },
+        "action": {
+          "labels": 51,
+          "missesPerCycle": 2,
+          "calls": 1060000,
+          "warmups": 4,
+          "processesPerVariant": 31,
+          "results": {
+            "helper-whole": {
+              "allocatedBytes": 0,
+              "heapUsed": 0,
+              "medianUs": 8080.7,
+              "p95Us": 13665.6,
+              "exeBytes": 308736,
+              "dispatchSourceBytes": 2323
+            },
+            "helper-split": {
+              "allocatedBytes": 0,
+              "heapUsed": 0,
+              "medianUs": 17148.9,
+              "p95Us": 36621.9,
+              "exeBytes": 314368,
+              "dispatchSourceBytes": 2323
+            },
+            "if-whole": {
+              "allocatedBytes": 0,
+              "heapUsed": 0,
+              "medianUs": 4424.4,
+              "p95Us": 9207.7,
+              "exeBytes": 308736,
+              "dispatchSourceBytes": 1986
+            },
+            "if-split": {
+              "allocatedBytes": 0,
+              "heapUsed": 0,
+              "medianUs": 4599.2,
+              "p95Us": 8185.8,
+              "exeBytes": 309760,
+              "dispatchSourceBytes": 1986
+            },
+            "switch-whole": {
+              "allocatedBytes": 0,
+              "heapUsed": 0,
+              "medianUs": 2774.2,
+              "p95Us": 4267.6,
+              "exeBytes": 308736,
+              "dispatchSourceBytes": 1903
+            },
+            "switch-split": {
+              "allocatedBytes": 0,
+              "heapUsed": 0,
+              "medianUs": 3011.8,
+              "p95Us": 4683.8,
+              "exeBytes": 309248,
+              "dispatchSourceBytes": 1903
+            }
+          }
+        }
+      }
+    },
+    "checksMedianMs": {
+      "order": [
+        "v115",
+        "v116"
+      ],
+      "runs": 20,
+      "warmups": 4,
+      "workloads": {
+        "driver": [
+          991.399,
+          971.967
+        ],
+        "xmediabar": [
+          213.015,
+          205.558
+        ]
+      }
+    }
+  },
+  "languageReview": {
+    "cases": 68,
+    "ran": 44,
+    "emittedC": 7,
+    "rejectedAtCheck": 17,
+    "rejectedAtBuild": 0,
+    "addedPassingCases": [
+      "switch-i32",
+      "switch-string",
+      "switch-expression"
+    ],
+    "requiredCases": [
+      "switch-i32",
+      "switch-string",
+      "switch-expression",
+      "ffi-check",
+      "ffi-borrow",
+      "string-eq",
+      "string-ne",
+      "string-strict",
+      "string-strict-ne",
+      "string-literal",
+      "string-dynamic",
+      "string-value",
+      "const-scalar",
+      "export-const",
+      "array-const-size",
+      "const-string-table",
+      "const-table",
+      "array-record",
+      "array-record-write",
+      "array-entry",
+      "array-win",
+      "array-nullable-win",
+      "slice-record",
+      "array-infer-size",
+      "array-entry-table",
+      "array-point-slice",
+      "array-optional-slot",
+      "sized-nullable-scalar"
+    ],
+    "allocationProbe": {
+      "iterations": [
+        10000,
+        1000000
+      ],
+      "unannotatedCTextInputBytes": [
+        97780,
+        13777780
+      ],
+      "borrowedCTextInputBytes": [
+        0,
+        0
+      ],
+      "scope": "Standalone length checks. Both sizes verified by verify_native_borrow.py. The review harness additionally exercises 10000 borrowed calls."
+    }
+  },
+  "xmediabar": {
+    "revision": "f97519636c8757ea773588ca3c62f23e2b02ac01",
+    "xframeRevision": "09e71db6543fd655569283412326be2d7c675929",
+    "editorClient": {
+      "files": 29,
+      "graphics": 24,
+      "diagnostics": 0,
+      "transport": "server"
+    },
+    "isolatedCopy": true,
+    "originalAppLaunched": false,
+    "routing": {
+      "beforeBytes": [
+        2906,
+        7646
+      ],
+      "afterBytes": [
+        2570,
+        7409
+      ],
+      "sceneInputs": 31,
+      "actionKeys": 51,
+      "actionInputs": 954,
+      "traceSha256": {
+        "true": "3d15dad75c48311be56b1cdf3df2d3af7b50f02bec8866d1fb786798f6b64c92",
+        "false": "8aae3f3ad6d3e9daacbfdededb13a220e33e29ed7f453c0246370f302aebaee8"
+      },
+      "allocatedBytes": 0
+    },
+    "migration": {
+      "files": 29,
+      "changed": [
+        "scenes.xts",
+        "actions.xts"
+      ],
+      "actionKeys": 51,
+      "sceneIds": 29,
+      "before": [
+        "aee91c3142aff31c0c3776a4e994130091549dbafff97093a6a74742253047d5",
+        "d78b0a586cb23f4664361bfd3e313e1d3e3db75fc1b44e7b1bf4441e7027b6d4"
+      ],
+      "after": [
+        "0a176df9cdfcd47893fc3a183bc1f8ae67435693092c5bdee1dad2a92f933860",
+        "547985f3f9d6a3f6263eadb08d03566db3af2a2f89fb6f06a13c6bf23054f8c7"
+      ]
+    },
+    "releaseLocked": {
+      "before": {
+        "plan": {
+          "library-call/unknown": 117,
+          "native-call/unknown": 47,
+          "string-result/managed": 117
+        },
+        "whole": [
+          633856,
+          "369bc10eb86be732d6442879c6ec38c10e53856d4286f422ad92633fb1cd80e9"
+        ],
+        "incremental": [
+          650752,
+          "c836cfc2b34fecf4ee41944b1deb9728c434da260f1bfc18b47331e3c4078ec9"
+        ],
+        "hot": [
+          650752,
+          "c836cfc2b34fecf4ee41944b1deb9728c434da260f1bfc18b47331e3c4078ec9"
+        ]
+      },
+      "after": {
+        "plan": {
+          "library-call/unknown": 116,
+          "native-call/unknown": 47,
+          "string-result/managed": 117
+        },
+        "whole": [
+          633344,
+          "ab69007ba90bd9a593db091807aeeb36545737d517178156fa794a42f95b4156"
+        ],
+        "incremental": [
+          647680,
+          "69d615c7d1a500bebe8d8a1ec28db81ecd3813d597c0af53a22bb5eb9aa95200"
+        ],
+        "hot": [
+          647680,
+          "69d615c7d1a500bebe8d8a1ec28db81ecd3813d597c0af53a22bb5eb9aa95200"
+        ]
+      }
+    },
+    "originalAndUnmodifiedCopyAgree": true,
+    "afterCleanAndWarmPeIdentical": true,
+    "candidateAndInstalledAgree": true,
+    "scope": "Rewrote two files in temporary copies. Compared names, selected draw calls and action traces with recording stubs. 25 individual action keys use switch, 26 grouped keys share conditions. Linked both versions with existing host and resource objects. No live application run."
+  }
+}

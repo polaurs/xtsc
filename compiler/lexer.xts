@@ -418,7 +418,7 @@ export fn lexForCompletion(source: Bytes): Lexer {
   });
 }
 
-fn hexDigit(value: i32): void {
+export fn hexDigit(value: i32): void {
   unsafe(() => {
     if (value < 10) { putchar(48 + value); }
     else { putchar(97 + value - 10); }

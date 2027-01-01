@@ -10,6 +10,7 @@ import subprocess
 import tempfile
 
 from bootstrap import ROOT
+from async_tcp_test import check_format
 from self_host import bundle_compilers
 
 
@@ -245,10 +246,10 @@ def verify(compiler, sources, work):
 
     example = sources / "examples/callbacks.xts"
     assert run("run", example, *options).stdout == "callback\n42\n42\n"
-    run("fmt", "--check", example)
+    check_format(compiler, example, work)
     closures = sources / "examples/closures.xts"
     assert run("run", closures, *options).stdout == "41\n42\n10\n"
-    run("fmt", "--check", closures)
+    check_format(compiler, closures, work)
 
     source = work / "main.xts"
     library = work / "lib.xts"

@@ -1,0 +1,6 @@
+// The native reader only inspects the text during the call.
+declare fn readLen(borrow text: string): usize from "read_len";
+
+export fn label(text: string): usize {
+  unsafe(() => { return readLen(text); });
+}

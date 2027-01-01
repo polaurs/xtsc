@@ -189,6 +189,14 @@ fn main(): i32 {
             expected["when"] = b"11\n"
         if (examples / "graphics-math.xts").is_file():
             expected["graphics-math"] = b"4\n12\n64\n5\n12\n3\n0\n"
+        if (examples / "string-equality.xts").is_file():
+            expected["string-equality"] = b"true\ntrue\nfalse\n"
+        if (examples / "module-constants.xts").is_file():
+            expected["module-constants"] = b"Views\n9\n42\n"
+        if (examples / "record-arrays.xts").is_file():
+            expected["record-arrays"] = b"3\ntrue\n"
+        if (examples / "value-switch.xts").is_file():
+            expected["value-switch"] = "歌词\n媒体\n主页\n".encode()
         # window.xts is interactive. verify_window.py uses its smoke feature.
         built = ran = 0
         if compare_cache:

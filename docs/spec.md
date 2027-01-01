@@ -50,7 +50,7 @@ NodeNext 的 ESM → CommonJS 具名与 namespace 导入保留合成命名空间
 - 普通导入可见同名函数中标记 `export` 的重载。`--emit=decl` 为每个导出的实现生成一条原生声明。同名的多个 XTS 实现使用带参数签名后缀的链接符号，新增首个重载时需要同步更新对应二进制和声明。多个 `declare fn` 重载可通过 `from` 绑定各自的原生符号，选定原生重载后按原生调用规则检查 `unsafe`。
 - 编译入口和相对导入只读取 `.xts` 源文件。无扩展名的 `foo` 依次查找 `foo.xts` 和 `foo/index.xts`。显式路径必须使用 `.xts` 扩展名。
 - `--emit=decl` 生成导出实现的原生 ABI 声明及签名所需的记录布局，无法跨 ABI 的签名会报错。默认输出 `<输入名>.d.xts`，也可用 `-o` 指定其他 `.xts` 路径。生成文件使用普通 `.xts` 语义，调用方导入声明并链接对应的原生产物。
-- 原生模块使用可静态解析的相对导入、编译器内建模块和[本地依赖包](packages.md)。导出限于函数、类型和编译期常量。npm 入口通过适配器显式绑定，由 Node.js 解析包内依赖。
+- 原生模块使用可静态解析的相对导入、编译器内建模块和[本地依赖包](packages.md)。可导出函数、类型、[标量常量和只读表](#模块常量与定长数组)。npm 入口通过适配器显式绑定，由 Node.js 解析包内依赖。
 - 自举驱动从入口文件向上查找最近的 `xts.json`。包名区分大小写，标准模块名保留。按名称访问自身或直接依赖时，`pkg` 与 `pkg/path` 分别精确匹配 `exports` 的 `.` 和 `./path`。相对导入限于所属包，不能进入嵌套包。每条依赖路径相对于声明它的清单，同名包须指向同一目录。显式版本必须精确匹配。
 - 普通编译按条件选择后的导入解析包。通过包名导入时，`native` 按当前目标和实际加载的模块选取包内文件与系统库。`xtsc deps` 显示本次的解析和链接计划。`xtsc lock` 记录全部声明的依赖及传递依赖，`--locked` 要求 `xts.lock` 与解析结果一致。锁定范围为名称、相对路径、版本和依赖关系，源码仍可修改。
 - 标准库根命名空间 `std` 默认可用，`std.println(1)` 和 `std.json.parse("{}")` 无需导入。裸函数名仍需导入。支持 `import { collect, fs, json, res } from "std"`，保留 `import * as std from "std"`、`import * as lib from "std"` 和独立模块导入。见[标准库入口与大小写](#标准库入口与大小写)。
@@ -70,9 +70,69 @@ NodeNext 的 ESM → CommonJS 具名与 namespace 导入保留合成命名空间
 - 判别联合使用 `type Value = { kind: "int"; value: u32; } | { kind: "none"; };` 声明，并可在首个变体前写 `|`。每个变体恰有一个字符串或布尔字面量字段。各变体沿用同一个判别字段名和字面量类别，标签值互异。构造时由参数、返回值、赋值或显式局部类型提供联合上下文，对象字面量以匹配的字面量选择变体，并完整初始化该变体的载荷。载荷表达式按源码顺序求值。
 - `const` 和函数参数可以通过判别字段与标签的等号或不等号比较收窄，判别字段可放在比较任一侧。布尔标签还可直接写作 `if result.ok` 或 `if !result.ok` 并紧跟块。收窄适用于 `if` 分支、短路表达式及提前返回后的剩余路径，循环体也可以按已有条件规则收窄。只余一个变体时可以读取其载荷。可变绑定可整体替换，读取载荷前可复制到 `const`。联合按值复制，支持跨源码模块导入和嵌套记录。后端用整数标签和共用载荷存储，读取标签字符串使用静态数据，读取布尔标签使用整数比较。涉及联合的签名仅供 XTS 源码调用，生成 C 头时省略，`--emit=decl` 报错。首版泛型联合沿用该规则。递归布局与通用联合待实现。
 - 标准库用 `T | null` 表示普通缺值，用布尔判别联合表示带失败原因的二态结果。TCP `ReadResult` 的 `eof`、JSON `LookupResult` 的 `missing` 和 JSON `Value` 的各类型保留各自的状态标签。
+- [整数和字符串 `switch`](#整数和字符串-switch) 支持函数调用、普通字段和常量标签，选择表达式只求值一次。
 - 判别联合支持按标签穷尽分支，例如 `switch (value.kind)` 或 `switch (result.ok)`。selector、case、`default`、payload 收窄、必然退出和稳定诊断的完整规则见下文“判别联合穷尽 switch”。
 - `as` 是显式、受检的数值值转换。`u8`、`u32`、`i32` 到 `number` 无损，因为三种类型的完整取值均能由 binary64 精确表示。`usize` 到 `number` 仅接受不超过 `2^53` 的值，超过时触发带源位置的 `numeric conversion out of range` trap，避免静默舍入。所有整数类型之间可以转换，目标为无符号类型时源值不得为负，所有目标都检查上限。`number` 到整数要求输入有限、为整数并位于目标范围内；`number` 到 `number` 是恒等转换。布尔、字符串与数值之间，以及数值与原始指针之间不允许 `as`。数值字面量可由期望类型确定宽度。唯一的隐式数值扩宽是 `f32` 到 `number`，详见[数值和字符串](#22-数值和字符串)。原始指针之间的 `as` 转换要求显式 `unsafe`，调用方负责目标对齐、布局、寿命和有效性。编译器拒绝超出白名单的执行语义，包括 `eval`、动态属性访问、隐式 `any` 和诊断抑制。当前错误包含源文件位置与原因，稳定诊断编号仍在后续范围。
 - 接口不参与浮点数转换或运行时类型测试。复制接口值等于复制其规范字段布局，额外字段不会泄漏到后续调用。方法契约变化会重新检查具体见证类型，但不改变接口值布局。
+
+#### 模块常量与定长数组
+
+Windows x64 v113 支持模块顶层的 `const` 和 `export const`。默认仅在当前模块可见。可以按名称导入，也可通过命名空间访问。
+
+```ts
+// views.xts
+const slots: usize = 9;
+export const ViewCount = slots;
+export const Title = "Views";
+```
+
+```ts
+// main.xts
+import * as views from "./views";
+
+fn main(): void {
+  let windows: Array<usize, views.ViewCount>;
+  const n = views.Title.length;
+  let text: Array<u8, n>;
+  std.println(windows.length);
+  std.println(text.length);
+}
+```
+
+- 模块常量必须初始化。接受标量字面量、带负号的数值字面量、已知常量引用、静态字符串和表的 `.length`。字符串长度按 UTF-16 码元计算，包含嵌入的零值。支持前向引用，循环依赖报告 `constant_cycle`。函数调用、普通运算、可变引用和缺少初值报告 `invalid_constant`。
+- 支持 `boolean`、`string`、`number`、`f32`、`i32`、`u8`、`u32` 和 `usize`。无标注的数值字面量推导为 `number`，导入及别名保留声明类型。要用作 `i32` 等窄类型，直接在字面量声明处标注。`f32` 拓宽到 `number` 时保留单精度舍入。
+- `Array<T, N>` 的 `N` 可以是正整数字面量、导入的常量、限定名或可静态求值的局部 `const`。局部定长数组字面量的 `.length` 也可用作长度。内层名字遮蔽外层名字。可变变量、运行时参数、直接使用 `f32`、非整数、非正数和按元素宽度计算后超出布局上限的常量会被拒绝。普通局部 `const` 仍可在运行时初始化。
+- 常量在编译期求值。生成的原生头文件和 `.d.xts` 不包含常量符号。修改常量后，依赖方重新检查数组布局，分模块构建复用内容未变的对象文件。
+
+Windows x64 v114 增加记录数组、只读表和可空槽位。下面的 `rows` 是只有两项的定长表，调用 `pageAt` 只传递指向元素的地址和元素数量。
+
+```typescript
+type Entry = { title: string; page: i32; };
+export const rows: Array<Entry> = [
+  { title: "设置", page: 0 },
+  { title: "歌词", page: 1 },
+];
+
+fn pageAt(items: Slice<Entry>, index: usize): i32 {
+  return items[index].page;
+}
+
+fn example(): i32 {
+  let ids: Array<i32 | null, rows.length>;
+  ids[0] = pageAt(rows, 1);
+  const id = ids[0];
+  if (id == null) { return -1; }
+  return id;
+}
+```
+
+- `Array<T>` 只在绑定自带非空数组字面量时推导长度。实际类型为 `Array<T, N>`。字面量末尾可保留逗号。无初值的 `let` 必须显式写出长度，`Array<T | null, N>` 的各项初始为 `null`。
+- `let` 数组支持整项读写和可写字段更新。记录按值复制，`points[index()].x++` 只求一次索引。索引要求 `usize` 或可转换的数值字面量。定长数组的越界字面量在检查时报错，运行时越界触发 `index out of bounds`。
+- 元素可为标量、嵌套值记录和它们的可空形式。布局包括字段对齐、尾部填充和可空标志。裸指针、引用类、函数、联合及借用切片等字段不进入记录数组。`Slice<T>` 可在同步 XTS 模块间只读传递，`MutSlice<Record>` 和原生 C 接口的记录切片尚未开放。
+- 模块表只接受静态元素，包括字面量、标量模块常量和由这些值组成的记录。别名和导入共享一份只读数据。动态元素报告 `invalid_static_table`。包含字符串的记录数组在局部也要求 `const` 和静态元素，动态文本或可变存储报告 `array_text_lifetime`。现有标量 `Array<string, N>` 的规则不变。
+- 读出可空项后先用 `const` 保存并判空。修改副本后要显式写回。置空只清除槽位，资源的关闭仍由调用方负责。
+
+[常量示例](../examples/module-constants.xts) · [记录表示例](../examples/record-arrays.xts) · [常量验收](../bootstrap/verify_constants.py) · [数组验收](../bootstrap/verify_arrays.py) · [Windows 窗口槽位](../bootstrap/verify_window_slots.py)
 
 #### 原生静态泛型与返回值
 
@@ -101,9 +161,31 @@ NodeNext 的 ESM → CommonJS 具名与 namespace 导入保留合成命名空间
 
 HTTP 示例把 `Slice<u8>` 交给解码函数，用 `Result` 传递结果。`pipe` 检查解码阶段产出和校验阶段输入是否匹配，解码失败时直接返回错误。校验成功后，路由把正文交给处理 `Request<Count>` 的函数。 [用例](../examples/http-typed-pipeline.xts) · [专项](../bootstrap/verify_generic_functions.py)
 
+#### 整数和字符串 switch
+
+Windows x64 v116 支持按 `u8`、`u32`、`i32`、`usize` 或 `string` 值分派。括号里的表达式只求值一次，可以是可变变量、普通记录字段或函数调用。直接作为选择器的整数字面量按 `i32` 解释，其他宽度可显式标注。普通 `number`、`f32`、`boolean` 和未收窄的可空值不适用。
+
+```ts
+const Lyrics = "歌词";
+
+fn page(key: string): i32 {
+  switch (key) {
+    case Lyrics: { return 2; }
+    case "媒体": { return 1; }
+  }
+  return 0;
+}
+```
+
+每个 `case` 接受同类型的编译期常量。可使用范围内的整数字面量、字符串字面量、本地不可变常量、模块常量、导入常量及可静态确定的表长或字符串长度。数值字面量按选择器宽度检查。已确定类型的变量不隐式换宽。调用、运行时参数和可变变量不能作标签。重复值按常量解析结果判定，`-0` 与 `0` 相同。字符串按完整 UTF-16 码元比较，保留内嵌零并区分大小写。
+
+每个分支使用独立的块，执行后离开 `switch`。只允许一个末尾的 `default`。省略它时，未命中的路径继续执行后面的语句。仅当存在 `default` 且所有分支都退出时，普通值分派才保证退出。循环中的 `break` 和 `continue` 作用于所在循环。异步函数可在分支块内挂起，恢复时从挂起点继续执行。
+
+原生后端用整数 `switch` 分派，字符串先按 UTF-16 长度分组，再逐个比较等长内容。长度表只在编译时构建。选择器临时文本在进入分支前释放。参见[示例](../examples/value-switch.xts)和[专项验收](../bootstrap/verify_value_switch.py)。
+
 #### 判别联合穷尽 switch
 
-`switch` 用于按字符串或布尔标签分派判别联合。selector 必须是不可变联合局部或函数参数的判别字段，也就是该联合所有变体共用的标签字段。可变绑定、普通记录字段和任意表达式不能作为 selector。
+按字符串或布尔标签分派判别联合时，selector 必须是不可变联合局部或函数参数的判别字段，也就是该联合所有变体共用的标签字段。此形式继续检查穷尽性和分支收窄。
 
 ```ts
 type Result =
@@ -126,11 +208,11 @@ fn describe(result: Result): string {
 
 ```text
 switch-statement ::= "switch" "(" selector ")" "{" switch-arm* "}"
-switch-arm       ::= "case" (string-literal | boolean-literal) ":" block
+switch-arm       ::= "case" constant-expression ":" block
                    | "default" ":" block
 ```
 
-每个 case 标签必须是与 selector 类别相同的字面量，并且匹配联合的一个变体。字面量类别不匹配时报告 `invalid_switch_case`，标签找不到变体时报告 `unknown_union_tag`，同一变体重复出现时报告 `duplicate_switch_case`。
+判别联合的 case 标签必须是与 selector 类别相同的字符串或布尔字面量，并且匹配联合的一个变体。字面量类别不匹配时报告 `invalid_switch_case`，标签找不到变体时报告 `unknown_union_tag`，同一变体重复出现时报告 `duplicate_switch_case`。
 
 每个 case 或 `default` 后必须紧跟独立块。执行完当前块后直接结束该分支，不存在 fallthrough，也没有用于退出 `switch` 的 `break`。`break` 和 `continue` 继续只属于循环。case 块的局部作用域在块结束时撤销。
 
@@ -143,9 +225,10 @@ switch-arm       ::= "case" (string-literal | boolean-literal) ":" block
 | 数字 | code | 条件 |
 | --- | --- | --- |
 | 28 | `unknown_union_tag` | case 字符串字面量不是联合中的标签 |
-| 79 | `invalid_switch_selector` | selector 不是不可变联合局部或参数的判别字段 |
+| 79 | `invalid_switch_selector` | 不支持的选择器类型或不合法的判别联合标签访问 |
 | 80、122 | `invalid_switch_case` | case 标签与判别字段的字面量类别不匹配 |
-| 81 | `duplicate_switch_case` | 同一联合变体被多个 case 选中 |
+| 170 | `invalid_switch_case` | 普通值标签不可静态求值、类型不符或越界 |
+| 81 | `duplicate_switch_case` | 多个 case 对应同一个常量值或同一联合变体 |
 | 82 | `non_exhaustive_switch` | 无 `default` 且未覆盖全部变体 |
 | 83 | `unreachable_switch_default` | 全部变体已被 case 覆盖后仍出现 `default` |
 | 84 | `invalid_switch_default` | `default` 重复或不在最后 |
@@ -442,11 +525,13 @@ async fn main(): Promise<i32> {
 - [图形数学和窗口](graphics.md)通过 `import { math, window } from "std";` 使用。向量和矩阵使用按值记录和列向量约定。`window` 在 Windows x64 上提供原生窗口、消息循环和键鼠输入，须由创建线程显式关闭。
 - `u8`、`u32` 和 `usize` 是无符号原生整数，`i32` 是有符号的 32 位整数。macOS arm64 上 `usize` 为 64 位。整数缩窄时检查范围，从 `number` 转换时还检查有限性和整数性。加减乘和有符号除法检查溢出，除法检查零除数，移位检查位移范围。需要模运算回绕时使用显式回绕操作。
 - `string` 是不可变的 UTF-16 值，`.length` 返回码元数。无参数 `.toString()` 支持 `string`、`boolean`、`number`、`f32`、`u8`、`u32`、`i32` 和 `usize`。整数转成十进制，布尔值转成 `true` 或 `false`，`number` 使用最短往返十进制表示，采用 JavaScript 的指数显示阈值和特殊值拼写。
+- 自举编译器对两个 `string` 的 `==` 和 `===` 逐个比较 UTF-16 码元，`!=` 和 `!==` 取反。区分大小写，不做 Unicode 规范化，内嵌 `\0` 也参与比较。左右操作数按从左到右的顺序各求值一次。`"1" == 1` 和字符串的 `<`、`>=` 等排序比较报 `invalid_operator`。可空字符串需要先排除 `null`。判别联合的标签匹配和 `v_value` 的严格相等沿用各自规则。[示例](../examples/string-equality.xts)
 - 当 `+` 的任一操作数是 `string`，另一操作数必须支持基本类型转换，结果是字符串。模板字面量支持多行、嵌套和 `${表达式}`，各表达式从左到右各求值一次，并使用同一转换规则。模板文本沿用引号字符串的转义，另支持转义反引号、美元符号和行续接。模板最多嵌套 128 层。
 - `std.print(value)` 将值按 `.toString()` 的规则写为 UTF-8 到标准输出。`std.println(value)` 追加一个换行，`std.println()` 只写换行。基本类型输出使用固定栈缓冲区完成格式化和转码。编译器只在依赖图包含 `std` 时生成标准输出实现。
 - 动态字符串默认使用最外层原生入口的线程局部分配区。只用于读取 `.length`、再次拼接、经验证的标准输出或集合方法的局部绑定可以使用更短的寿命。局部数字转文本使用栈缓冲区。局部拼接结果不超过 64 个 UTF-16 码元时内联保存，超过时使用独立的分配区，离开作用域即释放。[局部字符串实现](../src/runtime/strings.c)
 - 对同步具名函数的直接调用，若调用方能证明结果只在当前作用域消费，可为返回表达式提供存储。适用于模板、字符串加法、数值 `.toString()` 和直接转发，也识别紧邻 `return` 的未捕获 `const` 绑定。每次调用有独立存储。对象字段、闭包、未知调用和其他可能逃逸的值保留原寿命。被调函数的其他分配不受影响。异步入口可以同步读取 `render(i).length`，临时缓冲区不会跨挂起点。异步局部类型限制不变。[示例](../examples/string-return.xts) · [ADR 0009](adr/0009-static-ownership-and-string-returns.md)
-- 同步具名 XTS 函数可逐个借用 `string` 形参。编译器沿不可变局部别名、括号和已证明的同步直接调用追踪 `.length` 读取。只要有一次用途无法证明安全，该形参就不提供借用保证。调用方也必须检查同一值的其他用途。跨模块调用和已实例化的静态泛型使用相同规则。保留实参求值顺序和调用约定，无需借用标注。[示例](../examples/string-borrow.xts) · [分析范围](adr/0009-static-ownership-and-string-returns.md#v92-跨函数字符串借用)
+- 同步具名 XTS 函数可逐个借用 `string` 形参。编译器沿不可变局部别名、括号和已证明的同步直接调用追踪 `.length` 读取和字符串相等比较。只要有一次用途无法证明安全，该形参就不提供借用保证。调用方也必须检查同一值的其他用途。跨模块调用和已实例化的静态泛型使用相同规则。保留实参求值顺序和调用约定，无需借用标注。[示例](../examples/string-borrow.xts) · [分析范围](adr/0009-static-ownership-and-string-returns.md#v92-跨函数字符串借用)
+- 比较本身无需分配。两边的临时文本可各用一个独立的局部目标，超出内联容量时仍可能分配。仅用于比较的记录返回值字符串字段也可使用局部存储。有其他逃逸用途时保留原寿命。`--no-alloc` 仍要求编译器能静态证明各个操作的上界。[存储与边界测试](../bootstrap/verify_string_equality.py)
 - 允许 XTS 模块间导出和导入返回 `string` 的函数。内部实现和函数值适配器可使用隐藏的结果参数，XTS 源码中的类型和公开 C ABI 保持不变。托管字符串仍不可作为 C ABI 返回类型。原生调用方需要长期保留传入的字符串时须复制内容。通过 `MutSlice<string>` 写入原生缓冲区需要 `unsafe`，写入者负责保证内容寿命。
 
 #### 记录和判别联合的返回字段
@@ -649,7 +734,7 @@ async fn delayed(value: i32): Promise<i32> {
 ```
 
 - 可执行程序可用无参数、无导出的 `async fn main()`。返回类型为 `Promise<void>` 或 `Promise<i32>`，`i32` 作为进程退出状态。具名异步辅助函数支持必填的布尔、数值、`net.TcpStream`、`net.TcpListener`、`net.Ipv4Endpoint`、`net.Ipv6Endpoint` 参数，结果可为 `void`、布尔或数值，以 `Promise<T>` 标注。`export async fn` 允许 XTS 源码模块调用，C ABI 导出仍只接受同步函数。
-- 异步函数可在函数体、普通块、`if` 分支以及 `while` 和 `for` 循环体中写 `await child(...)`、`let` 或 `const` 的直接 `await` 初始化，以及 `return await child(...)`。恢复后从同一分支继续，循环条件、更新、`break` 和 `continue` 维持原有语义。实参按源码顺序各求值一次。调用方挂起，子函数完成后把结果写入调用方帧，再将调用方放入就绪队列。`Promise<T>` 当前是返回注解。可保存的 Promise、复合表达式、循环头和 `switch` 内的挂起点留待扩展。
+- 异步函数可在函数体、普通块、`if`、`switch` 分支以及 `while` 和 `for` 循环体中写 `await child(...)`、`let` 或 `const` 的直接 `await` 初始化，以及 `return await child(...)`。恢复后从同一分支继续，循环条件、更新、`break` 和 `continue` 维持原有语义。实参按源码顺序各求值一次。调用方挂起，子函数完成后把结果写入调用方帧，再将调用方放入就绪队列。`Promise<T>` 当前是返回注解。可保存的 Promise、复合表达式、循环头和 `switch` 选择器内的挂起点留待扩展。
 - `os.sleep(milliseconds: u32)` 由 `await` 直接调用。定时器使用单调时钟，`0` 毫秒也经过调度器。定时器登记、任务帧分配或事件循环失败时，程序输出错误并以状态 70 退出。同步等待使用 `os.sleepMillis(milliseconds: usize)`，会阻塞当前线程，遇到 `EINTR` 时继续等待剩余时长。
 - 异步函数的挂起作用域可保存布尔、数值、固定字节数组，以及 `net` 的 IPv4 和 IPv6 端点、TCP 句柄和监听、连接、读写结果。跨挂起点访问的变量保存在协程帧里。编译器可以将不跨挂起点的局部数值和布尔值留在当前恢复调用的栈上。同一帧内类型相同且活跃区间不重叠的固定字节数组可共用一个字段，每次执行声明仍按原语义初始化。传输中的数组在 I/O 恢复前保持有效。分析会考虑循环条件、更新表达式和 `continue` 回边。普通同步子块沿用原有局部变量规则。异步函数体内的 `unsafe` 和箭头函数会报错。普通及增量可执行构建均支持此语法。纯同步项目按需省略异步运行时。
 
@@ -1119,12 +1204,36 @@ macOS 的分模块工具链探测可同时获取 Clang 选出的编译命令和 
 
 当前纵切已实现 `addressOf`、`ptrRead`、`ptrWrite`、`ptrReadVolatile`、`ptrWriteVolatile`、`ptrOffset`、`ptrIsNull` 和保守受限的 `asm("nop")`。除 `ptrIsNull` 外的指针操作、`asm` 和所有 extern 调用都要求 unsafe 块。`addressOf` 只接受可变局部变量或可变数组元素，`Ptr<T>` 支持布尔、数值、固定宽度整数和固定布局 `string`。`ptrOffset` 通过 `uintptr_t` 计算元素字节偏移，并在乘法或地址加法溢出时 trap。当前 `asm` 只接受空模板、`nop` 或 `nop;`，其他模板会被拒绝，直到输入输出约束和完整 clobber 模型落地。指针寿命、空值、对齐和 provenance 在 unsafe 边界内由调用方负责。
 
+自举编译器在类型检查时验证生效的每条 `declare fn` 原生导入，包括没有调用点的声明。`when` 未选中的分支除外。`--check`、常驻检查和生成 C 使用相同的原生符号与签名规则。链接名须匹配 `[A-Za-z_][A-Za-z_0-9]*`，且不能是 `main`，否则报 `invalid_c_extern_symbol`。`declare fn read(): string;` 报 `unsupported_c_extern`。可以传入 `string`，或用 `declare fn read(out: Ptr<string>): void;` 接收由原生端提供的视图，调用方须保证底层 UTF-16 存储在读取期间有效。普通 C 函数仍可能保留参数，编译器不会自动推断其借用保证。检查不验证外部库是否提供该符号。[原生导入测试](../bootstrap/verify_native_imports.py)
+
 macOS 动态库输出已实现 `--emit=dylib`。内部函数采用静态链接并在生成目标中隐藏，显式导出函数保留默认可见性，生成头文件描述 C ABI。集成测试用独立 C 进程的 `dlopen` 和 `dlsym` 加载并调用该库。从 XTS 程序主动加载动态库、静态归档 `.a`、`.node` 适配和库缺失/符号缺失诊断尚未进入当前纵切。
 - C ABI 支持固定宽度标量、指针加长度、状态码、输出参数和约定的释放函数。调用声明应来自 C 头文件或经确认的显式签名。跨边界的缓冲区声明所有权与保留期限。C 调用方保证传入指针指向足够大、正确对齐且在调用期间有效的存储，并保证 `MutSlice<T>` 的存储在调用期间由该参数独占访问。当前导出入口已校验 `Slice<T>`、`MutSlice<T>` 和 `string` 的非空存储、长度乘法范围和指针对齐；同步借用的指针限本次调用使用。需要跨调用保留时通过独立分配或句柄交接。
 - `.a` 和 Windows `.lib` 交给目标平台链接器。Windows 的导入 `.lib` 需要相应的 `.dll`。`.dylib`、`.so` 和 `.dll` 由系统加载器解析，再按已声明的 ABI 调用。缺库、缺符号和不兼容目标应产生明确错误。动态加载器提供地址，函数签名和内存契约由可信包装器保证。
 - 公开 C 头文件描述 ABI 和释放协议。应用内部记录、托管引用和运行库对象的布局由编译器管理。C++ 库使用 `extern "C"` 包装。
 
 参考 [扩展内联汇编](https://gcc.gnu.org/onlinedocs/gcc/Extended-Asm.html) · [Windows 动态链接](https://learn.microsoft.com/en-us/windows/win32/dlls/about-dynamic-link-libraries)
+
+### 原生字符串参数借用
+
+Windows x64 v115 支持在同步 `declare fn` 的必填 `string` 形参前写 `borrow`。
+
+```ts
+declare fn readLen(borrow text: string): usize from "read_len";
+
+export fn label(text: string): usize {
+  unsafe(() => { return readLen(text); });
+}
+```
+
+标注由原生实现负责兑现。原生代码只能在调用期间读取这段 UTF-16 数据。长度按码元计算，文本可以包含零码元。返回前必须结束读取，禁止写入、保存地址、安排延迟读取，或通过返回值、出参等路径泄露别名。需要缓存时先复制内容。误标可能导致悬空引用。编译器无法检查 C 实现。
+
+`borrow` 按参数生效。未标记的原生参数保持保守处理。可选参数、可空字符串、指针和其他类型不能标记。普通 XTS 实现的参数由编译器分析，不能手工标记。`borrow` 仍可用作标识符，例如 `declare fn read(borrow: string): usize;` 的参数名是 `borrow`，没有借用承诺。
+
+同步包装可以用不可变别名和括号转发。`unsafe` 块只放行简单的直接原生转发，参数可取自变量、字段或字面量。嵌套调用、指针操作、捕获、写入外部对象、跨异步挂起或传给可能保留数据的函数都会限制推导。同一值另有保留用途时继续使用原有存储。合格的短期拼接结果最多内联 64 个 UTF-16 码元，更长的文本可能分配临时存储，随局部作用域释放。
+
+原生调用仍需 `unsafe`。`--explain-alloc` 的 `string-borrow/borrowed` 描述参数传递，`native-call/unknown` 描述原生实现。标注不保证零分配、无副作用或可重入，`--no-alloc` 与 `--no-gc` 的检查保持不变。原生返回托管 `string` 仍被拒绝，`Ptr<string>` 输出视图的寿命需单独管理。
+
+`--emit=decl` 为导出的 XTS 实现生成原生声明时，给已证明同步借用的字符串参数写入 `borrow`。声明应与对应的原生产物一起更新。标注不参与重载区分，不改变 C 头文件、链接符号或调用约定。参见[可运行示例](../examples/native-borrow/main.xts)和[跨模块、目标文件回链及分配验收](../bootstrap/verify_native_borrow.py)。
 
 ## 5. npm 兼容
 
@@ -1189,11 +1298,11 @@ pinned xtsc Rust seed
 
 2026-11-26 的首个实现闭环包含固定 seed、离线重建、诊断/C golden、21 样本基准脚本，以及可独立运行的 `compiler/lexer.xts`。词法器使用 `compiler/buffer.xts` 中的可增长字节缓冲区和 `compiler/platform.xts` 的 libc 声明。M1 按词法器、parser、checker 与 driver 的实际需求逐项补齐，完整 M1 退出条件仍由自举 ADR 约束。运行与验收命令见 `bootstrap/README.md`。
 
-`compiler/parser.xts` 复用 XTS lexer，按源码位置输出表达式和单文件 JSON AST。`--module` 支持命名导入、命名空间导入、记录与判别联合类型声明、嵌套类型实参、函数定义、原生声明、`if`、判别联合 `switch`、`while`、经典 `for` 和循环控制。字段节点输出布尔 `readonly` 标志，记录、判别联合变体、interface 使用同一字段表示。`compiler/loader.xts` 复用同一 parser 跟踪 import，输出各模块 AST 和有向依赖边。规范化路径相同的模块只解析一次。出现循环依赖时，loader 在关闭环的 import 处报告完整环路。
+`compiler/parser.xts` 复用 XTS lexer，按源码位置输出表达式和单文件 JSON AST。`--module` 支持命名导入、命名空间导入、记录与判别联合类型声明、嵌套类型实参、函数定义、原生声明、`if`、整数、字符串与判别联合 `switch`、`while`、经典 `for` 和循环控制。字段节点输出布尔 `readonly` 标志，记录、判别联合变体、interface 使用同一字段表示。`compiler/loader.xts` 复用同一 parser 跟踪 import，输出各模块 AST 和有向依赖边。规范化路径相同的模块只解析一次。出现循环依赖时，loader 在关闭环的 import 处报告完整环路。
 
-`compiler/binder.xts` 建立模块符号表，解析导入和类型名称，检查内建类型实参，并为直接调用和命名空间调用保留可见的重载候选。`compiler/typecheck.xts` 消费绑定结果，支持局部类型推导、调用参数匹配、重载选定、判别联合收窄、穷尽 switch 检查和自举所用的指针、宿主参数与 `sizeOf` 内建函数。XTS 检查器已通过自身源码与导入依赖的检查，所有编译器入口的推导提示与 Rust seed 一致。全量语义对齐继续按 ADR 验收。
+`compiler/binder.xts` 建立模块符号表，解析导入和类型名称，检查内建类型实参，并为直接调用和命名空间调用保留可见的重载候选。`compiler/typecheck.xts` 消费绑定结果，支持局部类型推导、调用参数匹配、重载选定、判别联合收窄、穷尽检查、整数和字符串常量分派和自举所用的指针、宿主参数与 `sizeOf` 内建函数。XTS 检查器已通过自身源码与导入依赖的检查，所有编译器入口的推导提示与 Rust seed 一致。全量语义对齐继续按 ADR 验收。
 
-`compiler/codegen.xts` 复用自举前端的类型标注与调用绑定，生成可用 Clang 链接的 C11。当前支持标量、固定数组、只读和可写切片、记录与判别联合、穷尽 switch、UTF-16 字符串及其拼接和插值、原始指针、限定的 `asm` 空模板与 `nop`、跨模块函数和控制流。整数算术按运算符调用带溢出和除零检查的原生辅助函数。macOS arm64 上，独立入口 `xts-emit-c` 可两次生成自身的 C，stage2 与 stage3 的 C 和可执行文件逐字节一致。
+`compiler/codegen.xts` 复用自举前端的类型标注与调用绑定，生成可用 Clang 链接的 C11。当前支持标量、固定数组、只读和可写切片、记录与判别联合、整数与字符串分派、穷尽 switch、UTF-16 字符串及其拼接和插值、原始指针、限定的 `asm` 空模板与 `nop`、跨模块函数和控制流。整数算术按运算符调用带溢出和除零检查的原生辅助函数。macOS arm64 上，独立入口 `xts-emit-c` 可两次生成自身的 C，stage2 与 stage3 的 C 和可执行文件逐字节一致。
 
 `compiler/driver.xts` 把模块加载、类型检查、C 输出与 Clang 调用接入同一个原生命令。它支持可执行文件、目标文件、动态库、C 源码和头文件、`.d.xts` 声明、`run` 和检查 JSON。`compiler/c_abi.xts` 统一生成 C 导出符号和 ABI 声明。可执行文件或库的原生导出包含受支持的标量、记录、指针、只读切片和 `string` 参数，入口检查切片和字符串布局。macOS arm64 上，XTS 驱动直接完成 stage2 和 stage3 自编，两代生成的 C、可执行文件、自检 JSON 与 ABI 测试语料的原生库及声明一致。XTS 驱动的编辑器协议、构建缓存和交付流程继续按 ADR 验收。
 

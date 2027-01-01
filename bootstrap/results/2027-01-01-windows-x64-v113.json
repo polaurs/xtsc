@@ -1,0 +1,308 @@
+{
+  "phase": "Windows x64 v113",
+  "date": "2027-01-01",
+  "osVersion": "10.0.26300",
+  "cpu": "AMD Ryzen 9 9955HX 16-Core Processor",
+  "python": "3.11.9",
+  "scope": "Self-hosted Windows x64 compiler. Local portable build and current-user installation.",
+  "baseRevision": "047be0b075b988e3c84f1555e37f9c8b373c23d7",
+  "build": {
+    "seed": {
+      "name": "seed-windows-x64-v1-r2",
+      "sha256": "9d6643b267bebf283c3bccf791bd61bb63353707db3b53bba2dd4ea84dbe4eaf",
+      "sourceSha256": "b8be25a38c0881cbb6d84fb2fc7c28d899125d740816a03ca37fa846627f0dfc"
+    },
+    "seedInput": {
+      "kind": "seed",
+      "sha256": "9d6643b267bebf283c3bccf791bd61bb63353707db3b53bba2dd4ea84dbe4eaf"
+    },
+    "previousBundle": "xtsc-windows-x64-v112",
+    "previousInput": {
+      "kind": "stage2",
+      "reportSha256": "1759d999e16d1cd131ba89a6013261a62ffd220b95b12a13dd753d42e61a2f47",
+      "sha256": "781510cdfe9c0f0799f5bef5bdd8bba16b471ab424df45162e2cd91a99178758"
+    },
+    "llvmMingwSha256": "89853ceeae5863c9e69b13576d0da910b586aff5b250a3a4c2951cd71b497158",
+    "sourceFiles": 223,
+    "sourceTreeSha256": "e61afc196a87e5722c50c4aca2aa257703aad34e184827f25bb690008349aa1c",
+    "runtimeSha256": "8796160384716dbaa5de44a9acfc9434bb2aeacc12929767245cd0f106017c24",
+    "identicalArtifactsAcrossBothStagesAndInputs": {
+      "check.json": "ef0826f91669f59644e20de4ba80058753a8bd30ff4481fd64cfcd567c0975d5",
+      "driver.c": "ff1aaaecb56b6bb37135f2479b9235809ddb1ef59da0440f7b16903b2b613c18",
+      "driver.h": "ef0421285719d220332ea7ced75931ebf0a93605750bbd34558d5c6e44deca03",
+      "invalid.check.json": "767029174b6fd1e1151e29f7772ec22d180e6cdb4cd83d055eee50266260a34c",
+      "xtsc.exe": "3b1ec757e6b16a7dd7790ae7d7bfb03266a815d9ce040f39b3bdd6ab721f7deb",
+      "xtsc.h": "ef0421285719d220332ea7ced75931ebf0a93605750bbd34558d5c6e44deca03"
+    }
+  },
+  "portable": {
+    "file": "xtsc-windows-x64-v113.zip",
+    "sha256": "be8d90bf03e8d966f73770ba33a5153bf71d6480a93ff4d63e876214fce023a5",
+    "entries": 9308,
+    "bytes": 197212901,
+    "verifiedContents": true,
+    "relocationTest": "Unicode path with spaces, System32-only PATH, both stages, lock --check, release incremental --no-alloc package, string equality and module constants examples"
+  },
+  "verification": {
+    "stages": [
+      "stage2",
+      "stage3"
+    ],
+    "windows": {
+      "wholeExamples": 92,
+      "splitExamples": 92,
+      "outputsPerMode": 48,
+      "cleanColdWarmPeParity": 92,
+      "cacheAndRelink": true,
+      "registrySlots": 44,
+      "identicalServerRequestsPerStage": 41
+    },
+    "rust": {
+      "passed": 117
+    },
+    "python": {
+      "passed": 40,
+      "macOSOnlySkipped": 2
+    },
+    "editorNode": {
+      "passed": 111,
+      "skipped": 0
+    },
+    "compilerTests": [
+      "verify_native_imports",
+      "verify_strings",
+      "verify_no_alloc",
+      "verify_no_gc",
+      "verify_when",
+      "verify_format",
+      "verify_if_initializer",
+      "verify_generics",
+      "verify_generic_functions",
+      "verify_functions",
+      "verify_local_closure",
+      "verify_packages",
+      "verify_constructors",
+      "verify_init",
+      "verify_standard_registry",
+      "verify_check_server"
+    ],
+    "asanAndUbsan": [
+      "verify_constants",
+      "verify_string_equality",
+      "verify_string_borrow",
+      "verify_string_return",
+      "verify_record_return",
+      "verify_async_lifetime",
+      "verify_graphics_math",
+      "verify_window",
+      "verify_d3d11 (WARP)"
+    ],
+    "windowsDesktop": {
+      "window": "hidden windows and synthetic messages",
+      "d3d11FramesPerDriverPerStage": 6,
+      "adapters": [
+        "adapter software 1414:008c Microsoft Basic Render Driver",
+        "adapter hardware 10de:2f18 NVIDIA GeForce RTX 5070 Ti Laptop GPU"
+      ],
+      "xframeExternalConsumerRuns": 12
+    },
+    "installed": {
+      "stage2PathDigestMatches": true,
+      "previousVersionsRetained": true,
+      "packageDemo": 42,
+      "stringEquality": [
+        true,
+        true,
+        false
+      ],
+      "moduleConstants": [
+        "Views",
+        9,
+        42
+      ],
+      "outsideRepositoryRuns": true,
+      "editorVersion": "1.151.1",
+      "extensionVersion": "0.1.90",
+      "extensionVsixSha256": "970cce6eb98aa1283e7257ea313818cd7f8a065e29782c2f4795c1aaae50e988",
+      "installedHost": "completion, definition, inferred type and changed array bound"
+    }
+  },
+  "constants": {
+    "scope": "Module scalar literals, aliases, static lengths and named fixed array bounds for primitive elements.",
+    "checks": [
+      "Named and namespace imports, private access, forward references, cycles and type mismatches",
+      "Integer bounds, negative zero, f32 rounding, embedded zeros, non-BMP text and escaped strings",
+      "Generic specializations, closures, shadowing, array width overflow and declarations",
+      "Locked local package with feature switching, member completion, definitions, hints and formatting",
+      "Transitive same-width edits and reversion in check-server and whole and split builds"
+    ],
+    "noAllocJoin": {
+      "iterations": 10000,
+      "allocatedBytes": 0,
+      "heapUsed": 0
+    },
+    "benchmark": "bench/module_constants.py --runs 40",
+    "methodology": "Rotating order, one release process per sample. Time the comparison loop inside the program and measure allocations separately. For CLI checks only the one-byte bound changes. Includes startup and JSON output. No UI timing.",
+    "comparisons": 2000000,
+    "matches": 500000,
+    "check1000Bounds": {
+      "literal": {
+        "medianMs": 32.771,
+        "p95Ms": 38.845
+      },
+      "module": {
+        "medianMs": 33.061,
+        "p95Ms": 38.023
+      },
+      "local": {
+        "medianMs": 31.995,
+        "p95Ms": 40.884
+      }
+    },
+    "warmups": 4,
+    "processesPerVariant": 40,
+    "results": {
+      "getter-whole": {
+        "allocatedBytes": 0,
+        "heapUsed": 0,
+        "medianUs": 828.5,
+        "p95Us": 1605.8
+      },
+      "getter-split": {
+        "allocatedBytes": 0,
+        "heapUsed": 0,
+        "medianUs": 4706.1,
+        "p95Us": 6961.8
+      },
+      "constant-whole": {
+        "allocatedBytes": 0,
+        "heapUsed": 0,
+        "medianUs": 756.7,
+        "p95Us": 1280.5
+      },
+      "constant-split": {
+        "allocatedBytes": 0,
+        "heapUsed": 0,
+        "medianUs": 839.15,
+        "p95Us": 1486.9
+      }
+    }
+  },
+  "textComparison": {
+    "benchmark": "bench/string_equality.py --runs 32",
+    "labels": 10000,
+    "matches": 1,
+    "warmups": 4,
+    "processesPerVariant": 32,
+    "results": {
+      "helper-whole": {
+        "allocatedBytes": 97780,
+        "heapUsed": 97780,
+        "medianUs": 82.2,
+        "p95Us": 198.9
+      },
+      "helper-split": {
+        "allocatedBytes": 97780,
+        "heapUsed": 97780,
+        "medianUs": 92.3,
+        "p95Us": 136.5
+      },
+      "operator-whole": {
+        "allocatedBytes": 0,
+        "heapUsed": 0,
+        "medianUs": 37.85,
+        "p95Us": 103.3
+      },
+      "operator-split": {
+        "allocatedBytes": 0,
+        "heapUsed": 0,
+        "medianUs": 39.85,
+        "p95Us": 59.2
+      }
+    }
+  },
+  "checkTiming": {
+    "versions": [
+      "v112",
+      "v113"
+    ],
+    "warmup": 4,
+    "runs": 20,
+    "mode": "Alternating one-shot --check --json. Same v113 driver and unmodified application inputs. Includes process startup, stdout discarded.",
+    "medianMs": {
+      "driver": [
+        905.22,
+        907.676
+      ],
+      "xmediabar": [
+        199.661,
+        198.827
+      ]
+    }
+  },
+  "languageReview": {
+    "cases": 68,
+    "ran": 28,
+    "emittedC": 6,
+    "rejectedAtCheck": 34,
+    "rejectedAtBuild": 0,
+    "addedPassingCases": [
+      "const-scalar",
+      "export-const",
+      "array-const-size"
+    ],
+    "allocationProbe": {
+      "iterations": [
+        10000,
+        1000000
+      ],
+      "unannotatedCTextInputBytes": [
+        97780,
+        13777780
+      ],
+      "scope": "Standalone dynamic formatting and C length read. No FFI borrow guarantee."
+    }
+  },
+  "xmediabar": {
+    "editorClient": {
+      "files": 29,
+      "graphics": 24,
+      "diagnostics": 0,
+      "transport": "server"
+    },
+    "isolatedCopy": true,
+    "originalAppLaunched": false,
+    "migration": {
+      "files": 29,
+      "icons": 56,
+      "calls": 115,
+      "bytesSaved": 600,
+      "changedFiles": 16
+    },
+    "migrationScope": "Replace zero-argument glyph functions with exported string constants. Use ui.ViewCount for two array bounds and a loop guard.",
+    "glyphChecks": {
+      "values": 56,
+      "allMatch": true,
+      "originalAllocatedBytes": 0,
+      "constantAllocatedBytes": 0
+    },
+    "sceneNameCases": 31,
+    "releaseLocked": {
+      "wholeExeBytes": [
+        633856,
+        632320
+      ],
+      "splitExeBytes": [
+        650752,
+        642560
+      ],
+      "afterEditObjectHits": 22,
+      "afterEditObjectsCompiled": 16,
+      "afterWarmObjectHits": 38,
+      "afterWarmObjectsCompiled": 0,
+      "afterCleanAndWarmPeIdentical": true,
+      "afterSplitSha256": "2ad819ff6033298be08f34f5c1eb7b79b23d364a28243b38250937c0caad68cb",
+      "candidateAndGlobalIdentical": true
+    }
+  }
+}

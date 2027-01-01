@@ -29,8 +29,9 @@ export type Syntax =
   | { kind: "field"; name: usize; value: usize; readonly: boolean; initializer: usize; }
   | { kind: "module"; items: usize; }
   | { kind: "import"; namespace: usize; bindings: usize; path: usize; }
+  | { kind: "constant"; name: usize; exported: boolean; typeNode: usize; initializer: usize; }
   | { kind: "function"; name: usize; exported: boolean; parameters: usize; returnType: usize; body: usize; linkName: usize; asynchronous: boolean; noGc: boolean; typeParameters: usize; templateStart: usize; templateLinks: usize; }
-  | { kind: "parameter"; name: usize; typeNode: usize; optional: boolean; }
+  | { kind: "parameter"; name: usize; typeNode: usize; optional: boolean; borrowed: boolean; }
   | { kind: "nullable_type"; child: usize; }
   | { kind: "function_type"; parameters: usize; returnType: usize; noGc: boolean; }
   | { kind: "type"; name: usize; qualifier: usize; arguments: usize; }
@@ -182,7 +183,7 @@ fn specializeSyntax(syntax: Syntax, nodes: usize, links: usize): Syntax {
   if (syntax.kind == "parameter") {
     let annotation = syntax.typeNode;
     if (hasParameterType(annotation)) { annotation = annotation + nodes; }
-    return { kind: "parameter", name: syntax.name, typeNode: annotation, optional: syntax.optional };
+    return { kind: "parameter", name: syntax.name, typeNode: annotation, optional: syntax.optional, borrowed: syntax.borrowed };
   }
   if (syntax.kind == "nullable_type") { return { kind: "nullable_type", child: syntax.child + nodes }; }
   if (syntax.kind == "function_type") {
@@ -410,9 +411,7 @@ fn parseField(parser: Parser, depth: usize, typeField: boolean, classField: bool
     next.offset++;
     const colon = current(next);
     if (!typeField && (colon.kind == 10 || colon.kind == 4)) {
-      const trueWord: Array<u8, 4> = [116, 114, 117, 101];
-      const falseWord: Array<u8, 5> = [102, 97, 108, 115, 101];
-      if (!isBindingName(next.source, name) || wordIs(next.source, name, trueWord) || wordIs(next.source, name, falseWord)) {
+      if (!isBindingName(next.source, name)) {
         return fail(next, colon.span, 10);
       }
       const value = appendNode(next, { span: name.span, syntax: { kind: "identifier" } });
@@ -608,6 +607,7 @@ fn parseExpressionList(parser: Parser, depth: usize, closeKind: i32, items: Ptr<
         if (next.error != 0) { return fail(next, argument.span, next.error); }
         if (current(next).kind != 10) { break; }
         next.offset++;
+        if (closeKind == 8 && current(next).kind == closeKind) { break; }
       }
     }
     const close = current(next);
@@ -694,7 +694,7 @@ fn parsePostfix(base: Parsed, depth: usize): Parsed {
         lhs = parseCall(lhs, depth, 0);
       } else if (suffix.kind == 21 && looksLikeGenericCall(lhs)) {
         let typeArguments: NodeList = { head: 0, tail: 0 };
-        const closed = parseTypeArguments(next, depth, addressOf(typeArguments));
+        const closed = parseTypeArguments(next, depth, addressOf(typeArguments), false);
         if (closed.parser.error != 0) { return closed; }
         lhs.parser = closed.parser;
         lhs = parseCall(lhs, depth, typeArguments.head);
@@ -830,7 +830,7 @@ fn parseArrow(parser: Parser, depth: usize): Parsed {
     } else {
       if (!isBindingName(parser.source, start)) { return fail(parser, start.span, 45); }
       const parameter = appendNode(next, { span: start.span,
-        syntax: { kind: "parameter", name: parser.offset, typeNode: ~(0 as usize), optional: false } });
+        syntax: { kind: "parameter", name: parser.offset, typeNode: ~(0 as usize), optional: false, borrowed: false } });
       if (parameter.parser.error != 0) { return parameter; }
       next = appendLink(parameter.parser, parameter.index, addressOf(parameters));
       if (next.error != 0) { return fail(next, start.span, next.error); }
@@ -874,13 +874,16 @@ fn isUndefinedWord(source: Ptr<u8>, token: Token): boolean {
 
 fn isBindingName(source: Ptr<u8>, token: Token): boolean {
   if (token.kind != 0) { return false; }
+  const trueWord: Array<u8, 4> = [116, 114, 117, 101];
+  const falseWord: Array<u8, 5> = [102, 97, 108, 115, 101];
   const thisWord: Array<u8, 4> = [116, 104, 105, 115];
   const newWord: Array<u8, 3> = [110, 101, 119];
   const breakWord: Array<u8, 5> = [98, 114, 101, 97, 107];
   const continueWord: Array<u8, 8> = [99, 111, 110, 116, 105, 110, 117, 101];
   unsafe(() => {
     return !isNullWord(source, token) && !isUndefinedWord(source, token) && !wordIs(source, token, thisWord) && !wordIs(source, token, newWord)
-      && !wordIs(source, token, breakWord) && !wordIs(source, token, continueWord);
+      && !wordIs(source, token, breakWord) && !wordIs(source, token, continueWord)
+      && !wordIs(source, token, trueWord) && !wordIs(source, token, falseWord);
   });
 }
 
@@ -949,9 +952,13 @@ fn builtinTokenKind(source: Ptr<u8>, token: Token): usize {
   });
 }
 
-fn parseTypeArgument(parser: Parser, depth: usize): Parsed {
+fn parseTypeArgument(parser: Parser, depth: usize, length: boolean): Parsed {
   unsafe(() => {
     const token = current(parser);
+    // The second argument of Array is in the value namespace.
+    if (length && token.kind == 0) {
+      return parsePostfix(parsePrimary(parser, token, depth), depth);
+    }
     if (token.kind != 1) { return parseTypeName(parser, depth); }
     if (token.number < 0 || token.number % 1 != 0) {
       return fail(parser, token.span, 22);
@@ -962,13 +969,13 @@ fn parseTypeArgument(parser: Parser, depth: usize): Parsed {
   });
 }
 
-fn parseTypeArguments(parser: Parser, depth: usize, arguments: Ptr<NodeList>): Parsed {
+fn parseTypeArguments(parser: Parser, depth: usize, arguments: Ptr<NodeList>, array: boolean): Parsed {
   unsafe(() => {
     let next = parser;
     next.offset++;
     if (current(next).kind == 22) { return fail(next, current(next).span, 30); }
     while (true) {
-      const argument = parseTypeArgument(next, depth + 1);
+      const argument = parseTypeArgument(next, depth + 1, array && ptrRead(arguments).head != 0);
       if (argument.parser.error != 0) { return argument; }
       next = appendLink(argument.parser, argument.index, arguments);
       if (next.error != 0) { return fail(next, argument.span, next.error); }
@@ -1018,7 +1025,7 @@ fn parseNamedType(parser: Parser, depth: usize): Parsed {
     let end = name.span;
     let arguments: NodeList = { head: 0, tail: 0 };
     if (current(next).kind == 21 && !isPrimitiveType(parser.source, name)) {
-      const closed = parseTypeArguments(next, depth, addressOf(arguments));
+      const closed = parseTypeArguments(next, depth, addressOf(arguments), qualifier == 0 && builtinTokenKind(parser.source, name) == 12);
       if (closed.parser.error != 0) { return closed; }
       next = closed.parser;
       end = closed.span;
@@ -1117,7 +1124,41 @@ fn awaitExpression(parser: Parser, depth: usize): Parsed {
 // Optional node references use index + 1. Zero represents an absent child.
 fn parseBinding(parser: Parser, mutable: boolean, depth: usize): Parsed {
   unsafe(() => {
-    const start = current(parser).span;
+    return parseVariable(parser, current(parser).span, mutable, depth, false, false);
+  });
+}
+
+// Only a binding with its own nonempty literal can infer a fixed length.
+// Complete its type before publishing the AST to the loader or check-server.
+fn inferArrayLength(parser: Parser, annotation: usize, initializer: usize): Parser {
+  unsafe(() => {
+    const ty = ptrRead(ptrOffset(parser.nodes.data, annotation - 1)).syntax;
+    if (ty.kind != "type" || ty.arguments == 0 || ty.qualifier != 0) { return parser; }
+    if (builtinTokenKind(parser.source, tokenAt(parser.tokens, ty.name)) != 12) { return parser; }
+    if (ptrRead(ptrOffset(parser.links.data, ty.arguments - 1)).next != 0) { return parser; }
+    let source = ptrRead(ptrOffset(parser.nodes.data, initializer - 1));
+    while (true) {
+      const group = source.syntax;
+      if (group.kind != "group") { break; }
+      source = ptrRead(ptrOffset(parser.nodes.data, group.child));
+    }
+    const literal = source.syntax;
+    if (literal.kind != "array" || literal.elements == 0) { return parser; }
+    let length: usize = 0;
+    let cursor = literal.elements;
+    while (cursor != 0) {
+      length++;
+      cursor = ptrRead(ptrOffset(parser.links.data, cursor - 1)).next;
+    }
+    const bound = appendNode(parser, { span: source.span, syntax: { kind: "number", value: length as number } });
+    if (bound.parser.error != 0) { return bound.parser; }
+    let args: NodeList = { head: ty.arguments, tail: ty.arguments };
+    return appendLink(bound.parser, bound.index, addressOf(args));
+  });
+}
+
+fn parseVariable(parser: Parser, start: Span, mutable: boolean, depth: usize, topLevel: boolean, exported: boolean): Parsed {
+  unsafe(() => {
     let next = parser;
     next.offset++;
     const nameIndex = next.offset;
@@ -1139,6 +1180,15 @@ fn parseBinding(parser: Parser, mutable: boolean, depth: usize): Parsed {
       if (value.parser.error != 0) { return value; }
       initializer = value.index + 1;
       next = value.parser;
+    }
+    if (typeNode != 0 && initializer != 0) {
+      next = inferArrayLength(next, typeNode, initializer);
+      if (next.error != 0) { return fail(next, name.span, next.error); }
+    }
+    if (topLevel) {
+      return finishStatement(next, start, {
+        kind: "constant", name: nameIndex, exported: exported, typeNode: typeNode, initializer: initializer,
+      }, true);
     }
     return finishStatement(next, start, {
       kind: "binding", name: nameIndex, mutable: mutable, typeNode: typeNode, initializer: initializer,
@@ -1272,7 +1322,7 @@ fn parseIf(parser: Parser, depth: usize, inLoop: boolean): Parsed {
   });
 }
 
-fn parseSwitchCase(parser: Parser, depth: usize, withLabel: boolean): Parsed {
+fn parseSwitchCase(parser: Parser, depth: usize, withLabel: boolean, inLoop: boolean): Parsed {
   unsafe(() => {
     const start = current(parser).span;
     let next = parser;
@@ -1289,7 +1339,7 @@ fn parseSwitchCase(parser: Parser, depth: usize, withLabel: boolean): Parsed {
     const colon = current(next);
     if (colon.kind != 11) { return fail(next, colon.span, 10); }
     next.offset++;
-    const body = parseBlock(next, depth + 1, false);
+    const body = parseBlock(next, depth + 1, inLoop);
     if (body.parser.error != 0) { return body; }
     return appendNode(body.parser, {
       span: spanThrough(start, body.span),
@@ -1298,7 +1348,7 @@ fn parseSwitchCase(parser: Parser, depth: usize, withLabel: boolean): Parsed {
   });
 }
 
-fn parseSwitch(parser: Parser, depth: usize): Parsed {
+fn parseSwitch(parser: Parser, depth: usize, inLoop: boolean): Parsed {
   unsafe(() => {
     const start = current(parser).span;
     let next = parser;
@@ -1317,9 +1367,9 @@ fn parseSwitch(parser: Parser, depth: usize): Parsed {
       const defaultWord: Array<u8, 7> = [100, 101, 102, 97, 117, 108, 116];
       let item: Parsed = { parser: next, index: 0, span: token.span };
       if (token.kind == 0 && wordIs(parser.source, token, caseWord)) {
-        item = parseSwitchCase(next, depth, true);
+        item = parseSwitchCase(next, depth, true, inLoop);
       } else if (token.kind == 0 && wordIs(parser.source, token, defaultWord)) {
-        item = parseSwitchCase(next, depth, false);
+        item = parseSwitchCase(next, depth, false, inLoop);
       } else {
         return fail(next, token.span, 16);
       }
@@ -1458,7 +1508,7 @@ fn parseStatement(parser: Parser, depth: usize, inLoop: boolean): Parsed {
       if (wordIs(parser.source, token, returnWord)) { return parseReturn(parser, depth); }
       if (wordIs(parser.source, token, ifWord)) { return parseIf(parser, depth, inLoop); }
       if (startsWhenStatement(parser)) { return parseWhen(parser, depth, inLoop, nullPtr() as Ptr<NodeList>); }
-      if (wordIs(parser.source, token, switchWord)) { return parseSwitch(parser, depth); }
+    if (wordIs(parser.source, token, switchWord)) { return parseSwitch(parser, depth, inLoop); }
 
       const whileWord: Array<u8, 5> = [119, 104, 105, 108, 101];
       const forWord: Array<u8, 3> = [102, 111, 114];
@@ -1531,14 +1581,21 @@ export fn hasParameterType(typeNode: usize): boolean {
   return typeNode != ~(0 as usize);
 }
 
-// mode: 0 named function or method, 1 interface method, 2 arrow, 3 function type.
+// mode: 0 named function or method, 1 interface method, 2 arrow, 3 function type, 4 native import.
 fn parseParameters(parser: Parser, parameters: Ptr<NodeList>, mode: i32, depth: usize): Parsed {
   unsafe(() => {
     let next = parser;
     let optionalSeen = false;
     const thisWord: Array<u8, 4> = [116, 104, 105, 115];
+    const borrowWord: Array<u8, 6> = [98, 111, 114, 114, 111, 119];
     if (current(next).kind != 6) {
       while (true) {
+        const start = current(next);
+        const borrowed = wordIs(next.source, start, borrowWord) && tokenAt(next.tokens, next.offset + 1).kind == 0;
+        if (borrowed) {
+          if (mode != 4) { return fail(next, start.span, 63); }
+          next.offset++;
+        }
         const name = current(next);
         const nameIndex = next.offset;
         if (mode == 1 && wordIs(next.source, name, thisWord)) { return fail(next, name.span, 44); }
@@ -1546,7 +1603,7 @@ fn parseParameters(parser: Parser, parameters: Ptr<NodeList>, mode: i32, depth: 
         next.offset++;
         const optional = current(next).kind == 44;
         if (optional) {
-          if (mode >= 2) { return fail(next, current(next).span, 53); }
+          if (mode == 2 || mode == 3) { return fail(next, current(next).span, 53); }
           optionalSeen = true;
           next.offset++;
         }
@@ -1562,8 +1619,8 @@ fn parseParameters(parser: Parser, parameters: Ptr<NodeList>, mode: i32, depth: 
             if (annotation.parser.error != 0) { return annotation; }
           }
         } else if (mode != 2) { return fail(next, colon.span, 10); }
-        const parameter = appendNode(annotation.parser, { span: spanThrough(name.span, annotation.span),
-          syntax: { kind: "parameter", name: nameIndex, typeNode: annotation.index, optional: optional } });
+        const parameter = appendNode(annotation.parser, { span: spanThrough(start.span, annotation.span),
+          syntax: { kind: "parameter", name: nameIndex, typeNode: annotation.index, optional: optional, borrowed: borrowed } });
         if (parameter.parser.error != 0) { return parameter; }
         next = appendLink(parameter.parser, parameter.index, parameters);
         if (next.error != 0) { return fail(next, parameter.span, next.error); }
@@ -1629,7 +1686,9 @@ fn parseFunction(parser: Parser, start: Span, exported: boolean, external: boole
     if (open.kind != 5) { return fail(next, open.span, 9); }
     next.offset++;
     let parameters: NodeList = { head: 0, tail: 0 };
-    const parameterList = parseParameters(next, addressOf(parameters), 0, 0);
+    let mode: i32 = 0;
+    if (external) { mode = 4; }
+    const parameterList = parseParameters(next, addressOf(parameters), mode, 0);
     if (parameterList.parser.error != 0) { return parameterList; }
     next = parameterList.parser;
     let returnType: usize = 0;
@@ -1950,7 +2009,7 @@ fn parseClass(parser: Parser, start: Span, exported: boolean, outline: boolean):
     next.offset++;
     let typeArguments: NodeList = { head: 0, tail: 0 };
     if (current(next).kind == 21) {
-      const closed = parseTypeArguments(next, 0, addressOf(typeArguments));
+      const closed = parseTypeArguments(next, 0, addressOf(typeArguments), false);
       if (closed.parser.error != 0) { return closed; }
       next = closed.parser;
     }
@@ -2000,6 +2059,10 @@ fn parseDeclaration(parser: Parser): Parsed {
     if (exported) { next.offset++; }
     const keyword = current(next);
     if (keyword.kind == 40) { return fail(next, keyword.span, 41); }
+    const constWord: Array<u8, 5> = [99, 111, 110, 115, 116];
+    if (wordIs(parser.source, keyword, constWord)) {
+      return parseVariable(next, start.span, false, 0, true, exported);
+    }
     const classWord: Array<u8, 5> = [99, 108, 97, 115, 115];
     if (wordIs(parser.source, keyword, classWord)) { return parseClass(next, start.span, exported, false); }
     const typeWord: Array<u8, 4> = [116, 121, 112, 101];
@@ -2278,6 +2341,7 @@ fn printNode(source: Bytes, node: Node, parser: Parser): void {
       std.print(",\"parameters\":"); printLinks(parser.links, syntax.parameters);
       std.print(",\"returnType\":"); std.print(syntax.returnType);
     } else if (syntax.kind == "parameter") {
+      if (syntax.borrowed) { std.print(",\"borrow\":true"); }
       if (syntax.optional) { std.print(",\"optional\":true"); }
       printName(source, tokenAt(parser.tokens, syntax.name).span);
       std.print(",\"type\":");
@@ -2322,6 +2386,11 @@ fn printNode(source: Bytes, node: Node, parser: Parser): void {
       std.print(",\"fields\":"); printLinks(parser.links, syntax.fields);
     } else if (syntax.kind == "block") {
       std.print(",\"statements\":"); printLinks(parser.links, syntax.statements);
+    } else if (syntax.kind == "constant") {
+      printName(source, tokenAt(parser.tokens, syntax.name).span);
+      std.print(",\"exported\":"); std.print(syntax.exported);
+      std.print(",\"type\":"); printOptionalNode(syntax.typeNode);
+      std.print(",\"initializer\":"); printOptionalNode(syntax.initializer);
     } else if (syntax.kind == "binding") {
       printName(source, tokenAt(parser.tokens, syntax.name).span);
       std.print(",\"mutable\":"); std.print(syntax.mutable);
@@ -2433,6 +2502,7 @@ fn parseErrorMessage(code: i32): string {
   if (code == 60) { return "unknown target predicate"; }
   if (code == 61) { return "unknown build predicate"; }
   if (code == 62) { return "expected &&, || or closing parenthesis in when condition"; }
+  if (code == 63) { return "borrow is only allowed on declare fn parameters"; }
   return "unknown parser error";
 }
 
@@ -2637,7 +2707,7 @@ export fn namespaceSpecifier(state: Lexer, file: ParsedSource, receiver: Span): 
   });
 }
 
-// Completion needs callable headers even when the backend cannot lower their bodies.
+// Completion needs exported values even when the backend cannot lower function bodies.
 // This AST is only for completion. A function's body is never populated here.
 export fn parseExportSignatures(source: Bytes): ParsedSource {
   unsafe(() => {
@@ -2649,6 +2719,7 @@ export fn parseExportSignatures(source: Bytes): ParsedSource {
     const declareWord: Array<u8, 7> = [100, 101, 99, 108, 97, 114, 101];
     const asyncWord: Array<u8, 5> = [97, 115, 121, 110, 99];
     const fnWord: Array<u8, 2> = [102, 110];
+    const constWord: Array<u8, 5> = [99, 111, 110, 115, 116];
     const start = current(parser).span;
     let items: NodeList = { head: 0, tail: 0 };
     let depth: usize = 0;
@@ -2666,8 +2737,10 @@ export fn parseExportSignatures(source: Bytes): ParsedSource {
         const asynchronous = wordIs(parser.source, current(parser), asyncWord);
         const noGc = isNoGcWord(parser);
         if (external || asynchronous || noGc) { parser.offset++; }
-        if (wordIs(parser.source, current(parser), fnWord)) {
-          parsed = parseFunction(parser, token.span, true, external, true, asynchronous, noGc);
+        const constant = !external && !asynchronous && !noGc && wordIs(parser.source, current(parser), constWord);
+        if (constant || wordIs(parser.source, current(parser), fnWord)) {
+          if (constant) { parsed = parseVariable(parser, token.span, false, 0, true, true); }
+          else { parsed = parseFunction(parser, token.span, true, external, true, asynchronous, noGc); }
           if (parsed.parser.error != 0) { return resultSource(state, parsed, 1); }
           parser = appendLink(parsed.parser, parsed.index, addressOf(items));
           if (parser.error != 0) {

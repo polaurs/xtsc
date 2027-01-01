@@ -11,3 +11,35 @@ export fn floating(id: usize): boolean {
 export fn scalarValue(id: usize): boolean {
   return (id >= 2 && id <= 8) || id == f32Id();
 }
+
+export fn literalFits(value: number, target: usize): boolean {
+  if (target == f32Id()) { return value >= -3.4028234663852886e38 && value <= 3.4028234663852886e38; }
+  if (target < 5 || target > 8 || value % 1 != 0) { return false; }
+  if (target == 7) { return value >= -2147483648 && value <= 2147483647; }
+  if (value < 0) { return false; }
+  if (target == 5) { return value <= 255; }
+  if (target == 6) { return value <= 4294967295; }
+  return value < 18446744073709551616;
+}
+
+// Clang stores object size in bits on our native 64-bit targets.
+export fn maxObjectBytes(): usize {
+  const limit: usize = 2305843009213693952;
+  return limit - 1;
+}
+
+export fn scalarBytes(id: usize): usize {
+  if (id == 2 || id == 5) { return 1; }
+  if (id == 3 || id == 8) { return 8; }
+  if (id == 4) { return 16; }
+  return 4;
+}
+
+// Before resolving named element types, check that even a byte array
+// would fit. The checker verifies the full padded layout after resolution.
+export fn arrayLengthFits(value: number, element: usize): boolean {
+  if (value <= 0 || value % 1 != 0) { return false; }
+  let width: usize = 1;
+  if (scalarValue(element)) { width = scalarBytes(element); }
+  return value * (width as number) < 2305843009213693952;
+}

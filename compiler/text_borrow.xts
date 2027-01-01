@@ -1,10 +1,10 @@
 // A string argument may use caller-local storage only if every use of that
-// parameter ends during this call. No signature or function name is trusted.
+// parameter ends during this call. Only explicit native parameters are trusted.
 import { matches } from "./buffer.xts";
 import { nameBytes } from "./binder.xts";
 import { moduleAt, isInternalLibrary } from "./loader.xts";
 import { ParsedSource, nodeAt, linkAt, firstModuleItem, hasParameterType } from "./parser.xts";
-import { TypeContext, factsAt, functionInstanceAt, synchronousParameters } from "./check_types.xts";
+import { TypeContext, factsAt, functionInstanceAt, textParameters } from "./check_types.xts";
 import { calloc, free, exit } from "./platform.xts";
 
 type Use = { read: boolean; retained: boolean; };
@@ -28,6 +28,55 @@ fn candidate(types: TypeContext, module: usize, file: ParsedSource, node: usize)
   });
 }
 
+// Restrict unsafe forwarding to simple operands. In particular no address
+// operations, nested calls, conversions or assignments may hide an escape.
+fn simpleOperand(file: ParsedSource, node: usize): boolean {
+  unsafe(() => {
+    let current = node;
+    while (true) {
+      const expr = nodeAt(file, current).syntax;
+      if (expr.kind == "group") { current = expr.child; }
+      else if (expr.kind == "member") { current = expr.base; }
+      else { return expr.kind == "identifier" || expr.kind == "number" || expr.kind == "boolean" || expr.kind == "string"; }
+    }
+    return false;
+  });
+}
+
+fn forwardsNativeText(types: TypeContext, module: usize, file: ParsedSource, body: usize): boolean {
+  unsafe(() => {
+    const block = nodeAt(file, body).syntax;
+    if (block.kind != "block") { return false; }
+    let forwarded = false;
+    for (let it = block.statements; it != 0; it = linkAt(file, it).next) {
+      const stmt = nodeAt(file, linkAt(file, it).node).syntax;
+      if (stmt.kind == "binding" && !stmt.mutable && stmt.initializer != 0 && simpleOperand(file, stmt.initializer - 1)) { continue; }
+      let node: usize = 0;
+      if (stmt.kind == "return" && stmt.value != 0) { node = stmt.value - 1; }
+      else if (stmt.kind == "expression_statement") { node = stmt.expression; }
+      else { return false; }
+      const expr = nodeAt(file, node).syntax;
+      if (expr.kind != "call" || !simpleOperand(file, expr.callee)) { return false; }
+      const call = ptrRead(factsAt(types, module, node));
+      let param = textParameters(types, call);
+      if (param == 0) { return false; }
+      const target = moduleAt(types.graph, call.target).file;
+      const decl = nodeAt(target, call.declaration).syntax;
+      if (decl.kind != "function" || decl.body != 0) { return false; }
+      let marked = false;
+      for (let arg = expr.arguments; arg != 0; arg = linkAt(file, arg).next) {
+        if (param == 0 || !simpleOperand(file, linkAt(file, arg).node)) { return false; }
+        const entry = linkAt(target, param);
+        if (ptrRead(factsAt(types, call.target, entry.node)).borrowsText) { marked = true; }
+        param = entry.next;
+      }
+      if (!marked) { return false; }
+      forwarded = true;
+    }
+    return forwarded;
+  });
+}
+
 // The AST is in postorder. Walk backwards so every reference to a local
 // alias has been classified before its initializer is considered.
 fn analyze(types: TypeContext, module: usize, file: ParsedSource, node: usize): boolean {
@@ -48,19 +97,24 @@ fn analyze(types: TypeContext, module: usize, file: ParsedSource, node: usize): 
     for (let cursor = body; cursor > first; cursor--) {
       const i = cursor - 1;
       const expr = nodeAt(file, i).syntax;
-      if (expr.kind == "arrow" || expr.kind == "unsafe") {
+      if (expr.kind == "arrow" || (expr.kind == "unsafe" && !forwardsNativeText(types, module, file, expr.body))) {
         free(uses as Ptr<u8>);
         return false;
       }
       const fact = ptrRead(factsAt(types, module, i));
       const use = ptrRead(ptrOffset(uses, i - first));
-      if (expr.kind == "member") {
+      if (fact.stringEquality && expr.kind == "binary") {
+        markRead(uses, first, expr.left);
+        markRead(uses, first, expr.right);
+      } else if (fact.stringEquality && expr.kind == "switch") {
+        markRead(uses, first, expr.selector);
+      } else if (expr.kind == "member") {
         if (fact.annotation == 8 && matches(nameBytes(file, expr.name), "length")
         && ptrRead(factsAt(types, module, expr.base)).annotation == 4) {
           markRead(uses, first, expr.base);
         }
       } else if (expr.kind == "call") {
-        let param = synchronousParameters(types, fact);
+        let param = textParameters(types, fact);
         for (let arg = expr.arguments; arg != 0 && param != 0; arg = linkAt(file, arg).next) {
           const entry = linkAt(moduleAt(types.graph, fact.target).file, param);
           if (ptrRead(factsAt(types, fact.target, entry.node)).borrowsText) {
@@ -104,17 +158,15 @@ fn analyze(types: TypeContext, module: usize, file: ParsedSource, node: usize): 
 
 // Grow proofs monotonically. An unresolved cycle or a chain beyond the
 // pass budget keeps the normal managed storage and the same ABI.
-export fn planTextBorrows(types: TypeContext, unused: Ptr<Ptr<u8>>): void {
+export fn planTextBorrows(types: TypeContext): void {
   unsafe(() => {
     for (let pass: usize = 0; pass < 8; pass++) {
       let changed = false;
       for (let module = types.graph.moduleCount; module > 0; module--) {
         if (isInternalLibrary(types.graph, module)) { continue; }
         const file = moduleAt(types.graph, module).file;
-        const skip = ptrRead(ptrOffset(unused, module));
         for (let it = firstModuleItem(file); it != 0; it = linkAt(file, it).next) {
           const node = linkAt(file, it).node;
-          if (!ptrIsNull(skip) && ptrRead(ptrOffset(skip, node)) != 0) { continue; }
           if (analyze(types, module, file, node)) { changed = true; }
         }
       }

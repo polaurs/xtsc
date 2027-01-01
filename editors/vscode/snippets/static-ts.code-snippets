@@ -1,4 +1,56 @@
 {
+  "XTS native string reader": {
+    "scope": "static-ts",
+    "prefix": "declare-borrow",
+    "body": [
+      "declare fn ${1:readLen}(borrow ${2:text}: string): ${3:usize} from \"${4:read_len}\";",
+      "$0"
+    ],
+    "description": "Declare a synchronous native reader that never retains the input or returns an alias"
+  },
+  "XTS exported constant": {
+    "scope": "static-ts",
+    "prefix": "export-const",
+    "body": ["export const ${1:ViewCount}: ${2:usize} = ${3:9};", "$0"],
+    "description": "Export a scalar module constant"
+  },
+  "XTS array with a constant length": {
+    "scope": "static-ts",
+    "prefix": "array-const",
+    "body": ["let ${1:windows}: Array<${2:i32}, ${3:ViewCount}>;", "$0"],
+    "description": "Declare a fixed array using a positive integer constant"
+  },
+  "XTS static record table": {
+    "scope": "static-ts",
+    "prefix": "record-table",
+    "body": [
+      "type ${1:Entry} = { title: string; page: i32; };",
+      "const ${2:rows}: Array<$1> = [",
+      "  { title: \"${3:Settings}\", page: ${4:1} },",
+      "];",
+      "$0"
+    ],
+    "description": "Declare a read-only table with an inferred fixed length"
+  },
+  "XTS nullable record slots": {
+    "scope": "static-ts",
+    "prefix": "array-slots",
+    "body": ["let ${1:slots}: Array<${2:Slot} | null, ${3:9}>;", "$0"],
+    "description": "Create empty slots for value records"
+  },
+  "XTS read-only record slice": {
+    "scope": "static-ts",
+    "prefix": "record-slice",
+    "body": [
+      "fn ${1:visit}(${2:rows}: Slice<${3:Entry}>): void {",
+      "  for (let i: usize = 0; i < $2.length; i++) {",
+      "    const ${4:row} = $2[i];",
+      "    $0",
+      "  }",
+      "}"
+    ],
+    "description": "Iterate over a borrowed read-only slice of records"
+  },
   "XTS compile-time selection": {
     "scope": "static-ts",
     "prefix": "when",
@@ -500,6 +552,36 @@
       "}"
     ],
     "description": "Iterate with a usize index"
+  },
+  "XTS integer switch": {
+    "scope": "static-ts",
+    "prefix": "switch-value",
+    "body": [
+      "switch (${1:id}) {",
+      "\tcase ${2:1}: {",
+      "\t\t${3:return 1;}",
+      "\t}",
+      "\tdefault: {",
+      "\t\t${0:return 0;}",
+      "\t}",
+      "}"
+    ],
+    "description": "Dispatch on an integer expression with a constant case and a fallback"
+  },
+  "XTS string switch": {
+    "scope": "static-ts",
+    "prefix": "switch-string",
+    "body": [
+      "switch (${1:key}) {",
+      "\tcase \"${2:open}\": {",
+      "\t\t${3:return 1;}",
+      "\t}",
+      "\tdefault: {",
+      "\t\t${0:return 0;}",
+      "\t}",
+      "}"
+    ],
+    "description": "Dispatch on a string expression using exact UTF-16 comparison"
   },
   "XTS exhaustive union switch": {
     "scope": "static-ts",

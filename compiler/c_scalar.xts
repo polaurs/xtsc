@@ -131,7 +131,11 @@ export fn emitScalarRuntime(split: boolean): void {
   std.print("  return value >> (unsigned)amount;\n}\n\n");
 }
 
-export fn emitTextRuntime(stdout: boolean, format: boolean, allocation: boolean): void {
+export fn emitTextRuntime(stdout: boolean, format: boolean, allocation: boolean, equality: boolean): void {
+  if (equality) {
+    std.print("#include <string.h>\nstatic inline bool xts_string_equal(xts_string a, xts_string b) {\n");
+    std.print("  return a.len == b.len && (a.len == 0 || a.data == b.data || memcmp(a.data, b.data, a.len * sizeof(uint16_t)) == 0);\n}\n\n");
+  }
   if (stdout || format || allocation) {
     std.print("#include <inttypes.h>\n#include <string.h>\n#include \"runtime/format.c\"\n");
     if (allocation) { std.print("#include \"runtime/strings.c\"\n"); }

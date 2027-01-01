@@ -1,0 +1,248 @@
+// Resolve scalar values and table lengths before type layouts. Table fields
+// are checked once the layouts exist. Never mutate check-server syntax.
+import { arrayLengthFits, f32Id, literalFits, scalarValue } from "./type_ids.xts";
+import { Bytes, byteAt, emptyBytes, hashBytes, matches } from "./buffer.xts";
+import { ParsedSource, builtinTypeKind, firstModuleItem, linkAt, nodeAt, tokenAt, ungroup } from "./parser.xts";
+import { Resolution, equalNames, nameBytes } from "./binder.xts";
+import { moduleAt } from "./loader.xts";
+import { visibleBindingFrom } from "./standard.xts";
+import { TypeContext, AliasIssue, Constant, bindingAt, declarationAt, factsAt, constantAt, saveConstant } from "./check_types.xts";
+import { sourceLimit } from "./bounded_storage.xts";
+
+type Evaluation = { types: Ptr<TypeContext>; issue: Ptr<AliasIssue>; };
+
+fn invalid(): Constant {
+  return { typeId: 0, module: 0, literal: 0, value: 0, negative: false, single: false };
+}
+
+fn fail(e: Evaluation, module: usize, node: usize, code: i32): Constant {
+  unsafe(() => {
+    if (ptrRead(e.issue).code == 0) { ptrWrite(e.issue, { module: module, node: node, code: code }); }
+    return invalid();
+  });
+}
+
+fn constantKind(file: ParsedSource, handle: usize): usize {
+  unsafe(() => {
+    if (handle == 0) { return 0; }
+    const syntax = nodeAt(file, handle - 1).syntax;
+    if (syntax.kind == "type" && syntax.qualifier == 0) { return builtinTypeKind(file, syntax.name); }
+    return 0;
+  });
+}
+
+fn resolve(e: Evaluation, module: usize, node: usize, depth: usize): Constant {
+  unsafe(() => {
+    const types = ptrRead(e.types);
+    const slot = factsAt(types, module, node);
+    let fact = ptrRead(slot);
+    if (fact.constant != 0) { return constantAt(types, fact.constant); }
+    if (fact.resolvingConstant) { return fail(e, module, node, 162); }
+    if (depth > 128) { return fail(e, module, node, 164); }
+    const file = moduleAt(types.graph, module).file;
+    const decl = nodeAt(file, node).syntax;
+    if (decl.kind != "constant" || decl.initializer == 0) { return fail(e, module, node, 161); }
+    const declared = constantKind(file, decl.typeNode);
+    if (decl.typeNode != 0 && declared != 12 && !scalarValue(declared)) { return fail(e, module, decl.typeNode - 1, 165); }
+    fact.resolvingConstant = true;
+    ptrWrite(slot, fact);
+    const init = ungroup(file, decl.initializer - 1);
+    let value = invalid();
+    const initializer = nodeAt(file, init).syntax;
+    if (initializer.kind == "array") {
+      value.typeId = 12;
+      value.module = module;
+      value.literal = node;
+      value.value = countElements(file, initializer.elements) as number;
+    } else { value = evaluate(e, module, init, false, depth + 1); }
+    if (value.typeId == 0) { return fail(e, module, init, 161); }
+    if (declared != 0 && declared != value.typeId) {
+      const expr = nodeAt(file, init).syntax;
+      if ((expr.kind == "number" || expr.kind == "unary") && value.typeId == 3 && literalFits(value.value, declared)) {
+        value.single = declared == f32Id();
+      } else if (value.typeId != f32Id() || declared != 3) {
+        return fail(e, module, init, 2);
+      }
+      value.typeId = declared;
+    }
+    fact.resolvingConstant = false;
+    fact.constant = saveConstant(e.types, value);
+    if (value.typeId != 12) {
+      fact.annotation = value.typeId;
+      if (decl.typeNode == 0) { fact.inferred = value.typeId; }
+    }
+    ptrWrite(slot, fact);
+    return value;
+  });
+}
+
+fn countElements(file: ParsedSource, first: usize): usize {
+  unsafe(() => {
+    let count: usize = 0;
+    for (let cursor = first; cursor != 0; cursor = linkAt(file, cursor).next) { count++; }
+    return count;
+  });
+}
+
+// Local constants are evaluated only for array bounds and case labels.
+// A normal local const may still be initialized by arbitrary runtime code.
+fn evaluate(e: Evaluation, module: usize, node: usize, local: boolean, depth: usize): Constant {
+  unsafe(() => {
+    if (depth > 128) { return fail(e, module, node, 164); }
+    const types = ptrRead(e.types);
+    const file = moduleAt(types.graph, module).file;
+    const inner = ungroup(file, node);
+    const source = nodeAt(file, inner);
+    const expr = source.syntax;
+    let value = invalid();
+    value.module = module;
+    value.literal = inner;
+    if (expr.kind == "number") {
+      value.typeId = 3;
+      value.value = expr.value;
+    } else if (expr.kind == "boolean") { value.typeId = 2; }
+    else if (expr.kind == "string") { value.typeId = 4; }
+    else if (expr.kind == "unary" && byteAt(file.lexer.source, expr.operator.start) == 45) {
+      value.literal = ungroup(file, expr.operand);
+      const literal = nodeAt(file, value.literal).syntax;
+      if (literal.kind != "number") { return invalid(); }
+      value.typeId = 3;
+      value.value = -literal.value;
+      value.negative = true;
+    } else if (expr.kind == "identifier" || expr.kind == "member") {
+      const binding = bindingAt(types, module, inner);
+      if (binding.kind == 5) {
+        const target = declarationAt(types, binding.origin, binding.declarations);
+        return resolve(e, binding.origin, target.node, depth + 1);
+      }
+      if (local && expr.kind == "identifier") {
+        // Checked expressions already have an exact binding, including in
+        // generic instances. Array bounds precede local type checking.
+        let handle = ptrRead(factsAt(types, module, node)).local;
+        if (handle == 0) { handle = visibleBindingFrom(file, source.span, inner); }
+        if (handle == 0) { return invalid(); }
+        const decl = nodeAt(file, handle - 1).syntax;
+        if (decl.kind != "binding" || decl.mutable || decl.initializer == 0) { return invalid(); }
+        const id = constantKind(file, decl.typeNode);
+        if (id == f32Id()) { return invalid(); }
+        const slot = factsAt(types, module, inner);
+        let fact = ptrRead(slot);
+        fact.local = handle;
+        ptrWrite(slot, fact);
+        return evaluate(e, module, decl.initializer - 1, true, depth + 1);
+      }
+      if (expr.kind != "member" || !matches(nameBytes(file, expr.name), "length")) { return invalid(); }
+      const base = evaluate(e, module, expr.base, local, depth + 1);
+      if (base.typeId == 12) { value.value = base.value; }
+      else if (base.typeId == 4) {
+        const textFile = moduleAt(types.graph, base.module).file;
+        const literal = nodeAt(textFile, base.literal).syntax;
+        if (literal.kind != "string") { return invalid(); }
+        value.value = sourceLimit(textFile, literal.token).units as number;
+      } else { return invalid(); }
+      value.typeId = 8;
+    } else if (local && expr.kind == "array") {
+      value.typeId = 12;
+      value.value = countElements(file, expr.elements) as number;
+    }
+    return value;
+  });
+}
+
+fn caseText(types: TypeContext, value: Constant): Bytes {
+  unsafe(() => {
+    const file = moduleAt(types.graph, value.module).file;
+    const literal = nodeAt(file, value.literal).syntax;
+    if (literal.kind == "string") { return tokenAt(file.lexer.tokens, literal.token).text; }
+    return emptyBytes();
+  });
+}
+
+// Each switch owns one set of checked constants. Compare decoded text on
+// hash collisions so aliases, embedded zeros and alternate escapes agree.
+export fn saveSwitchCase(types: Ptr<TypeContext>, module: usize, arm: usize, label: usize, target: usize, seen: Ptr<u32>, capacity: usize): i32 {
+  unsafe(() => {
+    let issue: AliasIssue = { module: 0, node: 0, code: 0 };
+    let value = evaluate({ types: types, issue: addressOf(issue) }, module, label, true, 0);
+    if (issue.code != 0) { return issue.code; }
+    if (value.typeId != target && (value.typeId != 3 || !literalFits(value.value, target))) { return 170; }
+    value.typeId = target;
+    const current = ptrRead(types);
+    let hash: usize = 0;
+    let text = emptyBytes();
+    if (target == 4) { text = caseText(current, value); hash = hashBytes(text); }
+    else if (value.value < 0) { hash = (0 - value.value) as usize; }
+    else { hash = value.value as usize; }
+    let index = hash % capacity;
+    while (ptrRead(ptrOffset(seen, index)) != 0) {
+      const prior = constantAt(current, ptrRead(ptrOffset(seen, index)));
+      if (target == 4) {
+        if (equalNames(text, caseText(current, prior))) { return 81; }
+      } else if (value.value == prior.value) { return 81; }
+      index = (index + 1) % capacity;
+    }
+    const slot = factsAt(current, module, arm);
+    let fact = ptrRead(slot);
+    fact.constant = saveConstant(types, value);
+    ptrWrite(slot, fact);
+    ptrWrite(ptrOffset(seen, index), fact.constant);
+    return 0;
+  });
+}
+
+export fn referenceConstant(types: TypeContext, module: usize, node: usize, binding: Resolution, publish: boolean): usize {
+  unsafe(() => {
+    const declaration = declarationAt(types, binding.origin, binding.declarations);
+    const target = ptrRead(factsAt(types, binding.origin, declaration.node));
+    if (publish) {
+      const slot = factsAt(types, module, node);
+      let fact = ptrRead(slot);
+      fact.constant = target.constant;
+      ptrWrite(slot, fact);
+    }
+    return target.annotation;
+  });
+}
+
+export fn prepareConstants(types: Ptr<TypeContext>): AliasIssue {
+  unsafe(() => {
+    let issue: AliasIssue = { module: 0, node: 0, code: 0 };
+    const e: Evaluation = { types: types, issue: addressOf(issue) };
+    const graph = ptrRead(types).graph;
+    const scopes = ptrRead(types).bindings.scopes;
+    for (let module: usize = 1; module <= graph.moduleCount; module++) {
+      const file = moduleAt(graph, module).file;
+      for (let cursor = firstModuleItem(file); cursor != 0; cursor = linkAt(file, cursor).next) {
+        const node = linkAt(file, cursor).node;
+        if (nodeAt(file, node).syntax.kind == "constant") {
+          resolve(e, module, node, 0);
+          if (issue.code != 0) { return issue; }
+        }
+      }
+      if (!ptrRead(ptrOffset(scopes, module - 1)).hasNamedLengths) { continue; }
+      for (let node: usize = 0; node < file.ast.parser.nodes.length; node++) {
+        const syntax = nodeAt(file, node).syntax;
+        if (syntax.kind != "type" || syntax.qualifier != 0 || syntax.arguments == 0) { continue; }
+        if (builtinTypeKind(file, syntax.name) != 12) { continue; }
+        const first = linkAt(file, syntax.arguments);
+        if (first.next == 0) { continue; }
+        const bound = linkAt(file, first.next).node;
+        if (nodeAt(file, bound).syntax.kind == "number") { continue; }
+        const value = evaluate(e, module, bound, true, 0);
+        if (issue.code != 0) { return issue; }
+        const element = nodeAt(file, first.node).syntax;
+        const numeric = value.typeId == 3 || (value.typeId >= 5 && value.typeId <= 8);
+        let kind: usize = 0;
+        if (element.kind == "type") { kind = builtinTypeKind(file, element.name); }
+        if (!numeric || value.single || !arrayLengthFits(value.value, kind)) {
+          return { module: module, node: bound, code: 163 };
+        }
+        const slot = factsAt(ptrRead(types), module, bound);
+        let fact = ptrRead(slot);
+        fact.constant = saveConstant(types, value);
+        ptrWrite(slot, fact);
+      }
+    }
+    return issue;
+  });
+}

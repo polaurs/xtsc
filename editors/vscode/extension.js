@@ -732,6 +732,7 @@ async function provideCompletionItems(document, position, token) {
     const end = new vscode.Position(position.line, edit.end);
     return items.map(({ name, signatures, kind, documentation }) => {
       const itemKind = kind === "module" ? vscode.CompletionItemKind.Module :
+        kind === "constant" ? vscode.CompletionItemKind.Constant :
         kind === "class" ? vscode.CompletionItemKind.Class :
         kind === "interface" ? vscode.CompletionItemKind.Interface :
         kind === "type" ? vscode.CompletionItemKind.Struct :

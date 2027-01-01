@@ -1,8 +1,27 @@
 # XTS for VS Code
 
 This extension provides syntax highlighting, namespace member completion,
-function and type definition navigation, snippets, compiler diagnostics, lint warnings,
+function, type and constant definition navigation, snippets, compiler diagnostics, lint warnings,
 inferred-type inlay hints, document formatting, and build and run commands for XTS.
+
+With v115, type `declare-borrow` to declare a native reader such as
+`declare fn readLen(borrow text: string): usize from "read_len";`. Use this
+only when the native code reads the text synchronously and keeps no alias.
+Calls still require `unsafe`. Completion shows `borrow` on the declared
+parameter. The allocation report describes argument storage separately from
+the native implementation.
+
+With v114, type `record-table` to insert a read-only table. The compiler infers
+the length of `Array<Entry>` from its nonempty literal. Type `rows[i].` to see
+the fields of the indexed record, or use Go to Definition on the field.
+`record-slice` inserts an iteration over a read-only slice. `array-slots`
+declares a fixed number of nullable slots, all initially empty.
+
+With v113 or later, type `export-const` to declare a scalar constant such as
+`export const ViewCount: usize = 9;`. In a consumer, import the module with
+`import * as ui from "./ui";`. Typing `ui.` offers exported constants. Use
+`array-const` to insert a fixed array and set its length to `ui.ViewCount`.
+Go to Definition works in array lengths and ordinary expressions.
 
 XTS uses `.xts` for implementations, native declarations, and generated
 interfaces such as `math.d.xts`. The extension registers `.xts` as `XTS` with
@@ -159,6 +178,21 @@ The compiler does not create a vtable or provide dynamic method dispatch, so
 calling a method through an interface value is rejected. Interfaces, including
 derived interfaces, are source-level contracts and cannot cross a public C ABI
 boundary. Export a concrete record or an ABI-supported free function instead.
+
+## Integer and string switch
+
+With Windows v116, `switch-value` inserts an integer switch and `switch-string`
+inserts a string switch. The [runnable example](../../examples/value-switch.xts)
+uses a module constant as a case label and a function call as the selector.
+The selector runs once. Labels must be same-type constants or fitting integer
+literals. Matching uses the complete UTF-16 value, including embedded zeros.
+
+Each case has its own block. A missing `default` leaves an unmatched path,
+so a function returning a value may need a return after the switch. A final
+`default` covers that path. In loops, `break` and `continue` affect the loop.
+Case labels support completion and Go to Definition for imported constants.
+The compiler reports `duplicate_switch_case` for equal values after alias
+resolution and `invalid_switch_case` for dynamic or out-of-range labels.
 
 ## Discriminated-union switch
 

@@ -1,0 +1,106 @@
+// Optional. Read the sibling repositories without opening the desktop application.
+import { spawnSync } from "node:child_process";
+import { mkdirSync, mkdtempSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
+import { join, relative, resolve } from "node:path";
+import { fileURLToPath } from "node:url";
+
+const root = fileURLToPath(new URL("../../../", import.meta.url));
+const [compiler, appDir = join(root, "../xmediabar")] = process.argv.slice(2);
+if (!compiler) throw Error("node project.mjs <path to xtsc.exe> [XMediaBar root]");
+const exe = resolve(compiler);
+const app = resolve(appDir);
+const base = join(root, "target", "xmediabar-language");
+mkdirSync(base, { recursive: true });
+const out = mkdtempSync(join(base, "project-"));
+const read = p => readFileSync(p, "utf8").replaceAll("\r", "");
+const srcDir = join(app, "src");
+const files = readdirSync(srcDir, { recursive: true }).filter(p => p.endsWith(".xts")).sort();
+const source = files.map(f => read(join(srcDir, f))).join("\n");
+const calls = [...source.matchAll(/\bb\.(get|flag|at|real|text|str|set|command)\(\s*(?:"([^"]+)")?/g)];
+const keys = calls.map(m => m[2]).filter(Boolean);
+const channels = new Map();
+for (const [, method, key] of calls) {
+  if (!key || method === "set" || method === "command") continue;
+  const channel = ["str", "text"].includes(method) ? "text" : method === "real" ? "real" : "int";
+  if (!channels.has(key)) channels.set(key, new Set());
+  channels.get(key).add(channel);
+}
+const count = pattern => [...source.matchAll(pattern)].length;
+const stats = {
+  files: files.length, hostDeclarations: count(/^declare fn .* from "xmb_/gm),
+  calls: calls.length, literalCalls: keys.length, uniqueKeys: new Set(keys).size,
+  mixedReadChannels: [...channels].filter(([, s]) => s.size > 1).map(([key]) => key),
+  comparisons: count(/same\(key,\s*"/g), castsToF32: count(/\bas f32\b/g),
+  repeatedLeft: count(/\b([a-zA-Z0-9_]+)\s*=\s*\1\s*[-+|*/]\s*/g),
+};
+function run(binary, args, cwd) {
+  const p = spawnSync(binary, args, { cwd, encoding: "utf8", timeout: 90000, windowsHide: true, maxBuffer: 8 * 1024 * 1024 });
+  if (p.error) throw p.error;
+  if (p.status !== 0) throw Error(p.stdout + p.stderr);
+  return (p.stdout || p.stderr).trim();
+}
+const main = ["src/main.xts", "--locked", "--release"];
+const xtsc = (...args) => run(exe, [...main, ...args], app);
+if (!JSON.parse(xtsc("--check", "--json")).success) throw Error("project check failed");
+for (const [emit, suffix] of [["header", "h"], ["c", "c"]]) {
+  const path = join(out, "app." + suffix);
+  xtsc("--emit=" + emit, "-o", path);
+  const text = read(path);
+  stats["importsIn_" + emit] = new Set(text.match(/\bxmb_\w+/g)).size;
+}
+const report = JSON.parse(xtsc("--explain-alloc", "--json"));
+stats.storage = {};
+for (const s of report.sites) {
+  const key = s.kind + "/" + s.storage;
+  stats.storage[key] = (stats.storage[key] ?? 0) + 1;
+}
+
+// Only compile this label call to a storage plan. It uses an inert canvas.
+const dep = JSON.parse(read(join(app, "xts.json"))).dependencies.xframe;
+const path = relative(out, resolve(app, dep.path)).replaceAll("\\", "/");
+writeFileSync(join(out, "xts.json"), JSON.stringify({ dependencies: { xframe: { ...dep, path } } }));
+writeFileSync(join(out, "label.xts"), `import * as g from "xframe/graphics";
+
+fn draw(c: g.Canvas, n: i32): boolean {
+  const s = n.toString() + "%";
+  return g.label(c, s, 0, 0, 60, 20, 12, 0, 0, 1, 0, 0, 0);
+}
+
+fn main(): i32 {
+  const c: g.Canvas = { id: 0, owner: 0 };
+  if (draw(c, 72)) { return 0; }
+  return 1;
+}
+`);
+const plan = JSON.parse(run(exe, ["label.xts", "--release", "--explain-alloc", "--json"], out));
+stats.label = plan.sites.filter(s => s.path.endsWith("label.xts")).map(s => [s.kind, s.storage]);
+
+// An isolated alternative for the current 29 names. Do not copy or run scene rendering.
+const scene = read(join(srcDir, "scenes.xts")).match(/export fn name\(id: i32\): string \{[\s\S]*?\n\}/)?.[0];
+if (!scene) throw Error("scenes.name changed, review the extraction pattern");
+const entries = [...scene.matchAll(/if \(id == (\d+)\) \{ return ("[^"]*"); \}/g)];
+if (!entries.length || entries.some((m, i) => Number(m[1]) !== i)) throw Error("scene identifiers changed");
+const n = entries.length;
+writeFileSync(join(out, "scene.xts"), `import { strings } from "std";
+${scene}
+fn table(id: i32): string {
+  const labels: Array<string, ${n}> = [${entries.map(m => m[2]).join(", ")}];
+  if (id < 0 || (id as usize) >= labels.length) { return ""; }
+  return labels[id as usize];
+}
+fn main(): i32 {
+  for (let i: i32 = -1; i <= ${n}; i++) {
+    const a = name(i);
+    const b = table(i);
+    if (a.length != b.length || !strings.startsWith(a, b)) { return 1; }
+  }
+  return 0;
+}
+`);
+const sceneExe = join(out, "scene.exe");
+run(exe, ["scene.xts", "--release", "--no-cache", "--metrics", "-o", sceneExe], out);
+stats.sceneMemory = JSON.parse(run(sceneExe, [], out)).memory;
+stats.sceneCases = n + 2;
+console.log("Results", out);
+console.log(stats);
+writeFileSync(join(out, "project.json"), JSON.stringify(stats, null, 2) + "\n");

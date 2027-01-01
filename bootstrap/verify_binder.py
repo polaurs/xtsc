@@ -1,14 +1,11 @@
 #!/usr/bin/env python3
 """Check the XTS module binder against its own project and focused binding fixtures."""
-import argparse
 import json
 import subprocess
-import tempfile
-from pathlib import Path
 
 from bootstrap import ROOT
 from verify_loader import verify_graph
-from verify_parser import build_tool
+from verify_parser import frontend_tools
 
 
 def verify_bindings(project):
@@ -35,28 +32,28 @@ def verify_bindings(project):
         if kind == "namespace":
             assert use["kind"] == "identifier" and declarations == [], binding
             continue
-        assert kind in ("type", "function") and declarations == sorted(set(declarations)), binding
-        expected = ("type_declaration", "type_alias", "interface_declaration", "class_declaration", "class_template") if kind == "type" else ("function",)
+        assert kind in ("type", "function", "constant") and declarations == sorted(set(declarations)), binding
+        expected = ("type_declaration", "type_alias", "interface_declaration", "class_declaration", "class_template") if kind == "type" else (kind,)
         assert declarations, binding
         if kind == "type" and use["kind"] == "type":
             assert len(declarations) == 1, binding
-        assert use["kind"] in ("identifier", "type", "call"), (binding, use)
+        assert use["kind"] in ("identifier", "type", "call", "member"), (binding, use)
         for item in declarations:
             assert 0 <= item < len(modules[target]["nodes"]), binding
             declaration = modules[target]["nodes"][item]
             assert declaration["kind"] in expected, (binding, declaration)
             assert target == module or declaration["exported"], (binding, declaration)
-            if use["kind"] in ("identifier", "type"):
+            if use["kind"] in ("identifier", "type", "member"):
                 assert use["name"] == declaration["name"], (binding, declaration)
 
 
-def verify(binder, compiler, directory):
+def verify(binder, compiler, directory, root=ROOT):
     count = 0
 
-    def invoke(path, *, status=0, std=None, cwd=ROOT):
+    def invoke(path, *, status=0, std=None, cwd=root):
         nonlocal count
         flags = ["--std", std] if std is not None else []
-        result = subprocess.run([binder, *flags, path], cwd=cwd, capture_output=True, text=True, timeout=20)
+        result = subprocess.run([binder, *flags, path], cwd=cwd, capture_output=True, encoding="utf-8", timeout=20)
         assert result.returncode == status and not result.stderr, (path, result.returncode, result.stderr, result.stdout[:600])
         project = json.loads(result.stdout)
         assert project["version"] == 1 and project["success"] == (status == 0), project
@@ -65,7 +62,7 @@ def verify(binder, compiler, directory):
 
     def write(filename, text):
         path = directory / filename
-        path.write_text(text, encoding="utf-8")
+        path.write_bytes(text.encode("utf-8"))
         return path
 
     def check_seed(path, status):
@@ -87,16 +84,29 @@ def verify(binder, compiler, directory):
         assert (diagnostic["line"], diagnostic["column"]) == (prefix.count("\n") + 1, len(prefix.rsplit("\n", 1)[-1]) + 1), diagnostic
         check_seed(path, 1)
 
-    entry = ROOT / "compiler/binder.xts"
-    standard = ROOT / "stdlib/std.xts"
+    entry = root / "compiler/binder.xts"
+    standard = root / "stdlib/std.xts"
     check_seed(entry, 0)
     own = invoke(entry)
     paths, edges = verify_graph(own)
-    own_sources = {(ROOT / "compiler" / f"{name}.xts").resolve()
-                   for name in ("binder", "loader", "standard", "parser", "lexer", "buffer", "host", "platform")}
+    own_sources = {(root / "compiler" / f"{name}.xts").resolve()
+                   for name in ("binder", "loader", "standard", "parser", "lexer", "buffer", "host", "platform",
+                                "type_ids", "conditions", "target", "module_files", "manifest", "packages", "package_schema")}
     assert paths[0] == entry.resolve() and set(paths) == own_sources | {standard.resolve()}, paths
     assert own == invoke(entry, cwd=directory, std=standard)
     verify_bindings(own)
+
+    write("labels.xts", 'export const Open = "open";')
+    route = write("route.xts", '''import * as labels from "./labels";
+fn action(key: string): i32 {
+  switch (key) { case labels.Open: { return 1; } default: { return 0; } }
+}''')
+    project = invoke(route)
+    verify_bindings(project)
+    nodes = project["modules"][0]["nodes"]
+    label, = [node["label"] for node in nodes if node["kind"] == "switch_case" and node["label"] is not None]
+    binding, = [b for b in project["bindings"] if b["module"] == 0 and b["node"] == label]
+    assert binding["kind"] == "constant" and binding["target"] == 1 and nodes[label]["name"] == "Open"
 
     lib = write("lib.xts", '''export type Data = { value: u8; };
 type Hidden = { value: u8; };
@@ -218,7 +228,7 @@ fn parameter(Item: u8): void { Item(); }
         ("fn f(value: Ptr<4>) {}", "invalid_type_arguments", "Ptr", "Ptr<4>"),
         ("fn f(value: Slice<Ptr<u8>>) {}", "invalid_type_arguments", "Slice", "Slice<Ptr<u8>>"),
         ("fn f() { const x: Array<u8, 0> = []; }", "invalid_type_arguments", "Array", "Array<u8, 0>"),
-        ("type Value = { member: u8; }; fn f() { const x: Array<Value, 2> = []; }", "invalid_type_arguments", "Array", "Array<Value, 2>"),
+        ("fn f() { let x: Array<Slice<u8>, 2>; }", "invalid_type_arguments", "Array", "Array<Slice<u8>, 2>"),
     ]
     for source, code, name, span in cases:
         failure(write("bad.xts", "// 中文\n" + source), code, name, span)
@@ -405,17 +415,10 @@ fn f(): u8 {{ {blocks} const value = {expression}; return api.pick(0 as u8); }}'
 
 
 def main():
-    cli = argparse.ArgumentParser(description=__doc__)
-    cli.add_argument("--compiler", type=Path, default=ROOT / "target/release/xtsc")
-    cli.add_argument("--sanitize", action="store_true")
-    args = cli.parse_args()
-    compiler = args.compiler.resolve()
-    with tempfile.TemporaryDirectory(prefix="xts-binder-verify-") as temporary:
-        directory = Path(temporary)
-        binder = directory / "xts-binder"
-        build_tool(compiler, ROOT / "compiler/binder.xts", binder, args.sanitize)
-        count, modules, edges, bindings = verify(binder, compiler, directory)
-    print(f"Verified {count} binder cases, self-project has {modules} modules, {edges} edges and {bindings} bindings; sanitizers={args.sanitize}")
+    for compiler, binder, root, sanitize in frontend_tools("binder", __doc__):
+        count, modules, edges, bindings = verify(binder, compiler, binder.parent, root)
+        print(f"{compiler.parent.name}: Verified {count} binder cases, self-project has {modules} modules, "
+              f"{edges} edges and {bindings} bindings, sanitizers={sanitize}")
 
 
 if __name__ == "__main__":

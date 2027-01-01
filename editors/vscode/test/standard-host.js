@@ -84,6 +84,157 @@ async function graphicsProfile(root, result) {
   }
 }
 
+async function valueSwitch(root, result) {
+  const keys = path.join(root, "switch-keys.xts");
+  const file = path.join(root, "switch-cases.xts");
+  const update = key => fs.writeFileSync(keys, 'export const Open = "' + key + '";\n');
+  update("one");
+  const lines = [
+    'import * as actions from "./switch-keys";',
+    "fn main():void {",
+    ' switch("one"){',
+    " case actions.Open:{std.println(1);}",
+    ' case"two":{std.println(2);}',
+    " default:{}",
+    "}",
+    "}",
+  ];
+  fs.writeFileSync(file, lines.join("\n") + "\n");
+  const doc = await vscode.workspace.openTextDocument(file);
+  await vscode.window.showTextDocument(doc);
+  await vscode.commands.executeCommand("staticTs.checkFile");
+  const pos = new vscode.Position(3, lines[3].indexOf("Open") + 1);
+  const list = await vscode.commands.executeCommand("vscode.executeCompletionItemProvider", doc.uri, pos);
+  assert.ok(list.items.some(i => i.label === "Open" && i.detail === "const Open: string"));
+  const [target] = await vscode.commands.executeCommand("vscode.executeDefinitionProvider", doc.uri, pos);
+  assert.equal((target.targetUri || target.uri).fsPath, keys);
+  await vscode.commands.executeCommand("editor.action.formatDocument");
+  assert.match(doc.getText(), /switch \("one"\) \{\r?\n    case actions\.Open: \{ std\.println\(1\); \}/);
+  assert.match(doc.getText(), /case "two": \{ std\.println\(2\); \}/);
+  assert.ok(await doc.save());
+  for (const key of ["two", "one"]) {
+    update(key);
+    await vscode.commands.executeCommand("staticTs.checkFile");
+    const issues = vscode.languages.getDiagnostics(doc.uri).filter(d => d.code === "duplicate_switch_case");
+    assert.equal(issues.length, key === "two" ? 1 : 0);
+    if (issues.length) assert.equal(issues[0].range.start.line, 4);
+  }
+  result.valueSwitch = "case completion and definition, formatting, same-size dependency edits and diagnostics";
+}
+
+async function nativeBorrow(root, result) {
+  const reader = path.join(root, "reader.xts");
+  const caller = path.join(root, "native-borrow.xts");
+  const writeReader = prefix => fs.writeFileSync(reader,
+    'export declare fn readLen(' + prefix + 'text: string): usize from "read_len";\n');
+  writeReader("borrow ");
+  const line = '  unsafe(() => { std.println(api.readLen("value-" + 7)); });';
+  fs.writeFileSync(caller, ['import * as api from "./reader";', "fn main(): void {", line, "}", ""].join("\n"));
+  const doc = await vscode.workspace.openTextDocument(caller);
+  await vscode.window.showTextDocument(doc);
+  await vscode.commands.executeCommand("staticTs.checkFile");
+  const pos = new vscode.Position(2, line.indexOf("readLen") + 2);
+  const items = await vscode.commands.executeCommand("vscode.executeCompletionItemProvider", doc.uri, pos);
+  const item = items.items.find(c => c.label === "readLen" && c.detail);
+  assert.equal(item?.detail, "readLen(borrow text: string): usize");
+  const [target] = await vscode.commands.executeCommand("vscode.executeDefinitionProvider", doc.uri, pos);
+  assert.equal((target.targetUri || target.uri).fsPath, reader);
+  for (const [prefix, storage] of [["borrow ", "local"], ["       ", "managed"]]) {
+    writeReader(prefix);
+    const report = await vscode.commands.executeCommand("staticTs.explainAllocations");
+    assert.ok(report.includes("string-join -> " + storage), report);
+    assert.match(report, /native-call -> unknown/);
+  }
+  writeReader("borrow ");
+  const api = await vscode.workspace.openTextDocument(reader);
+  const editor = await vscode.window.showTextDocument(api);
+  await editor.edit(edit => edit.replace(api.lineAt(0).range, 'declare fn readLen(borrow   text:usize): usize;'));
+  await vscode.commands.executeCommand("editor.action.formatDocument");
+  assert.match(api.getText(), /readLen\(borrow text: usize\)/);
+  assert.ok(await api.save());
+  await vscode.commands.executeCommand("staticTs.checkFile");
+  assert.ok(vscode.languages.getDiagnostics(api.uri).some(d => d.code === "invalid_native_borrow"));
+  result.nativeBorrow = "native signature, definition, per-argument storage, formatting and diagnostics";
+}
+
+async function moduleConstants(root, result) {
+  const limits = path.join(root, "views.xts");
+  const file = path.join(root, "slots.xts");
+  const update = count => fs.writeFileSync(limits,
+    "// 视图 🎨\nconst hidden = 7;\nexport const ViewCount: usize = " + count + ";\n");
+  update(2);
+  const lines = [
+    'import * as views from "./views";',
+    "const Count = views.ViewCount;",
+    "fn main(): void {",
+    "  const slots: Array<i32, views.ViewCount> = [1, 2];",
+    "  std.println(Count);",
+    "}",
+  ];
+  fs.writeFileSync(file, lines.join("\n") + "\n");
+  const doc = await vscode.workspace.openTextDocument(file);
+  await vscode.window.showTextDocument(doc);
+  await vscode.commands.executeCommand("staticTs.checkFile");
+  assert.equal(await hintAfterSave(doc, 1), ": usize");
+  for (const line of [1, 3]) {
+    const start = lines[line].indexOf("ViewCount");
+    const pos = new vscode.Position(line, start + 1);
+    const list = await vscode.commands.executeCommand("vscode.executeCompletionItemProvider", doc.uri, pos);
+    const item = list.items.find(i => i.label === "ViewCount" && i.detail);
+    assert.ok(item, "missing exported constant at line " + (line + 1));
+    assert.equal(item.kind, vscode.CompletionItemKind.Constant);
+    assert.equal(item.detail, "const ViewCount: usize");
+    const [target] = await vscode.commands.executeCommand("vscode.executeDefinitionProvider", doc.uri, pos);
+    assert.equal((target.targetUri || target.uri).fsPath, limits);
+    const range = target.targetSelectionRange || target.range;
+    assert.equal(range.start.line, 2);
+    assert.equal(range.start.character, 13);
+  }
+  for (const count of [3, 2]) {
+    update(count);
+    await vscode.commands.executeCommand("staticTs.checkFile");
+    const issues = vscode.languages.getDiagnostics(doc.uri).filter(d => d.code === "invalid_array");
+    assert.equal(issues.length, count === 3 ? 1 : 0);
+  }
+  result.constants = "completion, definition, inferred type and changed array bound";
+}
+
+async function recordArrays(root, result) {
+  const data = path.join(root, "entries.xts");
+  const entry = path.join(root, "table.xts");
+  fs.writeFileSync(data, [
+    "export type Entry = { title: string; page: i32; };",
+    'export const rows: Array<Entry> = [{ title: "首页", page: 1 }, { title: "设置", page: 2 },];',
+  ].join("\n") + "\n");
+  const lines = [
+    'import * as ui from "./entries";',
+    "fn main(): void {",
+    "  let slots: Array<i32 | null, ui.rows.length>;",
+    "  const name = ui.rows[1].title;",
+    "  std.println(name);",
+    "}",
+  ];
+  fs.writeFileSync(entry, lines.join("\n") + "\n");
+  const doc = await vscode.workspace.openTextDocument(entry);
+  await vscode.window.showTextDocument(doc);
+  await vscode.commands.executeCommand("staticTs.checkFile");
+  assert.equal(await hintAfterSave(doc, 3), ": string");
+  for (const [name, detail, kind, line] of [
+    ["rows", "const rows: Array<Entry, 2>", vscode.CompletionItemKind.Constant, 1],
+    ["title", "title: string", vscode.CompletionItemKind.Field, 0],
+  ]) {
+    const pos = new vscode.Position(3, lines[3].indexOf(name) + 1);
+    const list = await vscode.commands.executeCommand("vscode.executeCompletionItemProvider", doc.uri, pos);
+    const item = list.items.find(i => i.label === name && i.detail === detail);
+    assert.ok(item, "missing completion " + detail);
+    assert.equal(item.kind, kind);
+    const [target] = await vscode.commands.executeCommand("vscode.executeDefinitionProvider", doc.uri, pos);
+    assert.equal((target.targetUri || target.uri).fsPath, data);
+    assert.equal((target.targetSelectionRange || target.range).start.line, line);
+  }
+  result.recordArrays = "table length, field completion and definition across imports";
+}
+
 exports.run = async function () {
   const folder = vscode.workspace.workspaceFolders[0].uri.fsPath;
   const root = fs.mkdtempSync(path.join(folder, "xts-std-"));
@@ -590,6 +741,18 @@ exports.run = async function () {
     assert.ok(!vscode.languages.getDiagnostics(rejected.uri).some(d => d.code === "no_alloc_violation"));
     if (sources && fs.existsSync(path.join(sources, "stdlib/window.xts"))) {
       await graphicsProfile(root, result);
+    }
+    if (sources && fs.existsSync(path.join(sources, "examples/module-constants.xts"))) {
+      await moduleConstants(root, result);
+    }
+    if (sources && fs.existsSync(path.join(sources, "examples/record-arrays.xts"))) {
+      await recordArrays(root, result);
+    }
+    if (sources && fs.existsSync(path.join(sources, "examples/native-borrow/reader.c"))) {
+      await nativeBorrow(root, result);
+    }
+    if (sources && fs.existsSync(path.join(sources, "examples/value-switch.xts"))) {
+      await valueSwitch(root, result);
     }
   } catch (error) {
     result.error = error.stack || String(error);

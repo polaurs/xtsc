@@ -2,7 +2,7 @@
 
 更新于 2027-01-01。XTS 是面向系统编程的静态 TypeScript 方言。自举宿主包括 macOS arm64 和 Windows x64。两个宿主都可以从固定 Rust seed 离线恢复，也可以从同平台已验证的 stage2 自编。正式发布流程仍待切换。
 
-[Windows x64 v111.1 候选包](../bootstrap/README.md#windows-v1111) 支持[本地依赖包](packages.md)，改善了分模块构建的[记录构造性能](graphics.md#跨模块构造成本)。已验证 stage2 与 stage3 产物一致、诊断及格式化、原生 `.exe`、`.obj`、`.dll` 和 C 头文件导出。文件、进程、时钟、异步任务、TCP、UDP 和 HTTP 的本机示例由 [Windows 验收脚本](../bootstrap/verify_windows.py) 覆盖。下文的 Darwin 缓存、POSIX 接口和 macOS 验收记录仍限于原宿主。
+[Windows x64 v116 候选包](../bootstrap/README.md#windows-v116) 支持[整数和字符串 `switch`](spec.md#整数和字符串-switch)、[同步原生字符串借用](spec.md#原生字符串参数借用)、[记录数组、只读表、模块常量和长度推导](spec.md#模块常量与定长数组)、[字符串按内容比较](spec.md#22-数值和字符串)，原生导入的符号与签名在类型检查阶段验证。继续支持[本地依赖包](packages.md)和[跨模块构造优化](graphics.md#跨模块构造成本)。已验证 stage2 与 stage3 产物一致、诊断及格式化、原生 `.exe`、`.obj`、`.dll` 和 C 头文件导出。文件、进程、时钟、异步任务、TCP、UDP 和 HTTP 的本机示例由 [Windows 验收脚本](../bootstrap/verify_windows.py)覆盖。下文的 Darwin 缓存、POSIX 接口和 macOS 验收记录仍限于原宿主。
 
 devbox-k3s 的 Linux x86_64 验证以 v95-r1 为引导输入。Linux 自编两代产物一致，通过常驻检查、格式化、无动态分配样例、ELF 共享库、单工作线程 TCP 读等待和 HTTP 服务回环。当前使用整程序构建。 [Linux 构建与验收](../bootstrap/linux/README.md)
 
@@ -67,7 +67,7 @@ devbox-k3s 的 Linux x86_64 验证以 v95-r1 为引导输入。Linux 自编两�
 | 字节缓冲区与文本文件 | `bytes.Buffer` 支持复制、UTF-8 编解码、按字节读取、切片和拼接。`fs.readText` 默认上限 16 MiB，`fs.writeText` 使用临时文件原子替换，保留 BOM 和换行。 | [接口](spec.md#字节缓冲区与文本文件) · [示例](../examples/bytes.xts) · [文件验收](../bootstrap/verify_fs_text.py) |
 | 路径与进程信息 | `path` 提供 `join`、`normalize`、`dirname`、`basename`、`extname` 和 `isAbsolute`。两个平台的 `os` 提供 `argCount`、`arg`、`env`、`cwd`、`platform`。空参数和空环境变量均保留为空串。 | [规格](spec.md#路径与进程信息) · [配置路径](../examples/windows/config-path.xts) · [路径验收](../bootstrap/verify_path.py) · [进程信息验收](../bootstrap/verify_os_context.py) |
 | 文件系统 | `fs` 提供同步文件读写、大小查询、目录枚举、创建、移除和重命名。两端的 `fileSize`、`makeDirectory`、`removeFile`、`removeDirectory`、`renamePath`、`listDirectory` 均接受字符串或 UTF-8 字节切片路径。`listDirectory(path)` 直接返回带文件名集合的结果。`stat(path: string)` 查询类型、普通文件大小与修改时间，末段链接不跟随。覆盖写使用同一文件系统上的临时文件原子替换。 | [macOS 文件模块](../stdlib/fs.xts) · [Windows 文件模块](../bootstrap/windows/stdlib/fs.xts) · [文件验收](../bootstrap/verify_io.py) · [macOS 目录验收](../bootstrap/verify_fs.py) · [目录枚举验收](../bootstrap/verify_fs_directory.py) · [元数据验收](../bootstrap/verify_fs_stat.py) |
-| 数组、切片与安全检查 | 固定数组 `Array<T, N>`、只读 `Slice<T>`、从调用方存储进入的 `MutSlice<T>`。下标带边界检查，可写切片使用词法重借用，C ABI 入口检查非空、长度和对齐。 | [切片示例](../examples/codegen.xts) · [ABI 验收](../bootstrap/verify_abi.py) |
+| 数组、切片与安全检查 | 固定数组和只读 `Slice<T>` 支持纯值记录及可空项。模块常量可保存只读表。`MutSlice<T>` 保留标量元素限制。下标带边界检查，可写切片使用词法重借用，C ABI 入口检查非空、长度和对齐。 | [记录数组](../examples/record-arrays.xts) · [切片示例](../examples/codegen.xts) · [ABI 验收](../bootstrap/verify_abi.py) |
 | 底层操作和 FFI | `unsafe` 内可使用 `Ptr<T>`、显式指针转换、地址偏移、volatile 读写与原生调用。内联汇编目前只支持空模板和 `nop` 变体。`declare fn` 可用 `from "symbol"` 指定链接符号。 | [底层示例](../examples/unsafe.xts) · [FFI 示例](../examples/ffi.xts) |
 | 编辑器 | VS Code 扩展识别 `.xts`，支持着色、代码片段、保存检查和 lint、推导提示、`std.`、`json.` 等命名空间补全、`res.Result` 和 `collect.Map` 的补全与定义跳转、`this` 起始的具名记录链、局部类实例及其别名的成员补全、文档格式化及运行命令。扩展把自己注册为 `static-ts` 的默认 formatter，Format Document、保存格式化和 macOS 的 Option+Shift+F 会直接使用 `xtsc fmt --stdin`。标题栏提供 Format 和 Lint 按钮。未配置编译器路径时，默认使用 PATH 中的 `xtsc`，缺失时依次查找工作区 release 和 debug。类方法和构造器的 `this.` 补全显示当前类的字段和方法。Rust 工作区构建与两个平台的 XTS 自举驱动均可在 `xtsc check-server` 进程内处理 check 和 lint，复用模块 AST。自举驱动还可复用最近一次成功检查的完整结果，以及位置和声明稳定、只需恢复内建类型信息的普通函数结果。客户端遇到不支持的旧版或协议故障时回退到单次命令。检查和补全由编译器 JSON 接口提供，编辑期间变化的旧 check/lint 结果会被丢弃，启动或 JSON 协议失败会进入 Problems。每次检查在 `XTS` 输出通道记录实测耗时、诊断数、提示数、编译器来源和传输方式；成功或已解析 JSON 的失败检查不再倾倒完整 JSON。 | [扩展](../editors/vscode/README.md) · [检查会话 ADR](adr/0003-incremental-editor-check.md) |
 
@@ -84,13 +84,56 @@ devbox-k3s 的 Linux x86_64 验证以 v95-r1 为引导输入。Linux 自编两�
 
 ## 当前自举包和复现
 
-Windows x64 本地候选包为 **`dist/xtsc-windows-x64-v111-1.zip`**。解压后使用 `stage2/xtsc.exe`。固定 seed 和 v108-r1 stage2 两条引导路径的 219 项输入一致，源码摘要以 `fe632015d564` 开头。四份编译器的 SHA-256 均以 `bcb11eacddaf` 开头，C、头文件和正反例诊断一致。包内保留 `sources/examples/packages` 的相对目录、清单和锁文件。[复现步骤](../bootstrap/README.md#windows-v1111) · [验证记录](../bootstrap/results/2027-01-01-windows-x64-v111-1.json)
+Windows x64 本地候选包为 **`dist/xtsc-windows-x64-v116.zip`**。解压后使用 `stage2/xtsc.exe`。固定 seed 和 [v115](../bootstrap/results/2027-01-01-windows-x64-v115.json) stage2 两条引导路径的 228 项源码输入一致，源码摘要以 `c6d7800e3d8f` 开头。四份编译器的 SHA-256 均以 `05b8c4e812c3` 开头，C、头文件和正反例诊断一致。解压到带中文和空格的目录后，两个阶段均通过锁定包、字符串比较、模块常量、记录数组、原生字符串借用和普通值分派示例。[复现步骤](../bootstrap/README.md#windows-v116) · [验证记录](../bootstrap/results/2027-01-01-windows-x64-v116.json)
+
+**v116 整数和字符串分派。** [普通值示例](../examples/value-switch.xts)演示模块常量与函数选择器。判别联合继续检查收窄和穷尽性。两代均验证了循环跳转、异步恢复、未匹配路径、跨包标签改值和重复诊断。短字符串分派的 1 万次循环累计分配为 0 B。65 个 UTF-16 码元的临时文本每次分配 130 B，1,000 次后存活量为 0 B。
+
+[分派基准](../bench/value_switch.py)使用 XMediaBar 0.1.11-dev 的 29 个场景名、51 个不同动作键。每轮遍历所有键并加两个未命中输入，计时前逐项核对结果。每种写法预热 4 次，轮换进程次序测量 31 次。下表为中位数和 p95，单位为毫秒。独立的 `--metrics` 构建均为 0 B XTS 堆分配。
+
+| 负载 | 写法 | 整程序中位数 / p95 | 分模块中位数 / p95 |
+| --- | --- | ---: | ---: |
+| 124 万次场景名称查询 | 整数 `if` | 2.540 / 3.078 | 2.504 / 3.157 |
+| 同上 | 整数 `switch` | 2.516 / 3.314 | 2.530 / 3.269 |
+| 106 万次动作键查询 | 长度与前缀辅助函数 | 8.081 / 13.666 | 17.149 / 36.622 |
+| 同上 | `if` 与 `==` | 4.424 / 9.208 | 4.599 / 8.186 |
+| 同上 | 字符串 `switch` | 2.774 / 4.268 | 3.012 / 4.684 |
+
+整数查询的中位数相差约 1%。字符串分派先按长度分组，对等长候选做定长内容比较。动作基准只返回编号，不包含真实命令、绘制或输入延迟。另将 v115 和 v116 交替运行 `--check --json`，预热 4 轮后测量 20 轮。编译器入口的中位数分别为 991.4 和 972.0 ms，XMediaBar 入口为 213.0 和 205.6 ms。
+
+[临时副本](../bootstrap/verify_value_routes.py)迁移场景名称、绘制选择和 25 个独立动作键。另 26 个键的共享分支沿用组合条件，并用 `==` 替代辅助函数。两份源码共从 10,552 B 降至 9,979 B。使用测试替身比较 31 个场景输入和 954 组动作输入的记录，两代编译器在两种模式下均与原实现一致。用真实原生库链接后，整程序从 633,856 B 变为 633,344 B，分模块从 650,752 B 变为 647,680 B。原应用未启动，两个外部仓库均未改动。
+
+[68 项语言评审](reviews/xmediabar-language/README.md)中，44 项运行通过，7 项生成 C，17 项在检查阶段拒绝，构建阶段失败 0 项。相对 v115 新通过 `switch-i32`、`switch-string` 和 `switch-expression`。
+
+**v115 原生字符串借用。** [同一份 C 读取函数](../examples/native-borrow/reader.c)经同步 XTS 包装读取 `i.toString() + "%"`。标记 `borrow` 后，1 万和 100 万次调用的 XTS 累计分配及返回时存活量分别由 97,780 B 和 13,777,780 B 降到 0 B。另一份 C 校验逐次核对内容。64 和 65 个 UTF-16 码元同时传入时，前者内联，后者在每次读取期间占 130 B，2,000 次循环结束后活跃文本和容量都为 0 B。
+
+**Release 计时。** [脚本](../bench/native_borrow.py)为每组预热 4 次，再轮换启动 41 个进程，单独计量循环耗时。100 万次读取的整程序中位数从 12.17 ms 降至 9.50 ms，分模块从 12.40 ms 降至 9.42 ms。计时关闭指标采集，分配量另测。
+
+同一份 XMediaBar 源码在 v114 和 v115 上交替执行 `--check --json`。先测 20 组，再单独复测 64 组，后者中位数分别为 217.09 ms 和 217.48 ms。逐对差值的中间一半在 −6.99 ms 和 8.56 ms 之间，本机未观察到稳定的检查耗时变化。
+
+**绘制和应用对照。** [隐藏窗口测试](../bootstrap/verify_window_text.py)只在 XFrame 临时副本给 `fontFamily`、`measure`、`label` 添加借用标注。两个阶段在整程序和分模块下均验证了 128 个标签、64 个缓存项及一致的画布像素校验值，XTS 累计分配从 1,260 B 降至 0 B。原生布局、字体缓存和显卡内存未计入。
+
+XMediaBar 29 个源文件保持原样。依赖副本改动三处声明后，静态报告识别出 874 处同步字符串借用。应用原本没有 `string-join` 站点，117 处 `string-result/managed`、117 处 `library-call/unknown` 和 47 处 `native-call/unknown` 计数均未改变，两种构建模式各自的 PE 也保持一致。已检查和链接应用，未启动它或测量常驻内存和帧率。
+
+**v114 应用对照。** XMediaBar 隔离副本将 40 个显式分支和 1 条兜底配置整理成一张表，用可空记录管理窗口与画布。核对 205 个字段、编号 19 及边界 −1、41。改动的两个文件合计增加 541 字节，去掉了重复的容量数字和句柄重建。锁定依赖的 Release 整程序从 633,856 降至 625,152 字节，分模块从 650,752 降至 643,584 字节。首次更新复用 36 个模块、重编 2 个，再次构建全部 38 个命中。原应用未修改或启动。
+
+[独立基准](../bench/record_arrays.py)使用这 41 条配置，每种写法预热 4 次后计时 48 次。下表给出循环耗时中位数，单位为毫秒。程序校验所有结果，单独记录的 XTS 堆分配和存活量均为 0 B。
+
+| 工作负载 | 写法 | 整程序 | 分模块 |
+| --- | --- | ---: | ---: |
+| 164 万次读取字符串长度和页面字段 | 分支 / 静态表 | 2.290 / 2.830 | 2.356 / 2.702 |
+| 164 万次精确标题匹配 | 分支 / 静态表 | 3.276 / 3.257 | 3.580 / 3.434 |
+| 180 万次更新 9 个槽位 | 两个整数数组 / 双字段记录 | 2.478 / 3.203 | 2.580 / 3.141 |
+| 同上 | 可空双字段记录 / 完整可空窗口与画布 | 2.670 / 3.534 | 2.634 / 3.490 |
+
+标题匹配两种写法耗时接近。元数据访问和槽位更新值得继续观察，完整槽位还保存画布所有者并检查两层空值。合成数据上的元数据访问则是静态表较快。结果仅覆盖各自的循环，未测原生搜索、绘制或应用帧率。分位数与合成数据见[完整记录](../bootstrap/results/2027-01-01-windows-x64-v114.json)。
 
 此前的 [v108-r1](../bootstrap/results/2027-01-01-windows-x64-v108-r1.json) 解决了分模块构建中 `window` 与性能指标、文件系统或网络共用 Win32 声明的问题。该修订作为构造性能对照基线保留。[原版记录](../bootstrap/results/2027-01-01-windows-x64-v108.json)
 
-整程序和分模块各构建 90 个示例并核对 46 个运行输出。分模块的无缓存、冷缓存、热缓存 PE 全部逐字节一致。两代都通过 [`when`](../bootstrap/verify_when.py)、[图形数学](../bootstrap/verify_graphics_math.py)和 [Win32 窗口](../bootstrap/verify_window.py)专项。实测真实 HWND 的显示与隐藏，并用 [D3D11 示例](../bootstrap/verify_d3d11.py) 在硬件和 WARP 上核对绘制。键鼠由测试程序向自己的窗口投递消息，未验证物理输入。
+整程序和分模块各构建 94 个示例并核对 50 个运行输出。分模块的无缓存、冷缓存、热缓存 PE 全部逐字节一致。两代均通过整数、字符串和判别联合分派、记录数组、静态表、可空值、模块常量、原生导入、字符串比较、XTS 与原生参数借用、异步生命周期、`--no-alloc` 和 `--no-gc` 回归。Rust 117 项、Python 40 项和 Node 117 项通过，另有 2 项 macOS 专项跳过。Win32 使用隐藏测试窗口和程序投递的消息，D3D11 在硬件和 WARP 上分别核对 6 帧，XFrame 独立消费项目通过 12 次验证。v114 的两个阶段还在整程序和分模块模式下实测了[隐藏窗口槽位](../bootstrap/verify_window_slots.py)，覆盖第 5 个窗口打开失败、9 个窗口全部打开、画布休眠释放、重建重绘和逆序关闭。
 
-Windows 当前用户的全局 `xtsc` 已更新到 v111.1，PATH 命令与候选包的 stage2 摘要一致。VS Code 扩展 0.1.89 的检查客户端通过全局命令检查 XMediaBar 的 29 个源文件，包含 24 个导入 `xframe/graphics` 的文件，诊断数为零。仓库外的应用通过 `--locked` Release 整程序和分模块链接。此次未启动应用。
+Windows 当前用户的全局 `xtsc` 已更新到 v116，PATH 命令和验收版的 stage2 摘要一致。VS Code 1.151.1 在隔离工作区加载已安装的 0.1.93 扩展，验证了常量和索引后记录字段的补全、类型提示、定义跳转和改值后的诊断。另核对了 `case` 中导入常量的补全、跳转、格式化和等长依赖修改引起的重复标签诊断，以及原生借用签名、跨模块定义、格式化、`invalid_native_borrow` 诊断和借用标记变化后的分配报告。扩展的检查客户端通过全局命令检查 XMediaBar 的 29 个源文件，包含 24 个导入 `xframe/graphics` 的文件，诊断数为零。
+
+v113 在隔离副本中将 56 个返回图标字符串的函数和 115 处调用改成常量，并让两组数组和循环共用 `ViewCount`。16 个文件合计减少 600 字节。逐项核对 56 个图标内容，原写法和新写法的独立图标测试均分配 0 B。`--locked` Release 整程序从 633,856 降至 632,320 字节，分模块从 650,752 降至 642,560 字节。未修改或启动原应用，未测量界面帧率。[v112 的动作分发对照](../bootstrap/results/2027-01-01-windows-x64-v112.json)仍可查阅。
 
 此前 v108 验收通过 Rust 117 项、Python 39 项和 Node 109 项，Python 另有 2 项 macOS 专项跳过。VS Code 1.151.1 在临时工作区分别验证候选包和用户安装，切换 feature 后补全、提示与定义跳转符合预期。[安装记录](../work/work-19.md#windows-v106-v108)
 
