@@ -15,13 +15,23 @@ from self_host import bundle_compilers
 def inputs(src):
     if not src:
         return [f"Scene {i}" for i in range(29)], [f"action{i}" for i in range(51)]
-    scenes = (src / "scenes.xts").read_text(encoding="utf8").split("export fn name(", 1)[1].split("\n}", 1)[0]
-    rows = re.findall(r'if \(id == (\d+)\) \{ return ("[^"]*"); \}', scenes)
+    scenes = (src / "scenes.xts").read_text(encoding="utf8")
+    table = re.search(r'const names: Array<string> = \[(.*?)\];', scenes, re.S)
+    if table:
+        names = json.loads("[" + table[1].rstrip().removesuffix(",") + "]")
+    else:
+        body = scenes.split("export fn name(", 1)[1].split("\n}", 1)[0]
+        rows = re.findall(r'if \(id == (\d+)\) \{ return ("[^"]*"); \}', body)
+        if [int(i) for i, _ in rows] != list(range(len(rows))):
+            raise ValueError("review scene IDs in the application")
+        names = [json.loads(name) for _, name in rows]
     actions = (src / "actions.xts").read_text(encoding="utf8").split("fn dispatch(", 1)[1].split("\n}", 1)[0]
-    keys = list(dict.fromkeys(re.findall(r'same\(key, "([^"]+)"\)', actions)))
-    if not rows or not keys or [int(i) for i, _ in rows] != list(range(len(rows))):
+    keys = re.findall(r'case "([^"]+)":', actions)
+    if not keys:
+        keys = list(dict.fromkeys(re.findall(r'same\(key, "([^"]+)"\)', actions)))
+    if not names or not keys or len(set(keys)) != len(keys):
         raise ValueError("review scene IDs and action dispatch in the application")
-    return [json.loads(name) for _, name in rows], keys
+    return names, keys
 
 
 def dispatch(values, kind, text):

@@ -31,6 +31,8 @@ const stats = {
   calls: calls.length, literalCalls: keys.length, uniqueKeys: new Set(keys).size,
   mixedReadChannels: [...channels].filter(([, s]) => s.size > 1).map(([key]) => key),
   comparisons: count(/same\(key,\s*"/g), castsToF32: count(/\bas f32\b/g),
+  actionCases: count(/^\s*case "[^"]+":/gm),
+  borrowedInputs: count(/\bborrow \w+: string\b/g),
   repeatedLeft: count(/\b([a-zA-Z0-9_]+)\s*=\s*\1\s*[-+|*/]\s*/g),
 };
 function run(binary, args, cwd) {
@@ -76,15 +78,19 @@ const plan = JSON.parse(run(exe, ["label.xts", "--release", "--explain-alloc", "
 stats.label = plan.sites.filter(s => s.path.endsWith("label.xts")).map(s => [s.kind, s.storage]);
 
 // An isolated alternative for the current 29 names. Do not copy or run scene rendering.
-const scene = read(join(srcDir, "scenes.xts")).match(/export fn name\(id: i32\): string \{[\s\S]*?\n\}/)?.[0];
+const scenes = read(join(srcDir, "scenes.xts"));
+const scene = scenes.match(/export fn name\(id: i32\): string \{[\s\S]*?\n\}/)?.[0];
 if (!scene) throw Error("scenes.name changed, review the extraction pattern");
+const table = scenes.match(/const names: Array<string> = \[([\s\S]*?)\];\s*export const count = names\.length;/);
 const entries = [...scene.matchAll(/if \(id == (\d+)\) \{ return ("[^"]*"); \}/g)];
-if (!entries.length || entries.some((m, i) => Number(m[1]) !== i)) throw Error("scene identifiers changed");
-const n = entries.length;
+const labels = table ? JSON.parse("[" + table[1].trimEnd().replace(/,$/, "") + "]") : entries.map(m => JSON.parse(m[2]));
+if (!labels.length || entries.some((m, i) => Number(m[1]) !== i)) throw Error("scene identifiers changed");
+const n = labels.length;
 writeFileSync(join(out, "scene.xts"), `import { strings } from "std";
+${table?.[0] ?? ""}
 ${scene}
 fn table(id: i32): string {
-  const labels: Array<string, ${n}> = [${entries.map(m => m[2]).join(", ")}];
+  const labels: Array<string, ${n}> = ${JSON.stringify(labels)};
   if (id < 0 || (id as usize) >= labels.length) { return ""; }
   return labels[id as usize];
 }

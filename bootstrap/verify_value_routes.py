@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Compare original and migrated XMediaBar routes with a recording host. No GUI or application edits."""
+"""Check XMediaBar routes with a recording host, before or after the v116 migration."""
 import argparse
 import hashlib
 import json
@@ -61,6 +61,11 @@ def migrate_actions(source):
 def migration(src):
     scenes = (src / "scenes.xts").read_text(encoding="utf8")
     actions = (src / "actions.xts").read_text(encoding="utf8")
+    if "switch (key)" in actions:
+        dispatch = actions.split("fn dispatch(", 1)[1].split("\n}", 1)[0]
+        keys = re.findall(r'case "([^"]+)":', dispatch)
+        require(len(keys) == len(set(keys)) == 51, "check the literal key set")
+        return None, (scenes, actions), keys
     migrated, keys = migrate_actions(actions)
     return (scenes, actions), (migrate_scenes(scenes), migrated), keys
 
@@ -93,27 +98,42 @@ fn main(): void {
 '''
 
 
-def fixture(scenes, actions, keys):
+def fixture(t, src, scenes, actions, keys):
     # Record the selected drawing function instead of invoking any platform APIs.
-    draw = scenes[scenes.index("export fn name("):].replace("f.Field", "Field")
+    start = "const names:" if "const names:" in scenes else "export fn name("
+    draw = scenes[scenes.index(start):].replace("f.Field", "Field")
     draw, count = re.subn(r'(\w+\.\w+)\(field\);', r'std.println("\1");', draw)
     require(count == 30, count)
+    draw = "type Field = { id: i32; };\n" + draw
     source = actions.split("export fn process()", 1)[0]
-    return source + "type Field = { id: i32; };\n" + draw + DRIVER.replace("KEYS", json.dumps(keys))
+    driver = DRIVER.replace("KEYS", json.dumps(keys))
+    if 'from "./scenes"' in source:
+        # The migrated dispatcher reads the scene count and the actual slider
+        # table. Preserve those module boundaries, including in split builds.
+        t.write("prefs/ranges.xts", (src / "prefs/ranges.xts").read_text(encoding="utf8"))
+        t.write("scenes.xts", draw)
+        t.write("actions.xts", source.replace("fn dispatch(", "export fn dispatch(", 1))
+        return 'import { dispatch } from "./actions";\nimport { name, draw } from "./scenes";\n' + driver
+    return source + draw + driver
 
 
 def verify(bundle, src):
     before, after, keys = migration(src)
     keys.extend(["", "unknown-action"])
     traces = {}
+    pairs = (before, after) if before else (after,)
+    if not before:
+        # Use the pre-migration traces already recorded at v116 acceptance.
+        report = Path(__file__).parent / "results/2027-01-01-windows-x64-v116.json"
+        traces.update(json.loads(report.read_text(encoding="utf8"))["xmediabar"]["routing"]["traceSha256"])
     for compiler in bundle_compilers(bundle):
         with tempfile.TemporaryDirectory(prefix="xts routes ") as temp:
             t = Stage(compiler, bundle / "sources", Path(temp), False)
             write(t.work / "prefs/search.xts", SEARCH)
             for flag in ("true", "false"):
                 t.write("host.xts", HOST.replace("FLAG", flag))
-                for pair in (before, after):
-                    entry = t.write("main.xts", fixture(*pair, keys))
+                for pair in pairs:
+                    entry = t.write("main.xts", fixture(t, src, *pair, keys))
                     for flags in ((), ("--incremental",)):
                         result = t.run("run", entry, "--release", "--no-cache", "--metrics", *flags)
                         trace = result.stdout.replace(b"\r\n", b"\n")
@@ -127,7 +147,7 @@ def verify(bundle, src):
     def sizes(pair):
         return [len(s.encode()) for s in pair]
 
-    return dict(beforeBytes=sizes(before), afterBytes=sizes(after), sceneInputs=31, actionKeys=len(keys) - 2,
+    return dict(beforeBytes=sizes(before) if before else None, afterBytes=sizes(after), sceneInputs=31, actionKeys=len(keys) - 2,
                 actionInputs=len(keys) * 9 * 2, traceSha256=traces, allocatedBytes=0)
 
 

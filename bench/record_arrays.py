@@ -14,7 +14,7 @@ from self_host import bundle_compilers
 
 FIELDS = ("title", "detail", "words", "page", "tab")
 ENTRY = "type Entry = { title: string; detail: string; words: string; page: i32; tab: i32; };\n"
-LOOKUPS = 41 * 40000
+SCANS = 40000
 UPDATES = 9 * 200000
 
 
@@ -22,7 +22,24 @@ def search_rows(path):
     """Use a synthetic fixture by default. No application files are modified."""
     if path is None:
         return [(f"Item {i}", f"Details {i*i}", "find " + "x" * (2 * i), i % 10, i % 7) for i in range(41)]
-    body = path.read_text(encoding="utf-8").split("fn entry(", 1)[1].split("\n}", 1)[0]
+    source = path.read_text(encoding="utf-8")
+    table = re.search(r'const entries: Array<Entry> = \[(.*?)\];', source, re.S)
+    if table:
+        # Field names are XTS identifiers. Decode string literals separately
+        # so that punctuation in search terms stays part of the value.
+        text = r'("(?:[^"\\]|\\.)*")'
+        row = re.compile(r'\s*\{ title: ' + text + ', detail: ' + text + ', words: ' + text
+                         + r', page: (\d+), tab: (\d+) \},?\s*')
+        rows = []
+        for line in table[1].strip().splitlines():
+            match = row.fullmatch(line)
+            if not match:
+                raise ValueError(f"review search entry {len(rows)}")
+            rows.append([json.loads(v) for v in match.groups()])
+        if not rows:
+            raise ValueError("the search table is empty")
+        return rows
+    body = source.split("fn entry(", 1)[1].split("\n}", 1)[0]
     by_id = {}
     for key, args in re.findall(r"(?:if \(id == (\d+)\) \{ )?return item\((.+)\);", body):
         index = int(key) if key else 19
@@ -42,14 +59,15 @@ def table_source(rows):
 
 
 def branches(rows):
+    fallback = min(19, len(rows) - 1)
     def item(i):
         return "item(" + ", ".join(json.dumps(v, ensure_ascii=False) for v in rows[i]) + ")"
     return '''fn item(title: string, detail: string, words: string, page: i32, tab: i32): Entry {
   return { title, detail, words, page, tab };
 }
 fn entry(id: i32): Entry {
-''' + "".join(f"  if (id == {i}) {{ return {item(i)}; }}\n" for i in range(len(rows)) if i != 19) + \
-        "  return " + item(19) + ";\n}\n"
+''' + "".join(f"  if (id == {i}) {{ return {item(i)}; }}\n" for i in range(len(rows)) if i != fallback) + \
+        "  return " + item(fallback) + ";\n}\n"
 
 
 def lookup(rows, table, match=False):
@@ -67,15 +85,15 @@ def lookup(rows, table, match=False):
         # perform the same comparisons, including equal-length nonmatches.
         keys = ", ".join(json.dumps(row[0], ensure_ascii=False) for row in rows)
         body += "const titles: Array<string> = [" + keys + "];\n"
-        consume = "if (e.title == titles[(i / 41) % 41]) { sum++; }"
+        consume = "if (e.title == titles[(i / SIZE) % SIZE]) { sum++; }"
         expected = 1
     return ENTRY + body + '''
 fn main(): i32 {
-  const offset = time.monotonicNanos() % 41;
+  const offset = time.monotonicNanos() % SIZE;
   let sum: usize = 0;
   const start = time.monotonicNanos();
   for (let i: usize = 0; i < LOOKUPS; i++) {
-    const id = (i + offset) % 41;
+    const id = (i + offset) % SIZE;
     const e = READ;
     CONSUME
   }
@@ -84,8 +102,8 @@ fn main(): i32 {
   std.println(elapsed);
   return 0;
 }
-'''.replace("LOOKUPS", str(LOOKUPS)).replace("READ", read).replace(
-        "CONSUME", consume).replace("EXPECTED", str(expected * (LOOKUPS // 41)))
+'''.replace("LOOKUPS", str(len(rows) * SCANS)).replace("READ", read).replace(
+        "CONSUME", consume).replace("SIZE", str(len(rows))).replace("EXPECTED", str(expected * SCANS))
 
 
 def slots(kind):
@@ -146,14 +164,14 @@ def measure(compiler, work, runs, search=None):
         path = work / (name + ".xts")
         path.write_bytes(('import { time } from "std";\n' + text).encode())
         variants[name] = path
-    return dict(fixture="application" if search else "generated", lookups=LOOKUPS, updates=UPDATES,
+    return dict(fixture="application" if search else "generated", lookups=len(rows) * SCANS, updates=UPDATES,
                 **measure_variants(compiler, work, runs, variants, no_alloc=set(variants)))
 
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--bundle", type=Path, required=True)
-    parser.add_argument("--search", type=Path, help="optional XMediaBar src/prefs/search.xts with 41 entries")
+    parser.add_argument("--search", type=Path, help="optional XMediaBar src/prefs/search.xts")
     parser.add_argument("--runs", type=int, default=32)
     args = parser.parse_args()
     if args.runs < 1:
