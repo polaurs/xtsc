@@ -17,7 +17,8 @@ import { planRecordFields, planArrowReturn } from "./record_storage.xts";
 import { planTextBorrows } from "./text_borrow.xts";
 import { planTextWriters, planBuffers, bufferCarrier } from "./buffer_storage.xts";
 import { Bounds, textLimit, bufferLimit, functionTextLimit } from "./bounded_storage.xts";
-import { checkProjectTypes, writeCheckSuccess, fileAggregateKind, tagField, inlineAsmTemplate } from "./typecheck.xts";
+import { checkProjectTypes, writeCheckSuccess, fileAggregateKind, tagField, inlineAsmTemplate, numericBooleanRecords } from "./typecheck.xts";
+import { constructors, returnedValue } from "./constructors.xts";
 import { printCType, printUnsignedLimit, printFloatLimit, printBitWidth, emitScalarRuntime, emitTextRuntime } from "./c_scalar.xts";
 import { signatureStatus, printExportName, printCIdentifier, printFieldName, printModulePath, collectExportTypes, hasAmbiguousRecordNames, declarationConflict, printInterface, isGenericAggregate, startTypeNames, printTypeNameKey } from "./c_abi.xts";
 import { putchar, fflush, ferror, clearerr, dup, dup2, close, exit, calloc, realloc, free, memcmp } from "./platform.xts";
@@ -25,7 +26,7 @@ import { isWindows } from "./target.xts";
 import { fpurge, stdoutStream } from "./host.xts";
 
 type RuntimeUses = { prof: boolean; metrics: boolean; format: boolean; allocation: boolean; objects: boolean; collections: boolean; orderedCollections: boolean; collectionUses: Ptr<u8>; jsonEncode: boolean; jsonRead: boolean; arrows: boolean; callbacks: boolean; closures: boolean; asynchronous: boolean; asyncTcp: boolean; httpFetch: boolean; httpServerText: boolean; stringTools: boolean; pathTools: boolean; byteTools: boolean; fsText: boolean; fsBytes: boolean; stringPaths: boolean; fsStat: boolean; fsStreams: boolean; fileBuffer: boolean; asyncFiles: boolean; osContext: boolean; vObject: boolean; parallel: boolean; };
-type Callable = { ordinal: usize; lastUse: usize; };
+type Callable = { ordinal: usize; lastUse: usize; constructorUnit: usize; };
 // Binding kinds: entry (0), collection (1), collection with entry-lived values
 // (2), stack object (3), stack number text (4), local string join (5),
 // separate dynamic property slots (6), local DecodeResult (7).
@@ -2501,6 +2502,9 @@ fn emitCall(state: Emitter, node: usize, inner: usize, callee: usize, first: usi
       if (isPrivateRuntimePrimitive(state.types.graph, call.target, symbol)) { emitSymbolBytes(symbol); }
       else { emitNativeName(symbol); }
     }
+    else if (!ptrIsNull(state.symbols) && ptrRead(callableAt(state, call.target, call.declaration)).constructorUnit == state.module) {
+      std.print("XTS_DIRECT("); functionName(state, call.target, call.declaration); std.print(")");
+    }
     else { functionName(state, call.target, call.declaration); }
     if (storage == 3) { std.print("_in"); }
     std.print("(");
@@ -4353,10 +4357,78 @@ fn emitSignatureTypes(state: Emitter, target: Emitter, call: ForeignCall, uses: 
   });
 }
 
-fn emitUnitInterface(state: Emitter, scratch: Ptr<UnitUses>): void {
+// Use parameter positions, never foreign AST offsets. An unrelated edit above
+// the constructor must not change the caller's preprocessed object key.
+fn constructorValue(state: Emitter, node: usize, parameters: usize): void {
+  unsafe(() => {
+    const source = nodeAt(state.file, node);
+    const syntax = source.syntax;
+    const known = facts(state, node);
+    if (syntax.kind == "number") {
+      emitNumber(state, source.span, syntax.value);
+      if (known.annotation == f32Id()) { std.print("f"); }
+    } else if (syntax.kind == "boolean") { std.print(syntax.value); }
+    else if (syntax.kind == "identifier") {
+      let index: usize = 0;
+      for (let cursor = parameters; cursor != 0; cursor = linkAt(state.file, cursor).next) {
+        if (linkAt(state.file, cursor).node + 1 == known.local) { localName(index); return; }
+        index++;
+      }
+      exit(70);
+    } else if (syntax.kind == "member") {
+      constructorValue(state, syntax.base, parameters);
+      fieldSuffix(state, facts(state, syntax.base).annotation, known.fieldModule, known.fieldNode, 0);
+    } else if (syntax.kind == "record") {
+      std.print("("); emitType(state, known.annotation); std.print("){");
+      for (let cursor = syntax.fields; cursor != 0; cursor = linkAt(state.file, cursor).next) {
+        const item = linkAt(state.file, cursor);
+        const field = nodeAt(state.file, item.node).syntax;
+        const target = facts(state, item.node);
+        fieldSuffix(state, known.annotation, target.fieldModule, target.fieldNode, 0);
+        std.print(" = ");
+        if (field.kind == "field") { constructorValue(state, field.value, parameters); }
+        std.print(", ");
+      }
+      std.print("}");
+    } else if (syntax.kind == "call") {
+      std.print("xts_inline_"); functionName(state, known.target, known.declaration); std.print("(");
+      for (let cursor = syntax.arguments; cursor != 0; cursor = linkAt(state.file, cursor).next) {
+        if (cursor != syntax.arguments) { std.print(", "); }
+        constructorValue(state, linkAt(state.file, cursor).node, parameters);
+      }
+      std.print(")");
+    } else { exit(70); }
+  });
+}
+
+fn emitConstructor(state: Emitter, node: usize): void {
+  unsafe(() => {
+    const syntax = nodeAt(state.file, node).syntax;
+    if (syntax.kind != "function") { exit(70); return; }
+    std.print("#ifdef __OPTIMIZE__\nstatic inline ");
+    emitType(state, facts(state, syntax.returnType - 1).annotation);
+    std.print(" xts_inline_"); functionName(state, state.module, node); std.print("(");
+    if (syntax.parameters == 0) { std.print("void"); }
+    let index: usize = 0;
+    for (let cursor = syntax.parameters; cursor != 0; cursor = linkAt(state.file, cursor).next) {
+      const param = nodeAt(state.file, linkAt(state.file, cursor).node).syntax;
+      if (index != 0) { std.print(", "); }
+      if (param.kind == "parameter") { emitType(state, facts(state, param.typeNode).annotation); }
+      std.print(" "); localName(index); index++;
+    }
+    std.print(") { return ");
+    constructorValue(state, returnedValue(state.file, node) - 1, syntax.parameters);
+    std.print("; }\n#endif\n");
+  });
+}
+
+fn emitUnitInterface(state: Emitter, scratch: Ptr<UnitUses>, records: Ptr<u8>): void {
   unsafe(() => {
     let uses = ptrRead(scratch);
     uses.count = 0;
+    // Reserve a disjoint range for unplanned direct calls. A module that
+    // only takes a function value should depend on the signature alone.
+    const pending = state.types.graph.moduleCount + state.module;
     const count = nodeCount(state.file);
     for (let node: usize = 0; node < count; node++) {
       if (!emitsNode(state, node)) { continue; }
@@ -4366,9 +4438,13 @@ fn emitUnitInterface(state: Emitter, scratch: Ptr<UnitUses>): void {
       if (known.target == 0 || known.target == state.module) { continue; }
       const slot = callableAt(state, known.target, known.declaration);
       let callable = ptrRead(slot);
-      if (callable.lastUse == state.module) { continue; }
+      const seen = callable.lastUse == state.module;
+      if (known.intrinsic == 0 && nodeAt(state.file, node).syntax.kind == "call") {
+        callable.constructorUnit = pending;
+      }
       callable.lastUse = state.module;
       ptrWrite(slot, callable);
+      if (seen) { continue; }
       const call: ForeignCall = { module: known.target, node: known.declaration };
       emitSignatureTypes(state, moduleEmitter(state, call.module), call, uses);
       addForeignCall(addressOf(uses), call);
@@ -4378,7 +4454,22 @@ fn emitUnitInterface(state: Emitter, scratch: Ptr<UnitUses>): void {
       const target = moduleEmitter(state, call.module);
       const owner = facts(target, call.node).annotation;
       if (typeAt(state.types, owner).kind == 16) { emitClassCallable(target, owner, call.node, 2); }
-      else { emitFunction(target, call.node, 2); }
+      else {
+        emitFunction(target, call.node, 2);
+        if (ptrRead(callableAt(state, call.module, call.node)).constructorUnit != pending) { continue; }
+        let plan: Array<usize, 8>;
+        const length = constructors(state.types, call.module, target.file, call.node, records, addressOf(plan[0]), plan.length);
+        for (let i: usize = 0; i < length; i++) {
+          const node = plan[i];
+          const slot = callableAt(state, call.module, node);
+          let symbol = ptrRead(slot);
+          if (symbol.constructorUnit == state.module) { continue; }
+          symbol.constructorUnit = state.module;
+          ptrWrite(slot, symbol);
+          emitSignatureTypes(state, target, { module: call.module, node: node }, uses);
+          emitConstructor(target, node);
+        }
+      }
     }
     emitFunctions(state, 1);
     ptrWrite(scratch, uses);
@@ -4705,6 +4796,10 @@ fn emitHostRuntime(root: Emitter): void {
 fn writeSplitProject(root: Emitter, entry: usize): void {
   unsafe(() => {
     let uses = layoutScratch(root);
+    const records = numericBooleanRecords(root.types);
+    // The C cache is shared across profiles. Only direct calls opt in, so
+    // taking a function value and exporting its ABI keep the original symbol.
+    std.print("#ifdef __OPTIMIZE__\n#define XTS_DIRECT(f) xts_inline_##f\n#else\n#define XTS_DIRECT(f) f\n#endif\n");
     for (let module: usize = 1; module <= root.types.graph.moduleCount; module++) {
       const state = moduleEmitter(root, module);
       std.print("#line 1 \"xts-unit-"); std.print(module); std.print(".c\"\n");
@@ -4727,7 +4822,7 @@ fn writeSplitProject(root: Emitter, entry: usize): void {
       if (root.text.stringTools && module == root.types.graph.stringsModule) { std.print("#include \"runtime/text.c\"\n"); }
       if (root.text.pathTools && module == root.types.graph.pathModule) { std.print("#include \"runtime/path.c\"\n"); }
       if (root.text.byteTools && module == root.types.graph.bytesModule) { std.print("#include \"runtime/bytes.c\"\n"); }
-      emitUnitInterface(state, addressOf(uses));
+      emitUnitInterface(state, addressOf(uses), records);
       if (root.text.jsonEncode) {
         const writers = jsonWriters(state, module, module);
         for (let i: usize = 0; i < writers.count; i++) {
@@ -4739,6 +4834,7 @@ fn writeSplitProject(root: Emitter, entry: usize): void {
       emitFunctions(state, 0);
       if (module == 1) { emitEntry(root, entry); }
     }
+    free(records);
     disposeLayoutScratch(uses);
   });
 }
@@ -5590,7 +5686,7 @@ fn assignFunctionOrdinals(types: TypeContext, module: usize, file: ParsedSource,
         if (syntax.kind == "function") {
           let ordinal = local;
           if (syntax.exported) { ordinal = exported; exported++; } else { local++; }
-          ptrWrite(ptrOffset(calls, entry.node), { ordinal: ordinal, lastUse: 0 });
+          ptrWrite(ptrOffset(calls, entry.node), { ordinal: ordinal, lastUse: 0, constructorUnit: 0 });
         }
         handle = entry.next;
       }
@@ -5604,7 +5700,7 @@ fn splitSymbols(types: TypeContext): Ptr<Ptr<Callable>> {
     let sample = nullPtr() as Ptr<Callable>;
     const symbols = calloc(types.graph.moduleCount, sizeOf(sample)) as Ptr<Ptr<Callable>>;
     if (ptrIsNull(symbols)) { exit(70); }
-    const example: Callable = { ordinal: 0, lastUse: 0 };
+    const example: Callable = { ordinal: 0, lastUse: 0, constructorUnit: 0 };
     for (let module: usize = 1; module <= types.graph.moduleCount; module++) {
       const file = moduleAt(types.graph, module).file;
       const slots = calloc(nodeCount(file), sizeOf(example)) as Ptr<Callable>;

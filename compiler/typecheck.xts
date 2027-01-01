@@ -4828,7 +4828,7 @@ fn writeCalls(types: TypeContext): void {
 
 // Layout order visits children before parents. Classify each record once, even
 // when many paths in a record's layout reach the same nested declaration.
-fn numericBooleanRecords(types: TypeContext): Ptr<u8> {
+export fn numericBooleanRecords(types: TypeContext): Ptr<u8> {
   unsafe(() => {
     const allowed = calloc(types.count, 1);
     if (ptrIsNull(allowed)) { exit(70); return allowed; }

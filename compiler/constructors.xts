@@ -1,0 +1,108 @@
+// A bounded, postorder list of constructors needed by one foreign call.
+// Every argument of a nested call is checked, even if its callee ignores it.
+import { TypeContext, factsAt, typeAt } from "./check_types.xts";
+import { ParsedSource, nodeAt, linkAt } from "./parser.xts";
+import { firstInterned, scalarValue } from "./type_ids.xts";
+
+type Constructors = { nodes: Ptr<usize>; capacity: usize; count: usize; remaining: usize; };
+type Context = { types: TypeContext; module: usize; file: ParsedSource; records: Ptr<u8>; };
+
+fn plain(context: Context, id: usize): boolean {
+  unsafe(() => {
+    if (id < firstInterned()) { return scalarValue(id) && id != 4; }
+    return ptrRead(ptrOffset(context.records, id - firstInterned())) != 0 && !typeAt(context.types, id).containsNullable;
+  });
+}
+
+fn consume(plan: Ptr<Constructors>): boolean {
+  unsafe(() => {
+    let result = ptrRead(plan);
+    if (result.remaining == 0) { return false; }
+    result.remaining--;
+    ptrWrite(plan, result);
+    return true;
+  });
+}
+
+fn value(context: Context, node: usize, plan: Ptr<Constructors>, depth: usize): boolean {
+  unsafe(() => {
+    if (!consume(plan)) { return false; }
+    const file = context.file;
+    const syntax = nodeAt(file, node).syntax;
+    const known = ptrRead(factsAt(context.types, context.module, node));
+    if (known.conversion != 0 || known.unwrap || !plain(context, known.annotation)) { return false; }
+    if (syntax.kind == "number" || syntax.kind == "boolean") { return true; }
+    if (syntax.kind == "identifier") {
+      return known.local != 0 && nodeAt(file, known.local - 1).syntax.kind == "parameter";
+    }
+    if (syntax.kind == "member") {
+      const base = nodeAt(file, syntax.base).syntax;
+      return known.field != 0 && (base.kind == "member" || base.kind == "identifier")
+      && value(context, syntax.base, plan, depth);
+    }
+    if (syntax.kind == "record") {
+      if (syntax.fields == 0) { return false; }
+      for (let cursor = syntax.fields; cursor != 0; cursor = linkAt(file, cursor).next) {
+        const field = nodeAt(file, linkAt(file, cursor).node).syntax;
+        if (field.kind != "field" || !value(context, field.value, plan, depth)) { return false; }
+      }
+      return true;
+    }
+    if (syntax.kind != "call" || known.intrinsic != 0 || known.target != context.module) { return false; }
+    for (let cursor = syntax.arguments; cursor != 0; cursor = linkAt(file, cursor).next) {
+      if (!value(context, linkAt(file, cursor).node, plan, depth)) { return false; }
+    }
+    return visit(context, known.declaration, plan, depth + 1);
+  });
+}
+
+export fn returnedValue(file: ParsedSource, node: usize): usize {
+  unsafe(() => {
+    const fnNode = nodeAt(file, node).syntax;
+    if (fnNode.kind != "function" || fnNode.body == 0) { return 0; }
+    const block = nodeAt(file, fnNode.body - 1).syntax;
+    if (block.kind != "block" || block.statements == 0) { return 0; }
+    const only = linkAt(file, block.statements);
+    const statement = nodeAt(file, only.node).syntax;
+    if (only.next != 0 || statement.kind != "return") { return 0; }
+    return statement.value;
+  });
+}
+
+fn visit(context: Context, node: usize, plan: Ptr<Constructors>, depth: usize): boolean {
+  unsafe(() => {
+    const file = context.file;
+    if (depth >= 4 || node >= file.ast.parser.nodes.length) { return false; }
+    const seen = ptrRead(plan);
+    for (let i: usize = 0; i < seen.count; i++) {
+      if (ptrRead(ptrOffset(seen.nodes, i)) == node) { return true; }
+    }
+    const syntax = nodeAt(file, node).syntax;
+    if (syntax.kind != "function" || syntax.asynchronous || syntax.typeParameters != 0 || syntax.returnType == 0
+    || ptrRead(factsAt(context.types, context.module, node)).annotation != 0) { return false; }
+    const id = ptrRead(factsAt(context.types, context.module, syntax.returnType - 1)).annotation;
+    if (id < firstInterned() || !plain(context, id)) { return false; }
+    const result = returnedValue(file, node);
+    if (result == 0) { return false; }
+    for (let cursor = syntax.parameters; cursor != 0; cursor = linkAt(file, cursor).next) {
+      const param = nodeAt(file, linkAt(file, cursor).node).syntax;
+      if (!consume(plan) || param.kind != "parameter" || param.optional ||
+      !plain(context, ptrRead(factsAt(context.types, context.module, param.typeNode)).annotation)) { return false; }
+    }
+    if (!value(context, result - 1, plan, depth)) { return false; }
+    let next = ptrRead(plan);
+    if (next.count == next.capacity) { return false; }
+    ptrWrite(ptrOffset(next.nodes, next.count), node);
+    next.count++;
+    ptrWrite(plan, next);
+    return true;
+  });
+}
+
+export fn constructors(types: TypeContext, module: usize, file: ParsedSource, node: usize, records: Ptr<u8>, nodes: Ptr<usize>, capacity: usize): usize {
+  unsafe(() => {
+    let plan: Constructors = { nodes: nodes, capacity: capacity, count: 0, remaining: 64 };
+    if (!visit({ types: types, module: module, file: file, records: records }, node, addressOf(plan), 0)) { return 0; }
+    return plan.count;
+  });
+}

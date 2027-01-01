@@ -1,0 +1,62 @@
+// Write both forms into distinct, poisoned buffers. Only the fill is timed.
+import { math, time } from "std";
+
+declare fn malloc(size: usize): Ptr<u8>;
+declare fn free(data: Ptr<u8>): void;
+declare fn memset(data: Ptr<u8>, value: i32, size: usize): Ptr<u8>;
+declare fn memcmp(a: Ptr<u8>, b: Ptr<u8>, size: usize): i32;
+
+fn fill(out: Ptr<math.Mat4>, step: u32, fields: boolean): usize {
+  unsafe(() => {
+    const start = time.monotonicNanos();
+    for (let i: u32 = 0; i < 16384; i++) {
+      const x = ((i % 128) * 8 + step) as f32;
+      const y = ((i / 128) * 8) as f32;
+      if (fields) {
+        const m: math.Mat4 = {
+          c0: { x: 2, y: 0, z: 0, w: 0 }, c1: { x: 0, y: 2, z: 0, w: 0 },
+          c2: { x: 0, y: 0, z: 1, w: 0 }, c3: { x: x, y: y, z: 0.25, w: 1 }
+        };
+        ptrWrite(ptrOffset(out, i as usize), m);
+      } else {
+        let m = math.scaling(math.vec3(2, 2, 1));
+        m.c3 = math.vec4(x, y, 0.25, 1);
+        ptrWrite(ptrOffset(out, i as usize), m);
+      }
+    }
+    return time.monotonicNanos() - start;
+  });
+}
+
+fn main(): i32 {
+  unsafe(() => {
+    const matrix = math.identity4();
+    if (sizeOf(matrix) != 64) { return 1; }
+    const bytes = sizeOf(matrix) * 16384;
+    const a = malloc(bytes);
+    const b = malloc(bytes);
+    let status: i32 = 0;
+    if (ptrIsNull(a) || ptrIsNull(b)) { status = 2; }
+    for (let i: u32 = 0; i < 132 && status == 0; i++) {
+      memset(a, 255, bytes);
+      memset(b, 127, bytes);
+      let calls: usize;
+      let fields: usize;
+      if (i % 2 == 0) {
+        calls = fill(a as Ptr<math.Mat4>, i, false);
+        fields = fill(b as Ptr<math.Mat4>, i, true);
+      } else {
+        fields = fill(b as Ptr<math.Mat4>, i, true);
+        calls = fill(a as Ptr<math.Mat4>, i, false);
+      }
+      if (memcmp(a, b, bytes) != 0) { status = 3; }
+      if (i >= 12) {
+        std.println(calls);
+        std.println(fields);
+      }
+    }
+    free(a);
+    free(b);
+    return status;
+  });
+}
