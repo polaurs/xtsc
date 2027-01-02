@@ -2,7 +2,7 @@
 
 更新于 2027-01-02。XTS 是面向系统编程的静态 TypeScript 方言。自举宿主包括 macOS arm64 和 Windows x64。两个宿主都可以从固定 Rust seed 离线恢复，也可以从同平台已验证的 stage2 自编。正式发布流程仍待切换。
 
-[Windows x64 v120 候选包](../bootstrap/README.md#windows-v120) 支持[只读原生指针与不透明地址](spec.md#只读原生指针)、[复用可变局部字符串的存储](spec.md#可变局部字符串)、[从原生导入生成 C/C++ 头文件](spec.md#原生导入头文件)、[复合赋值、条件表达式、十六进制和二进制整数](spec.md#复合赋值条件表达式和整数进制)、静态多行字符串、[分模块 EXE 复用和外部 C 对象缓存](packages.md#xframe-和原生链接)、[整数和字符串 `switch`](spec.md#整数和字符串-switch)、[同步原生字符串借用](spec.md#原生字符串参数借用)、[记录数组、只读表、模块常量和长度推导](spec.md#模块常量与定长数组)、[字符串按内容比较](spec.md#22-数值和字符串)，原生导入的符号与签名在类型检查阶段验证。继续支持[本地依赖包](packages.md)和[跨模块构造优化](graphics.md#跨模块构造成本)。已验证 stage2 与 stage3 产物一致、诊断及格式化、原生 `.exe`、`.obj`、`.dll` 和 C 头文件导出。文件、进程、时钟、异步任务、TCP、UDP 和 HTTP 的本机示例由 [Windows 验收脚本](../bootstrap/verify_windows.py)覆盖。下文的 Darwin 缓存、POSIX 接口和 macOS 验收记录仍限于原宿主。
+[Windows x64 v121 候选包](../bootstrap/README.md#windows-v121) 支持[原生函数直接返回字符串](spec.md#原生字符串返回)、[只读原生指针与不透明地址](spec.md#只读原生指针)、[复用可变局部字符串的存储](spec.md#可变局部字符串)、[从原生导入生成 C/C++ 头文件](spec.md#原生导入头文件)、[复合赋值、条件表达式、十六进制和二进制整数](spec.md#复合赋值条件表达式和整数进制)、静态多行字符串、[分模块 EXE 复用和外部 C 对象缓存](packages.md#xframe-和原生链接)、[整数和字符串 `switch`](spec.md#整数和字符串-switch)、[同步原生字符串借用](spec.md#原生字符串参数借用)、[记录数组、只读表、模块常量和长度推导](spec.md#模块常量与定长数组)、[字符串按内容比较](spec.md#22-数值和字符串)，原生导入的符号与签名在类型检查阶段验证。继续支持[本地依赖包](packages.md)和[跨模块构造优化](graphics.md#跨模块构造成本)。已验证 stage2 与 stage3 产物一致、诊断及格式化、原生 `.exe`、`.obj`、`.dll` 和 C 头文件导出。文件、进程、时钟、异步任务、TCP、UDP 和 HTTP 的本机示例由 [Windows 验收脚本](../bootstrap/verify_windows.py)覆盖。下文的 Darwin 缓存、POSIX 接口和 macOS 验收记录仍限于原宿主。
 
 devbox-k3s 的 Linux x86_64 验证以 v95-r1 为引导输入。Linux 自编两代产物一致，通过常驻检查、格式化、无动态分配样例、ELF 共享库、单工作线程 TCP 读等待和 HTTP 服务回环。当前使用整程序构建。 [Linux 构建与验收](../bootstrap/linux/README.md)
 
@@ -84,7 +84,9 @@ devbox-k3s 的 Linux x86_64 验证以 v95-r1 为引导输入。Linux 自编两�
 
 ## 当前自举包和复现
 
-Windows x64 本地候选包为 **`dist/xtsc-windows-x64-v120.zip`**。解压后使用 `stage2/xtsc.exe`。固定 seed 和 v119 的 stage2 分别从 232 项构建输入引导，源码摘要以 `b717043e479a` 开头。四份编译器的 SHA-256 均以 `7682ab53c1bb` 开头，生成的 C、头文件和正反例诊断一致。整程序与分模块各构建 97 个示例并核对 53 个运行输出，全部分模块 PE 通过无缓存、冷缓存、热缓存逐字节对照。解压到带中文和空格的目录后，仅使用系统 PATH 和随包的编译工具链，验证锁定包、只读指针、可变文本、表达式、原生借用和生成头的 C 宿主。[复现步骤](../bootstrap/README.md#windows-v120) · [验收记录](../bootstrap/results/2027-01-02-windows-x64-v120.json)
+Windows x64 本地候选包为 **`dist/xtsc-windows-x64-v121.zip`**。解压后使用 `stage2/xtsc.exe`。固定 seed 和 v120 的 stage2 分别从 234 项构建输入引导，源码摘要以 `f5897306ade8` 开头。四份编译器的 SHA-256 均以 `6d124d35bd09` 开头，生成的 C、头文件和正反例诊断一致。整程序与分模块各构建 97 个示例并核对 53 个运行输出，全部分模块 PE 通过无缓存、冷缓存、热缓存逐字节对照。解压到带中文和空格的目录后，仅使用系统 PATH 和随包的编译工具链，验证锁定包、只读指针、可变文本、原生借用和原生结果复制。[复现步骤](../bootstrap/README.md#windows-v121) · [验收记录](../bootstrap/results/2027-01-02-windows-x64-v121.json)
+
+**v121 原生字符串返回。** [示例](../examples/native-return/main.xts)用 `copy string` 声明原生返回值。XTS 复制宿主视图，短期使用且不超过 64 个 UTF-16 码元的结果可以直接放在局部槽中。[专项](../bootstrap/verify_native_return.py)覆盖两次调用复用同一地址、空串、内嵌零、65 码元、提前返回、闭包跨挂起和回收。XMediaBar 0.1.16-beta 和 XFrame 0.2.2-dev 的[隔离迁移](reviews/xmediabar-language/README.md#v121-开发观察)通过原生 DLL、交互和截图对照。
 
 **v120 只读原生指针。** [像素示例](../examples/readonly-pointer.xts)演示 `ReadonlyPtr<u8>` 如何观察原持有者更新。`Ptr<void>` 和 `ReadonlyPtr<void>` 可以传递不透明地址。C11、C++20 和 DLL 验收覆盖逐层限定、偏移、签名冲突和改动后的缓存。像素循环只改参数限定时，整程序和分模块各自得到相同的 EXE。XMediaBar 迁移前后，Release EXE 的机器指令段也逐字节相同。
 
@@ -151,9 +153,9 @@ XMediaBar 29 个源文件保持原样。依赖副本改动三处声明后，静�
 
 此前 v116 的整程序和分模块各构建 94 个示例并核对 50 个运行输出。分模块的无缓存、冷缓存、热缓存 PE 全部逐字节一致。两代均通过整数、字符串和判别联合分派、记录数组、静态表、可空值、模块常量、原生导入、字符串比较、XTS 与原生参数借用、异步生命周期、`--no-alloc` 和 `--no-gc` 回归。Rust 117 项、Python 40 项和 Node 117 项通过，另有 2 项 macOS 专项跳过。Win32 使用隐藏测试窗口和程序投递的消息，D3D11 在硬件和 WARP 上分别核对 6 帧，XFrame 独立消费项目通过 12 次验证。v114 的两个阶段还在整程序和分模块模式下实测了[隐藏窗口槽位](../bootstrap/verify_window_slots.py)，覆盖第 5 个窗口打开失败、9 个窗口全部打开、画布休眠释放、重建重绘和逆序关闭。
 
-Windows 当前用户的全局 `xtsc` 已更新到 v120。PATH 命令和验收版 stage2 的摘要一致，v119 目录保留。锁定包输出 `42`，只读指针输出 `128` 和 `255`，原生借用输出 `48890`。使用全局命令无缓存检查 XMediaBar 的 34 个源码文件和 1 个测试，以及 XFrame 的 8 个源码文件、8 个测试和 3 个示例，均无诊断。28 个应用文件导入 `xframe/graphics`。真实应用头文件仍包含 20 个声明和 10 个借用参数。窗口和图像对照使用独立副本。
+Windows 当前用户的全局 `xtsc` 已更新到 v121。PATH 命令和验收版 stage2 的摘要一致，v120 目录保留。锁定包输出 `42`，原生结果示例输出 `Tab 1`、`Tab 2`，只读指针输出 `128` 和 `255`，原生借用输出 `48890`。使用全局命令无缓存检查 XMediaBar 的 34 个源码文件和 1 个测试，以及 XFrame 的 8 个源码文件、8 个测试和 3 个示例，均无诊断。28 个应用文件导入 `xframe/graphics`。真实应用头文件仍包含 20 个声明和 10 个借用参数。窗口和图像对照使用独立副本。
 
-v120 通过 39 组原生回归、117 项 Rust 测试、41 项 Python 测试及 120 项编辑器 Node 测试，另跳过 2 项 macOS 专项。VS Code 1.151.1 的隔离配置使用 0.1.96 VSIX 和全局编译器，确认 `ptrWrite` 诊断定位在只读指针实参。改回读取后诊断清除，`ptrOffset` 的类型提示仍为 `ReadonlyPtr<u8>`。
+v121 通过 40 组原生回归、117 项 Rust 测试、41 项 Python 测试及 121 项编辑器 Node 测试，另跳过 2 项 macOS 专项。VS Code 1.151.1 的隔离配置使用 0.1.97 VSIX 和全局编译器，确认成员补全保留 `copy string`、变量推导为 `string`、分配报告使用局部槽，并验证错误类型的诊断与格式化。
 
 v118 在 VS Code 1.151.1 的隔离配置中验证了 0.1.95 扩展。使用全局编译器检查跨模块的同名链接冲突，第二个链接名带有第一处声明的位置，修复后诊断清除。保留 v117 多行常量定义跳转、条件类型提示、复合赋值格式化和诊断去重检查。通过 119 项编辑器测试、117 项 Rust 测试和 40 项 Python 测试，另跳过 2 项 macOS 专项。
 

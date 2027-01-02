@@ -2,12 +2,14 @@
 
 Windows x64 自举编译器从 v111.1 开始支持本地 XTS 包。应用保存 `xts.json` 和可选的 `xts.lock`，编译时直接使用依赖目录里的源码。可以把库放在应用旁边，也可以放在应用的 `vendor/` 下。当前不需要包服务器或全局安装目录。
 
+[GitHub 包提案](adr/0011-github-packages.md)讨论按提交锁定、SHA-256 校验、用户级共享存储及同一程序内多个版本。Windows v121 仍只接受本页的本地依赖声明。
+
 ## 先跑一个例子
 
 在 xtsc 仓库根目录打开 PowerShell。下面的例子也随便携包分发，解压后可在包的 `sources` 目录执行，把第一行的路径换成 `..\stage2\xtsc.exe`。
 
 ```powershell
-$xtsc = (Resolve-Path .\dist\xtsc-windows-x64-v116\stage2\xtsc.exe).Path
+$xtsc = (Resolve-Path .\dist\xtsc-windows-x64-v121\stage2\xtsc.exe).Path
 & $xtsc deps examples/packages/demo/main.xts
 & $xtsc run examples/packages/demo/main.xts --locked --release --incremental --no-alloc
 ```

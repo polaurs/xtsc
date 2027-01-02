@@ -73,7 +73,7 @@ py -3 bootstrap/verify_windows.py --bundle dist/xtsc-windows-x64
 py -3 bootstrap/verify_check_server.py --bundle dist/xtsc-windows-x64
 ```
 
-To install the verified build for your user, run `py -3 bootstrap/install.py --bundle dist/xtsc-windows-x64`. It creates a versioned copy and a command symlink at `$HOME\.local\bin\xtsc.exe`. The account needs permission to create symbolic links. The installer leaves PATH unchanged. Windows v120 pairs with [VS Code extension 0.1.96](editors/vscode/README.md).
+To install the verified build for your user, run `py -3 bootstrap/install.py --bundle dist/xtsc-windows-x64`. It creates a versioned copy and a command symlink at `$HOME\.local\bin\xtsc.exe`. The account needs permission to create symbolic links. The installer leaves PATH unchanged. Windows v121 pairs with [VS Code extension 0.1.97](editors/vscode/README.md).
 
 On [Windows v116.2-r1](bootstrap/README.md#windows-v1162), use `--incremental --cache-dir .xts-cache` to reuse XTS module objects, C objects from packages and `--link`, and the last matching executable. The compiler still preprocesses C inputs every time. With the bundled toolchain, it can skip linking after verifying the ordered inputs and library contents. It leaves an identical executable in place and repairs a missing or modified one. Use `--verbose` to inspect hits and `--no-cache` for a clean comparison.
 
@@ -98,6 +98,21 @@ On Windows x64 with the v108 compiler, run the [D3D11 triangle](docs/graphics.md
 ```
 
 The Windows compiler defaults to whole-program compilation. Use `--incremental` to compile executables and DLLs by module. Add `--cache-dir` to reuse unchanged modules. The [portable Windows build](bootstrap/README.md#windows-分模块构建) links cached executables directly with LLD when the bundled toolchain matches and there are no extra link inputs. The compiler looks for Clang in the order `--cc`, `XTSC_CC`, bundled LLVM-MinGW, then `PATH`. The portable build needs no system-wide Clang installation. See [Windows bootstrap and runtime coverage](bootstrap/README.md#windows-x64) for details.
+
+### Native string results
+
+[Windows v121](bootstrap/README.md#windows-v121) accepts
+`declare fn caption(index: i32): copy string from "sample_caption"`.
+Inside `unsafe` the call yields a normal XTS `string`. The host returns an
+`xts_string` view by value and keeps it readable through the immediate copy.
+The host retains ownership. [Lifetime rules](docs/spec.md#原生字符串返回)
+
+```powershell
+xtsc run examples/native-return/main.xts --release --link examples/native-return/host.c
+```
+
+[Two saved values](examples/native-return/main.xts) print `Tab 1` and `Tab 2`
+even though the [host](examples/native-return/host.c) reuses one buffer.
 
 ### Read-only native pointers
 

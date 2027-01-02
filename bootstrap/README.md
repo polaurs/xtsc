@@ -48,6 +48,39 @@ $env:XTSC_TEST_CHECK_SERVER = (Resolve-Path .\target\debug\xtsc.exe).Path
 npm test --prefix editors/vscode
 ```
 
+### Windows v121
+
+[验收记录](results/2027-01-02-windows-x64-v121.json) · [原生字符串返回](../docs/spec.md#原生字符串返回) · [XMediaBar 与性能](../docs/reviews/xmediabar-language/README.md#v121-开发观察)
+
+使用两个未占用的输出目录。固定种子与 v120 的 stage2 分别从 234 项输入自举。比对两份 `report.json` 中的源码、运行库和工具链摘要，以及两路 stage2、stage3 的编译器、C、头文件和正反例诊断。
+
+```powershell
+$archive = (Resolve-Path target/llvm-mingw-20261202-ucrt-x86_64.zip).Path
+$previous = (Resolve-Path dist/xtsc-windows-x64-v120).Path
+py -3 -B bootstrap/self_host.py --llvm-mingw $archive --output dist/xtsc-windows-x64-v121
+py -3 -B bootstrap/self_host.py --from-stage $previous --output target/self-host/windows-v121-prev
+$bundle = (Resolve-Path dist/xtsc-windows-x64-v121).Path
+$env:Path = "$bundle\toolchain\bin;$env:Path"
+$env:XTSC_TEST_BUNDLE = $bundle
+$env:XTSC_TEST_CHECK_SERVER = "$bundle\stage2\xtsc.exe"
+py -3 -B -X utf8 bootstrap/verify_native_return.py --bundle $bundle --sanitize
+py -3 -B -X utf8 bootstrap/verify_native_borrow.py --bundle $bundle --sanitize
+py -3 -B -X utf8 bootstrap/verify_mutable_text.py --bundle $bundle --sanitize
+py -3 -B -X utf8 bootstrap/verify_windows.py --bundle $bundle
+py -3 -B -X utf8 bootstrap/verify_windows.py --bundle $bundle --compare-cache
+node docs/reviews/xmediabar-language/check.mjs "$bundle\stage2\xtsc.exe" ffi-header ffi-check ffi-borrow ffi-string-copy
+py -3 -B -X utf8 bench/native_return.py --baseline $previous --bundle $bundle --runs 20 --output target/native-return.json
+```
+
+如果旁边有已构建的 XMediaBar 0.1.16-beta 和 XFrame 0.2.2-dev，还可复测[应用编译开销](../docs/reviews/xmediabar-language/README.md#应用编译开销)。
+
+```powershell
+$app = (Resolve-Path ../xmediabar).Path
+py -3 -B -X utf8 bench/xmediabar_build.py --baseline $previous --bundle $bundle --app $app --runs 12 --imports --per-compiler --output target/app-perf.json
+```
+
+[返回值专项](verify_native_return.py)从生成头分别构建 C11 和 C++20 宿主，执行整程序、分模块和 ASan/UBSan 验收。宿主每次复用文本地址。测试覆盖求值顺序、参数别名、无效视图、丢弃值、局部快照、跨模块缓存变更、长期保存及跨挂起回收。应用层复验在隔离的 XMediaBar 和 XFrame 副本内完成。其余专项见验收记录的 `nativeSuites` 和 `sanitizeFlag`。
+
 ### Windows v120
 
 [验收记录](results/2027-01-02-windows-x64-v120.json) · [像素示例](../examples/readonly-pointer.xts) · [指针规则](../docs/spec.md#只读原生指针) · [下游迁移](../docs/reviews/xmediabar-language/README.md#v120-开发观察)
@@ -528,10 +561,10 @@ py -3 -B bench/string_equality.py --bundle $bundle --runs 40
 
 ### Windows 全局安装
 
-验收通过后，在新的 PowerShell 会话中从仓库根目录更新当前用户的全局命令。使用本轮验收目录，确保 `$HOME\.local\bin` 已在 PATH 中。安装器在替换链接前用新编译器检查随包提供的本地包示例及锁文件。本地包示例应输出 `42`，字符串示例应依次输出 `true`、`true`、`false`，模块常量示例应依次输出 `Views`、`9`、`42`，记录数组示例应依次输出 `3`、`true`，原生字符串借用示例应输出 `48890`。
+验收通过后，在新的 PowerShell 会话中从仓库根目录更新当前用户的全局命令。使用本轮验收目录，确保 `$HOME\.local\bin` 已在 PATH 中。安装器在替换链接前用新编译器检查随包提供的本地包示例及锁文件。本地包示例应输出 `42`，字符串示例应依次输出 `true`、`true`、`false`，模块常量示例应依次输出 `Views`、`9`、`42`，记录数组示例应依次输出 `3`、`true`，原生字符串借用示例应输出 `48890`，原生字符串返回示例应输出 `Tab 1` 和 `Tab 2`。
 
 ```powershell
-$bundle = (Resolve-Path .\dist\xtsc-windows-x64-v120).Path
+$bundle = (Resolve-Path .\dist\xtsc-windows-x64-v121).Path
 py -3 -B bootstrap/install.py --bundle $bundle
 if ($LASTEXITCODE -ne 0) { throw "xtsc installation failed" }
 $command = (Get-Command xtsc -ErrorAction Stop).Source
@@ -543,6 +576,7 @@ xtsc run examples/string-equality.xts --release --incremental --no-alloc
 xtsc run examples/module-constants.xts --release --incremental --no-alloc
 xtsc run examples/record-arrays.xts --release --incremental --no-alloc
 xtsc run examples/native-borrow/main.xts --release --incremental --link examples/native-borrow/reader.c
+xtsc run examples/native-return/main.xts --release --incremental --link examples/native-return/host.c
 xtsc run examples/mutable-text.xts --release --incremental --no-alloc --metrics
 xtsc run examples/readonly-pointer.xts --release --incremental --no-alloc --metrics
 ```

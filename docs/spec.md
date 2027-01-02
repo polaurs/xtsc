@@ -1151,6 +1151,8 @@ std.println(saved);                        // [Track 3/Track 3]
 
 上例的 `saved` 保留旧值，当前分析会保守地让整个 `label` 使用托管存储。若仅同步读取长度、比较、拼接、输出或传给已证明借用的函数，可在局部持有结果。返回该变量、保存别名、取地址、捕获或交给可能保留实参的原生函数都会阻止复用。参数、字段、数组元素和异步恢复帧沿用各自的存储规则。使用 `--explain-alloc --json` 查看 `string-join` 的 `storage`。当分析找到阻止复用的引用时，`unprovenUse` 会给出位置。
 
+从 Windows v121 起，`let caption = family` 可以借用同一作用域中寿命足够的不可变字符串，前提是 `caption` 没有独立的动态结果槽且没有逃逸。对已有独立槽的两个可变局部字符串，直接赋值 `sub = text` 可以把内容复制到接收方的槽中。此时 `--explain-alloc` 显示 `string-snapshot`。接收方必须能独立证明局部使用，不能借助这次赋值循环推导安全性。保存旧值的 `const` 别名、分支表达式中的跨槽引用以及真实逃逸仍沿用保守处理。
+
 写入先按原有顺序求出所有操作数。右侧可以多次引用旧值，或选择直接保留它。局部槽内联容纳 64 个 UTF-16 码元，超出容量时使用作用域存储。写入新的拼接结果前，若旧块容量合适且没有操作数读取它，可以复用这块存储。其余情况在新结果就绪后再释放旧块。作用域正常结束、跳出循环或提前返回都会清理局部槽。同步 HTTP 请求区中的数据仍按请求区的寿命释放。
 
 在[可运行示例](../examples/mutable-text.xts)中，`--explain-alloc` 报告两次 `string-join -> local (conditional)`。`conditional` 描述这种存储策略在超过容量时的行为。单独运行 `--no-alloc --check` 会进一步检查入口可达的长度上界，本例的两次拼接都能证明放得下。
@@ -1259,7 +1261,7 @@ macOS 的分模块工具链探测可同时获取 Clang 选出的编译命令和 
 
 当前纵切已实现 `addressOf`、`ptrRead`、`ptrWrite`、`ptrReadVolatile`、`ptrWriteVolatile`、`ptrOffset`、`ptrIsNull` 和保守受限的 `asm("nop")`。取地址、读写、偏移、`asm` 和所有 extern 调用都要求 `unsafe` 块。`ptrIsNull` 可直接判空。`addressOf` 只接受可变局部变量或可变数组元素，`Ptr<T>` 支持布尔、数值、固定宽度整数和固定布局 `string`。`ptrOffset` 通过 `uintptr_t` 计算元素字节偏移，并在乘法或地址加法溢出时 trap。当前 `asm` 只接受空模板、`nop` 或 `nop;`，其他模板会被拒绝，直到输入输出约束和完整 clobber 模型落地。指针寿命、空值、对齐和 provenance 在 unsafe 边界内由调用方负责。
 
-自举编译器在类型检查时验证生效的每条 `declare fn` 原生导入，包括没有调用点的声明。`when` 未选中的分支除外。`--check`、常驻检查和生成 C 使用相同的原生符号与签名规则。链接名须匹配 `[A-Za-z_][A-Za-z_0-9]*`，且不能是 `main`，否则报 `invalid_c_extern_symbol`。`declare fn read(): string;` 报 `unsupported_c_extern`。可以传入 `string`，或用 `declare fn read(out: Ptr<string>): void;` 接收由原生端提供的视图，调用方须保证底层 UTF-16 存储在读取期间有效。普通 C 函数仍可能保留参数，编译器不会自动推断其借用保证。检查不验证外部库是否提供该符号。[原生导入测试](../bootstrap/verify_native_imports.py)
+自举编译器在类型检查时验证生效的每条 `declare fn` 原生导入，包括没有调用点的声明。`when` 未选中的分支除外。`--check`、常驻检查和生成 C 使用相同的原生符号与签名规则。链接名须匹配 `[A-Za-z_][A-Za-z_0-9]*`，且不能是 `main`，否则报 `invalid_c_extern_symbol`。`declare fn read(): string;` 报 `unsupported_c_extern`。在 Windows v121 可用 [`copy string`](#原生字符串返回) 获得独立结果。可以传入 `string`，或用 `declare fn read(out: Ptr<string>): void;` 接收由原生端提供的视图，调用方须保证底层 UTF-16 存储在读取期间有效。普通 C 函数仍可能保留参数，编译器不会自动推断其借用保证。检查不验证外部库是否提供该符号。[原生导入测试](../bootstrap/verify_native_imports.py)
 
 macOS 动态库输出已实现 `--emit=dylib`。内部函数采用静态链接并在生成目标中隐藏，显式导出函数保留默认可见性，生成头文件描述 C ABI。集成测试用独立 C 进程的 `dlopen` 和 `dlsym` 加载并调用该库。从 XTS 程序主动加载动态库、静态归档 `.a`、`.node` 适配和库缺失/符号缺失诊断尚未进入当前纵切。
 - C ABI 支持固定宽度标量、指针加长度、状态码、输出参数和约定的释放函数。调用声明应来自 C 头文件或经确认的显式签名。跨边界的缓冲区声明所有权与保留期限。C 调用方保证传入指针指向足够大、正确对齐且在调用期间有效的存储，并保证 `MutSlice<T>` 的存储在调用期间由该参数独占访问。当前导出入口已校验 `Slice<T>`、`MutSlice<T>` 和 `string` 的非空存储、长度乘法范围和指针对齐；同步借用的指针限本次调用使用。需要跨调用保留时通过独立分配或句柄交接。
@@ -1314,15 +1316,40 @@ export fn label(text: string): usize {
 }
 ```
 
-标注由原生实现负责兑现。原生代码只能在调用期间读取这段 UTF-16 数据。长度按码元计算，文本可以包含零码元。返回前必须结束读取，禁止写入、保存地址、安排延迟读取，或通过返回值、出参等路径泄露别名。需要缓存时先复制内容。误标可能导致悬空引用。编译器无法检查 C 实现。
+标注由原生实现负责兑现。原生代码只能在调用期间读取这段 UTF-16 数据。长度按码元计算，文本可以包含零码元。返回前必须结束读取，禁止写入、保存地址、安排延迟读取，或通过出参等路径泄露别名。仅在返回类型为 `copy string` 时，原生实现可以返回本次借入的有效视图供 XTS 立即复制。需要缓存时先复制内容。误标可能导致悬空引用。编译器无法检查 C 实现。
 
 `borrow` 按参数生效。未标记的原生参数保持保守处理。可选参数、可空字符串、指针和其他类型不能标记。普通 XTS 实现的参数由编译器分析，不能手工标记。`borrow` 仍可用作标识符，例如 `declare fn read(borrow: string): usize;` 的参数名是 `borrow`，没有借用承诺。
 
 同步包装可以用不可变别名和括号转发。`unsafe` 块只放行简单的直接原生转发，参数可取自变量、字段或字面量。嵌套调用、指针操作、捕获、写入外部对象、跨异步挂起或传给可能保留数据的函数都会限制推导。同一值另有保留用途时继续使用原有存储。合格的短期拼接结果最多内联 64 个 UTF-16 码元，更长的文本可能分配临时存储，随局部作用域释放。
 
-原生调用仍需 `unsafe`。`--explain-alloc` 的 `string-borrow/borrowed` 描述参数传递，`native-call/unknown` 描述原生实现。标注不保证零分配、无副作用或可重入，`--no-alloc` 与 `--no-gc` 的检查保持不变。原生返回托管 `string` 仍被拒绝，`Ptr<string>` 输出视图的寿命需单独管理。
+原生调用仍需 `unsafe`。`--explain-alloc` 的 `string-borrow/borrowed` 描述参数传递，`native-call/unknown` 描述原生实现。标注不保证零分配、无副作用或可重入，`--no-alloc` 与 `--no-gc` 的检查保持不变。`Ptr<string>` 输出视图的寿命需单独管理。
 
 `--emit=decl` 为导出的 XTS 实现生成原生声明时，给已证明同步借用的字符串参数写入 `borrow`。声明应与对应的原生产物一起更新。标注不参与重载区分，不改变 C 导出头、链接符号或调用约定。参见[可运行示例](../examples/native-borrow/main.xts)和[跨模块、目标文件回链及分配验收](../bootstrap/verify_native_borrow.py)。
+
+### 原生字符串返回
+
+Windows x64 v121 支持在同步 `declare fn` 的结果位置写 `copy string`。调用仍需 `unsafe`。`copy` 是上下文修饰符，调用表达式的类型是普通 `string`，参数或类型仍可命名为 `copy`。
+
+```xts
+declare fn caption(index: i32): copy string from "sample_caption";
+
+fn label(index: i32): string {
+  unsafe(() => { return caption(index); });
+}
+```
+
+```powershell
+xtsc run examples/native-return/main.xts --release --link examples/native-return/host.c
+```
+
+[示例宿主](../examples/native-return/host.c)连续两次返回同一静态数组。[调用方](../examples/native-return/main.xts)先保存两个结果再依次输出 `Tab 1` 和 `Tab 2`。
+
+- **C ABI。** 函数按值返回 `xts_string`。`data` 指向连续的 UTF-16 码元，`len` 按码元计。保留内嵌零和代理对，无需尾零。零长度规范化为空串，可传空指针。非空且指针为空、未对齐、长度乘法或地址范围溢出时，在调用行触发运行时错误。任意非空指针的有效性、实际容量与线程同步仍由宿主保证。
+- **寿命。** 原生调用返回后，XTS 在下一次表达式求值和实参清理前完成复制。宿主缓冲区至少保持可读且不变到复制结束。静态常量、当前线程下次调用前有效的暂存区和本次借入的输入视图均可使用。禁止返回原生栈上的数组或已析构对象的数据。XTS 不会释放、接管或长期保留原地址。每次返回都需单独释放的缓冲区需要宿主适配器管理。
+- **存储。** 已证明在本地消费的结果最多内联 64 个 UTF-16 码元，超过时按作用域释放。包装函数可转发调用方的结果槽。返回给长寿命对象、捕获、跨挂起等路径沿用托管存储和既有生命周期限制。没有把原生地址放进协程帧。`--explain-alloc --json` 分开报告 `native-call` 与 `native-string-copy`。即使实测 XTS 堆分配为零，外部实现仍然未知，`--no-alloc` 和 `--no-gc` 继续拒绝这类调用。
+- **边界。** `copy` 用在非字符串结果上报 `invalid_native_copy`。未标注的原生 `string` 返回仍报 `unsupported_c_extern`。此规则只扩展同步原生导入，未开放从 XTS 向 C 导出托管字符串、复合类型内嵌字符串返回或原生异步返回。从 `Ptr<string>` 出参迁移时必须同步更新宿主定义和调用方，建议更换链接名以免绑定旧二进制。
+
+[双阶段回归](../bootstrap/verify_native_return.py) · [生命周期与性能](adr/0009-static-ownership-and-string-returns.md#v121-原生结果与局部快照)
 
 ### 原生导入头文件
 
@@ -1353,7 +1380,7 @@ size_t read_len(xts_string text) {
 - **按链接名选择宿主接口。** 有 `from` 时使用字符串指定的名字，省略时使用函数名。可选的 `--import-prefix` 接受一个区分大小写的 ASCII 标识符前缀。前缀决定写入的原型及其依赖布局，参与缓存键。它不改变原生链接和整图诊断。没有匹配时生成空接口。
 - **同一链接名只输出一次。** 参数的名称取第一处，类型、顺序、数量和返回类型必须一致。任一别名对某个参数标注 `borrow`，宿主原型的对应位置就会显示 `/* borrow */`。调用方仍按各自声明独立分析。冲突时，检查、生成 C 和两种构建方式都报告 `conflicting_c_extern`。诊断指向后一处链接名，JSON 的 `symbol` 与 `previous` 提供符号和前一处位置。
 - **宿主使用平台默认的 C 调用约定。** 类型布局与导出头一致。C++ 定义应显式放在 `extern "C"` 中，避免不匹配的定义成为重载。包含前可定义 `XTSC_IMPORT_API` 为 DLL 可见性修饰符，定义 `XTSC_IMPORT_NOEXCEPT` 为 C++ 声明添加 `noexcept`。异常不得穿过 XTS 边界。参数名带 `p_` 前缀。重复包含导入头、与导出头共同包含都支持。
-- **字符串采用 UTF-16 视图。** `xts_string` 的字段为 `const uint16_t *data` 与 `size_t len`，长度以 UTF-16 码元计，允许内嵌零，不能依赖结尾的零。遵守[借用规则](#原生字符串参数借用)。`Ptr<string>` 写回的视图需由宿主管理寿命，仍拒绝从原生函数直接返回托管 `string`。`Ptr<u8>` 固定生成 `uint8_t *`。需要 `const` 或 `void *` 时，按[指针规则](#只读原生指针)显式声明。系统库保留自己的头文件，混合项目可按宿主前缀生成。与 C/C++ 关键字或常见头文件类型冲突的选中名字会报 `reserved_import_name`。
+- **字符串采用 UTF-16 视图。** `xts_string` 的字段为 `const uint16_t *data` 与 `size_t len`，长度以 UTF-16 码元计，允许内嵌零，不能依赖结尾的零。遵守[借用规则](#原生字符串参数借用)。`Ptr<string>` 写回的视图需由宿主管理寿命。[`copy string`](#原生字符串返回) 的返回原型标明由 XTS 立即复制的约定。`Ptr<u8>` 固定生成 `uint8_t *`。需要 `const` 或 `void *` 时，按[指针规则](#只读原生指针)显式声明。系统库保留自己的头文件，混合项目可按宿主前缀生成。与 C/C++ 关键字或常见头文件类型冲突的选中名字会报 `reserved_import_name`。
 
 [跨语言回归](../bootstrap/verify_import_header.py) · [Windows 宿主实测](reviews/xmediabar-language/README.md#v118-开发观察)
 

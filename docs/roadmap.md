@@ -1,6 +1,6 @@
 # XTS 路线图
 
-更新于 2027-01-02。当前基线为 [macOS arm64 v104-r1 和 Windows x64 v120](status.md#当前自举包和复现)。以下排期以原生 XTS 为主，轻量 FaaS 待设计评审，TypeScript 迁移继续暂缓。
+更新于 2027-01-02。当前基线为 [macOS arm64 v104-r1 和 Windows x64 v121](status.md#当前自举包和复现)。以下排期以原生 XTS 为主，轻量 FaaS 待设计评审，TypeScript 迁移继续暂缓。
 
 ## 优先级与依赖
 
@@ -24,11 +24,15 @@
 
 **Windows v120 已支持[只读原生指针和不透明地址](spec.md#只读原生指针)。** [C11、C++20 和 DLL 验收](../bootstrap/verify_readonly_pointer.py)覆盖只读参数和返回、偏移、嵌套限定及签名变更。XMediaBar 和 XFrame 的[隔离迁移](reviews/xmediabar-language/README.md#v120-开发观察)保留了 C++ 像素接口的 `const`，修正了一处图层测试声明。普通指针与只读指针读取 16,777,216 个像素的两份程序在相同构建模式下生成相同的 PE。[验收记录](../bootstrap/results/2027-01-02-windows-x64-v120.json)
 
-**下一步建议评审原生文本返回。** 以 XMediaBar 的 `xmb_text`、空字符串和内嵌零码元为最小用例。先对照已有 `Ptr<string>` 出参，区分调用期间可读、下次宿主调用前可读和需释放的缓冲区。明确多次调用、异步挂起和退出路径的行为，再决定哪些情况能省去手写出参。
+**Windows v121 已支持[原生字符串返回](spec.md#原生字符串返回)。** `declare fn caption(): copy string` 在返回时将宿主的 UTF-16 视图复制为 XTS 字符串。未标注的原生 `string` 返回仍被拒绝。XMediaBar 0.1.16-beta 的[隔离迁移](reviews/xmediabar-language/README.md#v121-开发观察)只需一个宿主暂存字符串。342 步交互和 190 张 PNG 测试均未发生 XTS 堆分配。[验收记录](../bootstrap/results/2027-01-02-windows-x64-v121.json)
 
-**后续字符串优化按实际使用排期。** [当前规则](spec.md#可变局部字符串)遇到保存旧值的别名会让整个绑定沿用原寿命。可以先分析别名最后一次读取早于下一次写入的情况，再考虑为多次连续追加推导长度上界。每项都要保留跨分支、循环回边和真实逃逸的反例。异步挂起时的文本寿命需要独立验证。
+**下一步建议评审 [GitHub 依赖、共享缓存与多版本](adr/0011-github-packages.md)。** 先在本地目录验证依赖边、锁格式、类型隔离和原生包冲突，再接入远程提交、共享缓存、源码树校验和离线导出。保持现有 `path` 工作流。
 
-对照 [ADR 0009](adr/0009-static-ownership-and-string-returns.md)记录复制、释放与分配成本。现有未标注的原生 `string` 返回继续拒绝。包管理保留离线分发，图形侧保留与 Godot MultiMesh 的同场景对照。
+**后续字符串优化按实际使用排期。** [读取实验](reviews/xmediabar-language/README.md#原生读取性能)中，10 万次 65 码元的复制累计分配 13 MB，作用域退出后归零。先结合真实长文本的长度分布评估局部溢出块复用，保留跨分支、循环回边和旧值别名的反例。继续评估最后一次读取早于下一次写入的别名和连续追加的长度上界。
+
+**候选 · 异步字符串局部变量。** `const s = read(); await std.os.sleep(1); std.println(s);` 在 `read` 是普通同步函数或原生包装时都报 `unsupported_async_local`。捕获字符串的同步闭包可跨挂起。若扩展直接写法，需证明帧内字符串在暂停、恢复、失败和提前退出路径上的归属，验证多轮 GC 后内容不变及任务结束后的释放。[阶段对照](reviews/xmediabar-language/README.md#v121-开发观察)
+
+按 [ADR 0009](adr/0009-static-ownership-and-string-returns.md) 继续记录复制、释放与分配成本。图形侧保留与 Godot MultiMesh 的同场景对照。
 
 v106–v108 已具备[条件编译、图形数学和窗口输入](graphics.md)。v108.1 和 v109 使用 v108 自举包完成了与 C++、Godot GDScript 和 C# 的[游戏 CPU 基准](performance-v108-1.md)及 [D3D11 首帧](graphics.md#d3d11-首帧)。v110–v111 的图形代码和验收记录由 XFrame 独立维护。早期性能检查使用 [v108-r1 窗口修复](../bootstrap/README.md#windows-v108-r1)。显式列式布局与 SIMD 实验保留，结合实测差距排期。长期目标仍是让 XTS 独立完成模型推理和训练。以逐个迁移真实工作负载衡量对 PyTorch 的替代程度。自主算子要求团队能用 XTS 定义、编译、调度和验证新计算，且核心路径能脱离 Python、PyTorch 和第三方算子库运行。平台驱动与设备编译工具链仍是外部依赖。
 
@@ -63,7 +67,8 @@ v104 已交付[字节集合位图](adr/0005-collections.md#v104-字节集合的�
 | v118 Windows 已验收 | [原生导入头文件](spec.md#原生导入头文件) | 支持按真实链接名筛选、去重和借用标记，冲突时报告两处声明。[跨语言测试](../bootstrap/verify_import_header.py)与两份 XMediaBar 宿主验证通过。 |
 | v119 Windows 已验收 | [可变局部字符串](spec.md#可变局部字符串) | [专项](../bootstrap/verify_mutable_text.py)覆盖普通重赋值、`+=`、自引用、别名、超长替换、控制流、缓存和异步诊断。 |
 | v120 Windows 已验收 | [只读原生指针](spec.md#只读原生指针) | `ReadonlyPtr<T>`、`Ptr<void>` 和 `ReadonlyPtr<void>`，逐层校验 C/C++ 签名。XMediaBar 0.1.15-beta 隔离副本的 342 步交互与 190 张 PNG 对照通过。 |
-| 后续包管理建议 | 随项目分发依赖 | 先让含传递依赖和原生文件的项目迁移到新目录，脱离原工作区后仍能离线重建。区分可编辑的路径依赖与可校验内容的分发包。 |
+| v121 Windows 已验收 | [原生字符串返回](spec.md#原生字符串返回) | `copy string` 即时复制、调用方存储、局部快照、跨挂起存活和 [C/C++ 回归](../bootstrap/verify_native_return.py)。 |
+| 后续包管理建议 | [GitHub 包与共享缓存](adr/0011-github-packages.md) | 先以本地目录验证多版本、别名和原生冲突。再验证完整提交、JSON 锁、源码树 SHA-256 与跨项目复用。保留可编辑路径和随项目离线分发。 |
 | XFrame v112 建议 | Godot MultiMesh 对照 | 固定场景、分辨率、可见实例、材质、画质和垂直同步设置，分别测 CPU 提交与 GPU 帧耗时。 |
 | 布局实验候选 | 显式 SoA、SIMD 和受限的布局选择 | 先复核[连续访问的向量化限制](performance-v108-1.md#进一步检查变换循环)。单列扫描、全记录访问、随机访问分别与 AoS 比较。指针、别名、切片和 ABI 行为保持一致后才考虑自动选择。 |
 
@@ -197,7 +202,7 @@ Windows x64 已完成首轮增量构建提速。52 模块 Release 无改动和�
 | 方向 | 下一项工作 | 验收依据 |
 | --- | --- | --- |
 | 语言基础 | 先交付模块级常量和跨模块导入，再推进记录数组、静态表与原生借用。 | 沿用[上表](#优先级与依赖)逐项验收。应用副本验证源码简化，独立负载验证运行成本。 |
-| 依赖包管理 | 验证可分发的依赖快照。 | 在隔离的新目录离线执行锁定构建，验证依赖缺失、意外变更和版本冲突。仅包含项目声明的文件。 |
+| 依赖包管理 | [评审包实例、多版本与分发快照](adr/0011-github-packages.md)。 | 在隔离目录离线执行锁定构建，验证依赖缺失、源码变更和版本冲突。仅分发锁中列出的包。 |
 | 图形后端 | XFrame 对照 Godot MultiMesh。 | 固定分辨率、可见实例、材质和同步设置。区分脚本填充、引擎提交与 GPU 区间。 |
 | 数据布局 | 将调用位置、目标和前驱编号分别存成记录数组和显式列数组。 | 按相同输入校验单列扫描、整条记录读取和沿引用链随机访问，分别记录转换、稳态与峰值内存。 |
 | 标准库 | 暂缓公开 DenseMap，保留 [XTS 原型](../bench/dense_map.xts)。 | 出现要求完整 `u32` 值域的实际负载后，计入编号和增量维护成本，验证借用、释放责任和[选型边界](adr/0005-collections.md#取舍)。 |

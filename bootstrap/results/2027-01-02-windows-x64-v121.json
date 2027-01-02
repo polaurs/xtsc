@@ -1,0 +1,1264 @@
+{
+  "phase": "Windows x64 v121",
+  "date": "2027-01-02",
+  "osVersion": "Windows-10-10.0.26300-SP0",
+  "cpu": "AMD Ryzen 9 9955HX 16-Core Processor",
+  "python": "3.11.9",
+  "scope": "Local Windows x64 release candidate. Compiler source hashes include uncommitted work. Downstream builds and migrations ran in isolated copies.",
+  "baseRevision": "c726dafb73893945938ffbbfc62440ab2216b04e",
+  "build": {
+    "seed": {
+      "name": "seed-windows-x64-v1-r2",
+      "sha256": "9d6643b267bebf283c3bccf791bd61bb63353707db3b53bba2dd4ea84dbe4eaf",
+      "sourceSha256": "b8be25a38c0881cbb6d84fb2fc7c28d899125d740816a03ca37fa846627f0dfc"
+    },
+    "seedInput": {
+      "kind": "seed",
+      "sha256": "9d6643b267bebf283c3bccf791bd61bb63353707db3b53bba2dd4ea84dbe4eaf"
+    },
+    "previousBundle": "xtsc-windows-x64-v120",
+    "previousInput": {
+      "kind": "stage2",
+      "reportSha256": "66de3643a27ad05822400546da77207444de312e17d617ffc2229cf75ff730f0",
+      "sha256": "7682ab53c1bbef87475a0f8dd4bdabe1853799de26b9dec8807fcc685580b8c8"
+    },
+    "llvmMingwSha256": "89853ceeae5863c9e69b13576d0da910b586aff5b250a3a4c2951cd71b497158",
+    "sourceFiles": 234,
+    "sourceTreeSha256": "f5897306ade8d6bb9501a5ecc23a1ed9e071828e5318596840e82cdaa12bd038",
+    "runtimeSha256": "aad74f0ad8867b88cf683b321523186ccdde78f05f9e0b631666e222b802fbaa",
+    "changedBuildInputsSinceV120": [
+      "compiler/c_abi.xts",
+      "compiler/codegen.xts",
+      "compiler/completion.xts",
+      "compiler/format.xts",
+      "compiler/parser.xts",
+      "compiler/typecheck.xts",
+      "examples/native-return/host.c",
+      "examples/native-return/main.xts",
+      "src/runtime/strings.c"
+    ],
+    "identicalArtifactsAcrossBothStagesAndInputs": {
+      "check.json": "b6d10b15cfc1ec25c4dfde1a06f1d2ecde5f7eec0f7476b2975dc6fc06b41eb2",
+      "driver.c": "29ed42e0fc037a50d549096a02c70d570414bf8778592ac05ee26fbe776cc536",
+      "driver.h": "064eca9e886b5702ae5042d61b3701a5610f16859e2f8d6095699d803e948ce2",
+      "invalid.check.json": "767029174b6fd1e1151e29f7772ec22d180e6cdb4cd83d055eee50266260a34c",
+      "xtsc.exe": "6d124d35bd090ae84a181737768235f10e1a3b24bc22cf13b1f33eacac342e8b",
+      "xtsc.h": "064eca9e886b5702ae5042d61b3701a5610f16859e2f8d6095699d803e948ce2"
+    }
+  },
+  "portable": {
+    "file": "xtsc-windows-x64-v121.zip",
+    "bytes": 200575975,
+    "sha256": "e8ca2446ff576b48aa8bffa54a030fbc71e43d70a4920038b50d649540ac85b8",
+    "entries": 9319,
+    "verifiedContents": true,
+    "manifestSha256": "c5466ff7247ef2c5a4a6c58c86b92a458942135a22910067d85a74f1bacea90e",
+    "llvmMingwTreeSha256": "a7580fdbceddc568bf131b70d6de01f0e27fcb386e91abe996284150b55a5206",
+    "relocationTest": "Unicode path with spaces, Windows system directories on PATH and no XTSC overrides. Both stages matched with the shipped Clang and SDK.",
+    "checkedOutputPerStage": {
+      "lockedDemo": "42",
+      "nativeCopy": "Tab 1\nTab 2",
+      "nativeAllocatedBytes": 0,
+      "nativeBorrow": "48890",
+      "mutableText": "Track 1\nTrack 2\nTrack 3\nVolume 80%",
+      "readonly": "128\n255",
+      "diagnostic": "unsupported_c_extern"
+    }
+  },
+  "verification": {
+    "stages": [
+      "stage2",
+      "stage3"
+    ],
+    "nativeSuites": [
+      "arrays",
+      "async_lifetime",
+      "binder",
+      "buffer_return",
+      "callback_borrow",
+      "callback_return",
+      "check_server",
+      "constants",
+      "explain_alloc",
+      "expressions",
+      "format",
+      "gc",
+      "generic_functions",
+      "generics",
+      "graphics_math",
+      "http_fields",
+      "import_header",
+      "lexer",
+      "mutable_text",
+      "native_borrow",
+      "native_imports",
+      "native_return",
+      "no_alloc",
+      "no_gc",
+      "nogc_contract",
+      "nogc_inference",
+      "nullable",
+      "packages",
+      "parser",
+      "prof",
+      "readonly_pointer",
+      "record_return",
+      "scoped_storage",
+      "string_borrow",
+      "string_equality",
+      "string_return",
+      "strings",
+      "task_io",
+      "value_switch",
+      "when"
+    ],
+    "sanitizeFlag": [
+      "arrays",
+      "async_lifetime",
+      "binder",
+      "buffer_return",
+      "callback_borrow",
+      "callback_return",
+      "constants",
+      "expressions",
+      "graphics_math",
+      "http_fields",
+      "import_header",
+      "lexer",
+      "mutable_text",
+      "native_borrow",
+      "native_return",
+      "no_alloc",
+      "no_gc",
+      "nogc_contract",
+      "nogc_inference",
+      "parser",
+      "prof",
+      "readonly_pointer",
+      "record_return",
+      "scoped_storage",
+      "string_borrow",
+      "string_equality",
+      "string_return",
+      "task_io",
+      "value_switch"
+    ],
+    "lexerCasesPerStage": 471,
+    "lexerReferenceSha256": "7d776cc4bd7b089464f15004b25729b287f9593caf5e04b3fdf7652a14cf658e",
+    "parserCasesPerStage": 173,
+    "parserCompilerModules": 49,
+    "binderCasesPerStage": 72,
+    "serverMatchingRequestsPerStage": 41,
+    "typecheck": {
+      "bootstrap": "6d124d35bd090ae84a181737768235f10e1a3b24bc22cf13b1f33eacac342e8b",
+      "referenceProfile": "release",
+      "referenceSha256": "11cc60611fdfc7d086ca6c6da29d638aca7ef07d9012b921eea9fa1766edb0f0",
+      "referenceCases": 157,
+      "classCases": 46,
+      "nullableCases": 26,
+      "sourceChecks": 55,
+      "sanitizers": true
+    },
+    "windows": {
+      "wholeExamples": 97,
+      "splitExamples": 97,
+      "outputsPerMode": 53,
+      "cleanColdWarmPEParity": 97,
+      "cacheAndRelink": true
+    },
+    "rust": {
+      "passed": 117
+    },
+    "python": {
+      "passed": 41,
+      "macOSOnlySkipped": 2
+    },
+    "editorNode": {
+      "extension": "0.1.97",
+      "passed": 121,
+      "skipped": 0
+    },
+    "editorHost": {
+      "version": "1.151.1",
+      "isolatedProfile": true,
+      "vsix": "static-ts-vscode-0.1.97.vsix",
+      "sha256": "a6624821ed018c4c92c3170751725cbd6b637d35fece7f246bddcc7e6c5ff166",
+      "compiler": "6d124d35bd090ae84a181737768235f10e1a3b24bc22cf13b1f33eacac342e8b",
+      "nativeReturn": "copy string signature, inferred string, local result, formatting and diagnostics",
+      "nativeBorrow": "native signature, definition, per-argument storage, formatting and diagnostics"
+    },
+    "installed": {
+      "sha256": "6d124d35bd090ae84a181737768235f10e1a3b24bc22cf13b1f33eacac342e8b",
+      "version": "xtsc-windows-x64-v121-f5897306ade8",
+      "previous": "xtsc-windows-x64-v120-b717043e479a",
+      "checks": {
+        "xmediabar/src": {
+          "files": 34,
+          "graphicsImports": 28,
+          "flags": [
+            "--check",
+            "--json",
+            "--no-cache",
+            "--locked"
+          ],
+          "diagnostics": 0
+        },
+        "xmediabar/tests": {
+          "files": 1,
+          "graphicsImports": 0,
+          "flags": [
+            "--check",
+            "--json",
+            "--no-cache",
+            "--locked"
+          ],
+          "diagnostics": 0
+        },
+        "xframe/src": {
+          "files": 8,
+          "graphicsImports": 0,
+          "flags": [
+            "--check",
+            "--json",
+            "--no-cache"
+          ],
+          "diagnostics": 0
+        },
+        "xframe/tests": {
+          "files": 8,
+          "graphicsImports": 0,
+          "flags": [
+            "--check",
+            "--json",
+            "--no-cache"
+          ],
+          "diagnostics": 0
+        },
+        "xframe/examples": {
+          "files": 3,
+          "graphicsImports": 0,
+          "flags": [
+            "--check",
+            "--json",
+            "--no-cache"
+          ],
+          "diagnostics": 0
+        }
+      },
+      "lockedDemo": "42",
+      "returnText": [
+        "Tab 1",
+        "Tab 2"
+      ],
+      "allocatedBytes": 0,
+      "borrow": "48890",
+      "readonly": [
+        "128",
+        "255"
+      ],
+      "mutable": [
+        "Track 1",
+        "Track 2",
+        "Track 3",
+        "Volume 80%"
+      ],
+      "hostSymbols": 20,
+      "hostBorrowParameters": 10,
+      "hostHeaderSha256": "bcf0dd941ead075b4007e85e3535ed3033c91c4a9bfad591ca7902fc16b5702d"
+    }
+  },
+  "languageFeedback": {
+    "v120": {
+      "compilerSha256": "7682ab53c1bbef87475a0f8dd4bdabe1853799de26b9dec8807fcc685580b8c8",
+      "total": 81,
+      "ran": 58,
+      "emittedC": 8,
+      "cAndCppHeaders": 8,
+      "checkRejected": 15,
+      "buildRejected": 0,
+      "hostRuns": {
+        "ffi-string-out": 0
+      }
+    },
+    "v121": {
+      "compilerSha256": "6d124d35bd090ae84a181737768235f10e1a3b24bc22cf13b1f33eacac342e8b",
+      "total": 81,
+      "ran": 58,
+      "emittedC": 9,
+      "cAndCppHeaders": 9,
+      "checkRejected": 14,
+      "buildRejected": 0,
+      "hostRuns": {
+        "ffi-string-copy": 0,
+        "ffi-string-out": 0
+      }
+    },
+    "probes": {
+      "plain": {
+        "source": "declare fn caption(index: i32): string from \"sample_caption\";\nfn main(): void { unsafe(() => { std.println(caption(1)); }); }",
+        "v120": {
+          "check": "unsupported_c_extern",
+          "emitC": "unsupported_c_extern",
+          "build": "unsupported_c_extern",
+          "run": null
+        },
+        "v121": {
+          "check": "unsupported_c_extern",
+          "emitC": "unsupported_c_extern",
+          "build": "unsupported_c_extern",
+          "run": null
+        }
+      },
+      "direct": {
+        "source": "declare fn caption(index: i32): copy string from \"sample_caption\";\n\nfn label(index: i32): string {\n  unsafe(() => { return caption(index); });\n}\n\nfn main(): void {\n  const first = label(1);\n  const second = label(2);\n  std.println(first);\n  std.println(second);\n}\n",
+        "v120": {
+          "check": "parse_error",
+          "emitC": "parse_error",
+          "build": "parse_error",
+          "run": null
+        },
+        "v121": {
+          "check": "passed",
+          "emitC": "passed",
+          "build": "passed",
+          "run": "Tab 1\nTab 2\n"
+        }
+      },
+      "pointer": {
+        "source": "declare fn get(n: i32, out: Ptr<string>): void from \"sample_old\";\nfn main(): void {\n  let value = \"\";\n  unsafe(() => { get(1, addressOf(value)); });\n  std.println(value);\n}",
+        "v120": {
+          "check": "passed",
+          "emitC": "passed",
+          "build": "passed",
+          "run": "Tab 1\n"
+        },
+        "v121": {
+          "check": "passed",
+          "emitC": "passed",
+          "build": "passed",
+          "run": "Tab 1\n"
+        }
+      },
+      "async-local": {
+        "source": "declare fn caption(index: i32): copy string from \"sample_caption\";\nfn value(): string { unsafe(() => { return caption(1); }); }\nasync fn main(): Promise<void> {\n  const s = value();\n  await std.os.sleep(1);\n  std.println(s);\n}",
+        "v121": {
+          "check": "unsupported_async_local",
+          "emitC": "unsupported_async_local",
+          "build": "unsupported_async_local",
+          "run": null
+        }
+      },
+      "async-save": {
+        "source": "declare fn caption(index: i32): copy string from \"sample_caption\";\nfn value(): string { unsafe(() => { return caption(1); }); }\nfn save(): () => string {\n  const s = value();\n  return () => s;\n}\nasync fn main(): Promise<void> {\n  const s = save();\n  await std.os.sleep(1);\n  std.println(s());\n}",
+        "v121": {
+          "check": "passed",
+          "emitC": "passed",
+          "build": "passed",
+          "run": "Tab 1\n"
+        }
+      },
+      "async-plain": {
+        "source": "fn value(): string { return \"Tab 1\"; }\nasync fn main(): Promise<void> {\n  const s = value();\n  await std.os.sleep(1);\n  std.println(s);\n}",
+        "v120": {
+          "check": "unsupported_async_local",
+          "emitC": "unsupported_async_local",
+          "build": "unsupported_async_local",
+          "run": null
+        },
+        "v121": {
+          "check": "unsupported_async_local",
+          "emitC": "unsupported_async_local",
+          "build": "unsupported_async_local",
+          "run": null
+        }
+      }
+    },
+    "notes": [
+      "An unmarked native string result remains rejected. Both the pointer control and the copied result were linked to real C hosts.",
+      "Direct async string locals are still unsupported for ordinary and native results. Capturing the managed value synchronously survives suspension.",
+      "Generated-header host runs are counted under emittedC, separate from the 58 non-FFI runs."
+    ]
+  },
+  "nativeReturn": {
+    "contract": "Synchronous declare fn, copy string. The host view remains readable through the immediate copy. No ownership transfer.",
+    "hostABI": "xts_string returned by value. UTF-16 length in code units. The XTS caller supplies any local slot privately.",
+    "invalidViews": [
+      "NULL data with nonzero length",
+      "SIZE_MAX length",
+      "misaligned pointer",
+      "address wrap"
+    ],
+    "checkedHosts": [
+      "C11",
+      "C++20"
+    ],
+    "sanitizers": [
+      "ASan",
+      "UBSan"
+    ],
+    "localCapacityUtf16": 64,
+    "shortLoop": {
+      "iterations": 10000,
+      "units": 64,
+      "allocatedBytes": 0,
+      "heapUsed": 0
+    },
+    "overflow": {
+      "loop": 10000,
+      "units": 65,
+      "discardedAdditionalResults": 5000,
+      "earlyReturnCopiesOf4097Units": 2,
+      "allocatedBytes": 1966388,
+      "heapUsed": 0,
+      "heapCapacity": 0,
+      "gcCycles": 0
+    },
+    "asyncCapture": {
+      "stage2-whole": {
+        "memory": {
+          "rss": 10285056,
+          "peakRss": 11911168,
+          "heapUsed": 2409578,
+          "heapCapacity": 2535424,
+          "allocatedBytes": 26260810,
+          "objectAllocations": 2
+        },
+        "gc": {
+          "cycles": 6,
+          "reclaimedBytes": 24776704,
+          "pauseNanos": 4910800
+        },
+        "resources": {
+          "openFiles": 0,
+          "openSockets": 0,
+          "pendingFileTransfers": 0
+        }
+      },
+      "stage2-split": {
+        "memory": {
+          "rss": 10280960,
+          "peakRss": 11911168,
+          "heapUsed": 2409578,
+          "heapCapacity": 2535424,
+          "allocatedBytes": 26260810,
+          "objectAllocations": 2
+        },
+        "gc": {
+          "cycles": 6,
+          "reclaimedBytes": 24776704,
+          "pauseNanos": 4659200
+        },
+        "resources": {
+          "openFiles": 0,
+          "openSockets": 0,
+          "pendingFileTransfers": 0
+        }
+      },
+      "stage3-whole": {
+        "memory": {
+          "rss": 10280960,
+          "peakRss": 11911168,
+          "heapUsed": 2409578,
+          "heapCapacity": 2535424,
+          "allocatedBytes": 26260810,
+          "objectAllocations": 2
+        },
+        "gc": {
+          "cycles": 6,
+          "reclaimedBytes": 24776704,
+          "pauseNanos": 4227200
+        },
+        "resources": {
+          "openFiles": 0,
+          "openSockets": 0,
+          "pendingFileTransfers": 0
+        }
+      },
+      "stage3-split": {
+        "memory": {
+          "rss": 10280960,
+          "peakRss": 11911168,
+          "heapUsed": 2409578,
+          "heapCapacity": 2535424,
+          "allocatedBytes": 26260810,
+          "objectAllocations": 2
+        },
+        "gc": {
+          "cycles": 6,
+          "reclaimedBytes": 24776704,
+          "pauseNanos": 3608700
+        },
+        "resources": {
+          "openFiles": 0,
+          "openSockets": 0,
+          "pendingFileTransfers": 0
+        }
+      }
+    },
+    "benchmark": {
+      "baseline": "7682ab53c1bbef87475a0f8dd4bdabe1853799de26b9dec8807fcc685580b8c8",
+      "candidate": "6d124d35bd090ae84a181737768235f10e1a3b24bc22cf13b1f33eacac342e8b",
+      "runs": 20,
+      "scope": "Release with metrics. QPC inside each process, one warmup, rotating order. The host uses static storage. outView is valid only until the next read.",
+      "results": [
+        {
+          "mode": "whole",
+          "count": 10000,
+          "units": 16,
+          "checksum": 634104,
+          "cases": {
+            "outView": {
+              "count": 20,
+              "p50Ms": 0.0977,
+              "p95Ms": 0.2719,
+              "maxMs": 0.6719,
+              "allocatedBytes": 0,
+              "heapUsed": 0,
+              "heapCapacity": 0,
+              "objectAllocations": 0,
+              "maxPeakRss": 7008256
+            },
+            "outCopy": {
+              "count": 20,
+              "p50Ms": 0.10055,
+              "p95Ms": 0.1514,
+              "maxMs": 0.2906,
+              "allocatedBytes": 0,
+              "heapUsed": 0,
+              "heapCapacity": 0,
+              "objectAllocations": 0,
+              "maxPeakRss": 7000064
+            },
+            "candidateView": {
+              "count": 20,
+              "p50Ms": 0.09515,
+              "p95Ms": 0.1611,
+              "maxMs": 0.3412,
+              "allocatedBytes": 0,
+              "heapUsed": 0,
+              "heapCapacity": 0,
+              "objectAllocations": 0,
+              "maxPeakRss": 6995968
+            },
+            "candidateOutCopy": {
+              "count": 20,
+              "p50Ms": 0.09775,
+              "p95Ms": 0.146,
+              "maxMs": 0.1561,
+              "allocatedBytes": 0,
+              "heapUsed": 0,
+              "heapCapacity": 0,
+              "objectAllocations": 0,
+              "maxPeakRss": 7000064
+            },
+            "copyResult": {
+              "count": 20,
+              "p50Ms": 0.0938,
+              "p95Ms": 0.1979,
+              "maxMs": 0.504,
+              "allocatedBytes": 0,
+              "heapUsed": 0,
+              "heapCapacity": 0,
+              "objectAllocations": 0,
+              "maxPeakRss": 6995968
+            }
+          }
+        },
+        {
+          "mode": "whole",
+          "count": 1000000,
+          "units": 16,
+          "checksum": 63497952,
+          "cases": {
+            "outView": {
+              "count": 20,
+              "p50Ms": 7.98565,
+              "p95Ms": 9.4317,
+              "maxMs": 10.4558,
+              "allocatedBytes": 0,
+              "heapUsed": 0,
+              "heapCapacity": 0,
+              "objectAllocations": 0,
+              "maxPeakRss": 7000064
+            },
+            "outCopy": {
+              "count": 20,
+              "p50Ms": 8.1001,
+              "p95Ms": 9.2118,
+              "maxMs": 10.2614,
+              "allocatedBytes": 0,
+              "heapUsed": 0,
+              "heapCapacity": 0,
+              "objectAllocations": 0,
+              "maxPeakRss": 7000064
+            },
+            "candidateView": {
+              "count": 20,
+              "p50Ms": 8.01695,
+              "p95Ms": 9.1602,
+              "maxMs": 12.5791,
+              "allocatedBytes": 0,
+              "heapUsed": 0,
+              "heapCapacity": 0,
+              "objectAllocations": 0,
+              "maxPeakRss": 7000064
+            },
+            "candidateOutCopy": {
+              "count": 20,
+              "p50Ms": 7.99165,
+              "p95Ms": 9.3592,
+              "maxMs": 9.5493,
+              "allocatedBytes": 0,
+              "heapUsed": 0,
+              "heapCapacity": 0,
+              "objectAllocations": 0,
+              "maxPeakRss": 7000064
+            },
+            "copyResult": {
+              "count": 20,
+              "p50Ms": 7.95495,
+              "p95Ms": 9.1996,
+              "maxMs": 9.2498,
+              "allocatedBytes": 0,
+              "heapUsed": 0,
+              "heapCapacity": 0,
+              "objectAllocations": 0,
+              "maxPeakRss": 7000064
+            }
+          }
+        },
+        {
+          "mode": "whole",
+          "count": 100000,
+          "units": 64,
+          "checksum": 6348464,
+          "cases": {
+            "outView": {
+              "count": 20,
+              "p50Ms": 0.83585,
+              "p95Ms": 1.0387,
+              "maxMs": 1.284,
+              "allocatedBytes": 0,
+              "heapUsed": 0,
+              "heapCapacity": 0,
+              "objectAllocations": 0,
+              "maxPeakRss": 7000064
+            },
+            "outCopy": {
+              "count": 20,
+              "p50Ms": 0.8823,
+              "p95Ms": 0.9842,
+              "maxMs": 1.0259,
+              "allocatedBytes": 0,
+              "heapUsed": 0,
+              "heapCapacity": 0,
+              "objectAllocations": 0,
+              "maxPeakRss": 7000064
+            },
+            "candidateView": {
+              "count": 20,
+              "p50Ms": 0.8305,
+              "p95Ms": 0.8983,
+              "maxMs": 0.9471,
+              "allocatedBytes": 0,
+              "heapUsed": 0,
+              "heapCapacity": 0,
+              "objectAllocations": 0,
+              "maxPeakRss": 6995968
+            },
+            "candidateOutCopy": {
+              "count": 20,
+              "p50Ms": 0.889,
+              "p95Ms": 1.4631,
+              "maxMs": 1.7056,
+              "allocatedBytes": 0,
+              "heapUsed": 0,
+              "heapCapacity": 0,
+              "objectAllocations": 0,
+              "maxPeakRss": 7000064
+            },
+            "copyResult": {
+              "count": 20,
+              "p50Ms": 0.90395,
+              "p95Ms": 0.9979,
+              "maxMs": 1.0023,
+              "allocatedBytes": 0,
+              "heapUsed": 0,
+              "heapCapacity": 0,
+              "objectAllocations": 0,
+              "maxPeakRss": 7000064
+            }
+          }
+        },
+        {
+          "mode": "whole",
+          "count": 100000,
+          "units": 65,
+          "checksum": 6348464,
+          "cases": {
+            "outView": {
+              "count": 20,
+              "p50Ms": 0.797,
+              "p95Ms": 0.9261,
+              "maxMs": 0.9268,
+              "allocatedBytes": 0,
+              "heapUsed": 0,
+              "heapCapacity": 0,
+              "objectAllocations": 0,
+              "maxPeakRss": 7000064
+            },
+            "outCopy": {
+              "count": 20,
+              "p50Ms": 4.7273,
+              "p95Ms": 5.4813,
+              "maxMs": 5.487,
+              "allocatedBytes": 13000000,
+              "heapUsed": 0,
+              "heapCapacity": 0,
+              "objectAllocations": 0,
+              "maxPeakRss": 7036928
+            },
+            "candidateView": {
+              "count": 20,
+              "p50Ms": 0.78665,
+              "p95Ms": 0.897,
+              "maxMs": 0.9288,
+              "allocatedBytes": 0,
+              "heapUsed": 0,
+              "heapCapacity": 0,
+              "objectAllocations": 0,
+              "maxPeakRss": 7000064
+            },
+            "candidateOutCopy": {
+              "count": 20,
+              "p50Ms": 5.0832,
+              "p95Ms": 6.35,
+              "maxMs": 6.4996,
+              "allocatedBytes": 13000000,
+              "heapUsed": 0,
+              "heapCapacity": 0,
+              "objectAllocations": 0,
+              "maxPeakRss": 7036928
+            },
+            "copyResult": {
+              "count": 20,
+              "p50Ms": 5.0314,
+              "p95Ms": 5.7317,
+              "maxMs": 5.8357,
+              "allocatedBytes": 13000000,
+              "heapUsed": 0,
+              "heapCapacity": 0,
+              "objectAllocations": 0,
+              "maxPeakRss": 7041024
+            }
+          }
+        },
+        {
+          "mode": "split",
+          "count": 10000,
+          "units": 16,
+          "checksum": 634104,
+          "cases": {
+            "outView": {
+              "count": 20,
+              "p50Ms": 0.07745,
+              "p95Ms": 0.1686,
+              "maxMs": 0.1869,
+              "allocatedBytes": 0,
+              "heapUsed": 0,
+              "heapCapacity": 0,
+              "objectAllocations": 0,
+              "maxPeakRss": 7000064
+            },
+            "outCopy": {
+              "count": 20,
+              "p50Ms": 0.07985,
+              "p95Ms": 0.083,
+              "maxMs": 0.166,
+              "allocatedBytes": 0,
+              "heapUsed": 0,
+              "heapCapacity": 0,
+              "objectAllocations": 0,
+              "maxPeakRss": 7000064
+            },
+            "candidateView": {
+              "count": 20,
+              "p50Ms": 0.0781,
+              "p95Ms": 0.0826,
+              "maxMs": 0.0835,
+              "allocatedBytes": 0,
+              "heapUsed": 0,
+              "heapCapacity": 0,
+              "objectAllocations": 0,
+              "maxPeakRss": 7000064
+            },
+            "candidateOutCopy": {
+              "count": 20,
+              "p50Ms": 0.07935,
+              "p95Ms": 0.0864,
+              "maxMs": 0.1047,
+              "allocatedBytes": 0,
+              "heapUsed": 0,
+              "heapCapacity": 0,
+              "objectAllocations": 0,
+              "maxPeakRss": 7004160
+            },
+            "copyResult": {
+              "count": 20,
+              "p50Ms": 0.0761,
+              "p95Ms": 0.0848,
+              "maxMs": 0.0852,
+              "allocatedBytes": 0,
+              "heapUsed": 0,
+              "heapCapacity": 0,
+              "objectAllocations": 0,
+              "maxPeakRss": 7008256
+            }
+          }
+        },
+        {
+          "mode": "split",
+          "count": 1000000,
+          "units": 16,
+          "checksum": 63497952,
+          "cases": {
+            "outView": {
+              "count": 20,
+              "p50Ms": 9.0604,
+              "p95Ms": 9.4509,
+              "maxMs": 9.7256,
+              "allocatedBytes": 0,
+              "heapUsed": 0,
+              "heapCapacity": 0,
+              "objectAllocations": 0,
+              "maxPeakRss": 7000064
+            },
+            "outCopy": {
+              "count": 20,
+              "p50Ms": 9.1275,
+              "p95Ms": 9.6019,
+              "maxMs": 9.9977,
+              "allocatedBytes": 0,
+              "heapUsed": 0,
+              "heapCapacity": 0,
+              "objectAllocations": 0,
+              "maxPeakRss": 7000064
+            },
+            "candidateView": {
+              "count": 20,
+              "p50Ms": 9.03935,
+              "p95Ms": 9.7828,
+              "maxMs": 9.8695,
+              "allocatedBytes": 0,
+              "heapUsed": 0,
+              "heapCapacity": 0,
+              "objectAllocations": 0,
+              "maxPeakRss": 7004160
+            },
+            "candidateOutCopy": {
+              "count": 20,
+              "p50Ms": 9.20735,
+              "p95Ms": 9.895,
+              "maxMs": 10.437,
+              "allocatedBytes": 0,
+              "heapUsed": 0,
+              "heapCapacity": 0,
+              "objectAllocations": 0,
+              "maxPeakRss": 7004160
+            },
+            "copyResult": {
+              "count": 20,
+              "p50Ms": 8.9701,
+              "p95Ms": 9.3887,
+              "maxMs": 9.538,
+              "allocatedBytes": 0,
+              "heapUsed": 0,
+              "heapCapacity": 0,
+              "objectAllocations": 0,
+              "maxPeakRss": 7000064
+            }
+          }
+        },
+        {
+          "mode": "split",
+          "count": 100000,
+          "units": 64,
+          "checksum": 6348464,
+          "cases": {
+            "outView": {
+              "count": 20,
+              "p50Ms": 0.87735,
+              "p95Ms": 1.1011,
+              "maxMs": 1.3131,
+              "allocatedBytes": 0,
+              "heapUsed": 0,
+              "heapCapacity": 0,
+              "objectAllocations": 0,
+              "maxPeakRss": 7004160
+            },
+            "outCopy": {
+              "count": 20,
+              "p50Ms": 1.00655,
+              "p95Ms": 1.3444,
+              "maxMs": 1.4113,
+              "allocatedBytes": 0,
+              "heapUsed": 0,
+              "heapCapacity": 0,
+              "objectAllocations": 0,
+              "maxPeakRss": 6995968
+            },
+            "candidateView": {
+              "count": 20,
+              "p50Ms": 0.87615,
+              "p95Ms": 0.9803,
+              "maxMs": 1.1075,
+              "allocatedBytes": 0,
+              "heapUsed": 0,
+              "heapCapacity": 0,
+              "objectAllocations": 0,
+              "maxPeakRss": 6995968
+            },
+            "candidateOutCopy": {
+              "count": 20,
+              "p50Ms": 0.93365,
+              "p95Ms": 1.0696,
+              "maxMs": 1.1525,
+              "allocatedBytes": 0,
+              "heapUsed": 0,
+              "heapCapacity": 0,
+              "objectAllocations": 0,
+              "maxPeakRss": 7000064
+            },
+            "copyResult": {
+              "count": 20,
+              "p50Ms": 0.95785,
+              "p95Ms": 1.0658,
+              "maxMs": 1.1498,
+              "allocatedBytes": 0,
+              "heapUsed": 0,
+              "heapCapacity": 0,
+              "objectAllocations": 0,
+              "maxPeakRss": 7000064
+            }
+          }
+        },
+        {
+          "mode": "split",
+          "count": 100000,
+          "units": 65,
+          "checksum": 6348464,
+          "cases": {
+            "outView": {
+              "count": 20,
+              "p50Ms": 0.8367,
+              "p95Ms": 0.9137,
+              "maxMs": 0.9792,
+              "allocatedBytes": 0,
+              "heapUsed": 0,
+              "heapCapacity": 0,
+              "objectAllocations": 0,
+              "maxPeakRss": 7004160
+            },
+            "outCopy": {
+              "count": 20,
+              "p50Ms": 5.0411,
+              "p95Ms": 5.7891,
+              "maxMs": 6.0848,
+              "allocatedBytes": 13000000,
+              "heapUsed": 0,
+              "heapCapacity": 0,
+              "objectAllocations": 0,
+              "maxPeakRss": 7041024
+            },
+            "candidateView": {
+              "count": 20,
+              "p50Ms": 0.8267,
+              "p95Ms": 1.2415,
+              "maxMs": 1.2919,
+              "allocatedBytes": 0,
+              "heapUsed": 0,
+              "heapCapacity": 0,
+              "objectAllocations": 0,
+              "maxPeakRss": 7000064
+            },
+            "candidateOutCopy": {
+              "count": 20,
+              "p50Ms": 5.48055,
+              "p95Ms": 6.2519,
+              "maxMs": 6.5842,
+              "allocatedBytes": 13000000,
+              "heapUsed": 0,
+              "heapCapacity": 0,
+              "objectAllocations": 0,
+              "maxPeakRss": 7036928
+            },
+            "copyResult": {
+              "count": 20,
+              "p50Ms": 5.0014,
+              "p95Ms": 5.9249,
+              "maxMs": 6.0683,
+              "allocatedBytes": 13000000,
+              "heapUsed": 0,
+              "heapCapacity": 0,
+              "objectAllocations": 0,
+              "maxPeakRss": 7036928
+            }
+          }
+        }
+      ]
+    }
+  },
+  "xmediabar": {
+    "originalApp": {
+      "version": "0.1.16-beta",
+      "head": "b6572202f00cbfa7a7557149f89aa9d00c9406fb",
+      "status": [
+        " M README.md",
+        " M build.ps1"
+      ],
+      "inputSha256": "9b71f9810c845155864cba08d892bfc49c09edd807a171f873fa1d8f68a205bf",
+      "files": 157
+    },
+    "xframe": {
+      "version": "0.2.2-dev",
+      "head": "5ede78b64dda5851012ae75dc72c327e746ba5d1",
+      "status": [],
+      "inputSha256": "4da96ab75dc5ae3bb57cc636f33c12463151f136e976a06994001b1f3084a5d2",
+      "files": 52
+    },
+    "backend": "Windows x64, MSVC 14.44.35207, Windows SDK 10.0.26100.0. XFrame used WARP.",
+    "exploratorySnapshot": {
+      "versions": [
+        "XMediaBar 0.1.15-beta",
+        "XFrame 0.2.1-dev"
+      ],
+      "measurements": {
+        "initial": {
+          "compilerSha256": "23f402c8032e5e7647f1015c66ef00a08a82f6d3e7ca68dcf83345771895375f",
+          "managedStringResults": 6,
+          "localSnapshots": 0,
+          "exercise": {
+            "allocatedBytes": 3978,
+            "heapUsed": 3978
+          },
+          "renderAll": {
+            "allocatedBytes": 2338,
+            "heapUsed": 2338
+          }
+        },
+        "optimized": {
+          "compilerSha256": "6d124d35bd090ae84a181737768235f10e1a3b24bc22cf13b1f33eacac342e8b",
+          "managedStringResults": 0,
+          "localSnapshots": 1,
+          "exercise": {
+            "allocatedBytes": 0,
+            "heapUsed": 0
+          },
+          "renderAll": {
+            "allocatedBytes": 0,
+            "heapUsed": 0
+          }
+        }
+      }
+    },
+    "migration": {
+      "storage": "One UI-thread std::wstring reused between reads, copied into XTS. New xmb_copy_text symbol. No changes to UI sources or live repositories.",
+      "patch": {
+        "filename": "v121-xmediabar-native-return.patch",
+        "sha256": "d950659371131b7487a0e43da58d1f3c8b33313873242d43d73d37022de86658",
+        "files": {
+          "README.md": "40633ebb29c7b58e932bc18d3bcd517b034a36be80c592a210dd928a3ce23d18",
+          "build.ps1": "c073c3be0210310956a98e8fef73bcea4d68089eefee1fb05f05e4a12f0da7af",
+          "src/host.xts": "39a6a13e991297f250e7af2c377cedbbb0477125a489013a002d08cda5ce0328",
+          "src/native/app.cpp": "67f1295afd6fdab6ec66f894faf122df17df053e90227dde971d12514899188c",
+          "src/native/app.hpp": "7b079f65c0d812c3eab0c4f5254812917d91712423ae51077b184b8eb67a2ecf",
+          "src/native/bridge.cpp": "e132da227fb7ae5f5bf87befe9c680f76d259ec2b283b65b722055dd732a53dc",
+          "tests/compilers.ps1": "3b04b49ef3f763930811d6856b8344586beb7ec3f463481c708c298f52705b4d"
+        },
+        "checks": {
+          "snapshot": true,
+          "head": true
+        }
+      },
+      "localStringResults": 149,
+      "callerStringResults": 7,
+      "localSnapshots": 1,
+      "nativeCopiesToCaller": 1
+    },
+    "builds": [
+      {
+        "compiler": "v120",
+        "source": "original",
+        "wholeAndSplit": true,
+        "releaseExeBytes": 746496,
+        "metricsExeBytes": 766464,
+        "hostDllBytes": 1664512,
+        "hostHeaderSha256": "bcf0dd941ead075b4007e85e3535ed3033c91c4a9bfad591ca7902fc16b5702d"
+      },
+      {
+        "compiler": "v121",
+        "source": "original",
+        "wholeAndSplit": true,
+        "releaseExeBytes": 748544,
+        "metricsExeBytes": 769024,
+        "hostDllBytes": 1664512,
+        "hostHeaderSha256": "bcf0dd941ead075b4007e85e3535ed3033c91c4a9bfad591ca7902fc16b5702d"
+      },
+      {
+        "compiler": "v121",
+        "source": "migrated",
+        "wholeAndSplit": true,
+        "releaseExeBytes": 753152,
+        "metricsExeBytes": 775168,
+        "hostDllBytes": 1662976,
+        "hostHeaderSha256": "a55c5def025e088ec475b0d291556ade7f548fef02cf65650df87d8a879ee2b4"
+      },
+      {
+        "compiler": "PATH v121",
+        "source": "original",
+        "wholeAndSplit": true,
+        "releaseExeBytes": 748544,
+        "metricsExeBytes": 769024,
+        "hostDllBytes": 1664512,
+        "hostHeaderSha256": "bcf0dd941ead075b4007e85e3535ed3033c91c4a9bfad591ca7902fc16b5702d"
+      },
+      {
+        "compiler": "PATH v121",
+        "source": "migrated",
+        "wholeAndSplit": true,
+        "releaseExeBytes": 753152,
+        "metricsExeBytes": 775168,
+        "hostDllBytes": 1662976,
+        "hostHeaderSha256": "a55c5def025e088ec475b0d291556ade7f548fef02cf65650df87d8a879ee2b4"
+      }
+    ],
+    "hiddenStepsPerBuild": 342,
+    "windows": 10,
+    "simulatedDisplays": 2,
+    "dpiPercent": [
+      100,
+      150
+    ],
+    "matchedPngFilesPerBuild": 190,
+    "scenes": 29,
+    "lyricEffects": 8,
+    "pngManifestSha256": "0f6931e39051a6ad81fcc87df4b38cc1a4da56227fa88a358ace3ad508cf85fe",
+    "allocatedBytesPerExerciseAndRender": 0,
+    "nativeChecks": 776,
+    "layoutChecks": 122752,
+    "frameBatchLifetime": {
+      "gpuResourcesTracked": 26,
+      "liveGpuResources": 0,
+      "batchResourcesTracked": 8,
+      "liveBatchResources": 0
+    },
+    "limits": "Hidden-window scripted checks with simulated displays. XTS memory metrics exclude host and driver allocations. No hardware frame-rate or live media claims.",
+    "buildBenchmark": {
+      "compilerSha256": {
+        "baseline": "7682ab53c1bbef87475a0f8dd4bdabe1853799de26b9dec8807fcc685580b8c8",
+        "candidate": "6d124d35bd090ae84a181737768235f10e1a3b24bc22cf13b1f33eacac342e8b"
+      },
+      "modules": 41,
+      "verification": "per-compiler clean rebuild of each edit",
+      "scope": "Wall time in ms including startup, link or image restore, and publication. Alternate order after one cold build.",
+      "summary": {
+        "unchanged": {
+          "baseline": {
+            "count": 12,
+            "p50Ms": 544.2185,
+            "p95Ms": 704.156,
+            "maxMs": 704.156
+          },
+          "candidate": {
+            "count": 12,
+            "p50Ms": 532.792,
+            "p95Ms": 652.503,
+            "maxMs": 652.503
+          },
+          "faster": 6,
+          "medianChangePercent": -0.92,
+          "reusedModules": 41,
+          "compiledModules": 0
+        },
+        "edit": {
+          "baseline": {
+            "count": 12,
+            "p50Ms": 926.5095,
+            "p95Ms": 1073.636,
+            "maxMs": 1073.636
+          },
+          "candidate": {
+            "count": 12,
+            "p50Ms": 917.095,
+            "p95Ms": 1074.017,
+            "maxMs": 1074.017
+          },
+          "faster": 7,
+          "medianChangePercent": -0.83,
+          "reusedModules": 40,
+          "compiledModules": 1
+        }
+      },
+      "imports": {
+        "symbols": 20,
+        "headerSha256": "bcf0dd941ead075b4007e85e3535ed3033c91c4a9bfad591ca7902fc16b5702d",
+        "scope": "Independent processes, one warmup each, alternating order. Check main.xts and emit host.xts.",
+        "checkBaseline": {
+          "count": 12,
+          "p50Ms": 230.6525,
+          "p95Ms": 249.903,
+          "maxMs": 249.903
+        },
+        "checkCandidate": {
+          "count": 12,
+          "p50Ms": 224.878,
+          "p95Ms": 266.528,
+          "maxMs": 266.528
+        },
+        "headerUncached": {
+          "count": 12,
+          "p50Ms": 56.5405,
+          "p95Ms": 84.424,
+          "maxMs": 84.424
+        },
+        "headerCached": {
+          "count": 12,
+          "p50Ms": 58.0755,
+          "p95Ms": 71.386,
+          "maxMs": 71.386
+        }
+      },
+      "source": "Original XMediaBar snapshot, Release, locked, incremental, with prebuilt native inputs. Checks share a standard library. Header times use v121 only."
+    }
+  },
+  "packageDesign": {
+    "v121PathProbe": {
+      "differentVersions": {
+        "check": "package_conflict",
+        "lockExit": 1
+      },
+      "sameVersionDifferentDirectories": {
+        "check": "package_conflict",
+        "lockExit": 1
+      },
+      "sharedEditablePath": {
+        "version": "1.0.0",
+        "sameLockBeforeAndAfter": true,
+        "lockCheckExit": 0,
+        "originalOutput": "2",
+        "editedOutput": "6"
+      }
+    },
+    "proposalOnly": {
+      "treeFormat": "xts-tree-1",
+      "reference": "docs/adr/0011-github-packages.md",
+      "method": "Local ZIP fixtures in Python. Node.js independently checked the original and edited tree digests. No remote fetch or compiler support implied.",
+      "digests": {
+        "original": "d8c6a323bf6935ec507a97533105e09602236421a148c764a6fc766f85f95633",
+        "repacked": "d8c6a323bf6935ec507a97533105e09602236421a148c764a6fc766f85f95633",
+        "edited": "5f8e33f4b84c406afe2ff74ebf8de02e87b0f93c81bc5f081d0e06288ca0ab42",
+        "renamed": "0d59ed9ea6725b2b021afa0f08ada7834603a0fe6d88387f7bbabc7003cbe0fc"
+      }
+    }
+  }
+}
