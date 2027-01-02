@@ -1,0 +1,22 @@
+const Accent: u32 = 0xFF_80_40_20;
+const Cover: u8 = 0b0001;
+const Title: u8 = 0b0010;
+const Caption = `Now playing
+XTS`;
+
+fn remaining(width: i32, flags: u8): i32 {
+  let room = width;
+  room -= (flags & Cover) != 0 ? 48 : 0;
+  room -= (flags & Title) != 0 ? 96 : 0;
+  return room > 0 ? room : 0;
+}
+
+fn main(): void {
+  let flags = Cover;
+  flags |= Title;
+  const red = (Accent >> 16) & 0xFF;
+  std.println(red);
+  std.println(remaining(320, flags));
+  std.println(remaining(120, flags));
+  std.println(Caption);
+}

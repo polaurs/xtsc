@@ -10,7 +10,9 @@ import tempfile
 import time
 from pathlib import Path
 
-from self_host import bundle_compilers
+from async_tcp_test import LINK_LIBS, sanitizer_flags, toolchain
+from benchmark import windows_peak_bytes
+from self_host import WINDOWS, bundle_compilers
 
 
 MIB = 1024 * 1024
@@ -129,7 +131,7 @@ fn main(): i32 {
 
 
 def build(compiler, cc, directory, source, name, *, incremental=False, emit_c=False):
-    output = directory / name
+    output = directory / (name + ".exe" if WINDOWS and not emit_c else name)
     command = [compiler, source, "--cc", cc, "--release", "-o", output]
     if incremental:
         command.extend(("--incremental", "--verbose", "--cache-dir", directory / "cache"))
@@ -140,30 +142,39 @@ def build(compiler, cc, directory, source, name, *, incremental=False, emit_c=Fa
     compiled = subprocess.run(command, cwd=directory, capture_output=True, timeout=90)
     assert compiled.returncode == 0, compiled
     if incremental:
-        modules = re.search(rb"^xtsc: module objects: 0 hit, (\d+) compiled$", compiled.stderr, re.M)
+        modules = re.search(rb"^xtsc: module objects: 0 hit, (\d+) compiled\r?$", compiled.stderr, re.M)
         assert modules and int(modules[1]) >= 2, compiled
     return output
+
+
+def wait_peak_bytes(child, timeout):
+    if WINDOWS:
+        child.wait(timeout=timeout)
+        return windows_peak_bytes(child)
+    deadline = time.monotonic() + timeout
+    while True:
+        pid, status, usage = os.wait4(child.pid, os.WNOHANG)
+        if pid:
+            child.returncode = os.waitstatus_to_exitcode(status)
+            return usage.ru_maxrss * (1 if sys.platform == "darwin" else 1024)
+        if time.monotonic() >= deadline:
+            raise subprocess.TimeoutExpired(child.args, timeout)
+        time.sleep(0.01)
 
 
 def run_with_rss(executable, expected, limit_mib=None, *, env=None):
     with tempfile.TemporaryFile() as stdout, tempfile.TemporaryFile() as stderr:
         with subprocess.Popen([executable], cwd=executable.parent, env=env, stdout=stdout, stderr=stderr) as child:
-            deadline = time.monotonic() + 60
-            while True:
-                pid, status, usage = os.wait4(child.pid, os.WNOHANG)
-                if pid:
-                    child.returncode = os.waitstatus_to_exitcode(status)
-                    break
-                if time.monotonic() >= deadline:
-                    child.kill()
-                    child.wait()
-                    raise TimeoutError(f"{executable.name} exceeded 60 seconds")
-                time.sleep(0.01)
+            try:
+                peak_bytes = wait_peak_bytes(child, 60)
+            except subprocess.TimeoutExpired:
+                child.kill()
+                raise
         stdout.seek(0)
         stderr.seek(0)
-        output, errors = stdout.read(), stderr.read()
+        output, errors = stdout.read().replace(b"\r\n", b"\n"), stderr.read()
     assert (child.returncode, output, errors) == (0, expected, b""), (executable, child.returncode, output, errors)
-    peak_mib = usage.ru_maxrss * (1 if sys.platform == "darwin" else 1024) / MIB
+    peak_mib = peak_bytes / MIB
     print(f"{executable.name}: peak RSS {peak_mib:.2f} MiB", flush=True)
     if limit_mib is not None:
         assert peak_mib <= limit_mib, f"{executable.name} exceeded {limit_mib} MiB peak RSS"
@@ -202,11 +213,11 @@ def verify(compiler, cc, directory, sanitize):
 
     if sanitize:
         emitted = build(compiler, cc, directory, cross_module, "cross-module.c", emit_c=True)
-        executable = directory / "cross-module-sanitized"
+        executable = directory / ("cross-module-sanitized.exe" if WINDOWS else "cross-module-sanitized")
         runtime = compiler.parent.parent / "sources/src"
-        subprocess.run([cc, "-std=c11", "-O1", "-fsanitize=address,undefined",
-                        "-fsanitize-address-use-after-return=never", "-fno-sanitize-recover=all",
-                        "-I", runtime, emitted, "-o", executable], check=True, timeout=90)
+        subprocess.run([cc, *sanitizer_flags(), "-fsanitize-address-use-after-return=never",
+                        "-I", runtime, "-I", runtime / "runtime", emitted, *LINK_LIBS,
+                        "-o", executable], check=True, timeout=90)
         # A small sanitizer quarantine exposes unreclaimed blocks in peak RSS.
         checked_env = dict(os.environ, ASAN_OPTIONS="quarantine_size_mb=1")
         run_with_rss(executable, expected, limit_mib=80, env=checked_env)
@@ -217,7 +228,7 @@ def main():
     parser.add_argument("--bundle", required=True, type=Path)
     args = parser.parse_args()
     compilers = bundle_compilers(args.bundle.resolve(strict=True))
-    cc = os.environ.get("XTSC_CC", "clang")
+    cc = toolchain(args.bundle.resolve())
     with tempfile.TemporaryDirectory(prefix="xts-gc-") as temporary:
         for compiler in compilers:
             stage = compiler.parent.name

@@ -111,7 +111,7 @@ xtsc_split *xtsc_split_open(xtsc_cache *cache, const char *snapshot, const char 
   split->count = count;
   split->cache = cache;
   size_t size = 0;
-  split->data = cache_load_snapshot(snapshot, &size);
+  split->data = cache_load_snapshot(snapshot, &size, true);
   if (!split->data || !split_offsets(split, size)) goto failed;
   if (cache) {
     xtsc_cache_number(cache, release);

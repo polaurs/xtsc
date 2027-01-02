@@ -56,12 +56,12 @@ export fn emitScalarRuntime(split: boolean): void {
   std.print("  if (length > SIZE_MAX / size) xts_trap(\"slice length overflow\", m, l);\n");
   std.print("  if ((uintptr_t)data % align != 0) xts_trap(\"misaligned slice\", m, l);\n}\n\n");
 
-  std.print("static inline void *xts_ptr_offset(void *pointer, size_t offset, size_t size, const char *m, size_t l) {\n");
+  std.print("static inline uintptr_t xts_ptr_offset(const void *pointer, size_t offset, size_t size, const char *m, size_t l) {\n");
   std.print("  uintptr_t base = (uintptr_t)pointer;\n");
   std.print("  if (offset > SIZE_MAX / size) xts_trap(\"pointer offset overflow\", m, l);\n");
   std.print("  size_t bytes = offset * size;\n");
   std.print("  if (base > UINTPTR_MAX - bytes) xts_trap(\"pointer offset overflow\", m, l);\n");
-  std.print("  return (void *)(base + bytes);\n}\n\n");
+  std.print("  return base + bytes;\n}\n\n");
 
   // Emit one helper per operator to keep Clang from inlining a dispatcher at every call.
   std.print("static inline uintmax_t xts_unsigned_add(uintmax_t a, uintmax_t b, uintmax_t limit, const char *m, size_t l) {\n");

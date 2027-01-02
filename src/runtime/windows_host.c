@@ -345,4 +345,5 @@ bool xtsc_replace_file(const char *path, const uint8_t *data, size_t length) {
 }
 
 #include "windows_cache.h"
+#include "windows_link_cache.h"
 #include "windows_split.h"

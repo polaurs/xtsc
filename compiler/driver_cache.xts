@@ -1,3 +1,4 @@
+import { importPrefix } from "./conditions.xts";
 import { Bytes, emptyBytes, appendByte, byteAt } from "./buffer.xts";
 import { Graph, appendRange, moduleAt } from "./loader.xts";
 import { ascii, terminate, disposeBytes, concatenateDirectory, environment } from "./driver_bytes.xts";
@@ -100,6 +101,7 @@ fn emissionKey(graph: Graph, kind: i32, attached: boolean, metrics: boolean, noG
     hashField(context, protocol); disposeBytes(protocol);
     if (!hashCompiler(context)) { free(context); return emptyBytes(); }
     hashInteger(context, kind as usize);
+    if (kind == 8) { hashField(context, importPrefix()); }
     if (metrics) { hashInteger(context, 1); } else { hashInteger(context, 0); }
     if (noGc) { hashInteger(context, 1); } else { hashInteger(context, 0); }
     if (noAlloc) { hashInteger(context, 1); } else { hashInteger(context, 0); }
@@ -190,7 +192,7 @@ export fn startEmissionCache(path: Bytes, graph: Graph, kind: i32, attached: boo
       key = emissionKey(graph, kind, attached, metrics, noGc, noAlloc);
     }
     let cache = openCache(path, key);
-    if (cache.directory >= 0 && kind >= 6) { cache.slot = splitEmissionSlot(graph, kind, attached, metrics, noGc, noAlloc); }
+    if (cache.directory >= 0 && (kind == 6 || kind == 7)) { cache.slot = splitEmissionSlot(graph, kind, attached, metrics, noGc, noAlloc); }
     return cache;
   });
 }

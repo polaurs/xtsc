@@ -38,6 +38,8 @@ def shape(nodes, index):
         return (kind, shape(nodes, node["operand"]))
     if kind == "binary":
         return (node["operator"], shape(nodes, node["left"]), shape(nodes, node["right"]))
+    if kind == "conditional":
+        return ("?:", *(shape(nodes, node[key]) for key in ("condition", "whenTrue", "whenFalse")))
     if kind == "type":
         name = node["name"]
         if "qualifier" in node:
@@ -55,7 +57,7 @@ def shape(nodes, index):
 def verify_module_ast(ast, source):
     single_refs = {
         "group": "child", "nullable_type": "child", "unary": "operand", "non_null": "operand",
-        "binary": "left right", "call": "callee",
+        "binary": "left right", "conditional": "condition whenTrue whenFalse", "call": "callee",
         "member": "base", "index": "base index", "cast": "value type", "field": "value", "new": "type",
         "type_alias": "target", "import": "path", "function_type": "returnType", "arrow": "body", "if": "condition then", "while": "condition body",
         "switch": "selector", "switch_case": "body",
@@ -157,6 +159,10 @@ def verify(parser, source, compiler, source_root=ROOT):
         return read_ast(source, status, module)
 
     cases = {
+        "a || b ? (x) : c ? 0xAB_cd : 0b1_001": (
+            "?:", ("||", "a", "b"), ("group", "x"), ("?:", "c", 43981, 9),
+        ),
+        "(a ? b ? c : d : e) + f": ("+", ("group", ("?:", "a", ("?:", "b", "c", "d"), "e")), "f"),
         "x!!": ("non_null", ("non_null", "x")),
         "!ready!": ("unary", "!", ("non_null", "ready")),
         "get(i)!.x[j]!": ("non_null", ("index", ("member",
@@ -673,6 +679,10 @@ fn select(result: Result): u32 {
         (("string", "ok"), "block"),
         (("string", "error"), "block"),
     ]
+    update = 'fn f(a: boolean) { let n: u32 = 0; n |= a ? 0xA : 0b11; n <<= 2; n = 0; }'
+    ast = parse(update, module=True)
+    verify_module_ast(ast, update.encode())
+    assert [n.get("operator", "=") for n in ast["nodes"] if n["kind"] == "assignment"] == ["|=", "<<=", "="]
     grouped_case = 'fn f(value: boolean) { switch (value) { case (false): {} case ((true)): {} } }'
     ast = parse(grouped_case, module=True)
     verify_module_ast(ast, grouped_case.encode())

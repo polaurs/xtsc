@@ -5,7 +5,7 @@ import { Bytes, byteAt, emptyBytes, matches } from "./buffer.xts";
 import { Span, printSpan, printDiagnosticSpan, quoteBytes } from "./lexer.xts";
 import { ParsedSource, nodeAt, nodeCount, linkAt, tokenAt, firstModuleItem, hasParameterType, builtinTypeKind } from "./parser.xts";
 import { Graph, moduleAt, loadFromArguments, loadProjectOverlay, disposeGraph, beginDiagnostic, endDiagnostic, printMessage, printlnScalar, isJsonStringifyDeclaration, asyncIntrinsicDeclaration, isHttpView, isAsyncMarker, isTaskSpawnDeclaration, asyncSuspension, statementSuspends, writePath } from "./loader.xts";
-import { nativeSymbol, validNativeSymbol, signatureStatus } from "./c_abi.xts";
+import { nativeSymbol, validNativeSymbol, signatureStatus, NativeConflict, indexNativeImports } from "./c_abi.xts";
 import { Resolution, bindProject, disposeBindings, nameBytes, equalNames, sameParameters, nextTypeTemplate } from "./binder.xts";
 import { constantAt, elementLayout, TypeContext, TypeEntry, TypeMember, AliasIssue, FunctionInstance, startTypes, disposeTypes, factsAt, addCapture, bindingAt, declarationAt, typeAt, aggregateVariants, aggregateType, recordFields, annotationType, fieldAnnotation, compositeType, functionType, functionParameter, isNoGcType, callbackLayout, orderLayouts, checkTypeAliases, containsPointer, borrowedRecord, printType, CollectionTypes, nativeCollectionTypes, isJsonValue, interfaceMemberAt, appendInterfaceMember, linkInterfaceMember, setInterfaceShape, interfaceFieldNamed, instantiateFunction, functionInstanceAt, functionInstanceFor, activateFunctionInstance } from "./check_types.xts";
 import { malloc, calloc, realloc, free, exit } from "./platform.xts";
@@ -14,7 +14,7 @@ import { CheckPass, restoreFunction, saveFunction, canCacheFunctions } from "./c
 // Forms 0..3 are an ordinary value, a numeric literal, a writable local
 // and a read-only local. -1 is arithmetic on literals eligible for f32.
 type Checked = {
-  typeId: usize; form: i32; value: number; error: i32; site: usize; want: usize; got: usize; argument: usize;
+  typeId: usize; form: i32; widths: u32; value: number; error: i32; site: usize; want: usize; got: usize; argument: usize;
   local: usize; provider: usize; tagUnion: usize; place: i32; unwrap: boolean;
 };
 type Local = { name: Bytes; typeId: usize; mutable: boolean; declaration: usize; borrowedFrom: usize; provider: usize; };
@@ -30,7 +30,7 @@ type Checker = {
 };
 
 fn accepted(typeId: usize): Checked {
-  return { typeId: typeId, form: 0, value: 0, error: 0, site: 0, want: 0, got: 0, argument: 0,
+  return { typeId: typeId, form: 0, widths: 0, value: 0, error: 0, site: 0, want: 0, got: 0, argument: 0,
     local: 0, provider: 0, tagUnion: 0, place: 0, unwrap: false };
 }
 
@@ -42,7 +42,11 @@ fn rejected(code: i32, site: usize): Checked {
 }
 
 fn mismatch(site: usize, want: usize, got: usize): Checked {
-  let result = rejected(2, site);
+  return rejectedTypes(2, site, want, got);
+}
+
+fn rejectedTypes(code: i32, site: usize, want: usize, got: usize): Checked {
+  let result = rejected(code, site);
   result.want = want;
   result.got = got;
   return result;
@@ -444,8 +448,47 @@ fn forgetsNoGc(types: TypeContext, actual: usize, expected: usize): boolean {
 }
 
 fn contextualLiteral(value: Checked, target: usize): boolean {
+  if (value.widths != 0 && target < firstInterned()) {
+    return (value.widths & ((1 as u32) << (target as u32))) != 0;
+  }
   if (value.form == -1) { return target == f32Id(); }
   return value.form == 1 && literalFits(value.value, target);
+}
+
+// The choice is not a constant index. Only widths that fit every possible
+// selected literal survive when an enclosing operation fixes the type.
+fn commonWidths(a: Checked, b: Checked): u32 {
+  let mask: u32 = 0;
+  const widths: Array<usize, 5> = [5, 6, 7, 8, f32Id()];
+  for (let i: usize = 0; i < widths.length; i++) {
+    const id = widths[i];
+    if (contextualLiteral(a, id) && contextualLiteral(b, id)) { mask = mask | ((1 as u32) << (id as u32)); }
+  }
+  return mask;
+}
+
+// Only the outer pointer may gain const. Changing an inner Ptr<T> to
+// ReadonlyPtr<T> through a writable pointer would let an alias store a
+// read-only address into a mutable slot. Prefer typed views over void.
+fn pointerRank(types: TypeContext, from: TypeEntry, to: TypeEntry): u8 {
+  unsafe(() => {
+    if (from.kind != 9 || (from.readonlyPointer && !to.readonlyPointer)) { return 255; }
+    if (from.element == to.element) { return 1; }
+    if (to.element != 1 || typeAt(types, from.element).kind == 9) { return 255; }
+    if (from.readonlyPointer != to.readonlyPointer) { return 3; }
+    return 2;
+  });
+}
+
+fn hasReadonlyPointer(types: TypeContext, start: TypeEntry): boolean {
+  unsafe(() => {
+    let level = start;
+    while (level.kind == 9) {
+      if (level.readonlyPointer) { return true; }
+      level = typeAt(types, level.element);
+    }
+    return false;
+  });
 }
 
 // Rank exact matches first, then ordinary conversions, then lifting a value to a nullable type.
@@ -456,6 +499,7 @@ fn conversionRank(types: Ptr<TypeContext>, value: Checked, want: usize): u8 {
     // same width, and always prefer an exact overload over this conversion.
     if (value.typeId == f32Id() && want == 3) { return 1; }
     const to = typeAt(ptrRead(types), want);
+    if (to.kind == 9) { return pointerRank(ptrRead(types), typeAt(ptrRead(types), value.typeId), to); }
     if (to.kind == 19 && forgetsNoGc(ptrRead(types), value.typeId, want)) { return 1; }
     // A checkable implementation is a possible conversion, never an exact
     // signature match. Only the selected overload publishes an obligation.
@@ -631,11 +675,14 @@ fn publishConversion(state: Checker, node: usize, fromId: usize, toId: usize, lo
 fn publishLiteral(state: Checker, node: usize, target: usize): void {
   unsafe(() => {
     publishValue(state, node, target, 0);
-    if (target != f32Id()) { return; }
     const inner = ungroupIndex(state.file, node);
     if (inner != node) { publishValue(state, inner, target, 0); }
     const expr = nodeAt(state.file, inner).syntax;
-    if (expr.kind == "binary") {
+    if (expr.kind == "conditional") {
+      publishLiteral(state, expr.whenTrue, target);
+      publishLiteral(state, expr.whenFalse, target);
+    } else if (target != f32Id()) { return; }
+    else if (expr.kind == "binary") {
       publishLiteral(state, expr.left, target);
       publishLiteral(state, expr.right, target);
     } else if (expr.kind == "unary") { publishLiteral(state, expr.operand, target); }
@@ -672,19 +719,19 @@ fn publishCoercion(state: Checker, node: usize, value: Checked, result: Checked)
       if (syntax.kind == "null") { publishValue(state, node, result.typeId, result.local); }
       else {
         let source = value.typeId;
-        if (value.form == 1 || value.form == -1) {
+        if (value.form == 1 || value.form == -1 || value.widths != 0) {
           source = target.element;
           publishLiteral(state, node, source);
         }
         publishConversion(state, node, source, result.typeId, result.local);
       }
-    } else if (result.typeId == f32Id() && contextualLiteral(value, f32Id())) {
+    } else if ((result.typeId == f32Id() || value.widths != 0) && contextualLiteral(value, result.typeId)) {
       publishLiteral(state, node, result.typeId);
     } else if (value.typeId == f32Id() && result.typeId == 3) {
       // Preserve the single-precision operation. Its destination (parameter,
       // field, local or return slot) performs the lossless C conversion.
       publishValue(state, node, value.typeId, result.local);
-    } else if (value.typeId != result.typeId && (target.kind == 15 || target.kind == 21)) {
+    } else if (value.typeId != result.typeId && (target.kind == 9 || target.kind == 15 || target.kind == 21)) {
       publishConversion(state, node, value.typeId, result.typeId, result.local);
     } else { publishValue(state, node, result.typeId, result.local); }
     if (value.unwrap) {
@@ -1130,9 +1177,18 @@ fn checkTagTest(state: Checker, node: usize, candidate: Checked, operand: usize,
 
 fn binary(context: Ptr<Checker>, node: usize, operator: Span, left: usize, right: usize, depth: usize, publish: boolean): Checked {
   unsafe(() => {
-    const state = ptrRead(context);
     const lhs = checkExpr(context, left, 0, depth + 1, publish);
     if (lhs.error != 0) { return lhs; }
+    return binaryWithLeft(context, node, operator, left, lhs, right, depth, publish);
+  });
+}
+
+// A compound assignment has already checked the writable place. Reuse
+// the binary rules without checking or publishing the left operand twice.
+fn binaryWithLeft(context: Ptr<Checker>, node: usize, operator: Span, left: usize, lhs: Checked,
+    right: usize, depth: usize, publish: boolean): Checked {
+  unsafe(() => {
+    const state = ptrRead(context);
     const op = byteAt(state.file.lexer.source, operator.start);
     const width = operator.end - operator.start;
     const second = width > 1;
@@ -1339,6 +1395,58 @@ fn memberValue(context: Ptr<Checker>, node: usize, name: Span, value: Checked, p
   });
 }
 
+fn conditional(context: Ptr<Checker>, node: usize, condition: usize, yes: usize, no: usize,
+    want: usize, depth: usize, publish: boolean): Checked {
+  unsafe(() => {
+    const state = ptrRead(context);
+    const guard = checkExpr(context, condition, 2, depth + 1, publish);
+    if (guard.error != 0) { return guard; }
+    applyCondition(context, condition, true);
+    const a = checkExpr(context, yes, want, depth + 1, publish);
+    restoreRefinements(context, state.refinementCount);
+    if (a.error != 0) { return a; }
+    applyCondition(context, condition, false);
+    const b = checkExpr(context, no, want, depth + 1, publish);
+    restoreRefinements(context, state.refinementCount);
+    if (b.error != 0) { return b; }
+
+    let common = a.typeId;
+    if (a.typeId != b.typeId) {
+      // Without an expected type, prefer a typed operand over a literal.
+      // Convert only the selected branch, with the usual assignment rules.
+      if (contextualLiteral(a, b.typeId) || (conversionRank(state.types, b, a.typeId) == 255
+          && conversionRank(state.types, a, b.typeId) != 255)) { common = b.typeId; }
+      else if (conversionRank(state.types, b, common) == 255) {
+        let payload = a.typeId;
+        if (typeAt(ptrRead(state.types), payload).kind == 18) { payload = b.typeId; }
+        else if (typeAt(ptrRead(state.types), b.typeId).kind != 18) { return mismatch(no, common, b.typeId); }
+        const kind = typeAt(ptrRead(state.types), payload).kind;
+        if (!scalarValue(payload) && (kind < 13 || kind > 16)) { return rejected(171, node); }
+        common = compositeType(state.types, 17, payload, 0);
+      }
+      const left = coerce(state.types, a, common, yes);
+      const right = coerce(state.types, b, common, no);
+      if (left.error != 0) { return left; }
+      if (right.error != 0) { return right; }
+      if (publish) {
+        if (a.typeId != common) { publishCoercion(state, yes, a, left); }
+        if (b.typeId != common) { publishCoercion(state, no, b, right); }
+      }
+    }
+    // A selection yields a value. It cannot convey a unique owner, the
+    // provenance of a borrowed slice, or an assignable place.
+    const types = ptrRead(state.types);
+    let id = common;
+    if (typeAt(types, id).kind == 17) { id = typeAt(types, id).element; }
+    const layout = typeAt(types, id);
+    if (layout.kind <= 1 || (layout.kind >= 10 && layout.kind <= 12) || layout.kind == 18
+        || layout.kind == 22 || layout.borrowed || fileResource(types, id)) { return rejected(171, node); }
+    let result = accepted(common);
+    if (common == 3) { result.widths = commonWidths(a, b); }
+    return result;
+  });
+}
+
 fn expression(context: Ptr<Checker>, node: usize, want: usize, depth: usize, publish: boolean): Checked {
   unsafe(() => {
     const state = ptrRead(context);
@@ -1449,8 +1557,16 @@ fn expression(context: Ptr<Checker>, node: usize, want: usize, depth: usize, pub
         if ((target >= 2 && target <= 4) || typeAt(types, target).kind == 20) { return accepted(target); }
         return rejected(124, node);
       }
-      if (typeAt(types, value.typeId).kind == 9 && typeAt(types, target).kind == 9) {
+      const from = typeAt(types, value.typeId);
+      const to = typeAt(types, target);
+      if (from.kind == 9 && to.kind == 9) {
         if (state.unsafeDepth == 0) { return rejected(15, node); }
+        if (from.readonlyPointer && !to.readonlyPointer) { return rejectedTypes(173, node, target, value.typeId); }
+        if (from.element != to.element &&
+            (typeAt(types, from.element).kind == 9 || typeAt(types, to.element).kind == 9) &&
+            (hasReadonlyPointer(types, from) || hasReadonlyPointer(types, to))) {
+          return rejectedTypes(174, node, target, value.typeId);
+        }
         return accepted(target);
       }
       return rejected(7, node);
@@ -1485,6 +1601,9 @@ fn expression(context: Ptr<Checker>, node: usize, want: usize, depth: usize, pub
       return rejected(6, node);
     }
     if (syntax.kind == "binary") { return binary(context, node, syntax.operator, syntax.left, syntax.right, depth, publish); }
+    if (syntax.kind == "conditional") {
+      return conditional(context, node, syntax.condition, syntax.whenTrue, syntax.whenFalse, want, depth, publish);
+    }
     if (syntax.kind == "member") {
       const base = nodeAt(state.file, ungroupIndex(state.file, syntax.base));
       const local = base.syntax.kind == "identifier" && resolveLocal(state, nameBytes(state.file, base.span)).value.typeId != 0;
@@ -1525,7 +1644,7 @@ fn checkExpr(context: Ptr<Checker>, node: usize, want: usize, depth: usize, publ
     let expected = want;
     if (want >= firstInterned()) {
       const ty = typeAt(ptrRead(state.types), want);
-      if (ty.kind == 17) { expected = ty.element; }
+      if (ty.kind == 17 && nodeAt(state.file, inner).syntax.kind != "conditional") { expected = ty.element; }
     }
     const value = expression(context, inner, expected, depth, publish);
     const result = coerce(state.types, value, want, node);
@@ -2548,6 +2667,20 @@ fn dominates(trials: Trials, winner: usize, other: usize, shorter: boolean): boo
   });
 }
 
+// Rank ordinary selections by their inferred type, just like a single
+// argument. A record literal or callback in either arm still needs a target.
+fn needsArgumentType(state: Checker, node: usize, branch: boolean): boolean {
+  unsafe(() => {
+    const inner = ungroupIndex(state.file, node);
+    const syntax = nodeAt(state.file, inner).syntax;
+    if (syntax.kind == "conditional") {
+      return needsArgumentType(state, syntax.whenTrue, true) || needsArgumentType(state, syntax.whenFalse, true);
+    }
+    return syntax.kind == "array" || syntax.kind == "record" || syntax.kind == "arrow" || (branch && syntax.kind == "null")
+        || ((syntax.kind == "identifier" || syntax.kind == "member") && bindingAt(ptrRead(state.types), state.module, inner).kind == 2);
+  });
+}
+
 fn chooseOverload(context: Ptr<Checker>, node: usize, args: usize, resolved: Resolution,
     trials: Trials, depth: usize, publish: boolean, awaited: boolean): Checked {
   unsafe(() => {
@@ -2555,10 +2688,7 @@ fn chooseOverload(context: Ptr<Checker>, node: usize, args: usize, resolved: Res
     let cursor = args;
     for (let index: usize = 0; index < trials.count; index++) {
       const link = linkAt(state.file, cursor);
-      const inner = ungroupIndex(state.file, link.node);
-      const syntax = nodeAt(state.file, inner).syntax;
-      const contextual = syntax.kind == "array" || syntax.kind == "record" || syntax.kind == "arrow"
-          || ((syntax.kind == "identifier" || syntax.kind == "member") && bindingAt(ptrRead(state.types), state.module, inner).kind == 2);
+      const contextual = needsArgumentType(state, link.node, false);
       let value = accepted(0);
       if (!contextual) {
         value = checkExpr(context, link.node, 0, depth + 1, publish);
@@ -2914,10 +3044,14 @@ fn checkIntrinsic(context: Ptr<Checker>, node: usize, callee: usize, args: usize
       return error;
     }
     if (kind == 4) { return accepted(2); }
+    if (layout.element == 1) { return rejectedTypes(175, first.node, 0, value.typeId); }
     if (kind == 8 || kind == 11) { return accepted(layout.element); }
 
     const second = linkAt(state.file, first.next).node;
     if (kind == 9 || kind == 12) {
+      if (layout.readonlyPointer) {
+        return rejectedTypes(172, first.node, compositeType(state.types, 9, layout.element, 0), value.typeId);
+      }
       const stored = checkExpr(context, second, layout.element, depth + 1, publish);
       if (stored.error != 0) { return stored; }
       return accepted(1);
@@ -3053,7 +3187,7 @@ fn readJsonSignature(types: Ptr<TypeContext>, module: usize, file: ParsedSource,
         if (id != expected[index]) { return false; }
       } else {
         const ty = typeAt(ptrRead(types), id);
-        if (ty.kind != 9 || ty.element != expected[index]) { return false; }
+        if (ty.kind != 9 || ty.readonlyPointer || ty.element != expected[index]) { return false; }
       }
       cursor = linkAt(file, cursor).next;
     }
@@ -3362,7 +3496,7 @@ fn checkCall(context: Ptr<Checker>, node: usize, callee: usize, args: usize, dep
       if (interfaceHasMethod(ptrRead(state.types), base.typeId, name)) { return rejected(68, callee); }
       return rejected(9, callee);
     }
-    if (syntax.kind == "arrow" || syntax.kind == "call") {
+    if (syntax.kind == "arrow" || syntax.kind == "call" || syntax.kind == "conditional") {
       return checkIndirectCall(context, node, callee, args, depth, publish);
     }
     return rejected(25, callee);
@@ -3981,6 +4115,15 @@ fn checkStatement(context: Ptr<Checker>, index: usize, asyncBody: boolean): Chec
       const ty = typeAt(ptrRead(state.types), target.typeId);
       if (fileResource(ptrRead(state.types), target.typeId)) { return rejected(151, syntax.target); }
       if (ty.kind >= 10 && ty.kind <= 12) { return rejected(21, syntax.target); }
+      if (syntax.operator.end - syntax.operator.start > 1) {
+        if (!numeric(target.typeId) && target.typeId != 4) { return rejected(6, syntax.target); }
+        let op = syntax.operator;
+        op.end = op.end - 1;
+        const result = binaryWithLeft(context, index, op, syntax.target, target, syntax.value, 0, true);
+        if (result.error != 0) { return result; }
+        if (result.typeId != target.typeId) { return mismatch(syntax.value, target.typeId, result.typeId); }
+        return accepted(1);
+      }
       const value = checkExpr(context, syntax.value, target.typeId, 0, true);
       if (value.error != 0) { return value; }
       return accepted(1);
@@ -4058,6 +4201,7 @@ fn checkConstructorBody(context: Ptr<Checker>, first: usize, site: usize): Check
       const entry = linkAt(state.file, cursor);
       const assignment = nodeAt(state.file, entry.node).syntax;
       if (assignment.kind != "assignment") { return rejected(89, entry.node); }
+      if (assignment.operator.end - assignment.operator.start != 1) { return rejected(89, entry.node); }
       const target = ungroupIndex(state.file, assignment.target);
       const member = nodeAt(state.file, target).syntax;
       if (member.kind != "member" || nodeAt(state.file, ungroupIndex(state.file, member.base)).syntax.kind != "this") {
@@ -4396,6 +4540,11 @@ fn errorCode(code: i32): string {
   if (code == 167) { return "array_text_lifetime"; }
   if (code == 168) { return "invalid_static_table"; }
   if (code == 169) { return "invalid_native_borrow"; }
+  if (code == 171) { return "invalid_conditional_value"; }
+  if (code == 172) { return "readonly_pointer_write"; }
+  if (code == 173) { return "readonly_pointer_cast"; }
+  if (code == 174) { return "readonly_pointer_indirection"; }
+  if (code == 175) { return "opaque_pointer_access"; }
   return "unsupported_expression";
 }
 
@@ -4437,7 +4586,7 @@ fn errorMessage(code: i32): string {
   if (code == 36) { return "union discriminant requires a string literal"; }
   if (code == 37) { return "the narrowed union variant has no such field"; }
   if (code == 38) { return "replace the entire union to modify it"; }
-  if (code == 39) { return "intrinsic expects a Ptr<T> operand"; }
+  if (code == 39) { return "intrinsic expects a Ptr<T> or ReadonlyPtr<T> operand"; }
   if (code == 40) { return "sizeOf requires a scalar, pointer or record value"; }
   if (code == 41) { return "addressOf requires writable storage for a scalar, pointer, record or union"; }
   if (code == 42) { return "records must have at least one field"; }
@@ -4553,6 +4702,11 @@ fn errorMessage(code: i32): string {
   if (code == 167) { return "arrays of records containing text require a const binding and static literal elements"; }
   if (code == 168) { return "static table elements require literals, scalar module constants or record literals"; }
   if (code == 169) { return "borrow requires a non-optional string parameter on a synchronous declare fn"; }
+  if (code == 171) { return "conditional branches require compatible values without borrowed storage or resource ownership"; }
+  if (code == 172) { return "cannot write through ReadonlyPtr<T>. Writing requires a writable Ptr<T>"; }
+  if (code == 173) { return "a pointer cast cannot remove read-only access"; }
+  if (code == 174) { return "a cast involving a read-only nested pointer must preserve its element type"; }
+  if (code == 175) { return "void pointers have no element size. Cast to a typed pointer with the same access before reading, writing or offsetting"; }
   return "expression or statement is outside this checker slice";
 }
 
@@ -4590,6 +4744,27 @@ fn writeTypeError(types: TypeContext, module: usize, value: Checked): void {
     }
     if (actual != 0) { std.print(",\"actual\":\""); printType(types, actual); std.print("\""); }
     if (value.argument != 0) { std.print(",\"argument\":"); std.print(value.argument); }
+    endDiagnostic();
+  });
+}
+
+fn writeNativeConflict(types: TypeContext, issue: NativeConflict): void {
+  unsafe(() => {
+    const loaded = moduleAt(types.graph, issue.module);
+    if (!loaded.reportErrors) { return; }
+    const previous = moduleAt(types.graph, issue.priorModule);
+    const syntax = nodeAt(loaded.file, issue.node).syntax;
+    if (syntax.kind != "function") { return; }
+    const symbol = nativeSymbol(loaded.file, syntax.name, syntax.linkName);
+    let span = tokenAt(loaded.file.lexer.tokens, syntax.name).span;
+    if (syntax.linkName != 0) { span = nodeAt(loaded.file, syntax.linkName - 1).span; }
+    beginDiagnostic(loaded.path, "conflicting_c_extern");
+    std.print(","); printDiagnosticSpan(loaded.file.lexer.source, span);
+    printMessage("native symbol has conflicting C signatures");
+    std.print(",\"symbol\":"); quoteBytes(symbol, 0, symbol.length);
+    std.print(",\"previous\":{\"path\":"); writePath(previous.path);
+    std.print(","); printDiagnosticSpan(previous.file.lexer.source, nodeAt(previous.file, issue.priorNode).span);
+    std.print("}");
     endDiagnostic();
   });
 }
@@ -5453,6 +5628,8 @@ fn checkTypesWithPass(types: Ptr<TypeContext>, pass: Ptr<CheckPass>): i32 {
       const result = checkModule(types, module, pass);
       if (result.error != 0) { writeTypeError(ptrRead(types), module, result); return 1; }
     }
+    const nativeIssue = indexNativeImports(ptrRead(types));
+    if (nativeIssue.module != 0) { writeNativeConflict(ptrRead(types), nativeIssue); return 1; }
     if (checkFunctionInstances(types) != 0) { return 1; }
     return checkTaskWorkers(ptrRead(types));
   });

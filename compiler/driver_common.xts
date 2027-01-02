@@ -25,7 +25,8 @@ export type Options = {
   firstProgramArgument: usize; help: boolean; version: boolean; error: string;
 };
 
-export type Stage = { directory: Bytes; source: Bytes; program: Bytes; header: Bytes; backup: Bytes; };
+// A cached executable may stay in memory until the output directory is locked.
+export type Stage = { directory: Bytes; source: Bytes; program: Bytes; header: Bytes; backup: Bytes; image: Ptr<Ptr<u8>>; };
 
 export fn report(path: Bytes, code: string, message: string): i32 {
   unsafe(() => {

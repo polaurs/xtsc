@@ -7,13 +7,16 @@ import json
 import shutil
 import subprocess
 import tempfile
+from functools import lru_cache
 from pathlib import Path
 
 from bootstrap import ROOT
+from self_host import WINDOWS, source_manifest
 from verify_parser import build_tool
 
 
-DEFAULT_COMPILER = ROOT / "target/release/xtsc"
+EXE = ".exe" if WINDOWS else ""
+DEFAULT_COMPILER = ROOT / ("target/release/xtsc" + EXE)
 STD_PATH = (ROOT / "stdlib/std.xts").resolve()
 
 CHECKER_SUCCESS_FIELDS = {"version", "success", "diagnostics", "hints", "calls"}
@@ -39,7 +42,7 @@ def compiler_identity(path, digest):
 
 
 def snapshot_compiler(source, directory, name):
-    snapshot = directory / name
+    snapshot = directory / (name + EXE)
     shutil.copy2(source, snapshot)
     digest = hashlib.sha256(snapshot.read_bytes()).hexdigest()
     return snapshot, digest
@@ -115,6 +118,13 @@ def validate_payload(payload, status, source):
 def normalize_path(value):
     if value == "std:std.xts":
         return value
+    # Rust canonicalizes Windows paths with the extended-length prefix.
+    # Compare the same drive or UNC location against the Win32 spelling.
+    if WINDOWS and value.startswith("\\\\?\\"):
+        if value.startswith("\\\\?\\UNC\\"):
+            value = "\\\\" + value[8:]
+        elif len(value) >= 7 and value[5:7] == ":\\":
+            value = value[4:]
     try:
         if Path(value).resolve() == STD_PATH:
             return "std:std.xts"
@@ -124,14 +134,16 @@ def normalize_path(value):
 
 
 def normalize_payload(payload):
+    # Compiler-sized payloads repeat the same paths for thousands of calls.
+    normalize = lru_cache(maxsize=None)(normalize_path)
     normalized = copy.deepcopy(payload)
     for diagnostic in normalized["diagnostics"]:
-        diagnostic["path"] = normalize_path(diagnostic["path"])
+        diagnostic["path"] = normalize(diagnostic["path"])
     for hint in normalized["hints"]:
-        hint["path"] = normalize_path(hint["path"])
+        hint["path"] = normalize(hint["path"])
     for call in normalized.get("calls", []):
-        call["path"] = normalize_path(call["path"])
-        call["targetPath"] = normalize_path(call["targetPath"])
+        call["path"] = normalize(call["path"])
+        call["targetPath"] = normalize(call["targetPath"])
     return normalized
 
 
@@ -172,7 +184,7 @@ def constructor_initialization_cases(directory):
     # class must still treat as uninitialized, both locally and on import.
     previous = make_class("Prior", fields, assignments)
     following = make_class("Next", fields, ["this.f0 = this.f64;"] + assignments[1:])
-    (directory / "next.xts").write_text("export " + following, encoding="utf-8")
+    (directory / "next.xts").write_bytes(("export " + following).encode())
     return [
         ("".join(valid), None),
         (make_class("MissingLast", fields, assignments[:-1] + [assignments[0]]), "uninitialized_class_field"),
@@ -293,7 +305,7 @@ def verify_nullable_types(checker, reference_checker, directory):
 def verify_native_cases(checker, reference_checker, directory, feature, cases):
     for i, (source, expected) in enumerate(cases):
         path = directory / f"{feature}-type-{i}.xts"
-        path.write_text(source, encoding="utf-8")
+        path.write_bytes(source.encode())
         checked = []
         for compiler in dict.fromkeys((checker, reference_checker)):
             result = run_command([compiler, path])
@@ -312,7 +324,7 @@ def verify(checker, reference_checker, reference, directory, compiler_sources):
 
     def write(filename, source):
         path = directory / filename
-        path.write_text(source, encoding="utf-8")
+        path.write_bytes(source.encode())
         return path.resolve()
 
     def check(path, status):
@@ -716,11 +728,12 @@ fn f() { const result = ptrRead(true); }
         assert diagnostic["code"] == code, (body, diagnostic)
         assert any(message in item["message"] for item in baseline["diagnostics"]), (body, baseline)
 
-    copied_standard = write("copied-std.xts", STD_PATH.read_text(encoding="utf-8"))
+    std_source = STD_PATH.read_bytes().decode()
+    copied_standard = write("copied-std.xts", std_source)
     standard, _ = check(copied_standard, 0)
     assert any(call["returnType"] == "number" for call in standard["calls"]), standard
 
-    altered_source = STD_PATH.read_text(encoding="utf-8").replace(
+    altered_source = std_source.replace(
         "export fn print(value: string)", "export fn xrint(value: string)", 1
     )
     assert len(altered_source.encode()) == STD_PATH.stat().st_size
@@ -772,14 +785,26 @@ def main():
         )
         print(f"bootstrap={compiler_identity(bootstrap_source, bootstrap_digest)}")
         print(f"reference={compiler_identity(reference_source, reference_digest)}")
+        # Both compilers need the same platform bindings. On Windows the
+        # checkout's host.xts is replaced when the bundle is staged.
+        root = ROOT
         compiler_sources = sorted((ROOT / "compiler").glob("*.xts"))
-        checker = directory / "xts-check"
-        build_tool(bootstrap, ROOT / "compiler/typecheck.xts", checker, args.sanitize)
+        if WINDOWS:
+            root = directory / "sources"
+            source_manifest(ROOT, root)
+            # Check every original module against its own dependencies. The
+            # Windows driver bypasses the standalone POSIX cache modules.
+            compiler_sources += [
+                root / "compiler" / source.name for source in compiler_sources
+                if source.name == "driver.xts" or (ROOT / "bootstrap/windows" / source.name).is_file()
+            ]
+        checker = directory / ("xts-check" + EXE)
+        build_tool(bootstrap, root / "compiler/typecheck.xts", checker, args.sanitize, root)
         if reference_digest == bootstrap_digest:
             reference_checker = checker
         else:
-            reference_checker = directory / "xts-reference-check"
-            build_tool(reference, ROOT / "compiler/typecheck.xts", reference_checker, args.sanitize)
+            reference_checker = directory / ("xts-reference-check" + EXE)
+            build_tool(reference, root / "compiler/typecheck.xts", reference_checker, args.sanitize, root)
         count = verify(checker, reference_checker, reference, directory, compiler_sources)
         class_count = verify_class_types(checker, reference_checker, directory)
         nullable_count = verify_nullable_types(checker, reference_checker, directory)

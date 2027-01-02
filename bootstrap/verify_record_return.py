@@ -92,24 +92,25 @@ fn main(): void {
 }
 '''
 
+# Interpolate a digit to test actual local ownership at 64 and 65 UTF-16 units.
 LONG = '''import { prof } from "std";
 type Names = { first: string; last: string; };
-fn names(): Names { return { first: `S64`, last: `S65` }; }
+fn names(n: i32): Names { return { first: `S63${n}`, last: `S64${n}` }; }
 fn work(): i32 {
   for (let i: i32 = 0; i < 3; i++) {
-    const p = names();
+    const p = names(i);
     if (p.first.length != 64 || p.last.length != 65) { return 1; }
     if (prof.memory().heapUsed != 130) { return 2; }
     if (i == 0) { continue; }
     if (i == 1) { break; }
   }
   if (prof.memory().heapUsed != 0) { return 3; }
-  const tail = names();
+  const tail = names(3);
   if (tail.last.length == 65) { return 0; }
   return 4;
 }
 fn main(): i32 { return work(); }
-'''.replace("S64", "🌲" * 32).replace("S65", "🌲" * 32 + "x")
+'''.replace("S63", "🌲" * 31 + "x").replace("S64", "🌲" * 32)
 
 
 def wide(count):

@@ -77,6 +77,50 @@ static void xts_release_local_string(xts_local_string *local) {
   xts_free_string_blocks(&local->scope);
 }
 
+// All operands are live, but no result has been written yet. Recycle a
+// single overflow block only if none of the operands read from that block.
+// A short replacement should release it, as should a large drop in size.
+static void xts_recycle_join(xts_local_string *next, xts_local_string *owner,
+                             const xts_string *parts, size_t count) {
+  xts_string_block *block = owner->scope.block;
+  if (!block || block->previous) return;
+#ifdef XTS_HTTP_REQUEST_ARENA
+  if (next->request) return;
+#endif
+  size_t units = 0;
+  for (size_t i = 0; i < count; ++i) {
+    if (parts[i].len > block->capacity - units) return;
+    if (parts[i].len && (uintptr_t)parts[i].data - (uintptr_t)block->data < block->used * sizeof(uint16_t)) return;
+    units += parts[i].len;
+  }
+  if (units <= sizeof(next->buffer) / sizeof(*next->buffer) ||
+      (block->capacity > 1024 && units < block->capacity / 2)) return;
+#ifdef XTS_PROF_H
+  xts_prof_release(block->used * sizeof(uint16_t), 0);
+#endif
+  block->used = 0;
+  next->scope.block = block;
+  owner->scope.block = NULL;
+}
+
+// A write may read the old value more than once, in any order. Commit only
+// after evaluating the whole RHS in separate storage. Move overflow blocks
+// instead of copying their contents or keeping every version until scope exit.
+static xts_string xts_replace_local_string(xts_local_string *owner, xts_string old,
+                                            xts_local_string *next, xts_string value) {
+  // A recycled block may have the same address but now belongs to next.
+  if (value.data == old.data && (!next || !next->scope.block)) return value;
+  xts_release_local_string(owner);
+  if (next && value.data == next->buffer) {
+    memcpy(owner->buffer, next->buffer, value.len * sizeof(uint16_t));
+    value.data = owner->buffer;
+  } else if (next) {
+    owner->scope = next->scope;
+    next->scope.block = NULL;
+  }
+  return value;
+}
+
 // A scope can span several resumes. The loop also owns a list of active
 // slots so a failed wait can release them after I/O stops, before frames drop.
 typedef struct xts_frame_buffer {

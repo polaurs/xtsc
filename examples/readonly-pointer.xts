@@ -1,0 +1,14 @@
+fn alpha(pixel: ReadonlyPtr<u8>): u8 {
+  unsafe(() => { return ptrRead(ptrOffset(pixel, 3)); });
+}
+
+fn main(): void {
+  let bgra: Array<u8, 4> = [32, 64, 96, 128];
+  unsafe(() => {
+    const pixel = addressOf(bgra[0]);
+    const view: ReadonlyPtr<u8> = pixel;
+    std.println(alpha(view));
+    ptrWrite(ptrOffset(pixel, 3), 255);
+    std.println(alpha(view));
+  });
+}

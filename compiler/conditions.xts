@@ -13,7 +13,7 @@ export fn optionTakesValue(flag: Bytes): boolean {
     || matches(flag, "--std") || matches(flag, "--runtime-dir") || matches(flag, "--link")
     || matches(flag, "--complete") || matches(flag, "--definition") || matches(flag, "--cache-dir")
     || matches(flag, "-p") || matches(flag, "--project") || matches(flag, "--out-dir")
-    || matches(flag, "--feature");
+    || matches(flag, "--feature") || matches(flag, "--import-prefix");
   });
 }
 
@@ -40,8 +40,8 @@ fn flagAt(i: usize): Bytes {
   });
 }
 
-// Return a borrowed spelling for the next explicitly enabled feature.
-export fn nextFeature(cursor: Ptr<usize>): Bytes {
+// Return a borrowed option value, ignoring other operands and program arguments.
+fn nextValue(cursor: Ptr<usize>, option: string): Bytes {
   unsafe(() => {
     const count = argumentCount();
     while (ptrRead(cursor) < count) {
@@ -51,10 +51,21 @@ export fn nextFeature(cursor: Ptr<usize>): Bytes {
       ptrWrite(cursor, i + 1);
       if (optionTakesValue(flag)) {
         ptrWrite(cursor, i + 2);
-        if (i + 1 < count && matches(flag, "--feature")) { return flagAt(i + 1); }
+        if (i + 1 < count && matches(flag, option)) { return flagAt(i + 1); }
       }
     }
     return emptyBytes();
+  });
+}
+
+export fn nextFeature(cursor: Ptr<usize>): Bytes {
+  unsafe(() => { return nextValue(cursor, "--feature"); });
+}
+
+export fn importPrefix(): Bytes {
+  unsafe(() => {
+    let cursor: usize = 1;
+    return nextValue(addressOf(cursor), "--import-prefix");
   });
 }
 

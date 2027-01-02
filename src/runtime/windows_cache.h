@@ -3,10 +3,14 @@
 enum { CACHE_DIGEST = 32, CACHE_LIMIT = 256 * 1024 * 1024 };
 typedef struct {
   BCRYPT_HASH_HANDLE hash;
+  BCRYPT_HASH_HANDLE compiler;
   unsigned char key[CACHE_DIGEST];
+  unsigned char toolchain[CACHE_DIGEST];
   const char *directory;
   char *path;
   char *link_root;
+  HANDLE *link_files;
+  size_t link_count;
 } xtsc_cache;
 
 static bool cache_start(xtsc_cache *cache) {
@@ -41,6 +45,9 @@ void xtsc_cache_field(xtsc_cache *cache, const void *data, size_t size) {
 void xtsc_cache_close(xtsc_cache *cache) {
   if (!cache) return;
   if (cache->hash) BCryptDestroyHash(cache->hash);
+  if (cache->compiler) BCryptDestroyHash(cache->compiler);
+  for (size_t i = 0; i < cache->link_count; i++) CloseHandle(cache->link_files[i]);
+  free(cache->link_files);
   free(cache->link_root);
   free(cache->path);
   free(cache);
@@ -62,9 +69,13 @@ static bool cache_hash_file(xtsc_cache *cache, const wchar_t *path) {
 }
 
 static bool cache_compiler(xtsc_cache *cache) {
+  // Clone the immutable running image's hash state only within this invocation.
+  if (cache->compiler)
+    return BCryptDuplicateHash(cache->compiler, &cache->hash, NULL, 0, 0) == 0;
   wchar_t compiler[32768];
   DWORD n = GetModuleFileNameW(NULL, compiler, 32768);
-  return n && n < 32768 && cache_start(cache) && cache_hash_file(cache, compiler);
+  return n && n < 32768 && cache_start(cache) && cache_hash_file(cache, compiler)
+      && BCryptDuplicateHash(cache->hash, &cache->compiler, NULL, 0, 0) == 0;
 }
 
 xtsc_cache *xtsc_cache_open(const char *directory) {
@@ -106,15 +117,16 @@ static unsigned char *cache_read(const char *path, size_t *length) {
 
 // Only the unmodified portable LLVM-MinGW 20261202 x64 driver and linker
 // have a known static link command. Keep custom installations on Clang.
-// SHA-256 over the six files below in order, then ld.lld.exe, each followed
-// by its little-endian uint64 size. Changes to the linker alone do not
-// invalidate module objects.
+// SHA-256 over the five files in cache_toolchain, the 32-byte LLVM DLL
+// digest, then ld.lld.exe. Each raw file includes a trailing uint64 size.
+// A changed linker alone does not invalidate module objects.
 static char *cache_link_root(xtsc_cache *identity, wchar_t *path, wchar_t *name) {
   static const unsigned char pinned[CACHE_DIGEST] = {
-    0x25,0xc9,0xc9,0x70,0x18,0xc0,0x37,0x75,0x9f,0xff,0x7b,0x83,0xb5,0x70,0x10,0xbe,
-    0xed,0xd8,0xe1,0xab,0xa0,0xd3,0x0d,0xa5,0x12,0x2f,0x84,0x64,0x13,0x03,0xc3,0x1a
+    0x3e,0x36,0xc6,0x1d,0x2a,0xd5,0xb0,0x05,0x76,0xbe,0x0f,0x7c,0x7d,0x79,0xfb,0x0a,
+    0x92,0xe1,0xa8,0xb8,0xa4,0x6a,0x11,0x27,0x6a,0x92,0x1b,0xcd,0x5f,0xef,0x80,0x18
   };
-  if (getenv("LIBRARY_PATH") || getenv("LIB") || getenv("CCC_ADD_ARGS")) return NULL;
+  if (getenv("LIBRARY_PATH") || getenv("LIB") || getenv("CCC_ADD_ARGS")
+      || getenv("LLD_REPRODUCE") || getenv("LINK") || getenv("_LINK_")) return NULL;
   for (wchar_t *p = path; p < name; ++p) if (*p == L'/') *p = L'\\';
   *name = 0;
   static const wchar_t suffix[] = L"\\toolchain\\bin\\";
@@ -138,8 +150,22 @@ static char *cache_link_root(xtsc_cache *identity, wchar_t *path, wchar_t *name)
   return utf8_path(path);
 }
 
-// Include the real driver, target config and compiler libraries, not just
-// the small clang.exe wrapper.
+// Read the two large DLLs concurrently, with an independent SHA-256 state.
+// The caller always joins this worker, including driver/config read errors.
+typedef struct {
+  wchar_t path[32768];
+  unsigned char digest[CACHE_DIGEST];
+  bool ok;
+} cache_library;
+
+static DWORD WINAPI cache_hash_library(void *context) {
+  cache_library *library = context;
+  xtsc_cache state = {0};
+  bool read = cache_start(&state) && cache_hash_file(&state, library->path);
+  library->ok = cache_finish(&state, library->digest) && read;
+  return 0;
+}
+
 static bool cache_toolchain(xtsc_cache *cache, const char *compiler, bool check_linker) {
   if (getenv("CCC_OVERRIDE_OPTIONS") || getenv("COMPILER_PATH") || getenv("CLANG_CONFIG_FILE_SYSTEM_DIR")
       || getenv("CLANG_CONFIG_FILE_USER_DIR")) return false;
@@ -151,29 +177,42 @@ static bool cache_toolchain(xtsc_cache *cache, const char *compiler, bool check_
   xtsc_cache_field(cache, path, n * sizeof(*path));
   static const wchar_t *const files[] = {
     L"clang.exe", L"clang-23.exe", L"x86_64-w64-windows-gnu.cfg", L"mingw32-common.cfg",
-    L"libclang-cpp.dll", L"libLLVM-23.dll"
+    L"libclang-cpp.dll"
   };
+  static const wchar_t llvm[] = L"libLLVM-23.dll";
+  size_t prefix = (size_t)(name - path);
+  if (prefix + sizeof(llvm) / sizeof(*llvm) > 32768) return false;
+  cache_library library;
+  wmemcpy(library.path, path, prefix);
+  wcscpy(library.path + prefix, llvm);
   xtsc_cache identity = {0};
   if (!cache_start(&identity)) return false;
+  HANDLE worker = CreateThread(NULL, 0, cache_hash_library, &library, 0, NULL);
+  if (!worker) cache_hash_library(&library);
   bool valid = true;
   for (size_t i = 0; i < sizeof(files) / sizeof(*files); i++) {
     if ((size_t)(name - path) + wcslen(files[i]) >= 32768) { valid = false; break; }
     wcscpy(name, files[i]);
     if (!cache_hash_file(&identity, path)) { valid = false; break; }
   }
+  if (worker) {
+    WaitForSingleObject(worker, INFINITE);
+    CloseHandle(worker);
+  }
+  valid = valid && library.ok;
+  if (valid) cache_bytes(&identity, library.digest, CACHE_DIGEST);
   // Bypass the wrapper only when the caller chose that executable by path.
   if (valid && check_linker && compiler[0] && compiler[1] == ':' && (compiler[2] == '/' || compiler[2] == '\\'))
     cache->link_root = cache_link_root(&identity, path, name);
-  unsigned char digest[CACHE_DIGEST];
-  if (!cache_finish(&identity, digest) || !valid) return false;
-  cache_bytes(cache, digest, CACHE_DIGEST);
+  if (!cache_finish(&identity, cache->toolchain) || !valid) return false;
+  cache_bytes(cache, cache->toolchain, CACHE_DIGEST);
   return cache->hash != NULL;
 }
 
 // LLVM-MinGW prints non-ASCII file names as octal escapes in #line markers,
 // then rejects those escapes when it reads its own preprocessed C. Decode
 // only UTF-8 bytes inside marker paths. Leave all other literals untouched.
-static bool cache_normalize_markers(unsigned char *data, size_t *size) {
+static bool cache_normalize_markers(unsigned char *data, size_t *size, bool generated) {
   // Normalize only the temporary primary name. Keep system header markers,
   // expanded __FILE__ literals, pragmas and included header paths significant.
   static const char stable[] = "./compiler.c";
@@ -181,10 +220,10 @@ static bool cache_normalize_markers(unsigned char *data, size_t *size) {
   const unsigned char *last = memchr(data + 5, '"', *size - 5);
   if (!last) return false;
   size_t length = (size_t)(last - data - 5);
-  if (length < sizeof(stable) - 1) return false;
-  unsigned char *primary = malloc(length);
-  if (!primary) return false;
-  memcpy(primary, data + 5, length);
+  if (generated && length < sizeof(stable) - 1) return false;
+  unsigned char *primary = generated ? malloc(length) : NULL;
+  if (generated && !primary) return false;
+  if (primary) memcpy(primary, data + 5, length);
   unsigned char *out = data, *end = data + *size;
   for (const unsigned char *line = data; line < end;) {
     const unsigned char *next = memchr(line, '\n', (size_t)(end - line));
@@ -195,7 +234,7 @@ static bool cache_normalize_markers(unsigned char *data, size_t *size) {
       while (*name >= '0' && *name <= '9') ++name;
       if (*name == ' ' && name[1] == '"') {
         while (p < name + 2) *out++ = *p++;
-        if ((size_t)(next - p) > length && p[length] == '"' && !memcmp(p, primary, length)) {
+        if (primary && (size_t)(next - p) > length && p[length] == '"' && !memcmp(p, primary, length)) {
           memcpy(out, stable, sizeof(stable) - 1);
           out += sizeof(stable) - 1;
           p += length;
@@ -224,18 +263,18 @@ static bool cache_normalize_markers(unsigned char *data, size_t *size) {
   return true;
 }
 
-static unsigned char *cache_load_snapshot(const char *snapshot, size_t *size) {
+static unsigned char *cache_load_snapshot(const char *snapshot, size_t *size, bool generated) {
   unsigned char *data = cache_read(snapshot, size);
-  if (data && !cache_normalize_markers(data, size)) {
+  if (data && !cache_normalize_markers(data, size, generated)) {
     free(data);
     return NULL;
   }
   return data;
 }
 
-static bool cache_snapshot(xtsc_cache *cache, const char *snapshot) {
+static bool cache_snapshot(xtsc_cache *cache, const char *snapshot, bool generated) {
   size_t size = 0;
-  unsigned char *data = cache_load_snapshot(snapshot, &size);
+  unsigned char *data = cache_load_snapshot(snapshot, &size, generated);
   if (!data) return false;
   xtsc_cache_field(cache, data, size);
   wchar_t *wide = wide_string(snapshot);
@@ -267,7 +306,20 @@ bool xtsc_cache_object(xtsc_cache *cache, const char *compiler, const char *snap
   if (!cache_start(cache)) return false;
   cache_bytes(cache, cache->key, CACHE_DIGEST);
   xtsc_cache_number(cache, release);
-  return cache_snapshot(cache, snapshot) && cache_toolchain(cache, compiler, false) && cache_select(cache, 'o');
+  return cache_snapshot(cache, snapshot, true) && cache_toolchain(cache, compiler, false) && cache_select(cache, 'o');
+}
+
+// Called after the whole-program or split object pass verified this toolchain.
+// Keep native objects independent of the XTS graph. Hash the exact C snapshot
+// that will be compiled, including its original path and all expanded headers.
+bool xtsc_cache_native(xtsc_cache *cache, const char *compiler, const char *snapshot, bool release, bool dll) {
+  if (!cache_compiler(cache)) return false;
+  xtsc_cache_field(cache, compiler, strlen(compiler));
+  cache_bytes(cache, cache->toolchain, CACHE_DIGEST);
+  xtsc_cache_number(cache, release);
+  xtsc_cache_number(cache, dll);
+  bool ready = cache_snapshot(cache, snapshot, false);
+  return cache_select(cache, 'n') && ready;
 }
 
 static bool cache_checksum(xtsc_cache *cache, const unsigned char *data, size_t size, unsigned char *dest) {

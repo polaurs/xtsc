@@ -3,7 +3,7 @@ import * as std from "std";
 import { Bytes } from "./buffer.xts";
 import { BoundProject, Declaration, Resolution, nameBytes, equalNames, overloadHead } from "./binder.xts";
 import { Graph, moduleAt } from "./loader.xts";
-import { ParsedSource, builtinTypeKind, collectionArity, collectionPair, firstModuleItem, nodeAt, linkAt, tokenAt, startAstExtensions, disposeAstExtensions, specializeFunction } from "./parser.xts";
+import { ParsedSource, builtinTypeKind, readonlyPointerToken, collectionArity, collectionPair, firstModuleItem, nodeAt, linkAt, tokenAt, startAstExtensions, disposeAstExtensions, specializeFunction } from "./parser.xts";
 import { calloc, realloc, free, putchar, exit } from "./platform.xts";
 
 // 0 is unset. IDs 1–8 are void, boolean, number, string, u8, u32, i32 and usize.
@@ -12,7 +12,7 @@ import { calloc, realloc, free, putchar, exit } from "./platform.xts";
 // function (19), v_object (20), v_value (21) and a scoped task handle (22).
 export type TypeEntry = {
   kind: usize; element: usize; length: usize; module: usize; node: usize;
-  pointerState: i32; layoutState: i32; containsNullable: boolean; containsFunction: boolean; containsClass: boolean; borrowed: boolean; jsonField: usize;
+  pointerState: i32; layoutState: i32; readonlyPointer: boolean; containsNullable: boolean; containsFunction: boolean; containsClass: boolean; borrowed: boolean; jsonField: usize;
   arrayBytes: usize; arrayAlign: u8; arrayText: boolean;
   interfaceState: i32; interfaceDepth: usize; fields: usize; methods: usize; parameters: Ptr<usize>;
   instanceStart: usize; instanceTypes: Ptr<usize>;
@@ -36,7 +36,7 @@ export type NodeFacts = {
   boxed: boolean; resolvingAlias: boolean; parallelWorker: boolean; stringResult: boolean;
   scopedChunk: boolean; borrowsBuffer: boolean; bufferResult: boolean; bufferMode: u8; recordMask: u8; recordSlot: u8;
   sourceSlot: u8; passesFields: boolean; tailFields: boolean; borrowsText: boolean; textWriter: u8;
-  requiresNoGc: boolean; callbackSource: usize;
+  requiresNoGc: boolean; nativePrototype: boolean; nativeBorrow: boolean; callbackSource: usize;
   stackClosure: boolean; stackCell: boolean; borrowsCallback: boolean; callsCallback: boolean; checkedCallback: boolean; captures: usize;
 };
 type FactPage = { start: usize; end: usize; instance: usize; nodes: Ptr<NodeFacts>; };
@@ -72,7 +72,7 @@ export fn startTypes(graph: Graph, bindings: BoundProject): TypeContext {
       boxed: false, resolvingAlias: false, parallelWorker: false, stringResult: false,
       scopedChunk: false, borrowsBuffer: false, bufferResult: false, bufferMode: 0, recordMask: 0, recordSlot: 0,
       sourceSlot: 0, passesFields: false, tailFields: false, borrowsText: false, textWriter: 0,
-      requiresNoGc: false, callbackSource: 0,
+      requiresNoGc: false, nativePrototype: false, nativeBorrow: false, callbackSource: 0,
       stackClosure: false, stackCell: false, borrowsCallback: false, callsCallback: false, checkedCallback: false, captures: 0,
     };
     if (ptrIsNull(modules)) { exit(70); }
@@ -403,7 +403,7 @@ export fn saveConstant(ctx: Ptr<TypeContext>, value: Constant): u32 {
 export fn typeAt(ctx: TypeContext, id: usize): TypeEntry {
   unsafe(() => {
     if (id < firstInterned()) {
-      return { kind: id, element: 0, length: 0, module: 0, node: 0, pointerState: 0, layoutState: 0, containsNullable: false, containsFunction: false, containsClass: false, borrowed: false, jsonField: 0, arrayBytes: 0, arrayAlign: 0, arrayText: false,
+      return { kind: id, element: 0, length: 0, module: 0, node: 0, pointerState: 0, layoutState: 0, readonlyPointer: false, containsNullable: false, containsFunction: false, containsClass: false, borrowed: false, jsonField: 0, arrayBytes: 0, arrayAlign: 0, arrayText: false,
         interfaceState: 0, interfaceDepth: 0, fields: 0, methods: 0, parameters: nullPtr() as Ptr<usize>,
         instanceStart: 0, instanceTypes: nullPtr() as Ptr<usize> };
     }
@@ -411,9 +411,16 @@ export fn typeAt(ctx: TypeContext, id: usize): TypeEntry {
   });
 }
 
+// Key 24 distinguishes ReadonlyPtr from Ptr without changing pointer
+// layout, reachability checks or the stable keys of existing types.
+export fn typeKeyKind(entry: TypeEntry): usize {
+  if (entry.readonlyPointer) { return 24; }
+  return entry.kind;
+}
+
 fn typeHash(entry: TypeEntry): usize {
   unsafe(() => {
-    let hash = entry.kind * 33 + entry.element % 4294967296;
+    let hash = typeKeyKind(entry) * 33 + entry.element % 4294967296;
     hash = (hash * 33 + entry.length % 4294967296) % 4294967296;
     hash = (hash * 33 + entry.module % 4294967296) % 4294967296;
     hash = (hash * 33 + entry.node % 4294967296) % 4294967296;
@@ -427,7 +434,7 @@ fn typeHash(entry: TypeEntry): usize {
 }
 
 fn sameTypeKey(left: TypeEntry, right: TypeEntry): boolean {
-  if (left.kind != right.kind || left.element != right.element || left.length != right.length
+  if (left.kind != right.kind || left.readonlyPointer != right.readonlyPointer || left.element != right.element || left.length != right.length
       || left.module != right.module || left.node != right.node) { return false; }
   unsafe(() => {
     if (left.kind == 19 || left.kind == 13 || left.kind == 14) {
@@ -493,9 +500,13 @@ fn intern(ctx: Ptr<TypeContext>, entry: TypeEntry): usize {
 }
 
 export fn compositeType(ctx: Ptr<TypeContext>, kind: usize, element: usize, length: usize): usize {
+  unsafe(() => { return internComposite(ctx, kind, element, length, false); });
+}
+
+fn internComposite(ctx: Ptr<TypeContext>, kind: usize, element: usize, length: usize, readonlyPointer: boolean): usize {
   unsafe(() => {
     return intern(ctx, { kind: kind, element: element, length: length, module: 0, node: 0,
-      pointerState: 0, layoutState: 0, containsNullable: false, containsFunction: false, containsClass: false, borrowed: false, jsonField: 0, arrayBytes: 0, arrayAlign: 0, arrayText: false, interfaceState: 0, interfaceDepth: 0, fields: 0, methods: 0,
+      pointerState: 0, layoutState: 0, readonlyPointer: readonlyPointer, containsNullable: false, containsFunction: false, containsClass: false, borrowed: false, jsonField: 0, arrayBytes: 0, arrayAlign: 0, arrayText: false, interfaceState: 0, interfaceDepth: 0, fields: 0, methods: 0,
       parameters: nullPtr() as Ptr<usize>, instanceStart: 0, instanceTypes: nullPtr() as Ptr<usize> });
   });
 }
@@ -522,7 +533,7 @@ export fn functionType(ctx: Ptr<TypeContext>, result: usize, parameters: Ptr<usi
       effect = 1;
     }
     return intern(ctx, { kind: 19, element: result, length: count, module: 0, node: effect,
-      pointerState: 0, layoutState: 0, containsNullable: false, containsFunction: false, containsClass: false, borrowed: false, jsonField: 0, arrayBytes: 0, arrayAlign: 0, arrayText: false, interfaceState: 0, interfaceDepth: 0,
+      pointerState: 0, layoutState: 0, readonlyPointer: false, containsNullable: false, containsFunction: false, containsClass: false, borrowed: false, jsonField: 0, arrayBytes: 0, arrayAlign: 0, arrayText: false, interfaceState: 0, interfaceDepth: 0,
       fields: 0, methods: 0, parameters: parameters, instanceStart: layout, instanceTypes: nullPtr() as Ptr<usize> });
   });
 }
@@ -655,7 +666,7 @@ export fn aggregateType(ctx: Ptr<TypeContext>, module: usize, node: usize): usiz
     const file = moduleAt(state.graph, module).file;
     const declaration = nodeAt(file, node).syntax;
     let entry: TypeEntry = { kind: 13, element: 0, length: 0, module: module, node: node,
-      pointerState: 0, layoutState: 0, containsNullable: false, containsFunction: false, containsClass: false, borrowed: false, jsonField: 0, arrayBytes: 0, arrayAlign: 0, arrayText: false, interfaceState: 0, interfaceDepth: 0, fields: 0, methods: 0,
+      pointerState: 0, layoutState: 0, readonlyPointer: false, containsNullable: false, containsFunction: false, containsClass: false, borrowed: false, jsonField: 0, arrayBytes: 0, arrayAlign: 0, arrayText: false, interfaceState: 0, interfaceDepth: 0, fields: 0, methods: 0,
       parameters: nullPtr() as Ptr<usize>, instanceStart: 0, instanceTypes: nullPtr() as Ptr<usize> };
     if (declaration.kind == "interface_declaration") { entry.kind = 15; }
     else if (declaration.kind == "class_declaration") { entry.kind = 16; }
@@ -726,7 +737,7 @@ fn instantiate(ctx: Ptr<TypeContext>, module: usize, node: usize, caller: usize,
     let kind: usize = 13;
     if (linkAt(file, declaration.variants).next != 0) { kind = 14; }
     let entry: TypeEntry = { kind: kind, element: 0, length: length, module: module, node: node,
-      pointerState: 0, layoutState: 0, containsNullable: false, containsFunction: false, containsClass: false, borrowed: false, jsonField: 0, arrayBytes: 0, arrayAlign: 0, arrayText: false,
+      pointerState: 0, layoutState: 0, readonlyPointer: false, containsNullable: false, containsFunction: false, containsClass: false, borrowed: false, jsonField: 0, arrayBytes: 0, arrayAlign: 0, arrayText: false,
       interfaceState: 0, interfaceDepth: 0, fields: 0, methods: 0, parameters: parameters,
       instanceStart: declaration.templateStart, instanceTypes: nullPtr() as Ptr<usize> };
     const current = ptrRead(ctx);
@@ -821,7 +832,7 @@ fn resolveAnnotation(ctx: Ptr<TypeContext>, module: usize, node: usize, depth: u
       if (element == 0) { return 0; }
       if (kind == 9 && (owner != 0 || functionInstanceFor(state, module, node) != 0)) {
         const elementKind = typeAt(ptrRead(ctx), element).kind;
-        if (elementKind == 1 || (elementKind >= 10 && elementKind <= 12) || (elementKind >= 15 && elementKind <= 22)) {
+        if ((elementKind >= 10 && elementKind <= 12) || (elementKind >= 15 && elementKind <= 22)) {
           return reportAliasIssue(ctx, module, node, 137);
         }
       }
@@ -836,7 +847,8 @@ fn resolveAnnotation(ctx: Ptr<TypeContext>, module: usize, node: usize, depth: u
           length = constantAt(state, handle).value as usize;
         }
       }
-      id = compositeType(ctx, kind, element, length);
+      const readonlyPointer = kind == 9 && readonlyPointerToken(file.ast.parser.source, tokenAt(file.ast.parser.tokens, syntax.name));
+      id = internComposite(ctx, kind, element, length, readonlyPointer);
     }
     return id;
   });
@@ -1251,7 +1263,8 @@ export fn printType(ctx: TypeContext, id: usize): void {
           }
         }
       } else {
-        if (ty.kind == 9) { std.print("Ptr<"); }
+        if (ty.readonlyPointer) { std.print("ReadonlyPtr<"); }
+        else if (ty.kind == 9) { std.print("Ptr<"); }
         else if (ty.kind == 10) { std.print("Slice<"); }
         else if (ty.kind == 11) { std.print("MutSlice<"); }
         else { std.print("Array<"); }

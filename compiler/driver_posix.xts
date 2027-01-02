@@ -7,6 +7,9 @@ export declare fn creat(path: Ptr<u8>, mode: u32): i32;
 export declare fn unlink(path: Ptr<u8>): i32;
 export declare fn rmdir(path: Ptr<u8>): i32;
 export declare fn rename(source: Ptr<u8>, destination: Ptr<u8>): i32;
+export fn publishArtifact(source: Ptr<u8>, destination: Ptr<u8>, image: Ptr<u8>): i32 {
+  unsafe(() => { return rename(source, destination); });
+}
 export declare fn openReadOnly(path: Ptr<u8>, flags: i32): i32 from "open";
 declare fn flock(descriptor: i32, flags: i32): i32;
 declare fn linkat(fromDirectory: i32, source: Ptr<u8>, toDirectory: i32, destination: Ptr<u8>, flags: i32): i32;

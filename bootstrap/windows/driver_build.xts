@@ -1,4 +1,5 @@
-import { Bytes } from "./buffer.xts";
+import { importPrefix } from "./conditions.xts";
+import { Bytes, emptyBytes, matches } from "./buffer.xts";
 import { concatenateDirectory, disposeBytes, ascii, terminate } from "./driver_bytes.xts";
 import { Graph, moduleAt, appendRange, cBytes } from "./loader.xts";
 import { Emission } from "./codegen.xts";
@@ -11,9 +12,12 @@ declare fn cacheNumber(cache: Ptr<u8>, number: usize): void from "xtsc_cache_num
 declare fn cacheField(cache: Ptr<u8>, data: Ptr<u8>, size: usize): void from "xtsc_cache_field";
 declare fn cacheEmission(cache: Ptr<u8>): boolean from "xtsc_cache_emission";
 declare fn cacheObject(cache: Ptr<u8>, compiler: Ptr<u8>, snapshot: Ptr<u8>, release: boolean): boolean from "xtsc_cache_object";
+declare fn cacheNative(cache: Ptr<u8>, compiler: Ptr<u8>, snapshot: Ptr<u8>, release: boolean, dll: boolean): boolean from "xtsc_cache_native";
 declare fn cacheRestore(cache: Ptr<u8>, output: Ptr<u8>, header: Ptr<u8>): i32 from "xtsc_cache_restore";
 declare fn cacheStore(cache: Ptr<u8>, output: Ptr<u8>, header: Ptr<u8>): void from "xtsc_cache_store";
 declare fn cacheClose(cache: Ptr<u8>): void from "xtsc_cache_close";
+declare fn archiveInputs(links: Ptr<Ptr<u8>>, count: usize, native: boolean): boolean from "xtsc_archive_inputs";
+declare fn linkProbe(cache: Ptr<u8>, args: Ptr<Ptr<u8>>, count: usize, entry: Ptr<u8>, output: Ptr<u8>, image: Ptr<Ptr<u8>>): i32 from "xtsc_link_probe";
 
 declare fn nowUs(): usize from "xtsc_now_us";
 declare fn splitTimings(start: usize, toolchainUs: usize, preprocessed: usize, decoded: usize, compiled: usize, linked: usize, archive: boolean): void from "xtsc_split_timings";
@@ -31,6 +35,10 @@ fn startCache(graph: Graph, options: Options, attached: boolean): Ptr<u8> {
     if (!ptrIsNull(cache)) {
       // Use the same bytes as the parser, including all imports and stdlib overrides.
       cacheNumber(cache, options.kind as usize);
+      if (options.kind == 8) {
+        const prefix = importPrefix();
+        cacheField(cache, prefix.data, prefix.length);
+      }
       if (attached) { cacheNumber(cache, 1); } else { cacheNumber(cache, 0); }
       if (options.metrics) { cacheNumber(cache, 1); } else { cacheNumber(cache, 0); }
       if (options.noGc) { cacheNumber(cache, 1); } else { cacheNumber(cache, 0); }
@@ -103,18 +111,18 @@ fn disposeArgs(args: ClangArgs): void {
 }
 
 // Matches the pinned x64 Clang driver's static executable command (-###).
-// The driver still handles DLLs, external inputs and all other toolchains.
-fn linkArchive(root: Bytes, archive: Bytes, output: Bytes): Child {
+// DLLs and unsupported inputs continue to use the Clang response file.
+fn linkArchive(options: Options, stage: Stage, root: Bytes, archive: Bytes, cache: Ptr<u8>): Child {
   unsafe(() => {
     let args: ClangArgs = {
-      values: calloc(48, sizeOf(root.data)) as Ptr<Ptr<u8>>,
+      values: calloc(48 + options.linkCount, sizeOf(root.data)) as Ptr<Ptr<u8>>,
       owned: calloc(48, sizeOf(root.data)) as Ptr<Ptr<u8>>, count: 0, ownedCount: 0,
     };
     if (ptrIsNull(args.values) || ptrIsNull(args.owned)) { exit(70); }
     const argv = addressOf(args);
     ownClangArg(argv, concatenateDirectory(root, "bin/ld.lld.exe"));
     clangFlag(argv, "-m"); clangFlag(argv, "i386pep"); clangFlag(argv, "-Bstatic");
-    clangFlag(argv, "-o"); appendClangArg(argv, output.data);
+    clangFlag(argv, "-o"); appendClangArg(argv, stage.program.data);
     ownClangArg(argv, concatenateDirectory(root, "x86_64-w64-mingw32/lib/crt2.o"));
     ownClangArg(argv, concatenateDirectory(root, "x86_64-w64-mingw32/lib/crtbegin.o"));
     clangFlag(argv, "-L"); ownClangArg(argv, concatenateDirectory(root, "x86_64-w64-mingw32/lib"));
@@ -123,6 +131,9 @@ fn linkArchive(root: Bytes, archive: Bytes, output: Bytes): Child {
     clangFlag(argv, "-L"); ownClangArg(argv, concatenateDirectory(root, "lib/clang/23/lib/windows"));
     clangFlag(argv, "--whole-archive"); appendClangArg(argv, archive.data); clangFlag(argv, "--no-whole-archive");
     clangFlag(argv, "--no-insert-timestamp"); clangFlag(argv, "--stack"); clangFlag(argv, "16777216");
+    for (let i: usize = 0; i < options.linkCount; i++) {
+      appendClangArg(argv, ptrRead(ptrOffset(options.links, i)));
+    }
     systemLibraries(argv);
     clangFlag(argv, "--start-group"); clangFlag(argv, "-lmingw32");
     ownClangArg(argv, concatenateDirectory(root, "lib/clang/23/lib/windows/libclang_rt.builtins-x86_64.a"));
@@ -130,7 +141,19 @@ fn linkArchive(root: Bytes, archive: Bytes, output: Bytes): Child {
     clangFlag(argv, "-lmsvcrt"); clangFlag(argv, "-ladvapi32"); clangFlag(argv, "-lshell32");
     clangFlag(argv, "-luser32"); clangFlag(argv, "-lkernel32"); clangFlag(argv, "--end-group");
     ownClangArg(argv, concatenateDirectory(root, "x86_64-w64-mingw32/lib/crtend.o"));
-    const child = runProcess(args.values);
+    let image = stage.image;
+    if (options.launch) { image = nullPtr() as Ptr<Ptr<u8>>; }
+    const restored = linkProbe(cache, args.values, args.count, options.input.data, stage.program.data, image);
+    if (options.verbose) {
+      if (restored > 0) { traceCache("xtsc: executable cache hit\n"); }
+      else if (restored == 0) { traceCache("xtsc: executable cache miss\n"); }
+      else { traceCache("xtsc: executable cache unavailable\n"); }
+    }
+    let child: Child = { status: 0, error: 0 };
+    if (restored <= 0) {
+      child = runProcess(args.values);
+      if (restored == 0 && !failed(child)) { cacheStore(cache, stage.program.data, nullPtr()); }
+    }
     disposeArgs(args);
     return child;
   });
@@ -161,7 +184,7 @@ fn invokeClang(options: Options, source: Bytes, output: Bytes, action: i32, task
     appendClangArg(argv, source.data);
     clangFlag(argv, "-o"); appendClangArg(argv, output.data);
     if (action == 1) { clangFlag(argv, "-E"); }
-    else if (action == 2 || options.kind == 2) { clangFlag(argv, "-c"); }
+    else if (action == 2 || action == 4 || options.kind == 2) { clangFlag(argv, "-c"); }
     else {
       if (options.kind == 3) { clangFlag(argv, "-shared"); }
       // PE/COFF timestamps must be stable across the two self-hosted stages.
@@ -184,6 +207,108 @@ fn clang(options: Options, source: Bytes, output: Bytes, action: i32): Child {
   unsafe(() => { return invokeClang(options, source, output, action, nullPtr() as Ptr<Ptr<u8>>); });
 }
 
+// Only lowercase .c is C. Clang treats .C as C++ and owns all other inputs.
+fn cInput(path: Bytes): boolean {
+  unsafe(() => {
+    if (path.length < 2) { return false; }
+    const prefix: Bytes = { data: path.data, length: 1, capacity: 0 };
+    const suffix: Bytes = { data: ptrOffset(path.data, path.length - 2), length: 2, capacity: 0 };
+    return !matches(prefix, "-") && matches(suffix, ".c");
+  });
+}
+
+type Native = { snapshot: Bytes; task: Ptr<u8>; };
+
+// Overlap the first C translation unit with XTS work. Keep at most one
+// native child outstanding, even when a package declares many C files.
+fn startNative(options: Options, stage: Stage, cache: Ptr<u8>): Native {
+  unsafe(() => {
+    let job: Native = { snapshot: emptyBytes(), task: nullPtr() };
+    if (ptrIsNull(cache) || options.kind == 2) { return job; }
+    for (let i: usize = 0; i < options.linkCount; i++) {
+      const path = cBytes(ptrRead(ptrOffset(options.links, i)));
+      if (cInput(path)) {
+        job.snapshot = concatenateDirectory(stage.directory, "native.i");
+        let handle = nullPtr();
+        const child = invokeClang(options, path, job.snapshot, 1, addressOf(handle));
+        if (!failed(child)) { job.task = handle; }
+        else { disposeBytes(job.snapshot); job.snapshot = emptyBytes(); }
+        break;
+      }
+    }
+    return job;
+  });
+}
+
+fn disposeNative(job: Native): void {
+  unsafe(() => {
+    if (!ptrIsNull(job.task)) {
+      waitProcess(job.task);
+      unlink(job.snapshot.data);
+      disposeBytes(job.snapshot);
+    }
+  });
+}
+
+fn linkProgram(options: Options, stage: Stage, source: Bytes, cache: Ptr<u8>): Child {
+  unsafe(() => {
+    const root = splitLinkRoot(cache);
+    if (!ptrIsNull(root)) { return linkArchive(options, stage, cBytes(root), source, cache); }
+    return clang(options, source, stage.program, 3);
+  });
+}
+
+// Preserve the caller's input order. Only validated or freshly compiled
+// native objects in this build's private directory reach the direct linker.
+fn linkObjects(options: Options, stage: Stage, source: Bytes, cache: Ptr<u8>, job: Native, previous: Child): Child {
+  unsafe(() => {
+    if (ptrIsNull(job.task)) {
+      if (failed(previous)) { return previous; }
+      return linkProgram(options, stage, source, cache);
+    }
+    let result = waitProcess(job.task);
+    if (failed(previous)) { result = previous; }
+    let linked = options;
+    linked.links = calloc(options.linkCount, sizeOf(source.data)) as Ptr<Ptr<u8>>;
+    if (ptrIsNull(linked.links)) { exit(70); }
+    let first = true;
+    let prepared: usize = 0;
+    for (let i: usize = 0; i < options.linkCount && !failed(result); i++) {
+      const path = cBytes(ptrRead(ptrOffset(options.links, i)));
+      if (!cInput(path)) { ptrWrite(ptrOffset(linked.links, i), path.data); continue; }
+      if (!first) {
+        result = clang(options, path, job.snapshot, 1);
+        if (failed(result)) { break; }
+      }
+      first = false;
+      const object = unitPath(stage.directory, i, ".native.obj");
+      ptrWrite(ptrOffset(linked.links, i), object.data);
+      prepared = i + 1;
+      if (!cacheNative(cache, options.compiler.data, job.snapshot.data, options.release, options.kind == 3)) {
+        if (options.verbose) { traceCache("xtsc: native C object cache unavailable\n"); }
+        result = clang(options, path, object, 4);
+      } else if (cacheRestore(cache, object.data, nullPtr()) != 0) {
+        if (options.verbose) { traceCache("xtsc: native C object cache hit\n"); }
+      } else {
+        if (options.verbose) { traceCache("xtsc: native C object cache miss\n"); }
+        result = clang(options, job.snapshot, object, 2);
+        if (!failed(result)) { cacheStore(cache, object.data, nullPtr()); }
+      }
+    }
+    unlink(job.snapshot.data);
+    disposeBytes(job.snapshot);
+    if (!failed(result)) { result = linkProgram(linked, stage, source, cache); }
+    for (let i: usize = 0; i < prepared; i++) {
+      if (cInput(cBytes(ptrRead(ptrOffset(options.links, i))))) {
+        const object = ptrRead(ptrOffset(linked.links, i));
+        unlink(object); free(object);
+      }
+    }
+    free(linked.links as Ptr<u8>);
+    return result;
+  });
+}
+
 fn buildObject(options: Options, stage: Stage, cache: Ptr<u8>, snapshot: Bytes, object: Bytes): Child {
   unsafe(() => {
     const preprocessed = clang(options, stage.source, snapshot, 1);
@@ -193,16 +318,17 @@ fn buildObject(options: Options, stage: Stage, cache: Ptr<u8>, snapshot: Bytes, 
       if (options.verbose) { traceCache("xtsc: object cache unavailable\n"); }
       return clang(options, stage.source, stage.program, 0);
     }
+    const native = startNative(options, stage, cache);
+    let compiled: Child = { error: 0, status: 0 };
     if (cacheRestore(cache, object.data, nullPtr()) != 0) {
       if (options.verbose) { traceCache("xtsc: object cache hit\n"); }
     } else {
       if (options.verbose) { traceCache("xtsc: object cache miss\n"); }
-      const compiled = clang(options, snapshot, object, 2);
-      if (compiled.error != 0 || compiled.status != 0) { return compiled; }
-      cacheStore(cache, object.data, nullPtr());
+      compiled = clang(options, snapshot, object, 2);
+      if (!failed(compiled)) { cacheStore(cache, object.data, nullPtr()); }
     }
-    if (options.kind == 2) { return { error: 0, status: 0 }; }
-    return clang(options, object, stage.program, 3);
+    if (options.kind == 2) { return compiled; }
+    return linkObjects(options, stage, object, cache, native, compiled);
   });
 }
 
@@ -243,13 +369,14 @@ fn collectUnits(split: Ptr<u8>, units: Ptr<Unit>, first: usize, end: usize, prev
   });
 }
 
-fn compileUnits(options: Options, stage: Stage, split: Ptr<u8>, response: Bytes, count: usize, times: SplitTimes, linkRoot: Ptr<u8>): Child {
+fn compileUnits(options: Options, stage: Stage, split: Ptr<u8>, response: Bytes, count: usize, times: SplitTimes, cache: Ptr<u8>, native: Native): Child {
   unsafe(() => {
     let sample: Unit = { object: stage.source, source: stage.source, task: nullPtr(), buffered: false };
     const units = calloc(count, sizeOf(sample)) as Ptr<Unit>;
     if (ptrIsNull(units)) { exit(70); }
     // The verified wrapper and clang-23 use the same x64 configuration.
     // Launch the driver directly for misses after checking both binaries.
+    const linkRoot = splitLinkRoot(cache);
     let compiler = options;
     if (!ptrIsNull(linkRoot)) { compiler.compiler = concatenateDirectory(cBytes(linkRoot), "bin/clang-23.exe"); }
     let result: Child = { status: 0, error: 0 };
@@ -281,18 +408,17 @@ fn compileUnits(options: Options, stage: Stage, split: Ptr<u8>, response: Bytes,
     result = collectUnits(split, units, collected, prepared, result);
     if (!ptrIsNull(linkRoot)) { disposeBytes(compiler.compiler); }
     if (!splitClose(split, !failed(result)) && !failed(result)) { result.error = 5; }
-    if (!failed(result)) {
-      if (options.verbose) { traceSplit(hits, count - hits); }
-      const compiled = nowUs();
-      if (!ptrIsNull(linkRoot)) { result = linkArchive(cBytes(linkRoot), response, stage.program); }
-      else {
-        const list = terminate(appendRange(ascii("@"), response, 0, response.length));
-        result = clang(options, list, stage.program, 3);
-        disposeBytes(list);
-      }
-      if (options.verbose && !failed(result)) {
-        splitTimings(times.start, times.toolchainUs, times.preprocessed, times.decoded, compiled, nowUs(), !ptrIsNull(linkRoot));
-      }
+    if (options.verbose && !failed(result)) { traceSplit(hits, count - hits); }
+    const compiled = nowUs();
+    if (!ptrIsNull(linkRoot)) {
+      result = linkObjects(options, stage, response, cache, native, result);
+    } else {
+      const list = terminate(appendRange(ascii("@"), response, 0, response.length));
+      result = linkObjects(options, stage, list, cache, native, result);
+      disposeBytes(list);
+    }
+    if (options.verbose && !failed(result)) {
+      splitTimings(times.start, times.toolchainUs, times.preprocessed, times.decoded, compiled, nowUs(), !ptrIsNull(linkRoot));
     }
     for (let i: usize = 0; i < prepared; i++) {
       const unit = ptrRead(ptrOffset(units, i));
@@ -311,12 +437,15 @@ fn compileSplit(options: Options, stage: Stage, cache: Ptr<u8>, count: usize): S
     const start = nowUs();
     const child = invokeClang(options, stage.source, snapshot, 1, addressOf(handle));
     let result: SplitBuild = { ready: true, child: child };
+    let native: Native = { snapshot: emptyBytes(), task: nullPtr() };
     let toolchainUs: usize = 0;
     if (!failed(child)) {
       // Hash the toolchain while Clang preprocesses. Always reap the child,
       // including when the toolchain cannot be identified for caching.
+      native = startNative(options, stage, cache);
       const before = nowUs();
-      const verified = splitBegin(cache, options.compiler.data, options.kind == 0 && options.linkCount == 0);
+      const archive = options.kind == 0 && archiveInputs(options.links, options.linkCount, !ptrIsNull(native.task));
+      const verified = splitBegin(cache, options.compiler.data, archive);
       toolchainUs = nowUs() - before;
       result.child = waitProcess(handle);
       if (!verified && !failed(result.child)) { result.ready = false; }
@@ -328,13 +457,13 @@ fn compileSplit(options: Options, stage: Stage, cache: Ptr<u8>, count: usize): S
       if (ptrIsNull(linkRoot)) { response = concatenateDirectory(stage.directory, "modules.rsp"); }
       else { response = concatenateDirectory(stage.directory, "modules.a"); }
       const split = splitOpen(cache, snapshot.data, response.data, count, options.release, options.kind == 3);
-      if (ptrIsNull(split)) { result.ready = false; }
+      if (ptrIsNull(split)) { result.ready = false; disposeNative(native); }
       else {
         const times: SplitTimes = { start: start, toolchainUs: toolchainUs, preprocessed: preprocessed, decoded: nowUs() };
-        result.child = compileUnits(options, stage, split, response, count, times, linkRoot);
+        result.child = compileUnits(options, stage, split, response, count, times, cache, native);
       }
       unlink(response.data); disposeBytes(response);
-    }
+    } else { disposeNative(native); }
     unlink(snapshot.data); disposeBytes(snapshot);
     return result;
   });

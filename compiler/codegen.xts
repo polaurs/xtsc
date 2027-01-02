@@ -1,12 +1,13 @@
+import { importPrefix } from "./conditions.xts";
 import { firstInterned, f32Id, floating, scalarValue } from "./type_ids.xts";
 import { EffectPass, restoreEffects, saveEffects } from "./effect_reuse.xts";
 import * as std from "std";
-import { Bytes, byteAt, emptyBytes, hashBytes, matches } from "./buffer.xts";
+import { Bytes, byteAt, emptyBytes, matches } from "./buffer.xts";
 import { Span, printDiagnosticSpan, hexDigit } from "./lexer.xts";
 import { ParsedSource, ungroup, nodeAt, nodeCount, linkAt, tokenAt, firstModuleItem, builtinTypeKind, hasParameterType } from "./parser.xts";
 import { Graph, moduleAt, loadFromArguments, disposeGraph, beginDiagnostic, endDiagnostic, printMessage, isAsyncMarker, isHttpView, asyncSuspension, statementSuspends, isInternalLibrary } from "./loader.xts";
 import { bindProject, disposeBindings, nameBytes, equalNames } from "./binder.xts";
-import { TypeContext, callbackLayout, isNoGcType, synchronousParameters, textParameters, TypeEntry, NodeFacts, TypeMember, startTypes, disposeTypes, factsAt, Constant, constantAt, typeAt, fieldAnnotation, isBuiltinCollection, nativeCollectionTypes, printType, isJsonValue, aggregateVariants, recordFields, interfaceFields, interfaceMemberAt, interfaceFieldNamed, functionParameter, captureAt, functionInstanceAt, functionInstanceFor } from "./check_types.xts";
+import { TypeContext, callbackLayout, isNoGcType, synchronousParameters, textParameters, TypeEntry, typeKeyKind, NodeFacts, TypeMember, startTypes, disposeTypes, factsAt, Constant, constantAt, typeAt, fieldAnnotation, isBuiltinCollection, nativeCollectionTypes, printType, isJsonValue, aggregateVariants, recordFields, interfaceFields, interfaceMemberAt, interfaceFieldNamed, functionParameter, captureAt, functionInstanceAt, functionInstanceFor } from "./check_types.xts";
 import { GcCheck, startGcCheck, disposeGcCheck, gcBody, gcContract, gcVisitor, gcVisitorLocal, gcVisitorCall, gcCall, gcCallback, gcReject, verifyGc, verifiedNoAllocationNative } from "./no_gc.xts";
 import { AllocationReport, Trace, traceModule, emptyReport, note, noteAllocating, noteManaged, noteResult, noteResultBounded, noteAsync, finishReport, discardOutput } from "./allocation_report.xts";
 import { refineAsyncSlots } from "./async_storage.xts";
@@ -16,11 +17,11 @@ import { callbackMask } from "./return_storage.xts";
 import { planRecordFields, planArrowReturn } from "./record_storage.xts";
 import { planTextBorrows } from "./text_borrow.xts";
 import { planTextWriters, planBuffers, bufferCarrier } from "./buffer_storage.xts";
-import { Bounds, textLimit, bufferLimit, functionTextLimit, sourceLimit } from "./bounded_storage.xts";
+import { Bounds, FreshText, noFreshText, textLimit, bufferLimit, functionTextLimit, sourceLimit } from "./bounded_storage.xts";
 import { checkProjectTypes, writeCheckSuccess, fileAggregateKind, tagField, inlineAsmTemplate, numericBooleanRecords, listLength } from "./typecheck.xts";
 import { constructors, returnedValue } from "./constructors.xts";
 import { printCType, printUnsignedLimit, printFloatLimit, printBitWidth, emitScalarRuntime, emitTextRuntime } from "./c_scalar.xts";
-import { nativeSymbol, signatureStatus, printExportName, printCIdentifier, printFieldName, printModulePath, collectExportTypes, hasAmbiguousRecordNames, declarationConflict, printInterface, isGenericAggregate, startTypeNames, printTypeNameKey } from "./c_abi.xts";
+import { nativeSymbol, isPrivateRuntimePrimitive, reservedHeaderName, signatureStatus, printExportName, printCIdentifier, printFieldName, printModulePath, collectInterfaceTypes, hasAmbiguousRecordNames, declarationConflict, printInterface, isGenericAggregate, startTypeNames, printTypeNameKey } from "./c_abi.xts";
 import { putchar, fflush, ferror, clearerr, dup, dup2, close, exit, calloc, realloc, free, memcmp } from "./platform.xts";
 import { isWindows } from "./target.xts";
 import { fpurge, stdoutStream } from "./host.xts";
@@ -29,7 +30,8 @@ type RuntimeUses = { prof: boolean; metrics: boolean; format: boolean; allocatio
 type Callable = { ordinal: usize; lastUse: usize; constructorUnit: usize; };
 // Binding kinds: entry (0), collection (1), collection with entry-lived values
 // (2), stack object (3), stack number text (4), local string join (5),
-// separate dynamic property slots (6), local DecodeResult (7).
+// separate dynamic property slots (6), local DecodeResult (7),
+// replaceable string with no aliases (8).
 type LocalStorage = { binding: u8; directUse: boolean; escapingReceiver: boolean; aliasOf: u32; };
 type Emitter = {
   effects: Ptr<EffectPass>;
@@ -38,7 +40,7 @@ type Emitter = {
   typeNames: Ptr<u8>;
   unused: Ptr<Ptr<u8>>;
   localStorage: Ptr<LocalStorage>; callbackAdapters: Ptr<Ptr<u8>>;
-  asyncSlots: Ptr<usize>; asyncLabels: boolean; returnText: boolean; boundedReturn: boolean;
+  asyncSlots: Ptr<usize>; asyncLabels: boolean; returnText: boolean; boundedReturn: boolean; freshText: FreshText;
   parallelResult: usize;
   scopeBindings: Ptr<usize>; scopeCount: usize; loopScopeCount: usize;
 };
@@ -183,21 +185,6 @@ fn entryPoint(state: Emitter, required: boolean): Entry {
   });
 }
 
-// Only trusted libraries can bind to static functions in their runtime unit.
-fn isPrivateRuntimePrimitive(graph: Graph, module: usize, symbol: Bytes): boolean {
-  if (module == 0) { return false; }
-  if (module != graph.stringsModule && module != graph.pathModule && module != graph.bytesModule) { return false; }
-  let length: usize = 9;
-  if (module == graph.bytesModule) { length = 10; }
-  if (symbol.length < length) { return false; }
-  unsafe(() => {
-    const prefix: Bytes = { data: symbol.data, length: length, capacity: 0 };
-    return (module == graph.stringsModule && matches(prefix, "xts_text_"))
-        || (module == graph.pathModule && matches(prefix, "xts_path_"))
-        || (module == graph.bytesModule && matches(prefix, "xts_bytes_"));
-  });
-}
-
 fn supportedType(types: TypeContext, id: usize): boolean {
   if (id < firstInterned()) { return true; }
   unsafe(() => {
@@ -205,7 +192,7 @@ fn supportedType(types: TypeContext, id: usize): boolean {
     if (layout.kind == 9) {
       let pointee = typeAt(types, layout.element);
       while (pointee.kind == 9) { pointee = typeAt(types, pointee.element); }
-      return (pointee.kind > 1 && pointee.kind < 9) || pointee.kind >= 13;
+      return (pointee.kind >= 1 && pointee.kind < 9) || pointee.kind >= 13;
     }
     if (layout.kind >= 13) { return true; }
     return layout.kind >= 10 && layout.kind <= 12 && layout.element > 1;
@@ -287,6 +274,7 @@ fn producedText(state: Emitter, value: usize): boolean {
     const inner = ungroup(state.file, value);
     const syntax = nodeAt(state.file, inner).syntax;
     if (syntax.kind == "binary" || (syntax.kind == "template" && syntax.parts != 0)) { return true; }
+    if (syntax.kind == "conditional") { return producedText(state, syntax.whenTrue) || producedText(state, syntax.whenFalse); }
     if (syntax.kind != "call") { return false; }
     const call = facts(state, inner);
     if (call.intrinsic == 14) { return numberTextType(facts(state, memberOperand(state.file, syntax.callee)).annotation); }
@@ -376,7 +364,10 @@ fn validateModule(state: Emitter, textRuntime: Ptr<RuntimeUses>): boolean {
       }
       if (id == 0) {
         if (!text.allocation && emitsNode(state, node)) {
-          if (syntax.kind == "assignment" && stringFieldNeedsCopy(state, syntax.value) && classFieldTarget(state, syntax.target)) {
+          if (syntax.kind == "assignment" && syntax.operator.end - syntax.operator.start > 1
+              && facts(state, syntax.target).annotation == 4) {
+            text.allocation = true;
+          } else if (syntax.kind == "assignment" && stringFieldNeedsCopy(state, syntax.value) && classFieldTarget(state, syntax.target)) {
             text.allocation = true;
           } else if (syntax.kind == "field" && syntax.initializer != 0 && stringFieldNeedsCopy(state, syntax.initializer - 1)) {
             text.allocation = true;
@@ -506,7 +497,7 @@ fn validateModule(state: Emitter, textRuntime: Ptr<RuntimeUses>): boolean {
           && syntax.kind != "parameter" && syntax.kind != "binding" && syntax.kind != "await"
           && syntax.kind != "number" && syntax.kind != "boolean"
           && syntax.kind != "string" && syntax.kind != "identifier" && syntax.kind != "binary" && syntax.kind != "unary" && syntax.kind != "non_null" && syntax.kind != "cast"
-          && syntax.kind != "array" && syntax.kind != "index" && syntax.kind != "record") {
+          && syntax.kind != "array" && syntax.kind != "index" && syntax.kind != "record" && syntax.kind != "conditional") {
         report(state, node, "unsupported_c_expression", "expression is outside this C emitter slice"); return false;
       }
     }
@@ -649,7 +640,7 @@ fn callbackAdapterName(state: Emitter, module: usize, node: usize): void {
 fn printSignatureKey(state: Emitter, id: usize): void {
   unsafe(() => {
     const type = typeAt(state.types, id);
-    std.print(type.kind); std.print("_");
+    std.print(typeKeyKind(type)); std.print("_");
     if (type.kind == 19) {
       if (isNoGcType(state.types, id)) { std.print("nogc_"); }
       std.print(type.length); std.print("_");
@@ -704,6 +695,16 @@ fn emitType(state: Emitter, id: usize): void {
     while (layout.kind == 9) {
       depth++;
       base = layout.element;
+      if (layout.readonlyPointer) {
+        if (typeAt(state.types, base).kind == 9) {
+          // The immediate pointer cell is const, not the ultimate value.
+          emitType(state, base);
+          std.print(" const ");
+          for (let i: usize = 0; i < depth; i++) { std.print("*"); }
+          return;
+        }
+        std.print("const ");
+      }
       layout = typeAt(state.types, base);
     }
     if (base < firstInterned()) { printCType(base); }
@@ -1059,6 +1060,12 @@ fn emitBoxedValue(state: Emitter, node: usize, fromId: usize): void {
 fn emitConversion(state: Emitter, node: usize, fromId: usize, toId: usize): void {
   unsafe(() => {
     const layout = typeAt(state.types, toId);
+    if (layout.kind == 9) {
+      // Let C check the qualification conversion. Keep the original type
+      // while evaluating the expression, in particular for ptrOffset.
+      emitType(state, toId); std.print(" "); interfaceTemp(node); std.print(" = ");
+      temp(node); std.print(";\n"); return;
+    }
     if (layout.kind == 21) { emitBoxedValue(state, node, fromId); return; }
     if (layout.kind != 17) { emitInterfaceConversion(state, node, fromId, toId); return; }
     emitType(state, toId); std.print(" "); interfaceTemp(node); std.print(" = ");
@@ -1111,6 +1118,14 @@ fn emitNumber(file: ParsedSource, span: Span, value: number): void {
   if (value == 0) { std.print("0.0"); return; }
   if (value > 1.7976931348623157e308) { std.print("INFINITY"); return; }
   unsafe(() => {
+    // Emit the exact integer value as a decimal floating constant, including
+    // when C11 cannot spell the source prefix or a trailing f is required.
+    if (span.end - span.start > 2 && byteAt(file.lexer.source, span.start) == 48) {
+      const prefix = byteAt(file.lexer.source, span.start + 1);
+      if (prefix == 120 || prefix == 88 || prefix == 98 || prefix == 66) {
+        std.print(value as usize); std.print(".0"); return;
+      }
+    }
     let fractional = false;
     for (let cursor = span.start; cursor < span.end; cursor++) {
       const byte = byteAt(file.lexer.source, cursor);
@@ -1432,12 +1447,17 @@ fn emitBinary(state: Emitter, node: usize, inner: usize, operator: Span, left: u
       temp(left); std.print(" "); putchar(op as i32);
       if (operator.end - operator.start > 1) { std.print("="); }
       std.print(" "); temp(right);
-    } else if (op == 38 || op == 94 || op == 124 || op == 60 || op == 62) {
-      emitBitwise(state, node, facts(state, node).annotation, op, left, right, operator);
-    } else {
-      emitArithmetic(state, facts(state, node).annotation, op, left, right, false, operator);
-    }
+    } else { emitNumericOperation(state, node, op, left, right, operator); }
     std.print(";\n");
+  });
+}
+
+fn emitNumericOperation(state: Emitter, node: usize, op: u8, left: usize, right: usize, span: Span): void {
+  unsafe(() => {
+    const id = facts(state, node).annotation;
+    if (op == 38 || op == 94 || op == 124 || op == 60 || op == 62) {
+      emitBitwise(state, node, id, op, left, right, span);
+    } else { emitArithmetic(state, id, op, left, right, false, span); }
   });
 }
 
@@ -1557,22 +1577,42 @@ fn emitTextSlot(request: boolean, node: usize): void {
 }
 
 // Storage 0 uses the entry arena, 1 owns a local slot, 2 forwards the caller's slot.
+// -1 targets an already declared local slot (a conditional or mutable write).
+fn textStorage(storage: i32): i32 {
+  if (storage == -1) { return 1; }
+  return storage;
+}
+
 fn emitStringJoin(state: Emitter, node: usize, span: Span, storage: i32): void {
+  unsafe(() => { emitJoinParts(state, node, span, storage, 0); });
+}
+
+fn emitJoinParts(state: Emitter, node: usize, span: Span, storage: i32, replacing: usize): void {
   unsafe(() => {
     const count = walkStringParts(state, node, node, 0, false);
     if (count == 0) { emitString(state, node, emptyBytes()); return; }
     let bounded = false;
-    if (storage == 1 && textBound(state, node) != 0) { bounded = true; }
+    if (textStorage(storage) == 1 && textBound(state, node) != 0) { bounded = true; }
     if (storage == 2 && state.returnText && state.boundedReturn) { bounded = true; }
-    noteResultBounded(state.trace, node, "string-join", storage, bounded);
+    noteResultBounded(state.trace, node, "string-join", textStorage(storage), bounded);
     std.print("xts_string "); stringPartsName(node); std.print("["); std.print(count); std.print("];\n");
     walkStringParts(state, node, node, 0, true);
+    if (replacing != 0) {
+      std.print("xts_recycle_join(xts_result, &xts_text"); std.print(replacing - 1); std.print(", ");
+      stringPartsName(node); std.print(", "); std.print(count); std.print(");\n");
+    }
     if (storage == 1) { emitTextSlot(state.text.httpServerText, node); }
     tempStart(state, node);
+    emitJoinCall(state, node, count, span, storage);
+  });
+}
+
+fn emitJoinCall(state: Emitter, node: usize, count: usize, span: Span, storage: i32): void {
+  unsafe(() => {
     if (storage != 0) { std.print("xts_join_strings_in("); } else { std.print("xts_join_strings("); }
     stringPartsName(node); std.print(", "); std.print(count);
     if (storage == 1) { std.print(", &xts_text"); std.print(node); }
-    else if (storage == 2) { std.print(", xts_result"); }
+    else if (storage == 2 || storage == -1) { std.print(", xts_result"); }
     else if (storage == 7) { std.print(", xts_parent"); std.print(node); }
     sourceLocation(state, span); std.print(");\n");
   });
@@ -1687,14 +1727,18 @@ fn emitIntrinsic(state: Emitter, node: usize, kind: i32, first: usize, span: Spa
     else if (kind == 6) {
       std.print("(uint8_t *)("); temp(arg); std.print(" < xts_argc ? xts_argv["); temp(arg); std.print("] : NULL)");
     } else {
-      const pointee = typeAt(state.types, facts(state, arg).annotation).element;
+      const pointer = typeAt(state.types, facts(state, arg).annotation);
+      const pointee = pointer.element;
       if (kind == 10) {
-        std.print("xts_ptr_offset("); temp(arg); std.print(", "); temp(second); std.print(", sizeof(");
+        std.print("("); emitType(state, facts(state, arg).annotation); std.print(")xts_ptr_offset(");
+        temp(arg); std.print(", "); temp(second); std.print(", sizeof(");
         emitType(state, pointee); std.print(")"); sourceLocation(state, span); std.print(")");
       } else {
         std.print("*");
         if (kind == 11 || kind == 12) {
-          std.print("(("); emitType(state, pointee); std.print(" volatile *)"); temp(arg); std.print(")");
+          std.print("(("); emitType(state, pointee);
+          if (pointer.readonlyPointer) { std.print(" const"); }
+          std.print(" volatile *)"); temp(arg); std.print(")");
         } else { temp(arg); }
         if (pointerWrite) { std.print(" = "); valueRef(state, second); }
       }
@@ -1777,6 +1821,11 @@ fn markDirectUse(state: Emitter, value: usize, field: boolean): void {
   unsafe(() => {
     const inner = ungroup(state.file, value);
     const syntax = nodeAt(state.file, inner).syntax;
+    if (!field && syntax.kind == "call" && facts(state, inner).intrinsic == 14) {
+      const operand = memberOperand(state.file, syntax.callee);
+      if (facts(state, operand).annotation == 4) { markDirectUse(state, operand, false); }
+      return;
+    }
     if (!field && syntax.kind == "member" && matches(nameBytes(state.file, syntax.name), "text")
     && bindingStorage(state, facts(state, syntax.base).local) == 7) {
       markDirectUse(state, syntax.base, false);
@@ -1858,6 +1907,7 @@ fn candidateStorage(state: Emitter, node: usize): u8 {
     const value = nodeAt(state.file, inner).syntax;
     if (value.kind == "call" && !binding.mutable && textWriter(state, facts(state, inner)) == 2) { return 7; }
     if (id == 4) {
+      if (value.kind == "conditional" && producedText(state, initial)) { return 5; }
       if (value.kind == "call" && !binding.mutable && textWriter(state, facts(state, inner)) == 1) { return 5; }
       if (value.kind == "binary" || (value.kind == "template" && value.parts != 0)) { return 5; }
       if (value.kind == "call" && hasTextResult(state, facts(state, inner))) { return 5; }
@@ -1923,6 +1973,37 @@ fn forwardsToStdout(state: Emitter, declaration: usize): boolean {
   });
 }
 
+// Only a direct write can reuse an unboxed local. Class fields, indexed
+// targets, parameters and addresses keep their ordinary storage contracts.
+fn writtenText(state: Emitter, target: usize): usize {
+  unsafe(() => {
+    const known = facts(state, target);
+    if (known.local == 0 || known.annotation != 4 || known.conversion != 0 ||
+        nodeAt(state.file, ungroup(state.file, target)).syntax.kind != "identifier") { return 0; }
+    const declaration = nodeAt(state.file, known.local - 1).syntax;
+    if (declaration.kind != "binding" || !declaration.mutable || facts(state, known.local - 1).boxed ||
+        localType(state, known.local) != 4) { return 0; }
+    return known.local;
+  });
+}
+
+// An identity arm may keep this slot's own value. A different local used
+// here would create an alias and must still fail the normal escape check.
+fn markSameText(state: Emitter, node: usize, local: usize): void {
+  unsafe(() => {
+    const inner = ungroup(state.file, node);
+    const syntax = nodeAt(state.file, inner).syntax;
+    if (syntax.kind == "identifier" && facts(state, node).local == local) {
+      markDirectUse(state, node, false);
+    } else if (syntax.kind == "conditional") {
+      markSameText(state, syntax.whenTrue, local);
+      markSameText(state, syntax.whenFalse, local);
+    } else if (syntax.kind == "call" && facts(state, inner).intrinsic == 14) {
+      markSameText(state, memberOperand(state.file, syntax.callee), local);
+    }
+  });
+}
+
 fn findLocalStorage(input: Emitter): Ptr<LocalStorage> {
   unsafe(() => {
     if (!input.text.objects && !input.text.allocation) { return nullPtr() as Ptr<LocalStorage>; }
@@ -1930,26 +2011,48 @@ fn findLocalStorage(input: Emitter): Ptr<LocalStorage> {
     const count = nodeCount(state.file);
     let strings = false;
     for (let node: usize = 0; node < count; node++) {
-      const storage = candidateStorage(state, node);
+      let owner = node;
+      let storage = candidateStorage(state, node);
+      if (storage == 0 && state.text.allocation) {
+        const write = nodeAt(state.file, node).syntax;
+        if (write.kind != "assignment") { continue; }
+        const local = writtenText(state, write.target);
+        if (local == 0) { continue; }
+        if (write.operator.end - write.operator.start == 1 && !producedText(state, write.value) &&
+            bindingStorage(state, local) == 0) { continue; }
+        owner = local - 1;
+        storage = 8;
+      }
       if (storage == 0) { continue; }
       const mark: LocalStorage = { binding: storage, directUse: false, escapingReceiver: false, aliasOf: 0 };
       if (ptrIsNull(state.localStorage)) {
         state.localStorage = calloc(count, sizeOf(mark)) as Ptr<LocalStorage>;
         if (ptrIsNull(state.localStorage)) { exit(70); }
       }
-      ptrWrite(ptrOffset(state.localStorage, node), mark);
-      if (storage == 4 || storage == 5 || storage == 7) { strings = true; }
+      ptrWrite(ptrOffset(state.localStorage, owner), mark);
+      if (storage == 4 || storage == 5 || storage == 7 || storage == 8) { strings = true; }
     }
     if (ptrIsNull(state.localStorage)) { return state.localStorage; }
     for (let node: usize = 0; node < count; node++) {
       const inner = ungroup(state.file, node);
       const syntax = nodeAt(state.file, inner).syntax;
-      if (syntax.kind == "binding" && !syntax.mutable && syntax.initializer != 0 && !facts(state, node).boxed) {
+      if (strings && syntax.kind == "assignment" && facts(state, syntax.target).annotation == 4) {
+        const local = facts(state, syntax.target).local;
+        const compound = syntax.operator.end - syntax.operator.start > 1;
+        if (bindingStorage(state, local) == 8) {
+          markDirectUse(state, syntax.target, false);
+          if (!compound) { markSameText(state, syntax.value, local); }
+        }
+        // The RHS of += is a join operand, including a bare second use of s.
+        if (compound) { markDirectUse(state, syntax.value, false); }
+      } else if (syntax.kind == "binding" && !syntax.mutable && syntax.initializer != 0 && !facts(state, node).boxed) {
         const initial = syntax.initializer - 1;
         const known = facts(state, initial);
         if (known.local == 0 || known.conversion != 0 || nodeAt(state.file, ungroup(state.file, initial)).syntax.kind != "identifier") { continue; }
         const root = storageOwner(state, known.local);
         const storage = bindingStorage(state, root);
+        // Never fold an alias into a replaceable slot. Even a read-only alias
+        // may still refer to its previous contents after a later assignment.
         if (root > 4294967295 || (storage != 1 && storage != 2 && storage != 4 && storage != 5)) { continue; }
         markDirectUse(state, initial, false);
         const slot = ptrOffset(state.localStorage, node);
@@ -2029,6 +2132,7 @@ fn findLocalStorage(input: Emitter): Ptr<LocalStorage> {
           const binding = ptrOffset(state.localStorage, local - 1);
           // Remember the first disqualifying use only for an explicit query.
           if (!ptrIsNull(state.trace.uses)) {
+            if (ptrRead(binding).binding == 8) { ptrWrite(ptrOffset(state.trace.uses, local - 1), node + 1); }
             const owner = nodeAt(state.file, local - 1).syntax;
             if (owner.kind == "binding" && owner.initializer != 0) {
               ptrWrite(ptrOffset(state.trace.uses, owner.initializer - 1), node + 1);
@@ -2079,6 +2183,10 @@ fn emitTemporaryText(state: Emitter, node: usize): boolean {
     const inner = ungroup(state.file, node);
     const source = nodeAt(state.file, inner);
     const syntax = source.syntax;
+    if (syntax.kind == "conditional" && state.text.allocation && !state.asyncLabels && producedText(state, node)) {
+      emitConditional(state, node, syntax.condition, syntax.whenTrue, syntax.whenFalse, 1);
+      return true;
+    }
     if (syntax.kind != "call") { return false; }
     if (facts(state, inner).intrinsic == 14) { return emitBorrowedNumberText(state, node); }
     if (state.asyncLabels || (!hasTextResult(state, facts(state, inner)) && textWriter(state, facts(state, inner)) != 1)) { return false; }
@@ -2104,7 +2212,7 @@ fn numberTextType(id: usize): boolean { return floating(id) || (id >= 5 && id <=
 
 fn textBound(state: Emitter, node: usize): usize {
   unsafe(() => {
-    const bounds: Bounds = { types: state.types, module: state.module, file: state.file };
+    const bounds: Bounds = { types: state.types, module: state.module, file: state.file, freshText: state.freshText };
     const limit = textLimit(bounds, node, 32);
     if (!limit.known || limit.units > 64) { return 0; }
     return limit.units + 1;
@@ -2113,7 +2221,7 @@ fn textBound(state: Emitter, node: usize): usize {
 
 fn bufferBound(state: Emitter, node: usize): usize {
   unsafe(() => {
-    const bounds: Bounds = { types: state.types, module: state.module, file: state.file };
+    const bounds: Bounds = { types: state.types, module: state.module, file: state.file, freshText: noFreshText() };
     const limit = bufferLimit(bounds, node, 32);
     if (!limit.known || limit.utf8 > 128) { return 0; }
     return limit.utf8 + 1;
@@ -2202,7 +2310,7 @@ fn emitForwardedInput(state: Emitter, node: usize, storage: i32, arg: usize, par
       mode = 8;
     } else if (expr.kind == "call") {
       if (!hasTextResult(state, facts(state, inner))) { return false; }
-    } else if (!producedText(state, arg)) { return false; }
+    } else if (expr.kind == "conditional" || !producedText(state, arg)) { return false; }
     std.print("xts_local_string *xts_parent"); std.print(arg);
     if (mode == 8) { std.print("[8] = { ["); std.print(param.sourceSlot - 1); std.print("]"); }
     std.print(" = ");
@@ -2446,7 +2554,7 @@ fn explainCall(state: Emitter, node: usize, inner: usize, storage: i32): void {
 
 fn emitCall(state: Emitter, node: usize, inner: usize, callee: usize, first: usize, span: Span, storage: i32): void {
   unsafe(() => {
-    if (!ptrIsNull(state.trace.report)) { explainCall(state, node, inner, storage); }
+    if (!ptrIsNull(state.trace.report)) { explainCall(state, node, inner, textStorage(storage)); }
     const call = facts(state, inner);
     if (call.intrinsic == 60 || call.intrinsic == 61) {
       emitFileFinish(state, node, callee, call.intrinsic == 61); return;
@@ -3108,6 +3216,27 @@ fn emitArrowValue(state: Emitter, node: usize, arrow: usize, span: Span): void {
   });
 }
 
+fn emitConditional(state: Emitter, node: usize, condition: usize, yes: usize, no: usize, storage: i32): void {
+  unsafe(() => {
+    emitExpression(state, condition);
+    emitType(state, facts(state, node).annotation); std.print(" "); temp(node); std.print(";\n");
+    let destination = storage;
+    if (storage == 1) {
+      // Both paths share one owner. Its lifetime must cover the consumer,
+      // including the cleanup of an out-of-line string longer than 64 units.
+      emitTextSlot(state.text.httpServerText, node);
+      std.print("{\nxts_local_string *xts_result = &xts_text"); std.print(node); std.print(";\n");
+      destination = -1;
+    }
+    std.print("if ("); temp(condition); std.print(") {\n");
+    emitSelectedValue(state, yes, destination, 0);
+    temp(node); std.print(" = "); valueRef(state, yes); std.print(";\n} else {\n");
+    emitSelectedValue(state, no, destination, 0);
+    temp(node); std.print(" = "); valueRef(state, no); std.print(";\n}\n");
+    if (storage == 1) { std.print("}\n"); }
+  });
+}
+
 fn emitExpression(state: Emitter, node: usize): void {
   unsafe(() => {
     const inner = ungroup(state.file, node);
@@ -3146,6 +3275,10 @@ fn emitExpression(state: Emitter, node: usize): void {
       }
     }
     if (syntax.kind == "binary") { emitBinary(state, node, inner, syntax.operator, syntax.left, syntax.right); return; }
+    if (syntax.kind == "conditional") {
+      emitConditional(state, node, syntax.condition, syntax.whenTrue, syntax.whenFalse, 0);
+      return;
+    }
     if (syntax.kind == "call") {
       const call = facts(state, inner);
       let storage = call.bufferMode as i32;
@@ -3494,6 +3627,25 @@ fn emitLastUse(state: Emitter, entries: Ptr<Release>, index: usize): void {
   });
 }
 
+// Require adjacent statements in this very block. A loop body, even a
+// single unbraced statement, may otherwise see a prior iteration's value.
+fn precedingText(state: Emitter, previous: usize, node: usize): FreshText {
+  unsafe(() => {
+    if (previous == 0 || !ptrIsNull(state.asyncSlots) || ptrIsNull(state.localStorage)) { return noFreshText(); }
+    const write = nodeAt(state.file, node).syntax;
+    if (write.kind != "assignment") { return noFreshText(); }
+    const local = facts(state, write.target).local;
+    if (bindingStorage(state, local) != 8) { return noFreshText(); }
+    const prior = nodeAt(state.file, previous - 1).syntax;
+    if (previous == local && prior.kind == "binding") { return { local: local, value: prior.initializer }; }
+    if (prior.kind == "assignment" && prior.operator.end - prior.operator.start == 1 &&
+        facts(state, prior.target).local == local && nodeAt(state.file, ungroup(state.file, prior.value)).syntax.kind == "string") {
+      return { local: local, value: prior.value + 1 };
+    }
+    return noFreshText();
+  });
+}
+
 fn emitBlock(state: Emitter, first: usize): void {
   unsafe(() => {
     std.print("{\n");
@@ -3510,9 +3662,12 @@ fn emitBlock(state: Emitter, first: usize): void {
     }
     const releases = blockReleases(state, first);
     let position: usize = 0;
+    let previous: usize = 0;
     for (let cursor = first; cursor != 0; cursor = linkAt(state.file, cursor).next) {
       const statement = linkAt(state.file, cursor);
+      scope.freshText = precedingText(state, previous, statement.node);
       emitStatement(scope, statement.node);
+      previous = statement.node + 1;
       trackScopedBinding(addressOf(scope), statement.node);
       emitLastUse(scope, releases, position); position++;
     }
@@ -3567,6 +3722,40 @@ fn emitLoop(state: Emitter, node: usize, initializer: usize, condition: usize, u
     std.print("}\n");
     emitScopedReleases(scope, state.scopeCount);
     std.print("}\n");
+  });
+}
+
+fn emitCompound(state: Emitter, target: usize, operator: Span, value: usize, local: boolean): void {
+  unsafe(() => {
+    // Evaluate the receiver and index, check bounds and load the old value
+    // before the RHS. A call on the right may mutate the very same location.
+    prepareTarget(state, target);
+    tempStart(state, target); emitTarget(state, target); std.print(";\n");
+    if (facts(state, target).annotation == 4) {
+      const count = walkStringParts(state, value, target, 1, false);
+      let storage: i32 = 0;
+      let bounded = false;
+      if (local) {
+        storage = -1;
+        if (state.freshText.local != 0) {
+          const left = textBound(state, target);
+          const right = textBound(state, value);
+          // textBound reserves zero for unknown and encodes units + 1.
+          bounded = left != 0 && right != 0 && left + right <= 66;
+        }
+      }
+      noteResultBounded(state.trace, target, "string-join", textStorage(storage), bounded);
+      std.print("xts_string "); stringPartsName(target); std.print("["); std.print(count); std.print("];\n");
+      stringPartsName(target); std.print("[0] = "); temp(target); std.print(";\n");
+      walkStringParts(state, value, target, 1, true);
+      if (local) { temp(target); } else { emitTarget(state, target); }
+      std.print(" = "); emitJoinCall(state, target, count, operator, storage);
+    } else {
+      emitExpression(state, value);
+      emitTarget(state, target); std.print(" = ");
+      emitNumericOperation(state, target, byteAt(state.file.lexer.source, operator.start), target, value, operator);
+      std.print(";\n");
+    }
   });
 }
 
@@ -3696,21 +3885,28 @@ fn emitSwitch(state: Emitter, node: usize, selector: usize, first: usize, span: 
 // Route only the expression that produces the returned text to the optional
 // destination. Parameters and existing references keep their lifetime.
 fn emitReturnedText(state: Emitter, node: usize): void {
+  unsafe(() => { emitSelectedValue(state, node, 2, 0); });
+}
+
+fn emitSelectedValue(state: Emitter, node: usize, storage: i32, replacing: usize): void {
   unsafe(() => {
-    if (!producedText(state, node)) { emitValueFor(state, node); return; }
+    if (storage == 0 || !producedText(state, node)) { emitValueFor(state, node); return; }
     const inner = ungroup(state.file, node);
     const source = nodeAt(state.file, inner);
     const syntax = source.syntax;
-    if (syntax.kind == "template") { emitStringJoin(state, node, source.span, 2); return; }
-    if (syntax.kind == "binary") { emitStringJoin(state, node, syntax.operator, 2); return; }
+    if (syntax.kind == "conditional") {
+      emitConditional(state, node, syntax.condition, syntax.whenTrue, syntax.whenFalse, storage); return;
+    }
+    if (syntax.kind == "template") { emitJoinParts(state, node, source.span, storage, replacing); return; }
+    if (syntax.kind == "binary") { emitJoinParts(state, node, syntax.operator, storage, replacing); return; }
     if (syntax.kind == "call") {
       const call = facts(state, inner);
       if (hasTextResult(state, call) || textWriter(state, call) == 1) {
-        emitCall(state, node, inner, syntax.callee, syntax.arguments, source.span, 2); return;
+        emitCall(state, node, inner, syntax.callee, syntax.arguments, source.span, storage); return;
       }
       if (call.intrinsic == 14 && numberTextType(facts(state, memberOperand(state.file, syntax.callee)).annotation)) {
         const operand = memberOperand(state.file, syntax.callee);
-        noteResultBounded(state.trace, node, "number-text", 2, state.returnText && state.boundedReturn);
+        noteResultBounded(state.trace, node, "number-text", textStorage(storage), storage == -1 || (state.returnText && state.boundedReturn));
         emitExpression(state, operand);
         std.print("xts_string "); temp(node); std.print(";\nif (xts_result) {\n");
         temp(node); std.print(" = "); emitStringText(state, operand, source.span, true);
@@ -3744,12 +3940,65 @@ fn emitBindingValue(state: Emitter, initializer: usize, storage: u8): void {
           emitNew(state, initializer, syntax.arguments, source.span, true); return;
         }
       } else if (storage == 5) {
-        if (syntax.kind == "call" && emitTemporaryText(state, initializer)) { return; }
+        if ((syntax.kind == "call" || syntax.kind == "conditional") && emitTemporaryText(state, initializer)) { return; }
         if (syntax.kind == "template") { emitStringJoin(state, initializer, source.span, 1); return; }
         if (syntax.kind == "binary") { emitStringJoin(state, initializer, syntax.operator, 1); return; }
       }
     }
     emitValueFor(state, initializer);
+  });
+}
+
+// Reuse the declaration's lexical slot, including across branches and loops.
+// A fresh literal has no storage there yet. Other writes need a distinct
+// destination until all operands (including repeated reads of the old text)
+// have been consumed. A resume frame cannot own these automatic slots.
+fn emitLocalTextWrite(state: Emitter, node: usize, local: usize): void {
+  unsafe(() => {
+    const statement = nodeAt(state.file, node).syntax;
+    let direct = false;
+    let compound = false;
+    let value: usize = 0;
+    if (statement.kind == "binding") {
+      direct = true;
+      emitTextSlot(state.text.httpServerText, node);
+      std.print("xts_string "); localName(local);
+      if (statement.initializer == 0) { std.print(" = {0};\n(void)"); localName(local); std.print(";\n"); return; }
+      std.print(";\n");
+      value = statement.initializer - 1;
+    } else if (statement.kind == "assignment") {
+      compound = statement.operator.end - statement.operator.start > 1;
+      value = statement.value;
+      if (state.freshText.local == local) {
+        const initial = state.freshText.value;
+        direct = initial == 0 || nodeAt(state.file, ungroup(state.file, initial - 1)).syntax.kind == "string";
+      }
+    } else { exit(70); return; }
+    const produced = compound || producedText(state, value);
+    std.print("{\n");
+    if (produced) {
+      if (!direct) { std.print("xts_local_string xts_next"); emitSlotInitializer(state.text.httpServerText); }
+      std.print("xts_local_string *xts_result = &");
+      if (direct) { std.print("xts_text"); std.print(local - 1); } else { std.print("xts_next"); }
+      std.print(";\n(void)xts_result;\n");
+    }
+    if (statement.kind == "assignment" && compound) {
+      emitCompound(state, statement.target, statement.operator, value, true);
+      value = statement.target;
+    } else {
+      let replacing: usize = 0;
+      if (!direct) { replacing = local; }
+      emitSelectedValue(state, value, -1, replacing);
+    }
+    localName(local); std.print(" = ");
+    if (!direct) {
+      std.print("xts_replace_local_string(&xts_text"); std.print(local - 1); std.print(", "); localName(local);
+      if (produced) { std.print(", xts_result, "); } else { std.print(", NULL, "); }
+    }
+    valueRef(state, value);
+    if (!direct) { std.print(")"); }
+    std.print(";\n}\n");
+    if (statement.kind == "binding") { std.print("(void)"); localName(local); std.print(";\n"); }
   });
 }
 
@@ -3806,6 +4055,9 @@ fn emitStatementBody(state: Emitter, node: usize): void {
       }
     }
     if (syntax.kind == "binding") {
+      if (ptrIsNull(state.asyncSlots) && bindingStorage(state, node + 1) == 8) {
+        emitLocalTextWrite(state, node, node + 1); return;
+      }
       if (asyncFrameSlot(state, node + 1)) {
         if (!ptrIsNull(state.trace.report)) {
           const id = localType(state, node + 1);
@@ -3868,6 +4120,23 @@ fn emitStatementBody(state: Emitter, node: usize): void {
       }
       std.print(";\n(void)"); localSlot(state, node + 1); std.print(";\n");
     } else if (syntax.kind == "assignment") {
+      const local = facts(state, syntax.target).local;
+      if (ptrIsNull(state.asyncSlots) && bindingStorage(state, local) == 8) {
+        emitLocalTextWrite(state, node, local); return;
+      }
+      if (!ptrIsNull(state.trace.uses) && local != 0) {
+        // A managed write should identify the same escape as the initializer.
+        const use = ptrRead(ptrOffset(state.trace.uses, local - 1));
+        if (use != 0) {
+          let site = syntax.value;
+          if (syntax.operator.end - syntax.operator.start > 1) { site = syntax.target; }
+          ptrWrite(ptrOffset(state.trace.uses, site), use);
+          ptrWrite(ptrOffset(state.trace.uses, ungroup(state.file, site)), use);
+        }
+      }
+      if (syntax.operator.end - syntax.operator.start > 1) {
+        emitCompound(state, syntax.target, syntax.operator, syntax.value, false); return;
+      }
       if (state.text.vObject && dynamicReceiver(state, syntax.target)) {
         const slot = scopedDynamicSlot(state, syntax.target);
         if (slot != 0) {
@@ -4343,7 +4612,7 @@ fn moduleEmitter(root: Emitter, module: usize): Emitter {
   unsafe(() => {
     return { effects: root.effects, trace: traceModule(root.trace.report, root.types.graph, module), types: root.types, module: module, file: moduleAt(root.types.graph, module).file, text: root.text,
       symbols: root.symbols, typeNames: root.typeNames, unused: root.unused,
-      localStorage: nullPtr() as Ptr<LocalStorage>, callbackAdapters: root.callbackAdapters, asyncSlots: nullPtr() as Ptr<usize>, asyncLabels: false, returnText: false, boundedReturn: false,
+      localStorage: nullPtr() as Ptr<LocalStorage>, callbackAdapters: root.callbackAdapters, asyncSlots: nullPtr() as Ptr<usize>, asyncLabels: false, returnText: false, boundedReturn: false, freshText: noFreshText(),
       parallelResult: 0,
       scopeBindings: nullPtr() as Ptr<usize>, scopeCount: 0, loopScopeCount: 0 };
   });
@@ -5899,75 +6168,6 @@ fn splitSymbols(types: TypeContext): Ptr<Ptr<Callable>> {
   });
 }
 
-type NativeDeclaration = { name: Bytes; module: usize; node: usize; };
-
-fn sameNativeSignature(a: Emitter, left: usize, b: Emitter, right: usize): boolean {
-  unsafe(() => {
-    const first = nodeAt(a.file, left).syntax;
-    const second = nodeAt(b.file, right).syntax;
-    if (first.kind != "function" || second.kind != "function") { return false; }
-    let lhs: usize = 1;
-    let rhs: usize = 1;
-    if (first.returnType != 0) { lhs = facts(a, first.returnType - 1).annotation; }
-    if (second.returnType != 0) { rhs = facts(b, second.returnType - 1).annotation; }
-    if (lhs != rhs) { return false; }
-    lhs = first.parameters; rhs = second.parameters;
-    while (lhs != 0 && rhs != 0) {
-      const leftParam = linkAt(a.file, lhs);
-      const rightParam = linkAt(b.file, rhs);
-      const p = nodeAt(a.file, leftParam.node).syntax;
-      const q = nodeAt(b.file, rightParam.node).syntax;
-      if (p.kind != "parameter" || q.kind != "parameter" || facts(a, p.typeNode).annotation != facts(b, q.typeNode).annotation) { return false; }
-      lhs = leftParam.next; rhs = rightParam.next;
-    }
-    return lhs == rhs;
-  });
-}
-
-// Separate C units no longer see all prototypes together. Preserve the single
-// signature invariant for any native symbol across the complete module graph.
-fn validateSplitNatives(root: Emitter): boolean {
-  unsafe(() => {
-    let count: usize = 0;
-    for (let module: usize = 0; module < root.types.bindings.count; module++) {
-      count = count + ptrRead(ptrOffset(root.types.bindings.scopes, module)).declarationCount;
-    }
-    const capacity = count * 2 + 1;
-    const example: NativeDeclaration = { name: emptyBytes(), module: 0, node: 0 };
-    const entries = calloc(capacity, sizeOf(example)) as Ptr<NativeDeclaration>;
-    if (ptrIsNull(entries)) { exit(70); }
-    let valid = true;
-    for (let module: usize = 1; module <= root.types.graph.moduleCount && valid; module++) {
-      const state = moduleEmitter(root, module);
-      let cursor = firstModuleItem(state.file);
-      while (cursor != 0) {
-        const item = linkAt(state.file, cursor);
-        cursor = item.next;
-        const syntax = nodeAt(state.file, item.node).syntax;
-        if (syntax.kind != "function" || syntax.body != 0 || isAsyncMarker(state.types.graph, state.module, state.file, item.node)
-            || (module == state.types.graph.httpModule && isHttpView(state.file, item.node))) { continue; }
-        const name = nativeSymbol(state.file, syntax.name, syntax.linkName);
-        if (isPrivateRuntimePrimitive(state.types.graph, module, name)) { continue; }
-        let index = hashBytes(name) % capacity;
-        let prior = ptrRead(ptrOffset(entries, index));
-        while (prior.module != 0 && !equalNames(prior.name, name)) {
-          index = (index + 1) % capacity;
-          prior = ptrRead(ptrOffset(entries, index));
-        }
-        if (prior.module == 0) {
-          ptrWrite(ptrOffset(entries, index), { name: name, module: module, node: item.node });
-        } else if (!sameNativeSignature(state, item.node, moduleEmitter(root, prior.module), prior.node)) {
-          report(state, item.node, "conflicting_c_extern", "native symbol has conflicting C signatures");
-          valid = false;
-          break;
-        }
-      }
-    }
-    free(entries as Ptr<u8>);
-    return valid;
-  });
-}
-
 fn flushOutput(stream: Ptr<u8>): boolean {
   unsafe(() => {
     const flushed = fflush(stream);
@@ -6003,13 +6203,30 @@ fn xtsOnlyType(types: TypeContext, id: usize): boolean {
   });
 }
 
-fn validateExports(state: Emitter, kind: i32, requireAbi: boolean): boolean {
+fn validateInterface(state: Emitter, kind: i32, requireAbi: boolean, prefix: Bytes): boolean {
   unsafe(() => {
     if (isInternalLibrary(state.types.graph, state.module)) { return true; }
     let cursor = firstModuleItem(state.file);
     while (cursor != 0) {
       const entry = linkAt(state.file, cursor);
       const syntax = nodeAt(state.file, entry.node).syntax;
+      if (kind == 8) {
+        if (syntax.kind == "function" && facts(state, entry.node).nativePrototype) {
+          const symbol = nativeSymbol(state.file, syntax.name, syntax.linkName);
+          if (prefix.length > symbol.length || (prefix.length != 0 && memcmp(prefix.data, symbol.data, prefix.length) != 0)) {
+            const slot = factsAt(state.types, state.module, entry.node);
+            let info = ptrRead(slot);
+            info.nativePrototype = false;
+            ptrWrite(slot, info);
+          } else if (reservedHeaderName(symbol)) {
+            let site = entry.node;
+            if (syntax.linkName != 0) { site = syntax.linkName - 1; }
+            report(state, site, "reserved_import_name", "native symbol conflicts with a C or C++ header name"); return false;
+          }
+        }
+        cursor = entry.next;
+        continue;
+      }
       if (syntax.kind == "function" && syntax.asynchronous && abiBoundary(kind)) {
         report(state, entry.node, "unsupported_async_artifact", "async functions are only supported in executable output"); return false;
       }
@@ -6059,9 +6276,13 @@ fn validateExports(state: Emitter, kind: i32, requireAbi: boolean): boolean {
   });
 }
 
+fn interfaceOutput(kind: i32): boolean {
+  return kind == 4 || kind == 5 || kind == 8;
+}
+
 fn writeOutput(types: TypeContext, root: Emitter, entry: usize, kind: i32, marked: Ptr<u8>): void {
   unsafe(() => {
-    if (kind == 4 || kind == 5) { printInterface(types, marked, kind == 5); }
+    if (interfaceOutput(kind)) { printInterface(types, marked, kind == 5, kind == 8); }
     else { writeProject(types, root, entry); }
   });
 }
@@ -6123,14 +6344,17 @@ fn emitProject(types: TypeContext, descriptor: i32, kind: i32, header: i32, metr
     let text: RuntimeUses = { prof: metrics, metrics: metrics, format: false, allocation: false, objects: false, collections: false, orderedCollections: false, collectionUses: nullPtr(), jsonEncode: false, jsonRead: false, arrows: false, callbacks: false, closures: false, asynchronous: false, asyncTcp: false, httpFetch: false, httpServerText: false, stringTools: false, stringEquality: false, pathTools: false, byteTools: false, fsText: false, fsBytes: false, stringPaths: false, fsStat: false, fsStreams: false, fileBuffer: false, asyncFiles: false, osContext: false, vObject: false, parallel: false };
     let root: Emitter = { effects: effects, trace: traceModule(reporting, types.graph, 1), types: types, module: 1, file: moduleAt(types.graph, 1).file, text: text,
       symbols: nullPtr() as Ptr<Ptr<Callable>>, typeNames: nullPtr(), unused: nullPtr() as Ptr<Ptr<u8>>,
-      localStorage: nullPtr() as Ptr<LocalStorage>, callbackAdapters: nullPtr() as Ptr<Ptr<u8>>, asyncSlots: nullPtr() as Ptr<usize>, asyncLabels: false, returnText: false, boundedReturn: false,
+      localStorage: nullPtr() as Ptr<LocalStorage>, callbackAdapters: nullPtr() as Ptr<Ptr<u8>>, asyncSlots: nullPtr() as Ptr<usize>, asyncLabels: false, returnText: false, boundedReturn: false, freshText: noFreshText(),
       parallelResult: 0,
       scopeBindings: nullPtr() as Ptr<usize>, scopeCount: 0, loopScopeCount: 0 };
     const rejected: Emission = { status: 1, header: false };
     let entry: Entry = { node: 0, valid: true };
     if (kind <= 1 || kind == 6) { entry = entryPoint(root, kind != 1 || metrics || !usesCollector(root.trace.gc)); }
     if (!entry.valid) { return rejected; }
-    if (kind != 4 && kind != 5) {
+    const bodies = !interfaceOutput(kind);
+    let prefix = emptyBytes();
+    if (kind == 8) { prefix = importPrefix(); }
+    if (bodies) {
       if (types.graph.collectModule != 0) {
         text.collectionUses = calloc(types.count + firstInterned(), 1);
         if (ptrIsNull(text.collectionUses)) { exit(70); }
@@ -6147,15 +6371,15 @@ fn emitProject(types: TypeContext, descriptor: i32, kind: i32, header: i32, metr
     for (let module: usize = 1; module <= types.graph.moduleCount; module++) {
       const state = moduleEmitter(root, module);
       const requireAbi = module == 1 && abiBoundary(kind);
-      if ((kind != 4 && kind != 5 && !validateModule(state, addressOf(text))) || !validateExports(state, kind, requireAbi)) {
+      if ((bodies && !validateModule(state, addressOf(text))) || !validateInterface(state, kind, requireAbi, prefix)) {
         disposeEmissionPlan(root); return rejected;
       }
     }
     if (text.closures || (!ptrIsNull(root.trace.gc) && !ptrRead(root.trace.gc).noAlloc)) { planClosures(types); }
     // Even literal-only callers need the same lifetime proof in allocation
-    // reports and compiled declarations. C headers contain no lifetime data.
-    if (kind != 4) { planTextBorrows(types); }
-    if (text.allocation && kind != 4 && kind != 5) {
+    // reports and compiled declarations. Import headers use explicit contracts.
+    if (bodies || kind == 5) { planTextBorrows(types); }
+    if (text.allocation && bodies) {
       if (text.byteTools || text.fileBuffer) { planBuffers(types, root.unused); }
       for (let index: usize = 0; index < types.instanceCount; index++) {
         const instance = functionInstanceAt(types, index);
@@ -6167,21 +6391,18 @@ fn emitProject(types: TypeContext, descriptor: i32, kind: i32, header: i32, metr
           planTextResult(state, instance.node, specialized.body - 1);
         }
       }
-    }
-    if (text.allocation && kind != 4 && kind != 5) { planRecordFields(types, root.unused); }
-    if (text.allocation && kind != 4 && kind != 5) {
+      planRecordFields(types, root.unused);
       planTextWriters(types, types.graph.stringsModule);
       planTextWriters(types, types.graph.bytesModule);
     }
-    if (kind >= 6 && !validateSplitNatives(root)) { disposeEmissionPlan(root); return rejected; }
     root.text = text;
     let marked = nullPtr();
     let attached = false;
-    if (kind >= 4 || header >= 0) {
+    if (!bodies || header >= 0) {
       marked = calloc(types.count + firstInterned(), 1);
       if (ptrIsNull(marked)) { exit(70); return { status: 70, header: false }; }
-      const exports = collectExportTypes(types, marked);
-      attached = header >= 0 && exports != 0;
+      const count = collectInterfaceTypes(types, marked, kind == 8);
+      attached = header >= 0 && count != 0;
       if (kind == 5) {
         if (hasAmbiguousRecordNames(types, marked)) {
           report(root, root.file.ast.index, "ambiguous_abi_record", "records in the generated declarations must have unique names");
@@ -6195,7 +6416,7 @@ fn emitProject(types: TypeContext, descriptor: i32, kind: i32, header: i32, metr
         }
       }
     }
-    if (kind >= 6) {
+    if (kind == 6 || kind == 7) {
       root.symbols = splitSymbols(types);
       root.typeNames = startTypeNames(types);
     }
@@ -6222,7 +6443,7 @@ fn emitProject(types: TypeContext, descriptor: i32, kind: i32, header: i32, metr
   });
 }
 
-// 0 executable C, 1 optional entry, 2 object, 3 dylib, 4 header, 5 XTS declarations, 6/7 split executable/dylib.
+// 0 executable C, 1 optional entry, 2 object, 3 dylib, 4 header, 5 XTS declarations, 6/7 split executable/dylib, 8 import header.
 // Headers, allocation explanations and --no-alloc use different emission
 // plans. Validate the ordinary contract independently before these modes.
 export fn checkContracts(graph: Graph, writeSuccess: boolean): i32 {
@@ -6268,7 +6489,7 @@ fn analyzeOutput(graph: Graph, descriptor: i32, kind: i32, header: i32, metrics:
 explain: boolean, json: boolean, noGc: boolean, noAlloc: boolean, effects: Ptr<EffectPass>): Emission {
   unsafe(() => {
     const contracts = hasGcContracts(graph);
-    const separate = contracts && (explain || noAlloc || kind == 4 || kind == 5);
+    const separate = contracts && (explain || noAlloc || interfaceOutput(kind));
     if (separate) {
       const checked = checkContracts(graph, false);
       if (checked != 0) { return { status: checked, header: false }; }

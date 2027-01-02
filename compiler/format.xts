@@ -223,6 +223,17 @@ fn markSyntaxEdges(file: ParsedSource, edges: Ptr<u8>): void {
         }
         continue;
       }
+      if (syntax.kind == "conditional") {
+        // Only expression delimiters take spaces on both sides. Preserve
+        // the existing rules for optional parameters and type annotations.
+        const question = tokenAtOrAfter(tokens, nodeAt(file, syntax.condition).span.end);
+        const colon = tokenAtOrAfter(tokens, nodeAt(file, syntax.whenTrue).span.end);
+        ptrWrite(ptrOffset(edges, question - 1), 1);
+        ptrWrite(ptrOffset(edges, question), 1);
+        ptrWrite(ptrOffset(edges, colon - 1), 1);
+        ptrWrite(ptrOffset(edges, colon), 1);
+        continue;
+      }
       let operator = node.span;
       if (syntax.kind == "binary") { operator = syntax.operator; }
       else if (syntax.kind == "non_null") { operator = syntax.operator; }
@@ -311,7 +322,7 @@ fn collectInlineSpacing(source: Bytes, file: ParsedSource, protectedLines: Ptr<u
       const right = tokenAt(tokens, index + 1);
       if (right.kind == 33 || ptrRead(ptrOffset(protectedLines, right.span.line - 1)) != 0) { continue; }
       let rule = ptrRead(ptrOffset(edges, index));
-      if (rule == 0 && (left.kind == 13 || right.kind == 13)) { rule = 1; }
+      if (rule == 0 && (left.kind == 13 || right.kind == 13 || left.kind == 45 || right.kind == 45)) { rule = 1; }
       if (left.kind == 4 && right.kind == 0
           && matches({ data: ptrOffset(source.data, right.span.start), length: right.span.end - right.span.start, capacity: 0 }, "else")) {
         rule = 3;
@@ -320,9 +331,11 @@ fn collectInlineSpacing(source: Bytes, file: ParsedSource, protectedLines: Ptr<u
       if (rule == 0) { rule = punctuationSpacing(left.kind, right.kind); code = 7; }
       else if (rule == 2) { code = 6; }
       else if (rule == 3) { code = 7; }
-      if (rule != 0
-          && needsSpacingEdit(source, left.span.end, right.span.start, rule != 2)) {
-        ptrWrite(ptrOffset(edits, count), { start: left.span.end, end: right.span.start, space: rule != 2, code: code });
+      let start = left.span.end;
+      // The parser can split an assignment from a generic closing angle.
+      if (right.kind == 13 && right.span.start > start && byteAt(source, right.span.start - 1) == 62) { start = right.span.start; }
+      if (rule != 0 && needsSpacingEdit(source, start, right.span.start, rule != 2)) {
+        ptrWrite(ptrOffset(edits, count), { start: start, end: right.span.start, space: rule != 2, code: code });
         count++;
       }
     }

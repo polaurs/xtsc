@@ -1,0 +1,12 @@
+fn main(): void {
+  let label = "";
+  for (let track: i32 = 1; track <= 3; track++) {
+    label = "Track ";
+    label += track;
+    std.println(label);
+  }
+  const percent: i32 = 80;
+  let volume = "Volume ";
+  volume = volume + percent + "%";
+  std.println(volume);
+}

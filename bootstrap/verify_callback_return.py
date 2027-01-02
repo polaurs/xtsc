@@ -41,7 +41,7 @@ type Initial = { count: u32; data: string; };
 type Final = { body: string; code: u32; };
 fn pack(data: string): Initial { return { data, count: 4 }; }
 fn map(row: Initial): Final { return { code: row.count, body: ((row.data)) }; }
-fn generate(): Initial { return pack((`LONG`)); }
+fn generate(): Initial { return pack((`LONG${prof.memory().heapUsed % 10}`)); }
 fn call(next: () => Initial): Initial { return ((next())); }
 fn convert(next: () => Initial): Final { return map((call(next))); }
 fn work(): usize {
@@ -54,7 +54,7 @@ fn main(): void {
   std.println(work());
   std.println(prof.memory().heapUsed);
 }
-'''.replace("LONG", "x" * 65)
+'''.replace("LONG", "x" * 64)
 
 # The destination must not be shared by two alternatives or by fields
 # forwarded from the same argument. Side effects run once, left to right.
@@ -126,18 +126,18 @@ export fn wrap(item: string, save: (s: string) => void): Row {
 '''
 KEEP = LIB.replace("  return", "  save(item);\n  return")
 CALLER = '''import { wrap } from "./lib";
-fn render(): string { return `LONG`; }
+fn render(tail: string): string { return `LONG${tail}`; }
 fn run(): string {
   let kept = "initial";
   const remember = (s: string): void => { kept = s; };
   {
-    const row = wrap(render(), remember);
+    const row = wrap(render("k"), remember);
     std.println(row.body.length);
   }
   return kept;
 }
 fn main(): void { std.println(run()); }
-'''.replace("LONG", "k" * 65)
+'''.replace("LONG", "k" * 64)
 
 
 def verify(compiler, bundle, work, sanitize):

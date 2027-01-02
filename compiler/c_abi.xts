@@ -1,10 +1,10 @@
 import { firstInterned, scalarValue } from "./type_ids.xts";
 import * as std from "std";
-import { Bytes, byteAt, matches } from "./buffer.xts";
+import { Bytes, byteAt, emptyBytes, hashBytes, matches, stringView, asciiByte } from "./buffer.xts";
 import { nameBytes, equalNames } from "./binder.xts";
 import { ParsedSource, builtinTypeKind, firstModuleItem, linkAt, nodeAt, tokenAt } from "./parser.xts";
-import { Graph, moduleAt, isInternalLibrary } from "./loader.xts";
-import { TypeContext, TypeEntry, isNoGcType, factsAt, typeAt, fieldAnnotation, aggregateVariants, recordFields, printType, borrowedRecord } from "./check_types.xts";
+import { Graph, moduleAt, isInternalLibrary, isAsyncMarker, isHttpView } from "./loader.xts";
+import { TypeContext, TypeEntry, typeKeyKind, isNoGcType, factsAt, typeAt, fieldAnnotation, aggregateVariants, recordFields, printType, borrowedRecord } from "./check_types.xts";
 import { printCType } from "./c_scalar.xts";
 import { putchar, calloc, free, exit } from "./platform.xts";
 
@@ -150,7 +150,7 @@ export fn startTypeNames(types: TypeContext): Ptr<u8> {
     }
     for (let id = firstInterned(); id < slots; id++) {
       const type = typeAt(types, id);
-      let key = hashByte(basis(), type.kind);
+      let key = hashByte(basis(), typeKeyKind(type));
       // The callback ABI is erased, but generic bodies specialized on its
       // effect are distinct and must not collide in a split translation unit.
       if (type.kind == 19 && isNoGcType(types, id)) { key = hashByte(key, 1); }
@@ -225,7 +225,7 @@ fn disposeTypeHashes(state: TypeHashState): void {
 fn cycleDigest(types: TypeContext, id: usize, nominal: boolean): Hash {
   unsafe(() => {
     const type = typeAt(types, id);
-    let cycle = hashByte(hashByte(basis(), 2), type.kind);
+    let cycle = hashByte(hashByte(basis(), 2), typeKeyKind(type));
     if (type.kind >= 13 && type.kind <= 15) {
       if (nominal) { cycle = hashModule(cycle, types.graph, type.module); }
       cycle = hashRange(cycle, recordName(types, id), 0);
@@ -298,7 +298,7 @@ fn typeDigest(types: TypeContext, id: usize, nominal: boolean, state: TypeHashSt
           continue;
         }
         ptrWrite(ptrOffset(state.phases, slot), 1);
-        frame.value = hashByte(basis(), type.kind);
+        frame.value = hashByte(basis(), typeKeyKind(type));
         if (type.kind >= 9 && type.kind <= 11) {
           frame.stage = 2;
           ptrWrite(frameSlot, frame);
@@ -477,6 +477,21 @@ fn enqueueType(id: usize, parameter: boolean, unionContext: boolean,
   });
 }
 
+// Only trusted libraries can bind to static functions in their runtime unit.
+export fn isPrivateRuntimePrimitive(graph: Graph, module: usize, symbol: Bytes): boolean {
+  if (module == 0) { return false; }
+  if (module != graph.stringsModule && module != graph.pathModule && module != graph.bytesModule) { return false; }
+  let length: usize = 9;
+  if (module == graph.bytesModule) { length = 10; }
+  if (symbol.length < length) { return false; }
+  unsafe(() => {
+    const prefix: Bytes = { data: symbol.data, length: length, capacity: 0 };
+    return (module == graph.stringsModule && matches(prefix, "xts_text_"))
+        || (module == graph.pathModule && matches(prefix, "xts_path_"))
+        || (module == graph.bytesModule && matches(prefix, "xts_bytes_"));
+  });
+}
+
 export fn nativeSymbol(file: ParsedSource, name: usize, linkName: usize): Bytes {
   unsafe(() => {
     if (linkName != 0) {
@@ -496,6 +511,35 @@ export fn validNativeSymbol(symbol: Bytes): boolean {
           || (index > 0 && byte >= 48 && byte <= 57))) { return false; }
     }
     return true;
+  });
+}
+
+// Linker labels emitted via __asm__ need not be usable as C++ identifiers.
+// Reject these only when printing literal, portable C11/C++20 prototypes.
+fn containsName(names: string, name: Bytes): boolean {
+  unsafe(() => {
+    const view = stringView(names);
+    let start: usize = 0;
+    for (let pos: usize = 0; pos <= view.length; pos++) {
+      if (pos != view.length && asciiByte(view, pos) != 32) { continue; }
+      if (pos - start == name.length) {
+        let i: usize = 0;
+        while (i < name.length && asciiByte(view, start + i) == byteAt(name, i)) { i++; }
+        if (i == name.length) { return true; }
+      }
+      start = pos + 1;
+    }
+    return false;
+  });
+}
+
+export fn reservedHeaderName(name: Bytes): boolean {
+  unsafe(() => {
+    return containsName("alignas alignof and and_eq asm auto bitand bitor bool break case catch char char8_t char16_t char32_t class compl concept const consteval constexpr constinit const_cast continue co_await co_return co_yield", name)
+        || containsName("decltype default delete do double dynamic_cast else enum explicit export extern false float for friend goto if inline int long mutable namespace new noexcept not not_eq nullptr operator or or_eq private protected public", name)
+        || containsName("register reinterpret_cast requires restrict return short signed sizeof static static_assert static_cast struct switch template this thread_local throw true try typedef typeid typename union unsigned using virtual void volatile wchar_t while xor xor_eq", name)
+        || containsName("_Alignas _Alignof _Atomic _Bool _Complex _Generic _Imaginary _Noreturn _Static_assert _Thread_local NULL offsetof ptrdiff_t size_t max_align_t intptr_t uintptr_t intmax_t uintmax_t int8_t int16_t int32_t int64_t uint8_t uint16_t uint32_t uint64_t", name)
+        || containsName("xts_string XTSC_IMPORT_API XTSC_IMPORT_SPEC XTSC_IMPORT_NOEXCEPT XTSC_IMPORT_DEFAULT_API XTSC_STRING_TYPE_DEFINED", name);
   });
 }
 
@@ -641,7 +685,15 @@ fn markType(types: TypeContext, marked: Ptr<u8>, queue: Ptr<usize>, id: usize): 
   });
 }
 
-export fn collectExportTypes(types: TypeContext, marked: Ptr<u8>): usize {
+fn interfaceFunction(types: TypeContext, module: usize, node: usize, imports: boolean): boolean {
+  unsafe(() => {
+    if (imports) { return ptrRead(factsAt(types, module, node)).nativePrototype; }
+    const syntax = nodeAt(moduleAt(types.graph, module).file, node).syntax;
+    return syntax.kind == "function" && syntax.body != 0 && syntax.exported && signatureStatus(types, module, node) == 0;
+  });
+}
+
+export fn collectInterfaceTypes(types: TypeContext, marked: Ptr<u8>, imports: boolean): usize {
   unsafe(() => {
     const slots = types.count + firstInterned();
     const queue = calloc(slots, sizeOf(slots)) as Ptr<usize>;
@@ -655,7 +707,7 @@ export fn collectExportTypes(types: TypeContext, marked: Ptr<u8>): usize {
         const entry = linkAt(file, cursor);
         const syntax = nodeAt(file, entry.node).syntax;
         cursor = entry.next;
-        if (syntax.kind != "function" || syntax.body == 0 || !syntax.exported || signatureStatus(types, module, entry.node) != 0) { continue; }
+        if (syntax.kind != "function" || !interfaceFunction(types, module, entry.node, imports)) { continue; }
         count++;
         if (syntax.returnType != 0) { markType(types, marked, queue, annotation(types, module, syntax.returnType - 1)); }
         let parameter = syntax.parameters;
@@ -703,6 +755,87 @@ fn sameParameters(types: TypeContext, module: usize, first: usize, other: usize,
       b = rhs.next;
     }
     return a == b;
+  });
+}
+
+type NativeDeclaration = { name: Bytes; module: usize; node: usize; };
+export type NativeConflict = { module: usize; node: usize; priorModule: usize; priorNode: usize; };
+
+// Parameter names and borrow annotations do not change a C function type.
+// A host must respect borrow on every call that can reach this link symbol.
+// Keep the combined contract separate from each call site's escape analysis.
+fn mergeNativeSignature(types: TypeContext, prior: NativeDeclaration, module: usize, node: usize): boolean {
+  unsafe(() => {
+    const left = moduleAt(types.graph, prior.module).file;
+    const right = moduleAt(types.graph, module).file;
+    const first = nodeAt(left, prior.node).syntax;
+    const second = nodeAt(right, node).syntax;
+    if (first.kind != "function" || second.kind != "function") { return false; }
+    let lhs: usize = 1;
+    let rhs: usize = 1;
+    if (first.returnType != 0) { lhs = annotation(types, prior.module, first.returnType - 1); }
+    if (second.returnType != 0) { rhs = annotation(types, module, second.returnType - 1); }
+    if (lhs != rhs || !sameParameters(types, prior.module, first.parameters, module, second.parameters)) { return false; }
+    lhs = first.parameters; rhs = second.parameters;
+    while (rhs != 0) {
+      const a = linkAt(left, lhs);
+      const b = linkAt(right, rhs);
+      if (ptrRead(factsAt(types, module, b.node)).borrowsText) {
+        const target = factsAt(types, prior.module, a.node);
+        let facts = ptrRead(target);
+        facts.nativeBorrow = true;
+        ptrWrite(target, facts);
+      }
+      lhs = a.next; rhs = b.next;
+    }
+    return true;
+  });
+}
+
+// Check the same graph for editor queries, whole-program and split output.
+// Mark the first non-library declaration in source order for host headers.
+export fn indexNativeImports(types: TypeContext): NativeConflict {
+  unsafe(() => {
+    let count: usize = 0;
+    for (let module: usize = 0; module < types.bindings.count; module++) {
+      count = count + ptrRead(ptrOffset(types.bindings.scopes, module)).declarationCount;
+    }
+    const capacity = count * 2 + 1;
+    const example: NativeDeclaration = { name: emptyBytes(), module: 0, node: 0 };
+    const entries = calloc(capacity, sizeOf(example)) as Ptr<NativeDeclaration>;
+    if (ptrIsNull(entries)) { exit(70); }
+    for (let module: usize = 1; module <= types.graph.moduleCount; module++) {
+      const file = moduleAt(types.graph, module).file;
+      let cursor = firstModuleItem(file);
+      while (cursor != 0) {
+        const item = linkAt(file, cursor);
+        cursor = item.next;
+        const syntax = nodeAt(file, item.node).syntax;
+        if (syntax.kind != "function" || syntax.body != 0 || isAsyncMarker(types.graph, module, file, item.node)
+            || (module == types.graph.httpModule && isHttpView(file, item.node))) { continue; }
+        const name = nativeSymbol(file, syntax.name, syntax.linkName);
+        if (isPrivateRuntimePrimitive(types.graph, module, name)) { continue; }
+        let index = hashBytes(name) % capacity;
+        let prior = ptrRead(ptrOffset(entries, index));
+        while (prior.module != 0 && !equalNames(prior.name, name)) {
+          index = (index + 1) % capacity;
+          prior = ptrRead(ptrOffset(entries, index));
+        }
+        if (prior.module != 0 && !mergeNativeSignature(types, prior, module, item.node)) {
+          free(entries as Ptr<u8>);
+          return { module: module, node: item.node, priorModule: prior.module, priorNode: prior.node };
+        }
+        if (prior.module == 0 || (isInternalLibrary(types.graph, prior.module) && !isInternalLibrary(types.graph, module))) {
+          ptrWrite(ptrOffset(entries, index), { name: name, module: module, node: item.node });
+          const slot = factsAt(types, module, item.node);
+          let facts = ptrRead(slot);
+          facts.nativePrototype = true;
+          ptrWrite(slot, facts);
+        }
+      }
+    }
+    free(entries as Ptr<u8>);
+    return { module: 0, node: 0, priorModule: 0, priorNode: 0 };
   });
 }
 
@@ -755,7 +888,13 @@ fn printTypeHash(types: TypeContext, id: usize, state: TypeHashState): void {
 fn printHeaderType(types: TypeContext, id: usize, state: TypeHashState): void {
   unsafe(() => {
     const type = typeAt(types, id);
-    if (type.kind == 9) { printHeaderType(types, type.element, state); std.print(" *"); }
+    if (type.kind == 9) {
+      const nested = typeAt(types, type.element).kind == 9;
+      if (type.readonlyPointer && !nested) { std.print("const "); }
+      printHeaderType(types, type.element, state);
+      if (type.readonlyPointer && nested) { std.print(" const"); }
+      std.print(" *");
+    }
     else if (type.kind == 10 || type.kind == 11) {
       if (type.kind == 10) { std.print("xts_api_slice_"); }
       else { std.print("xts_api_mut_slice_"); }
@@ -823,7 +962,7 @@ fn printLayouts(types: TypeContext, marked: Ptr<u8>, declaration: boolean,
   });
 }
 
-fn printExports(types: TypeContext, declaration: boolean,
+fn printPrototypes(types: TypeContext, declaration: boolean, imports: boolean,
     state: TypeHashState): void {
   unsafe(() => {
     for (let module: usize = 1; module <= types.graph.moduleCount; module++) {
@@ -834,14 +973,16 @@ fn printExports(types: TypeContext, declaration: boolean,
         const entry = linkAt(file, cursor);
         const syntax = nodeAt(file, entry.node).syntax;
         cursor = entry.next;
-        if (syntax.kind != "function" || syntax.body == 0 || !syntax.exported || signatureStatus(types, module, entry.node) != 0) { continue; }
+        if (syntax.kind != "function" || !interfaceFunction(types, module, entry.node, imports)) { continue; }
         let returns: usize = 1;
         if (syntax.returnType != 0) { returns = annotation(types, module, syntax.returnType - 1); }
         if (declaration) { std.print("export declare fn "); printIdentifier(tokenName(file, syntax.name), false); }
         else {
+          if (imports) { std.print("XTSC_IMPORT_API "); }
           printHeaderType(types, returns, state);
           std.print(" ");
-          printExportNameWithHashes(types, module, entry.node, state);
+          if (imports) { printIdentifier(nativeSymbol(file, syntax.name, syntax.linkName), false); }
+          else { printExportNameWithHashes(types, module, entry.node, state); }
         }
         std.print("(");
         let parameter = syntax.parameters;
@@ -857,11 +998,19 @@ fn printExports(types: TypeContext, declaration: boolean,
             }
             const value = annotation(types, module, param.typeNode);
             if (declaration) { printType(types, value); }
-            else { printHeaderType(types, value, state); }
+            else {
+              if (imports) {
+                const facts = ptrRead(factsAt(types, module, argument.node));
+                if (facts.borrowsText || facts.nativeBorrow) { std.print("/* borrow */ "); }
+              }
+              printHeaderType(types, value, state);
+              if (imports) { std.print(" p_"); printIdentifier(tokenName(file, param.name), true); }
+            }
           }
           parameter = argument.next;
         }
         std.print(")");
+        if (imports) { std.print(" XTSC_IMPORT_SPEC"); }
         if (declaration) {
           std.print(": "); printType(types, returns); std.print(" from \"");
           printExportNameWithHashes(types, module, entry.node, state);
@@ -873,15 +1022,29 @@ fn printExports(types: TypeContext, declaration: boolean,
   });
 }
 
-export fn printInterface(types: TypeContext, marked: Ptr<u8>, declaration: boolean): void {
+export fn printInterface(types: TypeContext, marked: Ptr<u8>, declaration: boolean, imports: boolean): void {
   unsafe(() => {
     const state = startTypeHashes(types);
     std.print("// Generated by xtsc. Do not edit.\n");
     if (!declaration) { std.print("#include <stdbool.h>\n#include <stddef.h>\n#include <stdint.h>\n\n"); }
+    if (imports) {
+      std.print("// Host imports use the default C calling convention. Never unwind through XTS.\n");
+      if (ptrRead(ptrOffset(marked, 4)) != 0) {
+        std.print("// xts_string.len counts UTF-16 code units. No NUL terminator is required.\n");
+        std.print("// borrow: read only during the call. Copy data before retaining it.\n");
+      }
+      std.print("#ifndef XTSC_IMPORT_API\n#define XTSC_IMPORT_API\n#define XTSC_IMPORT_DEFAULT_API\n#endif\n");
+      std.print("#if defined(__cplusplus) && defined(XTSC_IMPORT_NOEXCEPT)\n#define XTSC_IMPORT_SPEC noexcept\n");
+      std.print("#else\n#define XTSC_IMPORT_SPEC\n#endif\n");
+    }
     printLayouts(types, marked, declaration, state);
     if (!declaration) { std.print("\n#ifdef __cplusplus\nextern \"C\" {\n#endif\n"); }
-    printExports(types, declaration, state);
+    printPrototypes(types, declaration, imports, state);
     if (!declaration) { std.print("#ifdef __cplusplus\n}\n#endif\n"); }
+    if (imports) {
+      std.print("#undef XTSC_IMPORT_SPEC\n");
+      std.print("#ifdef XTSC_IMPORT_DEFAULT_API\n#undef XTSC_IMPORT_API\n#undef XTSC_IMPORT_DEFAULT_API\n#endif\n");
+    }
     disposeTypeHashes(state);
   });
 }

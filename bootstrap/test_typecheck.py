@@ -2,6 +2,7 @@ import contextlib
 import io
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 
 import verify_typecheck
 
@@ -27,6 +28,15 @@ class TypecheckArgumentTests(unittest.TestCase):
                     "--bootstrap", "one/xtsc",
                     "--compiler", "two/xtsc",
                 ])
+
+    @patch.object(verify_typecheck, "WINDOWS", True)
+    @patch.object(Path, "resolve", side_effect=OSError)
+    def test_rust_windows_paths_preserve_drive_and_unc_share(self, _resolve):
+        normalize = verify_typecheck.normalize_path
+        self.assertEqual(normalize(r"\\?\C:\work\main.xts"), r"C:\work\main.xts")
+        self.assertEqual(normalize(r"\\?\UNC\server\share\file.xts"), r"\\server\share\file.xts")
+        self.assertEqual(normalize("std:std.xts"), "std:std.xts")
+        self.assertEqual(normalize(r"\\?\Volume{example}\file"), r"\\?\Volume{example}\file")
 
     def test_diagnostic_positions_use_utf8_bytes_and_unicode_columns(self):
         source = "// 中文\nfn run() {}\n".encode()

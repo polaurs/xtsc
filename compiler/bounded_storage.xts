@@ -9,7 +9,11 @@ import { moduleAt, isInternalLibrary } from "./loader.xts";
 import { TypeContext, typeAt, factsAt, constantAt } from "./check_types.xts";
 
 export type Limit = { known: boolean; units: usize; utf8: usize; };
-export type Bounds = { types: TypeContext; module: usize; file: ParsedSource; };
+// A declaration or literal reset immediately before the current write.
+// Never carry this fact into a callee or a different statement.
+export type FreshText = { local: usize; value: usize; };
+export type Bounds = { types: TypeContext; module: usize; file: ParsedSource; freshText: FreshText; };
+export fn noFreshText(): FreshText { return { local: 0, value: 0 }; }
 
 export fn unknownLimit(): Limit { return { known: false, units: 0, utf8: 0 }; }
 export fn boundedLimit(units: usize, utf8: usize): Limit { return { known: true, units: units, utf8: utf8 }; }
@@ -62,10 +66,15 @@ fn bindingLimit(bounds: Bounds, local: usize, depth: usize, buffer: boolean): Li
   unsafe(() => {
     if (depth == 0 || local == 0 || local > bounds.file.ast.parser.nodes.length) { return unknownLimit(); }
     const declaration = nodeAt(bounds.file, local - 1).syntax;
-    if (declaration.kind != "binding" || declaration.mutable || declaration.initializer == 0) { return unknownLimit(); }
-    const initial = declaration.initializer - 1;
-    if (buffer) { return bufferLimit(bounds, initial, depth - 1); }
-    return textLimit(bounds, initial, depth - 1);
+    if (declaration.kind != "binding") { return unknownLimit(); }
+    let initial = declaration.initializer;
+    if (declaration.mutable) {
+      if (buffer || local != bounds.freshText.local) { return unknownLimit(); }
+      initial = bounds.freshText.value;
+    }
+    if (initial == 0) { return unknownLimit(); }
+    if (buffer) { return bufferLimit(bounds, initial - 1, depth - 1); }
+    return textLimit(bounds, initial - 1, depth - 1);
   });
 }
 
@@ -152,7 +161,7 @@ fn trustedBytes(bounds: Bounds, target: usize, declaration: usize, name: string)
     const function = nodeAt(file, declaration).syntax;
     if (function.kind != "function" || function.body == 0) { return false; }
     if (!matches(nameBytes(file, tokenAt(file.lexer.tokens, function.name).span), name)) { return false; }
-    const child: Bounds = { types: bounds.types, module: target, file: file };
+    const child: Bounds = { types: bounds.types, module: target, file: file, freshText: noFreshText() };
     return bufferForwarder(child, function.parameters, function.body - 1, nameBytes(file, tokenAt(file.lexer.tokens, function.name).span));
   });
 }
@@ -195,7 +204,7 @@ fn functionReturnLimit(bounds: Bounds, targetModule: usize, declaration: usize, 
       if (syntax.kind == "arrow" || syntax.kind == "function") { return unknownLimit(); }
       if (syntax.kind != "return" || syntax.value == 0) { continue; }
       const value = syntax.value - 1;
-      const child: Bounds = { types: bounds.types, module: targetModule, file: file };
+      const child: Bounds = { types: bounds.types, module: targetModule, file: file, freshText: noFreshText() };
       const limit = textLimit(child, value, depth - 1);
       if (!limit.known) { return unknownLimit(); }
       if (!result.known) { result = limit; }
@@ -241,6 +250,15 @@ export fn textLimit(bounds: Bounds, node: usize, depth: usize): Limit {
       const left = textLimit(bounds, syntax.left, depth - 1);
       const right = textLimit(bounds, syntax.right, depth - 1);
       return sumLimit(left, right);
+    }
+    if (syntax.kind == "conditional") {
+      let limit = textLimit(bounds, syntax.whenTrue, depth - 1);
+      if (!limit.known) { return unknownLimit(); }
+      const other = textLimit(bounds, syntax.whenFalse, depth - 1);
+      if (!other.known) { return unknownLimit(); }
+      if (other.units > limit.units) { limit.units = other.units; }
+      if (other.utf8 > limit.utf8) { limit.utf8 = other.utf8; }
+      return limit;
     }
     if (syntax.kind == "call") {
       const call = ptrRead(factsAt(bounds.types, bounds.module, inner));
@@ -319,7 +337,7 @@ export fn bufferLimit(bounds: Bounds, node: usize, depth: usize): Limit {
 export fn functionTextLimit(types: TypeContext, module: usize, declaration: usize, depth: usize): Limit {
   unsafe(() => {
     const file = moduleAt(types.graph, module).file;
-    const bounds: Bounds = { types: types, module: module, file: file };
+    const bounds: Bounds = { types: types, module: module, file: file, freshText: noFreshText() };
     return functionReturnLimit(bounds, module, declaration, depth);
   });
 }

@@ -26,6 +26,12 @@ def verify(bundle, incremental=False, compare_cache=False):
     env.pop("XTSC_BUILD_TIMINGS", None)
     if bundled_clang(bundle):
         env.pop("XTSC_CC", None)
+    images = bundled_clang(bundle) and (bundle / "sources/src/runtime/windows_link_cache.h").is_file()
+    if images and compare_cache:
+        # Exercise the bundled link command even when launched in a VS shell.
+        # verify_windows_cache.py separately checks caller-provided overrides.
+        for variable in ("LIB", "LIBRARY_PATH", "LINK", "_LINK_", "CCC_ADD_ARGS", "LLD_REPRODUCE"):
+            env.pop(variable, None)
     with tempfile.TemporaryDirectory(prefix="xts Windows 测试 ") as temporary:
         work = Path(temporary).resolve()
         env["TMPDIR"] = str(work)
@@ -107,6 +113,10 @@ fn main(): i32 {
         caller.write_text('import { multiply } from "./api.d.xts";\n'
                           'fn main(): i32 { unsafe(() => { return multiply(6, 7) as i32; }); }\n',
                           encoding="utf-8")
+        if b"--emit=import-header" in run(stage2, "--help"):
+            run(stage3, caller, "--emit=import-header", "--import-prefix", "xts_api_")
+            imports = caller.with_suffix(".imports.h").read_text()
+            require(imports.count(symbol.group() + "(") == 1, "import header did not round-trip the DLL symbol")
         run(stage2, "run", caller, "--link", api.with_suffix(".obj"), code=42, expect=b"")
         # Release the loaded image before temporary directory cleanup on Windows.
         run(sys.executable, "-c", "import ctypes,sys; f=getattr(ctypes.WinDLL(sys.argv[1]),sys.argv[2]);"
@@ -197,6 +207,12 @@ fn main(): i32 {
             expected["record-arrays"] = b"3\ntrue\n"
         if (examples / "value-switch.xts").is_file():
             expected["value-switch"] = "歌词\n媒体\n主页\n".encode()
+        if (examples / "expressions.xts").is_file():
+            expected["expressions"] = b"128\n176\n0\nNow playing\nXTS\n"
+        if (examples / "mutable-text.xts").is_file():
+            expected["mutable-text"] = b"Track 1\nTrack 2\nTrack 3\nVolume 80%\n"
+        if (examples / "readonly-pointer.xts").is_file():
+            expected["readonly-pointer"] = b"128\n255\n"
         # window.xts is interactive. verify_window.py uses its smoke feature.
         built = ran = 0
         if compare_cache:
@@ -223,6 +239,8 @@ fn main(): i32 {
                                                 capture_output=True, timeout=90)
                         state, hits, compiled = ("miss", 0, count) if stage == stage2 else ("hit", count, 0)
                         trace = [f"xtsc: C/ABI cache {state}", f"xtsc: module objects: {hits} hit, {compiled} compiled"]
+                        if images:
+                            trace.append(f"xtsc: executable cache {state}")
                         require(not result.returncode and result.stderr.decode().splitlines() == trace,
                                 f"{path}: expected {trace!r}, got {result.stdout[:300]!r} {result.stderr[:900]!r}")
                         require(executable.read_bytes() == reference, f"{path}: {state} changed PE bytes")

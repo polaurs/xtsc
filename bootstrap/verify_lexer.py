@@ -4,6 +4,7 @@ import argparse
 import json
 import os
 import random
+import re
 import subprocess
 import tempfile
 from pathlib import Path
@@ -11,7 +12,7 @@ from pathlib import Path
 from bootstrap import ROOT, atomic_write, file_digest, run
 
 
-def cases():
+def cases(root=ROOT):
     fixed = [
         "", " \t\n\r\f", "fn main(): i32 { return 0; }",
         "{}()[];,:.= => + - * / % ! < > <= >= == != === !== && || ++ -- & | ^ ~ << >>",
@@ -35,17 +36,18 @@ def cases():
         "`${" * 128 + "0" + "}`" * 128,
         "`${" * 129 + "0" + "}`" * 129,
     ]
+    fixed.extend(["0xAf_01 0X0 0B1010 0b1_1", "+= -= *= /= %= &= |= ^= <<= >>="])
     for index, text in enumerate(fixed):
         yield f"fixed-{index}", text
     randomizer = random.Random(0x545352)
     alphabet = "abcXYZ_0123.eE+-/*'\"`\\\n\r\t {}[]()!<>=&|;?%$@中😀\0"
     for index in range(256):
         yield f"random-{index}", "".join(randomizer.choice(alphabet) for _ in range(randomizer.randrange(0, 160)))
-    for source in sorted((ROOT / "examples").glob("*.xts")):
+    for source in sorted((root / "examples").glob("*.xts")):
         yield source.name, source.read_text()
-    for source in sorted((ROOT / "compiler").glob("*.xts")):
+    for source in sorted((root / "compiler").glob("*.xts")):
         yield "compiler-" + source.name, source.read_text()
-    for source in sorted((ROOT / "stdlib").glob("*.xts")):
+    for source in sorted((root / "stdlib").glob("*.xts")):
         yield "stdlib-" + source.name, source.read_text()
 
 
@@ -58,18 +60,48 @@ def decode_tokens(output):
     return result
 
 
-def compare(compiler, lexer, directory):
+def reference_tokens(result, data):
+    """Join adjacent seed tokens for the integer and assignment syntax added in v117."""
+    tokens = result["tokens"]
+    merged = []
+    for token in tokens:
+        if merged and token["start"] == merged[-1]["end"]:
+            previous = merged[-1]
+            raw = data[previous["start"]:token["end"]]
+            if previous["kind"] == "Number" and token["kind"] == "Identifier" and raw[:2].lower() in (b"0x", b"0b"):
+                base = 16 if raw[1:2].lower() == b"x" else 2
+                # The random corpus includes a leading separator after 0X.
+                if raw[2:3] == b"_":
+                    at = previous["start"] + 2
+                    digit = "hexadecimal digit (0-9, a-f or A-F)" if base == 16 else "binary digit (0 or 1)"
+                    error = dict(start=at, end=at, line=previous["line"], column=previous["column"] + 2,
+                                 message="expected a " + digit)
+                    return dict(version=1, success=False, tokens=[], diagnostics=[error])
+                previous.update(value=float(int(raw[2:], base)), end=token["end"])
+                continue
+            if token["kind"] in ("Assign", "LessEqual", "GreaterEqual") and re.fullmatch(rb"(?:[+\-*/%&|^]|<<|>>)=", raw):
+                previous.update(kind="CompoundAssign", value=raw.decode("ascii"), end=token["end"])
+                continue
+        merged.append(token)
+    return dict(result, tokens=merged)
+
+
+def compare(compiler, lexer, directory, root=ROOT):
     count = 0
-    for name, text in cases():
+    for name, text in cases(root):
         source = directory / "input.xts"
-        source.write_text(text)
-        reference = subprocess.run([str(compiler), "--lex", "--json", str(source)], capture_output=True, text=True)
-        actual = subprocess.run([str(lexer), str(source)], capture_output=True, text=True)
+        data = text.encode("utf8")
+        source.write_bytes(data)
+        reference = subprocess.run([str(compiler), "--lex", "--json", str(source)], capture_output=True)
+        actual = subprocess.run([str(lexer), str(source)], capture_output=True)
         if reference.returncode not in (0, 1) or actual.returncode not in (0, 1):
             raise ValueError(f"{name}: unexpected exit {reference.returncode}/{actual.returncode}: {actual.stderr}")
-        expected = decode_tokens(reference.stdout)
+        legacy = decode_tokens(reference.stdout)
+        if reference.returncode != int(not legacy["success"]):
+            raise ValueError(f"{name}: inconsistent reference status")
+        expected = reference_tokens(legacy, data)
         received = decode_tokens(actual.stdout)
-        if reference.returncode != actual.returncode or expected != received:
+        if actual.returncode != int(not expected["success"]) or expected != received:
             print(f"Input {name}: {text!r}")
             print("ref ", reference.stdout[:2000])
             print("xts ", actual.stdout[:2000])
@@ -90,11 +122,33 @@ def compare(compiler, lexer, directory):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--compiler", type=Path, default=ROOT / "target/release/xtsc")
+    inputs = parser.add_mutually_exclusive_group()
+    inputs.add_argument("--compiler", type=Path, default=ROOT / "target/release/xtsc")
+    inputs.add_argument("--bundle", type=Path, help="compare both stages using their frozen sources and --reference")
     parser.add_argument("--reference", type=Path, help="compiler used for lexical comparison; defaults to --compiler")
     parser.add_argument("--output", type=Path, default=ROOT / "bootstrap/results/lexer.json")
     parser.add_argument("--sanitize", action="store_true")
     args = parser.parse_args()
+    if args.bundle:
+        from self_host import bundle_compilers
+        from verify_parser import build_tool
+
+        if not args.reference:
+            parser.error("--bundle requires a Rust compiler with --lex via --reference")
+        reference = args.reference.resolve(strict=True)
+        root = args.bundle.resolve() / "sources"
+        stages = {}
+        for compiler in bundle_compilers(root.parent):
+            with tempfile.TemporaryDirectory(prefix="xts lexer ") as temporary:
+                directory = Path(temporary)
+                lexer = directory / "lexer.exe"
+                build_tool(compiler, root / "compiler/lexer.xts", lexer, args.sanitize, root)
+                count = compare(reference, lexer, directory, root)
+                stages[compiler.parent.name] = dict(compilerSha256=file_digest(compiler), cases=count)
+                print(f"{compiler.parent.name}: {count} lexer cases, UTF-8 and I/O errors, sanitizers={args.sanitize}")
+        report = dict(stages=stages, referenceSha256=file_digest(reference), sanitizers=args.sanitize, success=True)
+        atomic_write(args.output, (json.dumps(report, indent=2) + "\n").encode())
+        return
     compiler = args.compiler.resolve()
     reference = (args.reference or args.compiler).resolve()
     with tempfile.TemporaryDirectory(prefix="xts-lexer-verify-") as temporary:

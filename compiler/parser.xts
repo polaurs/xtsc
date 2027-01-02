@@ -19,6 +19,7 @@ export type Syntax =
   | { kind: "unary"; operator: Span; operand: usize; }
   | { kind: "non_null"; operator: Span; operand: usize; }
   | { kind: "binary"; operator: Span; left: usize; right: usize; }
+  | { kind: "conditional"; condition: usize; whenTrue: usize; whenFalse: usize; }
   | { kind: "call"; callee: usize; arguments: usize; typeArguments: usize; }
   | { kind: "arrow"; parameters: usize; returnType: usize; body: usize; expressionBody: boolean; }
   | { kind: "member"; base: usize; name: Span; }
@@ -52,7 +53,7 @@ export type Syntax =
   | { kind: "continue"; }
   | { kind: "unsafe"; body: usize; }
   | { kind: "return"; value: usize; }
-  | { kind: "assignment"; target: usize; value: usize; }
+  | { kind: "assignment"; target: usize; operator: Span; value: usize; }
   | { kind: "inc_dec"; target: usize; delta: i32; }
   | { kind: "expression_statement"; expression: usize; }
   | { kind: "await"; expression: usize; };
@@ -158,6 +159,9 @@ fn specializeSyntax(syntax: Syntax, nodes: usize, links: usize): Syntax {
   if (syntax.kind == "unary") { return { kind: "unary", operator: syntax.operator, operand: syntax.operand + nodes }; }
   if (syntax.kind == "non_null") { return { kind: "non_null", operator: syntax.operator, operand: syntax.operand + nodes }; }
   if (syntax.kind == "binary") { return { kind: "binary", operator: syntax.operator, left: syntax.left + nodes, right: syntax.right + nodes }; }
+  if (syntax.kind == "conditional") {
+    return { kind: "conditional", condition: syntax.condition + nodes, whenTrue: syntax.whenTrue + nodes, whenFalse: syntax.whenFalse + nodes };
+  }
   if (syntax.kind == "call") {
     return { kind: "call", callee: syntax.callee + nodes, arguments: shiftedHandle(syntax.arguments, links),
       typeArguments: shiftedHandle(syntax.typeArguments, links) };
@@ -208,7 +212,7 @@ fn specializeSyntax(syntax: Syntax, nodes: usize, links: usize): Syntax {
   }
   if (syntax.kind == "unsafe") { return { kind: "unsafe", body: syntax.body + nodes }; }
   if (syntax.kind == "return") { return { kind: "return", value: shiftedHandle(syntax.value, nodes) }; }
-  if (syntax.kind == "assignment") { return { kind: "assignment", target: syntax.target + nodes, value: syntax.value + nodes }; }
+  if (syntax.kind == "assignment") { return { kind: "assignment", target: syntax.target + nodes, operator: syntax.operator, value: syntax.value + nodes }; }
   if (syntax.kind == "inc_dec") { return { kind: "inc_dec", target: syntax.target + nodes, delta: syntax.delta }; }
   if (syntax.kind == "expression_statement") { return { kind: "expression_statement", expression: syntax.expression + nodes }; }
   if (syntax.kind == "await") { return { kind: "await", expression: syntax.expression + nodes }; }
@@ -302,6 +306,11 @@ fn current(parser: Parser): Token {
 fn fail(parser: Parser, span: Span, error: i32): Parsed {
   let failed = parser;
   failed.error = error;
+  if (error == 2 || error == 5 || error == 10 || error == 14 || error == 33) {
+    unsafe(() => {
+      if (parser.offset < parser.tokens.length && current(parser).kind == 45) { failed.error = 67; }
+    });
+  }
   return { parser: failed, index: 0, span: span };
 }
 
@@ -495,6 +504,16 @@ fn parseTemplate(parser: Parser, opening: Span, depth: usize): Parsed {
   unsafe(() => {
     let next = parser;
     next.offset++;
+    // With no interpolation the lexer already owns the entire decoded value.
+    // The closing token supplies an empty byte slice for two adjacent backticks.
+    const first = current(next);
+    if (first.kind == 38 || (first.kind == 35 && tokenAt(next.tokens, next.offset + 1).kind == 38)) {
+      const text = next.offset;
+      if (first.kind == 35) { next.offset++; }
+      const closing = current(next);
+      next.offset++;
+      return appendNode(next, { span: spanThrough(opening, closing.span), syntax: { kind: "string", token: text } });
+    }
     let parts: NodeList = { head: 0, tail: 0 };
     while (true) {
       const token = current(next);
@@ -744,6 +763,28 @@ fn parseInfix(base: Parsed, minimum: i32, depth: usize): Parsed {
     while (lhs.parser.error == 0) {
       let next = lhs.parser;
       const operator = current(next);
+      // Both branches are full expressions. In particular the false arm
+      // consumes a subsequent conditional before control returns here.
+      if (minimum == 1 && operator.kind == 44) {
+        next.offset++;
+        const yes = parsePrecedence(next, 1, depth + 1);
+        if (yes.parser.error != 0) {
+          if (yes.parser.error == 1 && yes.span.start == current(next).span.start) { return fail(yes.parser, yes.span, 64); }
+          return yes;
+        }
+        next = yes.parser;
+        if (current(next).kind != 11) { return fail(next, current(next).span, 65); }
+        next.offset++;
+        const no = parsePrecedence(next, 1, depth + 1);
+        if (no.parser.error != 0) {
+          if (no.parser.error == 1 && no.span.start == current(next).span.start) { return fail(no.parser, no.span, 66); }
+          return no;
+        }
+        return appendNode(no.parser, {
+          span: spanThrough(lhs.span, no.span),
+          syntax: { kind: "conditional", condition: lhs.index, whenTrue: yes.index, whenFalse: no.index },
+        });
+      }
       if (operator.kind == 0 && minimum <= 4) {
         const asWord: Array<u8, 2> = [97, 115];
         if (wordIs(next.source, operator, asWord)) {
@@ -784,8 +825,32 @@ fn parseInfix(base: Parsed, minimum: i32, depth: usize): Parsed {
   });
 }
 
-// A colon after a parameter name commits the group to an arrow head. The
-// other ambiguous groups are just lists of bare names followed by ')' and '=>'.
+// In '? (x) : y => ...', y may be a return type or the parameter of the
+// false arm. A typed arrow in the true arm still needs a separator after it.
+fn hasBranchSeparator(tokens: Tokens, start: usize): boolean {
+  unsafe(() => {
+    let groups: usize = 0;
+    let nested: usize = 0;
+    for (let i = start; i < tokens.length; i++) {
+      const part = tokenAt(tokens, i).kind;
+      if (part == 3 || part == 5 || part == 7) { groups++; }
+      else if (part == 4 || part == 6 || part == 8) {
+        if (groups == 0) { return false; }
+        groups--;
+      } else if (groups == 0) {
+        if (part == 9 || part == 10 || part == 33) { return false; }
+        if (part == 44) { nested++; }
+        if (part == 11) {
+          if (nested == 0) { return true; }
+          nested--;
+        }
+      }
+    }
+    return false;
+  });
+}
+
+// A colon after a parameter name commits the group to an arrow head.
 fn looksLikeArrow(parser: Parser): boolean {
   unsafe(() => {
     const first = current(parser);
@@ -796,14 +861,42 @@ fn looksLikeArrow(parser: Parser): boolean {
     while (kind == 0) {
       index++;
       kind = tokenAt(parser.tokens, index).kind;
-      if (kind == 11 || kind == 44) { return true; }
+      if (kind == 11 || (kind == 44 && tokenAt(parser.tokens, index + 1).kind == 11)) { return true; }
       if (kind != 10) { break; }
       index++;
       kind = tokenAt(parser.tokens, index).kind;
     }
     if (kind != 6) { return false; }
     const next = tokenAt(parser.tokens, index + 1).kind;
-    return next == 14 || next == 11;
+    if (next != 11) { return next == 14; }
+    // A grouped value in a conditional can also end in ') :'. An
+    // unannotated parameter list needs an actual arrow after its return type.
+    let groups: usize = 0;
+    let angles: usize = 0;
+    for (let i = index + 2; i < parser.tokens.length; i++) {
+      const part = tokenAt(parser.tokens, i).kind;
+      if (part == 5) { groups++; }
+      else if (part == 6) {
+        if (groups == 0) { return false; }
+        groups--;
+      } else if (part == 21) { angles++; }
+      else if (part == 22) {
+        if (angles == 0) { return false; }
+        angles--;
+      } else if (part == 14) {
+        // Ignore arrows in call arguments and function types.
+        if (groups == 0 && angles == 0 && tokenAt(parser.tokens, i - 1).kind != 6) {
+          if (i == index + 3 && index == parser.offset + 2 && parser.offset > 0
+              && tokenAt(parser.tokens, parser.offset - 1).kind == 44) {
+            return hasBranchSeparator(parser.tokens, i + 1);
+          }
+          return true;
+        }
+      } else if (part == 10 || part == 11) {
+        if (groups == 0 && angles == 0) { return false; }
+      } else if (part != 0 && part != 1 && part != 12 && part != 39) { return false; }
+    }
+    return false;
   });
 }
 
@@ -933,6 +1026,16 @@ export fn builtinTypeKind(file: ParsedSource, name: usize): usize {
   unsafe(() => { return builtinTokenKind(file.ast.parser.source, tokenAt(file.ast.parser.tokens, name)); });
 }
 
+// Both spellings share the pointer layout. The element access qualifier
+// belongs to this level of indirection and is part of the interned type.
+export fn readonlyPointerToken(source: Ptr<u8>, token: Token): boolean {
+  unsafe(() => {
+    const name = "ReadonlyPtr";
+    if (token.kind != 0 || token.span.end - token.span.start != name.length) { return false; }
+    return matches({ data: ptrOffset(source, token.span.start), length: name.length, capacity: 0 }, name);
+  });
+}
+
 fn builtinTokenKind(source: Ptr<u8>, token: Token): usize {
   unsafe(() => {
     if (token.kind < 0) { return (0 - token.kind) as usize; }
@@ -942,7 +1045,7 @@ fn builtinTokenKind(source: Ptr<u8>, token: Token): usize {
     const arrayWord: Array<u8, 5> = [65, 114, 114, 97, 121];
     const objectWord: Array<u8, 8> = [118, 95, 111, 98, 106, 101, 99, 116];
     const valueWord: Array<u8, 7> = [118, 95, 118, 97, 108, 117, 101];
-    if (wordIs(source, token, ptrWord)) { return 9; }
+    if (wordIs(source, token, ptrWord) || readonlyPointerToken(source, token)) { return 9; }
     if (wordIs(source, token, sliceWord)) { return 10; }
     if (wordIs(source, token, mutSliceWord)) { return 11; }
     if (wordIs(source, token, arrayWord)) { return 12; }
@@ -969,6 +1072,26 @@ fn parseTypeArgument(parser: Parser, depth: usize, length: boolean): Parsed {
   });
 }
 
+// A compact declaration may end an annotation with '>=', or '>>=' for
+// nested types. Consume only the closing angle here and leave the suffix
+// in the same slot. No token handles move and comparisons stay unchanged.
+fn closeTypeArguments(parser: Parser): Parsed {
+  unsafe(() => {
+    let next = parser;
+    let token = current(next);
+    let span = token.span;
+    if (token.kind == 22) { next.offset++; }
+    else if (token.kind == 24 || (token.kind == 45 && ptrRead(ptrOffset(parser.source, span.start)) == 62)) {
+      if (token.kind == 24) { token.kind = 13; } else { token.kind = 24; }
+      token.span.start++;
+      token.span.column++;
+      span.end = token.span.start;
+      ptrWrite(ptrOffset(next.tokens.data, next.offset), token);
+    } else { return fail(next, span, 21); }
+    return { parser: next, index: 0, span: span };
+  });
+}
+
 fn parseTypeArguments(parser: Parser, depth: usize, arguments: Ptr<NodeList>, array: boolean): Parsed {
   unsafe(() => {
     let next = parser;
@@ -982,10 +1105,7 @@ fn parseTypeArguments(parser: Parser, depth: usize, arguments: Ptr<NodeList>, ar
       if (current(next).kind != 10) { break; }
       next.offset++;
     }
-    const closing = current(next);
-    if (closing.kind != 22) { return fail(next, closing.span, 21); }
-    next.offset++;
-    return { parser: next, index: 0, span: closing.span };
+    return closeTypeArguments(next);
   });
 }
 
@@ -1236,7 +1356,7 @@ fn parseIfCondition(parser: Parser, depth: usize): Parsed {
       if (enclosed.parser.error != 0) { return enclosed; }
       const following = current(enclosed.parser);
       const asWord: Array<u8, 2> = [97, 115];
-      if (following.kind != 5 && following.kind != 7 && following.kind != 12 && following.kind != 20
+      if (following.kind != 5 && following.kind != 7 && following.kind != 12 && following.kind != 20 && following.kind != 44
           && precedence(following.kind) == 0 && !wordIs(parser.source, following, asWord)) { return enclosed; }
       const close = tokenAt(parser.tokens, enclosed.parser.offset - 1);
       const grouped = appendNode(enclosed.parser, {
@@ -1537,11 +1657,11 @@ fn parseExpressionStatement(parser: Parser, semicolon: boolean, depth: usize): P
     if (expression.parser.error != 0) { return expression; }
     let next = expression.parser;
     const operator = current(next);
-    if (operator.kind == 13) {
+    if (operator.kind == 13 || operator.kind == 45) {
       next.offset++;
       const value = statementExpression(next, depth);
       if (value.parser.error != 0) { return value; }
-      return finishStatement(value.parser, expression.span, { kind: "assignment", target: expression.index, value: value.index }, semicolon);
+      return finishStatement(value.parser, expression.span, { kind: "assignment", target: expression.index, operator: operator.span, value: value.index }, semicolon);
     }
     if (operator.kind == 31 || operator.kind == 32) {
       next.offset++;
@@ -1827,10 +1947,7 @@ fn parseTypeParameters(parser: Parser, parameters: Ptr<NodeList>): Parsed {
       if (current(next).kind != 10) { break; }
       next.offset++;
     }
-    const closing = current(next);
-    if (closing.kind != 22) { return fail(next, closing.span, 21); }
-    next.offset++;
-    return { parser: next, index: 0, span: closing.span };
+    return closeTypeArguments(next);
   });
 }
 
@@ -2284,6 +2401,10 @@ fn printNode(source: Bytes, node: Node, parser: Parser): void {
       std.print(",\"operator\":"); quoteBytes(source, syntax.operator.start, syntax.operator.end);
       std.print(",\"left\":"); std.print(syntax.left);
       std.print(",\"right\":"); std.print(syntax.right);
+    } else if (syntax.kind == "conditional") {
+      std.print(",\"condition\":"); std.print(syntax.condition);
+      std.print(",\"whenTrue\":"); std.print(syntax.whenTrue);
+      std.print(",\"whenFalse\":"); std.print(syntax.whenFalse);
     } else if (syntax.kind == "call") {
       std.print(",\"callee\":"); std.print(syntax.callee);
       std.print(",\"arguments\":"); printLinks(parser.links, syntax.arguments);
@@ -2420,6 +2541,9 @@ fn printNode(source: Bytes, node: Node, parser: Parser): void {
       std.print(",\"value\":"); printOptionalNode(syntax.value);
     } else if (syntax.kind == "assignment") {
       std.print(",\"target\":"); std.print(syntax.target);
+      if (syntax.operator.end - syntax.operator.start > 1) {
+        std.print(",\"operator\":"); quoteBytes(source, syntax.operator.start, syntax.operator.end);
+      }
       std.print(",\"value\":"); std.print(syntax.value);
     } else if (syntax.kind == "inc_dec") {
       std.print(",\"target\":"); std.print(syntax.target);
@@ -2503,6 +2627,10 @@ fn parseErrorMessage(code: i32): string {
   if (code == 61) { return "unknown build predicate"; }
   if (code == 62) { return "expected &&, || or closing parenthesis in when condition"; }
   if (code == 63) { return "borrow is only allowed on declare fn parameters"; }
+  if (code == 64) { return "expected an expression after '?'"; }
+  if (code == 65) { return "expected ':' between conditional branches"; }
+  if (code == 66) { return "expected an expression after ':'"; }
+  if (code == 67) { return "compound assignment is only allowed as a statement or a for loop update"; }
   return "unknown parser error";
 }
 

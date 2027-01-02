@@ -6,6 +6,7 @@ export declare fn creat(path: Ptr<u8>, mode: u32): i32 from "xtsc_create_file";
 export declare fn unlink(path: Ptr<u8>): i32 from "xtsc_unlink";
 export declare fn rmdir(path: Ptr<u8>): i32 from "xtsc_rmdir";
 export declare fn rename(source: Ptr<u8>, destination: Ptr<u8>): i32 from "xtsc_move";
+export declare fn publishArtifact(source: Ptr<u8>, destination: Ptr<u8>, image: Ptr<u8>): i32 from "xtsc_publish_artifact";
 export declare fn lockDirectory(path: Ptr<u8>): i32 from "xtsc_lock_directory";
 export declare fn unlockDirectory(lock: i32): i32 from "xtsc_unlock_directory";
 export declare fn backupFile(source: Ptr<u8>, destination: Ptr<u8>): i32 from "xtsc_backup_file";

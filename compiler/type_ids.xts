@@ -1,5 +1,6 @@
 // A primitive ID is its own type kind. Keep 9..22 for the existing
 // constructors and reserve space for new primitives before interned IDs.
+// Key 24 is reserved for ReadonlyPtr in type and ABI hashes. Its layout kind is 9.
 // The compiler sources must also build with seeds predating global constants.
 export fn f32Id(): usize { return 23; }
 export fn firstInterned(): usize { return 32; }

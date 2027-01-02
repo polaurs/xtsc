@@ -17,7 +17,7 @@ import { readStdin, validUTF8 } from "./lexer.xts";
 import { calloc, free, close, memcmp, fopen, fgetc, fclose, exit } from "./platform.xts";
 import { isWindows } from "./target.xts";
 import { isRegularFile, realpath, executableLocation } from "./host.xts";
-import { mkdtemp, unlink, rmdir, rename, lockDirectory, backupFile, runProcess, blockPublishSignals, restorePublishSignals, unlockDirectory } from "./driver_posix.xts";
+import { mkdtemp, unlink, rmdir, rename, publishArtifact, lockDirectory, backupFile, runProcess, blockPublishSignals, restorePublishSignals, unlockDirectory } from "./driver_posix.xts";
 import { terminate, ascii, environment, disposeBytes, concatenateDirectory } from "./driver_bytes.xts";
 
 fn emptyOptions(): Options {
@@ -39,6 +39,7 @@ fn parseOptions(): Options {
     let result = emptyOptions();
     let explicitEmit = false;
     let features = false;
+    let prefix = false;
     const count = argumentCount();
     let index: usize = 1;
     while (index < count) {
@@ -64,6 +65,10 @@ fn parseOptions(): Options {
         if (matches(flag, "--feature")) {
           if (!validFeature(value)) { result.error = "--feature requires an ASCII identifier"; return result; }
           features = true;
+        }
+        else if (matches(flag, "--import-prefix")) {
+          if (prefix || !validFeature(value)) { result.error = "--import-prefix requires one ASCII identifier"; return result; }
+          prefix = true;
         }
         else if (matches(flag, "--complete")) { result.completion = value; }
         else if (matches(flag, "--definition")) {
@@ -95,6 +100,7 @@ fn parseOptions(): Options {
       else if (matches(flag, "--emit=dylib") || (isWindows() && matches(flag, "--emit=dll"))) { result.kind = 3; }
       else if (matches(flag, "--emit=header")) { result.kind = 4; }
       else if (matches(flag, "--emit=decl")) { result.kind = 5; }
+      else if (matches(flag, "--emit=import-header")) { result.kind = 8; }
       else if (matches(flag, "--check")) { result.check = true; }
       else if (matches(flag, "--locked")) { result.locked = true; }
       else if (matches(flag, "--no-gc")) { result.noGc = true; }
@@ -112,7 +118,8 @@ fn parseOptions(): Options {
       }
       index++;
     }
-    if (features && result.typescript) { result.error = "--feature requires XTS source"; }
+    if (prefix && result.kind != 8) { result.error = "--import-prefix requires --emit=import-header"; }
+    else if (features && result.typescript) { result.error = "--feature requires XTS source"; }
     else if (!result.typescript && (result.project || result.convertedOutput)) {
       result.error = "--project and --out-dir require --source=ts";
     }
@@ -177,7 +184,9 @@ fn parseOptions(): Options {
 }
 
 fn printUsage(): void {
-  std.print("usage: xtsc <input.xts> [-o output] [--emit=exe|obj|dylib|c|header|decl] [--release]\n");
+  std.print("usage: xtsc <input.xts> [-o output] [--emit=exe|obj|dylib|c|header|import-header|decl] [--release]\n");
+  std.print("       --emit=import-header writes host prototypes for native imports to <input>.imports.h\n");
+  std.print("       --import-prefix <prefix> selects native link names for --emit=import-header\n");
   std.print("       --metrics prints runtime counters as JSON to stderr on return from main (exe, run, --emit=c)\n");
   std.print("       xtsc <input.xts> --check --json\n");
   std.print("       xtsc <input.xts> --no-gc [--check --json]  reject reachable managed allocation or unverified calls from main\n");
@@ -419,6 +428,7 @@ fn defaultOutput(input: Bytes, kind: i32): Bytes {
     if (kind == 3) { return terminate(appendAscii(base, ".dylib")); }
     if (kind == 4) { return terminate(appendAscii(base, ".h")); }
     if (kind == 5) { return terminate(appendAscii(base, ".d.xts")); }
+    if (kind == 8) { return terminate(appendAscii(base, ".imports.h")); }
     return terminate(base);
   });
 }
@@ -498,7 +508,7 @@ fn publishWithHeaderLocked(artifact: Bytes, output: Bytes, stage: Stage, header:
         unlink(stage.backup.data);
         return report(header, "output_publish", "cannot publish generated header");
       }
-      if (rename(artifact.data, output.data) != 0) {
+      if (publishArtifact(artifact.data, output.data, ptrRead(stage.image)) != 0) {
         let restored: i32 = 0;
         if (saved != 0) { restored = rename(stage.backup.data, header.data); }
         else if (attached) { restored = unlink(header.data); }
@@ -508,7 +518,7 @@ fn publishWithHeaderLocked(artifact: Bytes, output: Bytes, stage: Stage, header:
       unlink(stage.backup.data);
       return 0;
     }
-    if (rename(artifact.data, output.data) != 0) { return report(output, "output_publish", "cannot publish build output"); }
+    if (publishArtifact(artifact.data, output.data, ptrRead(stage.image)) != 0) { return report(output, "output_publish", "cannot publish build output"); }
     return 0;
   });
 }
@@ -540,7 +550,7 @@ fn publish(graph: Graph, artifact: Bytes, options: Options, stage: Stage, attach
           status = report(options.output, "output_publish", "cannot defer termination signals during output publish");
         } else {
           if (collision) {
-            if (rename(artifact.data, options.output.data) != 0) { status = report(options.output, "output_publish", "cannot publish build output"); }
+            if (publishArtifact(artifact.data, options.output.data, ptrRead(stage.image)) != 0) { status = report(options.output, "output_publish", "cannot publish build output"); }
           } else { status = publishWithHeaderLocked(artifact, options.output, stage, header, attached); }
           const closed = unlockDirectory(lock);
           if (!restorePublishSignals(addressOf(previous[0]))) {
@@ -583,9 +593,10 @@ fn build(graph: Graph, options: Options): i32 {
       disposeBytes(stage);
       return report(options.input, "output_stage", "cannot create a private staging directory");
     }
+    let image = nullPtr();
     const files: Stage = { directory: stage, source: concatenateDirectory(stage, "compiler.c"),
       program: stagedProgram(stage, options), header: concatenateDirectory(stage, "generated.h"),
-      backup: concatenateDirectory(stage, "previous.h") };
+      backup: concatenateDirectory(stage, "previous.h"), image: addressOf(image) };
     const result = buildStaged(graph, options, files);
     let status = result.status;
     if (status == 0) {
@@ -594,6 +605,7 @@ fn build(graph: Graph, options: Options): i32 {
       if (options.launch) { status = runProgram(artifact, options.firstProgramArgument); }
       else { status = publish(graph, artifact, options, files, result.header); }
     }
+    if (!ptrIsNull(image)) { free(image); }
     unlink(files.source.data); unlink(files.program.data); unlink(files.header.data); rmdir(stage.data);
     disposeBytes(files.source); disposeBytes(files.program); disposeBytes(files.header);
     disposeBytes(files.backup); disposeBytes(stage);
