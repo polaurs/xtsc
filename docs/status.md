@@ -1,8 +1,8 @@
 # XTS 项目状态
 
-更新于 2027-01-01。XTS 是面向系统编程的静态 TypeScript 方言。自举宿主包括 macOS arm64 和 Windows x64。两个宿主都可以从固定 Rust seed 离线恢复，也可以从同平台已验证的 stage2 自编。正式发布流程仍待切换。
+更新于 2027-01-02。XTS 是面向系统编程的静态 TypeScript 方言。自举宿主包括 macOS arm64 和 Windows x64。两个宿主都可以从固定 Rust seed 离线恢复，也可以从同平台已验证的 stage2 自编。正式发布流程仍待切换。
 
-[Windows x64 v116 候选包](../bootstrap/README.md#windows-v116) 支持[整数和字符串 `switch`](spec.md#整数和字符串-switch)、[同步原生字符串借用](spec.md#原生字符串参数借用)、[记录数组、只读表、模块常量和长度推导](spec.md#模块常量与定长数组)、[字符串按内容比较](spec.md#22-数值和字符串)，原生导入的符号与签名在类型检查阶段验证。继续支持[本地依赖包](packages.md)和[跨模块构造优化](graphics.md#跨模块构造成本)。已验证 stage2 与 stage3 产物一致、诊断及格式化、原生 `.exe`、`.obj`、`.dll` 和 C 头文件导出。文件、进程、时钟、异步任务、TCP、UDP 和 HTTP 的本机示例由 [Windows 验收脚本](../bootstrap/verify_windows.py)覆盖。下文的 Darwin 缓存、POSIX 接口和 macOS 验收记录仍限于原宿主。
+[Windows x64 v120 候选包](../bootstrap/README.md#windows-v120) 支持[只读原生指针与不透明地址](spec.md#只读原生指针)、[复用可变局部字符串的存储](spec.md#可变局部字符串)、[从原生导入生成 C/C++ 头文件](spec.md#原生导入头文件)、[复合赋值、条件表达式、十六进制和二进制整数](spec.md#复合赋值条件表达式和整数进制)、静态多行字符串、[分模块 EXE 复用和外部 C 对象缓存](packages.md#xframe-和原生链接)、[整数和字符串 `switch`](spec.md#整数和字符串-switch)、[同步原生字符串借用](spec.md#原生字符串参数借用)、[记录数组、只读表、模块常量和长度推导](spec.md#模块常量与定长数组)、[字符串按内容比较](spec.md#22-数值和字符串)，原生导入的符号与签名在类型检查阶段验证。继续支持[本地依赖包](packages.md)和[跨模块构造优化](graphics.md#跨模块构造成本)。已验证 stage2 与 stage3 产物一致、诊断及格式化、原生 `.exe`、`.obj`、`.dll` 和 C 头文件导出。文件、进程、时钟、异步任务、TCP、UDP 和 HTTP 的本机示例由 [Windows 验收脚本](../bootstrap/verify_windows.py)覆盖。下文的 Darwin 缓存、POSIX 接口和 macOS 验收记录仍限于原宿主。
 
 devbox-k3s 的 Linux x86_64 验证以 v95-r1 为引导输入。Linux 自编两代产物一致，通过常驻检查、格式化、无动态分配样例、ELF 共享库、单工作线程 TCP 读等待和 HTTP 服务回环。当前使用整程序构建。 [Linux 构建与验收](../bootstrap/linux/README.md)
 
@@ -15,7 +15,7 @@ devbox-k3s 的 Linux x86_64 验证以 v95-r1 为引导输入。Linux 自编两�
 | 文件与模块 | 实现和原生声明统一用 `.xts`。省略扩展名时依次查找 `foo.xts` 与 `foo/index.xts`。相对模块支持具名和命名空间导入，可通过 `alias.Type` 引用导出类型。包含类型导入在内的模块环在加载时报错，模块内函数可递归。 | [加载器](../compiler/loader.xts) · [模块验收](../bootstrap/verify_loader.py) |
 | 源码模式 | 原生实现使用 `fn` 和 `declare fn`。自举驱动接受 `--source=ts`，由 PATH 中的 `ts2xts` 转换支持范围内的 TypeScript，再用同一份驱动检查、构建或运行。 | [入口说明](spec.md#31-命令行) · [装机验收](../target/self-host/work-1-v33-source-fn-installed.json) |
 | TypeScript 适配 | `ts2xts convert/build/run` 支持项目配置、模块绑定、泛型函数、闭包、数组、普通类及顶层定长基本类型重载的直接调用。普通类支持实例字段、构造器、`this` 方法和共享引用。固定 15 项语料有 13 项原生输出与 Node 一致，后续覆盖 async/await 和只有 JS 实现及声明文件的包。锁定版本的 RxJS 内部 TS 函数通过，balanced-match 公共 JS 入口报 `unsupported_import`。仍待实现对象字面量的共享写入、运行中回收和多项目 references。 | [语义与边界](../tools/typescript/README.md) · [普通类示例](../examples/typescript-compatibility/convert/classes.ts) · [普通类及全局安装验收](../target/self-host/work-1-classes-acceptance/acceptance.json) · [重载验收](../target/self-host/work-1-overloads-final/acceptance.json) · [此前模块验收](../target/self-host/work-1-typescript-modules-acceptance.json) |
-| 函数和控制流 | 支持 `const`、`let`、赋值、`if`（花括号块前可省略圆括号）、判别联合穷尽 `switch`、`while`、`for`、无标签的 `break` 和 `continue`、`return`、`++` 和 `--`。switch selector 限于不可变联合局部或参数的判别字段，case 标签为与判别字段匹配的字符串或布尔字面量，每个 case 体必须是块且没有 fallthrough，case 块不能以 `break` 退出 switch。无 `default` 时覆盖全部变体，`default` 最多一个且位于最后。各 case 按标签收窄 payload，所有分支退出时 switch 也保证退出。稳定诊断覆盖 79–84 和 122，未知标签使用 `unknown_union_tag`。函数参数和返回类型显式声明。 | [switch 示例](../examples/switch.xts) · [switch 验收](../bootstrap/verify_switch.py) |
+| 函数和控制流 | 支持 `const`、`let`、赋值、`if`（花括号块前可省略圆括号）、判别联合穷尽 `switch`、`while`、`for`、无标签的 `break` 和 `continue`、`return`、`++` 和 `--`。Windows v117 还支持[复合赋值和条件表达式](spec.md#复合赋值条件表达式和整数进制)，并沿用 v116 的[整数和字符串分派](spec.md#整数和字符串-switch)。判别联合的选择器限于不可变联合局部或参数的判别字段，case 标签为与判别字段匹配的字符串或布尔字面量，每个 case 体必须是块且没有 fallthrough，case 块不能以 `break` 退出 switch。无 `default` 时覆盖全部变体，`default` 最多一个且位于最后。各 case 按标签收窄 payload，所有分支退出时 switch 也保证退出。稳定诊断覆盖 79–84 和 122，未知标签使用 `unknown_union_tag`。函数参数和返回类型显式声明。 | [switch 示例](../examples/switch.xts) · [switch 验收](../bootstrap/verify_switch.py) |
 | 推导和重载 | 从初始化表达式推导局部类型，无固定宽度上下文的数值字面量推导为 `number`。函数按参数匹配选重载，精确类型优先，歧义报错。 | [推导示例](../examples/inference.xts) · [类型检查验收](../bootstrap/verify_typecheck.py) |
 | 原生静态泛型 | 具名记录与判别联合支持显式类型实参，按声明和具体实参单态化。同步具名函数支持在直接调用中显式实例化与推导，HTTP 用例检查解码与校验的类型衔接。`strings.parseInt` 返回 `Result<i32, u8>`，可用 `if const result = parseInt(text); result.ok { ... } else { ... }` 建立局部结果绑定并在两个分支收窄。 | [规格](spec.md#原生静态泛型与返回值) · [分支示例](../examples/if-initializer.xts) · [泛型回归](../bootstrap/verify_generics.py) |
 | 字段简写与借用记录 | `{ head, body }` 用同名变量初始化字段。具名记录的 `readonly Slice<T>` 字段可随同步 XTS 参数传递，记录的生命期受调用约束。 | [示例](../examples/borrowed-request.xts) · [验证](../bootstrap/verify_borrowed_records.py) |
@@ -84,7 +84,27 @@ devbox-k3s 的 Linux x86_64 验证以 v95-r1 为引导输入。Linux 自编两�
 
 ## 当前自举包和复现
 
-Windows x64 本地候选包为 **`dist/xtsc-windows-x64-v116.zip`**。解压后使用 `stage2/xtsc.exe`。固定 seed 和 [v115](../bootstrap/results/2027-01-01-windows-x64-v115.json) stage2 两条引导路径的 228 项源码输入一致，源码摘要以 `c6d7800e3d8f` 开头。四份编译器的 SHA-256 均以 `05b8c4e812c3` 开头，C、头文件和正反例诊断一致。解压到带中文和空格的目录后，两个阶段均通过锁定包、字符串比较、模块常量、记录数组、原生字符串借用和普通值分派示例。[复现步骤](../bootstrap/README.md#windows-v116) · [验证记录](../bootstrap/results/2027-01-01-windows-x64-v116.json)
+Windows x64 本地候选包为 **`dist/xtsc-windows-x64-v120.zip`**。解压后使用 `stage2/xtsc.exe`。固定 seed 和 v119 的 stage2 分别从 232 项构建输入引导，源码摘要以 `b717043e479a` 开头。四份编译器的 SHA-256 均以 `7682ab53c1bb` 开头，生成的 C、头文件和正反例诊断一致。整程序与分模块各构建 97 个示例并核对 53 个运行输出，全部分模块 PE 通过无缓存、冷缓存、热缓存逐字节对照。解压到带中文和空格的目录后，仅使用系统 PATH 和随包的编译工具链，验证锁定包、只读指针、可变文本、表达式、原生借用和生成头的 C 宿主。[复现步骤](../bootstrap/README.md#windows-v120) · [验收记录](../bootstrap/results/2027-01-02-windows-x64-v120.json)
+
+**v120 只读原生指针。** [像素示例](../examples/readonly-pointer.xts)演示 `ReadonlyPtr<u8>` 如何观察原持有者更新。`Ptr<void>` 和 `ReadonlyPtr<void>` 可以传递不透明地址。C11、C++20 和 DLL 验收覆盖逐层限定、偏移、签名冲突和改动后的缓存。像素循环只改参数限定时，整程序和分模块各自得到相同的 EXE。XMediaBar 迁移前后，Release EXE 的机器指令段也逐字节相同。
+
+XMediaBar 0.1.15-beta 与 XFrame 0.2.1-dev 的[隔离迁移](reviews/xmediabar-language/README.md#v120-开发观察)保留了像素和帧缓冲的原生只读限定。v119 原版、v120 原版和 v120 迁移版的整程序及分模块构建各通过 342 步隐藏交互，190 张 PNG 完全相同。两组各 12 轮的原版编译对照中，逐轮耗时变化的总体中位数为无改动 +0.59%、单函数改动 +0.04%。
+
+**v119 可变局部字符串。** [短文本示例](../examples/mutable-text.xts)可以通过 `--no-alloc`。在不保留旧值的同步循环中，`s = s + i` 和 `s += i` 各执行 100 万次，XTS 累计堆分配从 13,777,780 B 降至 0 B。单独用原生函数逐字符检查时，两种写法的进程峰值工作集中位数从 20.22 降至 6.77 MiB。跨越 64 个 UTF-16 码元后仍可能分配。保留旧值、取地址、捕获和未知原生调用均沿用现有寿命规则。[实测限制](reviews/xmediabar-language/README.md#v119-开发观察)
+
+XMediaBar 0.1.14-beta 和 XFrame 0.2.1-dev 在隔离副本中通过离线测试。v118 与 v119 的整程序和分模块构建各通过 299 步隐藏交互，163 张 PNG 逐字节相同。四组交互和渲染的 XTS 累计堆分配均为 0 B。图形使用 WARP，未计入原生宿主或驱动分配。分模块 Release 程序增加 2,560 字节，两组各 12 轮的增量构建计时方向相反。
+
+**v118 原生导入头。** `--emit=import-header` 按链接名生成宿主原型，`--import-prefix` 可只选应用自身的接口。冲突统一由检查阶段诊断，报告两处声明。XMediaBar 0.1.13-beta 和 0.1.14-beta 各有 20 个应用导入、10 处借用参数。两份[隔离副本](reviews/xmediabar-language/README.md#v118-开发观察)用 MSVC 编译并运行，分别通过 162 和 163 张 PNG 的逐字节对照。原生托管字符串返回仍需定义所有权，现有调用使用 `Ptr<string>` 写回视图。
+
+**v117 表达式与静态文本。** 新增 10 种复合赋值、右结合条件表达式、十六进制和二进制整数字面量。无插值的反引号文本可直接作为跨模块常量。两代均通过[表达式回归](../bootstrap/verify_expressions.py)，包括目标只读取一次、分支收窄、重载、短路、溢出、泛型闭合、格式化、文本寿命和等长修改。1 万次短文本分支结果的累计 XTS 堆分配为 0 B。当时可变字符串 `+=` 和普通重赋值都有额外分配，v119 已优化其中的同步局部写入。[实验与限制](reviews/xmediabar-language/README.md#v117-开发观察)
+
+XMediaBar 0.1.13-beta 与 XFrame 0.2.1-dev 在临时副本中验证了 31 处赋值改写、两处布局选择及默认着色器常量。迁移前后 1,048,576 组布局计算的 8 个字段相同，299 步隐藏窗口交互和 162 张渲染图通过。两种构建模式的 XTS 堆分配均为 0 B。图形后端使用 WARP。固定原源码的 12 轮配对构建中，v117 无改动和修改单函数的中位数为 592 和 971 毫秒，与 v116.2-r1 相近。
+
+**v116.2 分模块 EXE 复用。** 固定工具链下，驱动核对编译器、链接参数、对象和库的内容，命中时跳过 LLD。r1 在发布锁内按字节比较目标，保留未变化的 EXE，仍修复缺失或损坏的文件及配套头文件。无法追踪间接输入时实际链接。头文件变化和动态宏仍由每轮预处理捕获。
+
+XMediaBar 0.1.12-dev 与 v116.1 配对测量 12 轮，r1 无改动构建中位数为 524 毫秒，单函数修改为 891 毫秒。0.1.12-dev 和 0.1.13-beta 都通过离线测试。每个版本在整程序和分模块模式下各通过 299 步隐藏交互，两种模式的 PNG 分别有 158 张、162 张逐字节相同。交互和渲染期间的 XTS 堆累计分配均为 0 B。图形验证使用 WARP 软件适配器，未测硬件 GPU，内存计数不含原生宿主和驱动。
+
+**v116.1 外部 C 依赖缓存。** 命令行和包内 C 输入按实际预处理结果复用原生对象，保留外部库重新链接。Windows 回归覆盖 94 个示例的无缓存、冷缓存和热缓存产物一致性及 50 个运行输出。两版编译器的 XMediaBar 计时使用相同的源码和固定的链接输入，另用 XFrame 0.2.1-dev 复验已迁移的应用。
 
 **v116 整数和字符串分派。** [普通值示例](../examples/value-switch.xts)演示模块常量与函数选择器。判别联合继续检查收窄和穷尽性。两代均验证了循环跳转、异步恢复、未匹配路径、跨包标签改值和重复诊断。短字符串分派的 1 万次循环累计分配为 0 B。65 个 UTF-16 码元的临时文本每次分配 130 B，1,000 次后存活量为 0 B。
 
@@ -129,9 +149,15 @@ XMediaBar 29 个源文件保持原样。依赖副本改动三处声明后，静�
 
 此前的 [v108-r1](../bootstrap/results/2027-01-01-windows-x64-v108-r1.json) 解决了分模块构建中 `window` 与性能指标、文件系统或网络共用 Win32 声明的问题。该修订作为构造性能对照基线保留。[原版记录](../bootstrap/results/2027-01-01-windows-x64-v108.json)
 
-整程序和分模块各构建 94 个示例并核对 50 个运行输出。分模块的无缓存、冷缓存、热缓存 PE 全部逐字节一致。两代均通过整数、字符串和判别联合分派、记录数组、静态表、可空值、模块常量、原生导入、字符串比较、XTS 与原生参数借用、异步生命周期、`--no-alloc` 和 `--no-gc` 回归。Rust 117 项、Python 40 项和 Node 117 项通过，另有 2 项 macOS 专项跳过。Win32 使用隐藏测试窗口和程序投递的消息，D3D11 在硬件和 WARP 上分别核对 6 帧，XFrame 独立消费项目通过 12 次验证。v114 的两个阶段还在整程序和分模块模式下实测了[隐藏窗口槽位](../bootstrap/verify_window_slots.py)，覆盖第 5 个窗口打开失败、9 个窗口全部打开、画布休眠释放、重建重绘和逆序关闭。
+此前 v116 的整程序和分模块各构建 94 个示例并核对 50 个运行输出。分模块的无缓存、冷缓存、热缓存 PE 全部逐字节一致。两代均通过整数、字符串和判别联合分派、记录数组、静态表、可空值、模块常量、原生导入、字符串比较、XTS 与原生参数借用、异步生命周期、`--no-alloc` 和 `--no-gc` 回归。Rust 117 项、Python 40 项和 Node 117 项通过，另有 2 项 macOS 专项跳过。Win32 使用隐藏测试窗口和程序投递的消息，D3D11 在硬件和 WARP 上分别核对 6 帧，XFrame 独立消费项目通过 12 次验证。v114 的两个阶段还在整程序和分模块模式下实测了[隐藏窗口槽位](../bootstrap/verify_window_slots.py)，覆盖第 5 个窗口打开失败、9 个窗口全部打开、画布休眠释放、重建重绘和逆序关闭。
 
-Windows 当前用户的全局 `xtsc` 已更新到 v116，PATH 命令和验收版的 stage2 摘要一致。VS Code 1.151.1 在隔离工作区加载已安装的 0.1.93 扩展，验证了常量和索引后记录字段的补全、类型提示、定义跳转和改值后的诊断。另核对了 `case` 中导入常量的补全、跳转、格式化和等长依赖修改引起的重复标签诊断，以及原生借用签名、跨模块定义、格式化、`invalid_native_borrow` 诊断和借用标记变化后的分配报告。扩展的检查客户端通过全局命令检查 XMediaBar 的 29 个源文件，包含 24 个导入 `xframe/graphics` 的文件，诊断数为零。
+Windows 当前用户的全局 `xtsc` 已更新到 v120。PATH 命令和验收版 stage2 的摘要一致，v119 目录保留。锁定包输出 `42`，只读指针输出 `128` 和 `255`，原生借用输出 `48890`。使用全局命令无缓存检查 XMediaBar 的 34 个源码文件和 1 个测试，以及 XFrame 的 8 个源码文件、8 个测试和 3 个示例，均无诊断。28 个应用文件导入 `xframe/graphics`。真实应用头文件仍包含 20 个声明和 10 个借用参数。窗口和图像对照使用独立副本。
+
+v120 通过 39 组原生回归、117 项 Rust 测试、41 项 Python 测试及 120 项编辑器 Node 测试，另跳过 2 项 macOS 专项。VS Code 1.151.1 的隔离配置使用 0.1.96 VSIX 和全局编译器，确认 `ptrWrite` 诊断定位在只读指针实参。改回读取后诊断清除，`ptrOffset` 的类型提示仍为 `ReadonlyPtr<u8>`。
+
+v118 在 VS Code 1.151.1 的隔离配置中验证了 0.1.95 扩展。使用全局编译器检查跨模块的同名链接冲突，第二个链接名带有第一处声明的位置，修复后诊断清除。保留 v117 多行常量定义跳转、条件类型提示、复合赋值格式化和诊断去重检查。通过 119 项编辑器测试、117 项 Rust 测试和 40 项 Python 测试，另跳过 2 项 macOS 专项。
+
+此前 v116 的编辑器验收使用 VS Code 1.151.1，在隔离工作区加载已安装的 0.1.93 扩展，验证了常量和索引后记录字段的补全、类型提示、定义跳转和改值后的诊断。另核对了 `case` 中导入常量的补全、跳转、格式化和等长依赖修改引起的重复标签诊断，以及原生借用签名、跨模块定义、格式化、`invalid_native_borrow` 诊断和借用标记变化后的分配报告。扩展的检查客户端通过全局命令检查 XMediaBar 的 29 个源文件，包含 24 个导入 `xframe/graphics` 的文件，诊断数为零。
 
 v113 在隔离副本中将 56 个返回图标字符串的函数和 115 处调用改成常量，并让两组数组和循环共用 `ViewCount`。16 个文件合计减少 600 字节。逐项核对 56 个图标内容，原写法和新写法的独立图标测试均分配 0 B。`--locked` Release 整程序从 633,856 降至 632,320 字节，分模块从 650,752 降至 642,560 字节。未修改或启动原应用，未测量界面帧率。[v112 的动作分发对照](../bootstrap/results/2027-01-01-windows-x64-v112.json)仍可查阅。
 

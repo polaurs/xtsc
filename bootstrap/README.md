@@ -48,6 +48,303 @@ $env:XTSC_TEST_CHECK_SERVER = (Resolve-Path .\target\debug\xtsc.exe).Path
 npm test --prefix editors/vscode
 ```
 
+### Windows v120
+
+[验收记录](results/2027-01-02-windows-x64-v120.json) · [像素示例](../examples/readonly-pointer.xts) · [指针规则](../docs/spec.md#只读原生指针) · [下游迁移](../docs/reviews/xmediabar-language/README.md#v120-开发观察)
+
+使用两个未占用的输出目录。固定 seed 与 v119 stage2 独立编译相同的 232 项构建输入。比对两份 `report.json` 中的源码清单、运行库和工具链。两路的 stage2 和 stage3 应生成相同的 `xtsc.exe`、`driver.c`、`driver.h`、`xtsc.h`、`check.json` 和 `invalid.check.json`。
+
+```powershell
+$archive = (Resolve-Path target/llvm-mingw-20261202-ucrt-x86_64.zip).Path
+$previous = (Resolve-Path dist/xtsc-windows-x64-v119).Path
+py -3 -B bootstrap/self_host.py --llvm-mingw $archive --output dist/xtsc-windows-x64-v120
+py -3 -B bootstrap/self_host.py --from-stage $previous --output target/self-host/windows-v120-prev
+$bundle = (Resolve-Path dist/xtsc-windows-x64-v120).Path
+$env:Path = "$bundle\toolchain\bin;$env:Path"
+$env:XTSC_TEST_BUNDLE = $bundle
+$env:XTSC_TEST_CHECK_SERVER = "$bundle\stage2\xtsc.exe"
+py -3 -B -X utf8 bootstrap/verify_readonly_pointer.py --bundle $bundle --sanitize
+py -3 -B -X utf8 bootstrap/verify_binder.py --bundle $bundle --sanitize
+py -3 -B -X utf8 bootstrap/verify_native_imports.py --bundle $bundle
+py -3 -B -X utf8 bootstrap/verify_import_header.py --bundle $bundle --sanitize
+py -3 -B -X utf8 bootstrap/verify_windows.py --bundle $bundle
+py -3 -B -X utf8 bootstrap/verify_windows.py --bundle $bundle --compare-cache
+py -3 -B -X utf8 bootstrap/verify_windows_cache.py --bundle $bundle
+cargo build --release --locked --offline
+py -3 -B -X utf8 bootstrap/verify_typecheck.py --bootstrap "$bundle\stage2\xtsc.exe" --reference target/release/xtsc.exe --sanitize
+node docs/reviews/xmediabar-language/check.mjs "$bundle\stage2\xtsc.exe" ffi-header ffi-check ffi-borrow pointer-control readonly-pointer ffi-readonly
+```
+
+[指针专项](verify_readonly_pointer.py)分别调用两代编译器，测试 C11 与 C++20 宿主、C++ 反向调用 DLL、嵌套指针、易失读写、偏移溢出、常驻检查和限定符变更。像素循环的 1,024 次扫描各读取 16,384 个 alpha 值，每次替换一个像素，校验和应为 `2089785552`。在同一构建模式下只改参数限定，两个 EXE 应逐字节相同。整程序和分模块均通过 `--no-alloc`，累计 XTS 堆分配为 0 B。
+
+Windows 平台的类型检查器从带宿主替换的源码构建。原始 49 个编译器模块使用原依赖，另行检查 Windows 的 5 个替换模块和驱动入口。对照使用 Rust 发布版。Rust 调试版单独检查 70 分支联合的深层表达式时在此机栈溢出，v120 stage2、stage3 和 Rust 发布版通过了该用例。
+
+从已构建的 XMediaBar 0.1.15-beta 副本及其相邻 XFrame 0.2.1-dev 目录取样。每轮检查两版生成的 PE 相同，41 个模块的缓存命中数量符合预期。下列命令中的应用路径指向**未迁移**的副本，这样 v119 也能处理。
+
+```powershell
+py -3 -B bench/xmediabar_build.py --baseline $previous --bundle $bundle --app ../xmediabar --runs 12 --imports
+```
+
+| XMediaBar，41 个模块 | v119 总体中位数 | v120 总体中位数 |
+| --- | ---: | ---: |
+| 无改动，命中 EXE 缓存 | 581.1 ms | 583.8 ms |
+| 修改单函数，重编 1 个模块 | 1,013.5 ms | 1,027.1 ms |
+| 仅类型检查 | 254.8 ms | 252.6 ms |
+
+两组各 12 轮，无改动构建逐轮耗时变化中位数分别为 +1.40% 和 −1.00%，修改单函数为 +1.58% 和 −2.43%。宿主 C++ 构建及窗口运行分开验证。与 [v119](#windows-v119) 的应用快照不同，不能直接拿两份记录的绝对耗时相减。
+
+### Windows v119
+
+[验收记录](results/2027-01-02-windows-x64-v119.json) · [可变文本示例](../examples/mutable-text.xts) · [存储规则](../docs/spec.md#可变局部字符串) · [开发观察与最小用例](../docs/reviews/xmediabar-language/README.md#v119-开发观察)
+
+固定 seed 和 v118 stage2 从同一份源码独立构建。使用未占用的输出目录。核对两份 `report.json` 的 231 个源文件、运行库和工具链。四份 stage2、stage3 的 `xtsc.exe`、`driver.c`、`driver.h`、`xtsc.h`、`check.json` 和 `invalid.check.json` 应分别逐字节相同。
+
+```powershell
+$archive = (Resolve-Path target/llvm-mingw-20261202-ucrt-x86_64.zip).Path
+$previous = (Resolve-Path dist/xtsc-windows-x64-v118).Path
+py -3 -B bootstrap/self_host.py --llvm-mingw $archive --output dist/xtsc-windows-x64-v119
+py -3 -B bootstrap/self_host.py --from-stage $previous --output target/self-host/windows-v119-prev
+$bundle = (Resolve-Path dist/xtsc-windows-x64-v119).Path
+$env:Path = "$bundle\toolchain\bin;$env:Path"
+$env:XTSC_TEST_BUNDLE = $bundle
+$env:XTSC_TEST_CHECK_SERVER = "$bundle\stage2\xtsc.exe"
+py -3 -B -X utf8 bootstrap/verify_mutable_text.py --bundle $bundle --sanitize
+py -3 -B -X utf8 bootstrap/verify_gc.py --bundle $bundle
+py -3 -B -X utf8 bootstrap/verify_no_alloc.py --bundle $bundle --sanitize
+py -3 -B -X utf8 bootstrap/verify_native_borrow.py --bundle $bundle --sanitize
+py -3 -B -X utf8 bootstrap/verify_windows.py --bundle $bundle
+py -3 -B -X utf8 bootstrap/verify_windows.py --bundle $bundle --compare-cache
+py -3 -B -X utf8 bootstrap/verify_windows_cache.py --bundle $bundle
+node docs/reviews/xmediabar-language/check.mjs "$bundle\stage2\xtsc.exe" ffi-header ffi-check ffi-borrow mutable-text mutable-alias
+```
+
+[局部存储专项](verify_mutable_text.py)验证旧值、复合赋值、交叉引用、别名、捕获、异步诊断、跨模块修改与容量边界。包括 128 步按内容核对的混合写入和最长 8,193 个 UTF-16 码元的替换。另在本机回环连接中，连续 8 个请求各自填满 2,048 码元的请求区，再写入堆、引用旧值、缩回短文本。[GC 专项](verify_gc.py)在 Windows 读取进程峰值工作集，保留跨模块调用和挂起期间的存活量检查。
+
+#### 可变文本计时
+
+在其余回归结束后，单独执行[同负载对照](../bench/mutable_text.py)。两版编译相同的 XTS 和 C 输入。同步原生函数逐个检查 UTF-16 码元，避免只读取长度时优化器省略数据写入。每组预热 4 次，轮换启动次序计时 21 轮。表中是未插桩进程内循环耗时的中位数，单位为毫秒。内存计数由单独的 `--metrics` 构建提供。
+
+```powershell
+py -3 -B bench/mutable_text.py --baseline $previous --bundle $bundle --runs 21
+py -3 -B bench/mutable_text.py --baseline $previous --bundle $bundle --runs 21 --incremental
+```
+
+| 负载 | 迭代次数 | 整程序 v118 → v119 | 分模块 v118 → v119 |
+| --- | ---: | ---: | ---: |
+| 不可变局部对照 | 1,000,000 | 12.615 → 11.184 | 12.691 → 12.420 |
+| `s = s + i` | 1,000,000 | 15.896 → 11.800 | 16.295 → 12.933 |
+| `s += i` | 1,000,000 | 16.084 → 12.806 | 16.250 → 12.797 |
+| 循环外声明，每轮重置后追加 | 1,000,000 | 14.958 → 12.089 | 16.192 → 12.635 |
+| 64 码元前缀拼接数字后替换 | 100,000 | 7.131 → 3.347 | 6.823 → 3.027 |
+
+三种短文本写法的累计分配均从 13,777,780 B 降到 0 B。未插桩进程的峰值工作集中位数从 20.22 降至 6.77 MiB。长文本的累计申请量仍为 13,777,780 B，退出时存活量从 13,777,780 B 降至 0 B，峰值工作集从 20.99 降至 6.77 MiB。复用已有块时计数器仍累加有效载荷。不可变对照两版均为 0 B。
+
+#### XMediaBar 编译耗时
+
+使用已构建的 XMediaBar 0.1.14-beta 和相邻的 XFrame 0.2.1-dev。[对照脚本](../bench/xmediabar_build.py)默认要求跨版本 PE 完全一致。v119 的 C 输出有 5 个局部字符串改变了存储方式，分模块 PE 增加 2,560 字节。这里显式使用 `--per-compiler`，分别验证每版初始构建的无缓存和冷缓存产物，再对照每次热缓存命中。计时完成后逐一重放全部修改，每一份增量 PE 都要与对应版本的无缓存重建一致。入口检查统一标准库路径，仍要求两版 JSON 逐字节相同。
+
+```powershell
+py -3 -B bench/xmediabar_build.py --baseline $previous --bundle $bundle --app ../xmediabar --runs 12 --imports --per-compiler --output target/v119-paired.json
+```
+
+| Release 步骤 | 第一组 12 轮中位数，毫秒，v118 → v119 | 第二组 12 轮中位数，毫秒，v118 → v119 |
+| --- | ---: | ---: |
+| 入口检查和 JSON 输出 | 167 → 166 | 143 → 143 |
+| 无改动增量构建 | 450 → 456 | 379 → 372 |
+| 修改单函数的增量构建 | 798 → 829 | 686 → 683 |
+
+两组中，v119 无改动时快 12 轮，修改单函数时快 11 轮。没有观察到稳定的编译提速或回退。这里计时的是 xtsc 进程，宿主 C++ 编译、打包和窗口运行独立验证。安装和 PATH 复验见 [Windows 全局安装](#windows-全局安装)。
+
+### Windows v118
+
+[验收记录](results/2027-01-01-windows-x64-v118.json) · [导入头与 ABI](../docs/spec.md#原生导入头文件) · [宿主适配](../docs/reviews/xmediabar-language/README.md#v118-开发观察)
+
+固定 seed 和 v117 的 stage2 分别生成 v118。两个输出目录都应使用新路径。对照两份 `report.json` 的 230 项源码、源码树和运行库摘要。再核对两个目录里 stage2 与 stage3 的 `xtsc.exe`、`driver.c`、`driver.h`、`xtsc.h`、`check.json` 和 `invalid.check.json`。
+
+```powershell
+$archive = (Resolve-Path target/llvm-mingw-20261202-ucrt-x86_64.zip).Path
+$previous = (Resolve-Path dist/xtsc-windows-x64-v117).Path
+py -3 -B bootstrap/self_host.py --llvm-mingw $archive --output dist/xtsc-windows-x64-v118
+py -3 -B bootstrap/self_host.py --from-stage $previous --output target/self-host/windows-v118-prev
+$bundle = (Resolve-Path dist/xtsc-windows-x64-v118).Path
+$env:Path = "$bundle\toolchain\bin;$env:Path"
+$env:XTSC_TEST_BUNDLE = $bundle
+$env:XTSC_TEST_CHECK_SERVER = "$bundle\stage2\xtsc.exe"
+py -3 -B -X utf8 bootstrap/verify_import_header.py --bundle $bundle --sanitize
+py -3 -B bootstrap/verify_native_borrow.py --bundle $bundle --sanitize
+py -3 -B bootstrap/verify_windows.py --bundle $bundle
+py -3 -B bootstrap/verify_windows.py --bundle $bundle --compare-cache
+py -3 -B bootstrap/verify_windows_cache.py --bundle $bundle
+node --test editors/vscode/test/*.test.js
+```
+
+[导入头专项](verify_import_header.py)用 C11 和 C++20 编译并交叉调用宿主，覆盖记录布局、借用、UTF-16、指针回写、重复包含、前缀选择、条件分支和失败保护。跨模块冲突经过普通检查、常驻检查、头文件、C、目标文件、整程序与分模块构建验证。Windows DLL 用例还将导出的 `.d.xts` 重新导入，核对原始链接名。
+
+已有 XMediaBar 构建产物时，可以额外测量[检查、生成宿主头和增量构建](../bench/xmediabar_build.py)。脚本复制编译输入，验证检查 JSON、头文件与构建产物的一致性。入口检查统一指定候选包的标准库路径，避免诊断中的绝对路径随版本改变。宿主头单独计时，增量构建只测 xtsc 的可执行文件步骤。
+
+```powershell
+py -3 -B bench/xmediabar_build.py --baseline $previous --bundle $bundle --app ../xmediabar --runs 24 --imports --output target/v118-paired.json
+```
+
+XMediaBar 0.1.14-beta 和 XFrame 0.2.1-dev 的 37 模块版本，在本机 24 轮交替测试中取得以下中位数。每个步骤都包含进程启动。
+
+| Release 步骤 | v117 | v118 |
+| --- | ---: | ---: |
+| 入口检查及 JSON 输出 | 188 ms | 181 ms |
+| 生成 20 个宿主声明，不使用缓存 | — | 55 ms |
+| 生成相同声明，缓存命中 | — | 60 ms |
+| 无改动增量构建 | 418 ms | 395 ms |
+| 修改一个函数后的增量构建 | 687 ms | 690 ms |
+
+24 轮共 48 对可执行文件摘要一致。单函数修改时两版各快 12 轮。另一组 12 轮的无改动构建中位数分别为 375 和 396 毫秒，方向相反。两组数据不足以说明稳定的编译提速或回退。小头文件命中缓存仍需启动进程、加载模块并校验输入。需要减少宿主构建开销时，先按声明依赖决定是否调用生成步骤，再用头文件内容决定是否重新编译宿主对象。
+
+### Windows v117
+
+[验收记录](results/2027-01-01-windows-x64-v117.json) · [表达式示例](../examples/expressions.xts) · [语言规则](../docs/spec.md#复合赋值条件表达式和整数进制) · [XMediaBar 开发观察](../docs/reviews/xmediabar-language/README.md#v117-开发观察)
+
+本轮 Windows 自举编译器支持 10 种复合赋值、条件表达式、十六进制和二进制整数、无插值的反引号常量。下面使用固定 Rust 种子和上一版 stage2 独立构建。输出目录必须是新目录。固定种子只用来引导和对照旧语法，新示例请用 v117 的自举驱动运行。
+
+```powershell
+$archive = (Resolve-Path target/llvm-mingw-20261202-ucrt-x86_64.zip).Path
+$previous = (Resolve-Path dist/xtsc-windows-x64-v116-2-r1).Path
+py -3 -B bootstrap/self_host.py --llvm-mingw $archive --output dist/xtsc-windows-x64-v117
+py -3 -B bootstrap/self_host.py --from-stage $previous --output target/self-host/windows-v117-prev
+$bundle = (Resolve-Path dist/xtsc-windows-x64-v117).Path
+$env:Path = "$bundle\toolchain\bin;$env:Path"
+$env:XTSC_TEST_BUNDLE = $bundle
+$env:XTSC_TEST_CHECK_SERVER = "$bundle\stage2\xtsc.exe"
+py -3 -B -X utf8 bootstrap/verify_lexer.py --bundle $bundle --reference bootstrap/seeds/seed-windows-x64-v1-r2/xtsc.exe --sanitize --output target/lexer-v117.json
+py -3 -B bootstrap/verify_parser.py --bundle $bundle --sanitize
+py -3 -B bootstrap/verify_expressions.py --bundle $bundle --sanitize
+py -3 -B bootstrap/verify_format.py --bundle $bundle
+py -3 -B bootstrap/verify_record_return.py --bundle $bundle --sanitize
+py -3 -B bootstrap/verify_callback_return.py --bundle $bundle --sanitize
+py -3 -B bootstrap/verify_windows.py --bundle $bundle
+py -3 -B bootstrap/verify_windows.py --bundle $bundle --compare-cache
+py -3 -B bootstrap/verify_windows_cache.py --bundle $bundle
+& "$bundle\stage2\xtsc.exe" run examples/expressions.xts --release --incremental --no-alloc
+```
+
+两个来源的 stage2 和 stage3 均使用 230 项相同的源码，六项产物逐字节相同。无缓存、冷缓存、热缓存构建的 95 个分模块 PE 一致，两种编译模式各检查 51 个运行输出。反引号静态文本可直接指向只读数据。临时文本寿命用动态插值测试，选中的 64 个 UTF-16 码元留在局部槽内，65 个码元按需分配并在作用域结束时释放。1,000 轮共 1,500 个长结果的累计分配为 195,000 B，结束时存活量为 0 B。
+
+XMediaBar 0.1.13-beta 未改源码的编译测试使用同一份宿主导入库和资源对象。12 轮配对按次序交替运行，每对 EXE 一致。布局测试在临时目录自动改写 0.1.13-beta 的 `bar_layout.xts`。也可通过 `--after` 提供自己改写的文件，两份文件都必须导出相同的 `arrange` 和 8 个字段。原应用和 XFrame 均使用临时副本。以下命令假设原应用已生成 `build/xmb_resource.obj` 和 `build/xmbhost.lib`。
+
+```powershell
+py -3 -B bench/xmediabar_build.py --baseline $previous --bundle $bundle --app ../xmediabar --runs 12 --output target/compile-v117.json
+py -3 -B bench/layout_expressions.py --bundle $bundle --before ../xmediabar/src/bar_layout.xts --runs 31
+```
+
+| 增量构建 | v116.2-r1 中位数 | v117 中位数 | v117 较快轮数 | 配对变化中位数 |
+| --- | ---: | ---: | ---: | ---: |
+| 无改动 | 606 ms | 592 ms | 6 / 12 | +3.14% |
+| 单函数修改 | 980 ms | 971 ms | 7 / 12 | −0.65% |
+
+两列耗时分别取中位数，最后一列先按每一对样本计算变化百分比再取中位数。两项的 p95 均略有上升，当前样本未体现稳定的构建提速。布局的 1,048,576 组输入逐字段相等。改写前后整程序耗时中位数为 13.56 和 13.27 ms，分模块为 13.28 和 13.31 ms。四组 XTS 累计堆分配均为 0 B。渲染核对另用 WARP 和下游离屏测试。
+
+### Windows v116.2
+
+[验收记录和配对时间](results/2027-01-01-windows-x64-v116-2.json) · [缓存规则](../docs/spec.md#3-编译器和构建) · [应用编译基准](../bench/xmediabar_build.py)
+
+v116.2 增加分模块 EXE 缓存，v116.2-r1 减少无变化的文件替换。两个版本都逐次运行 Clang 预处理。驱动让第一个外部 C 文件、XTS 生成代码的预处理和工具链内容校验并行。直接链接只适用于已校验的 LLVM-MinGW 20261202 x64 静态链接命令。额外的原生对象、库和包清单中的系统库必须保持声明顺序。
+
+每个编译器和入口最多缓存一份最终 EXE。命中需要核对全部链接参数、模块归档、启动文件和实际库内容。外部文件在校验和链接期间保持只读共享。薄归档、位码和无法排除隐式依赖的对象会跳过 EXE 缓存。设置 `LIB` 或 `LIBRARY_PATH`、使用 DLL、整程序或不匹配的工具链时仍由 Clang 链接。
+
+- `xtsc: executable cache hit` 表示复用校验过的映像。r1 在持有输出目录锁时逐字节比较已有 EXE，内容一致就保留原文件，否则从私有暂存目录原子发布。生成的头文件始终参与发布事务。`xtsc run` 在私有目录运行程序。
+- `miss` 表示实际链接，成功后更新缓存。失败保留之前的成功条目。`unavailable` 表示无法确认全部输入，执行本次链接。
+- `XTSC_BUILD_TIMINGS=1` 配合 `--verbose` 输出阶段耗时。`linker=lld-archive` 表示选用了直接链接路径。判断本轮是否运行 LLD 要看 EXE 缓存状态。计时中的 `link` 包含原生任务收尾、链接输入校验及必要的链接操作，最终发布在这一计时范围之外。
+
+以下命令使用页首的 `$archive`，复用已有完整包时从 `$bundle` 开始。两次构建使用同一入口和缓存，首次应包含 `miss`，第二次应包含 `hit`，两次运行都输出 `48890`。
+
+```powershell
+py -3 -B bootstrap/self_host.py --llvm-mingw $archive --output dist/xtsc-windows-x64-v116-2-r1
+py -3 -B bootstrap/self_host.py --from-stage dist/xtsc-windows-x64-v116-2 --output target/self-host/windows-v116-2-r1-prev
+$bundle = (Resolve-Path .\dist\xtsc-windows-x64-v116-2-r1).Path
+$cache = Join-Path $env:TEMP ("xtsc-image-" + [guid]::NewGuid())
+$exe = "$cache\demo.exe"
+New-Item -ItemType Directory -Path $cache | Out-Null
+foreach ($stage in 'stage2','stage3') {
+    & "$bundle\$stage\xtsc.exe" examples/native-borrow/main.xts --link examples/native-borrow/reader.c --release --incremental --cache-dir $cache --verbose -o $exe
+    if ($LASTEXITCODE -ne 0) { throw 'Build failed' }
+    & $exe
+}
+py -3 -B bootstrap/verify_windows_cache.py --bundle $bundle
+py -3 -B bootstrap/verify_windows.py --bundle $bundle
+py -3 -B bootstrap/verify_windows.py --bundle $bundle --compare-cache
+py -3 -B bootstrap/verify_packages.py --bundle $bundle
+py -3 -B bootstrap/verify_check_server.py --bundle $bundle
+py -3 -B bootstrap/benchmark.py --bundle $bundle --workload compiler --samples 1 --output target/compiler-v116-2-r1.json
+py -3 -B bootstrap/benchmark.py --bundle $bundle --incremental --compare-bundle dist/xtsc-windows-x64-v116-1 --profile release --samples 15 --output target/module-v116-2-r1.json
+```
+
+对照 XMediaBar 时，先在相邻应用仓库完成一次 `./build.ps1 build`，准备宿主导入库和资源对象。回到 xtsc 仓库执行以下命令。脚本只修改临时副本，每轮等长改写一个函数，再以上一轮修改结果测无改动构建。两版交替先后顺序并使用独立缓存，逐对核对 EXE、模块命中数和缓存状态，首尾对照无缓存分模块构建。
+
+```powershell
+py -3 -B bench/xmediabar_build.py --baseline dist/xtsc-windows-x64-v116-1 --bundle $bundle --app ../xmediabar --runs 12 --output target/xmediabar-v116-2-r1.json
+```
+
+在同一台 Windows x64 主机上按轮交替执行两个版本。表内时间为各组的中位数，单位为毫秒。末列先计算每对样本的变化比例，再取中位数。不同组的机器负载和测量范围不同，只在同一行内比较。
+
+| Release 增量构建 | v116.1 | v116.2-r1 | r1 更快的轮数 | 配对变化 |
+| --- | ---: | ---: | ---: | ---: |
+| XMediaBar 无改动 | 951 | 524 | 12/12 | −46.1% |
+| XMediaBar 修改单个函数 | 1,115 | 891 | 12/12 | −19.9% |
+| 52 模块无改动 | 387 | 279 | 15/15 | −28.5% |
+| 52 模块修改私有函数体 | 555 | 546 | 8/15 | −0.3% |
+| 52 模块修改公开布局 | 552 | 586 | 5/15 | +3.6% |
+| XMediaBar 完整脚本无改动 | 2,947 | 2,326 | 8/8 | −15.9% |
+| XMediaBar 完整脚本修改单个函数 | 3,083 | 2,937 | 4/8 | +0.8% |
+
+XMediaBar 计时固定为 0.1.12-dev 和 XFrame 0.2.1-dev。前两行包含启动、编译和发布，命中 37/37 或 36/37 个模块，24 对 EXE 逐字节一致。无改动时，预处理和工具链校验合计中位数为 334 毫秒，链接阶段为 29 毫秒。52 模块的公开布局修改会重编两个单元，这组观察到回退。三个场景都核对了运行结果，私有函数和公开布局的最终产物也与干净构建一致。
+
+最后两行还计入 PowerShell 启动、原生宿主检查和 GUI 发布。原脚本配 v116.1，新脚本在调用 r1 时恢复启动 PowerShell 时的 `LIB` 和 `INCLUDE`。16 对 CLI 和 GUI 的内容相同，48 个宿主相关文件的摘要和时间戳未变。无改动时 r1 保留 CLI 时间戳。单函数修改时两边各快 4 次，p95 从 4.30 秒升至 5.68 秒，完整脚本尚未体现稳定收益。
+
+另测 v116.2 初版与 r1。在系统临时目录中各 8 轮，无改动中位数为 570 和 572 毫秒，修改函数为 840 和 887 毫秒。再用同一份源码交替切换目录和编译器，每个目录各 8 轮。无改动时工作区从 1,018 降至 796 毫秒，系统临时目录从 960 降至 778 毫秒。修改函数时工作区为 1,267 和 1,264 毫秒，系统临时目录为 1,375 和 1,355 毫秒。两组负载不同，发布和退出也有波动。r1 可验证的行为是命中后不重写相同的普通文件，具体节省的时间随环境变化。
+
+两版 XMediaBar 分别通过离线测试、整程序和分模块的 299 步隐藏交互。0.1.12-dev 的 158 张 PNG 和 0.1.13-beta 的 162 张 PNG 各自在两种模式间逐字节一致。渲染使用 WARP。交互和渲染期间 XTS 堆累计分配均为 0 B，不含宿主和驱动。
+
+曾单独尝试按依赖清单缓存预处理结果。新文件会改变 `__has_include` 的判断，旧清单中没有这个文件。即便头文件内容相同，`__MINGW64_PASTE2(__TIME,__)` 也能拼出随时间变化的宏。两种情况都已加入回归，交付版继续使用本轮预处理结果。
+
+### Windows v116.1
+
+[验证记录与原始计时](results/2027-01-01-windows-x64-v116-1.json) · [原生依赖](../docs/packages.md#xframe-和原生链接) · [缓存回归](verify_windows_cache.py)
+
+整程序和分模块构建都能复用包清单与 `--link` 引入的外部 C 对象。第一次运行以下命令填充空缓存，第二次会报告 `native C object cache hit`。两次都应打印 `48890`。运行前先按页首说明准备固定的 LLVM-MinGW 归档，已有完整包时可从设置 `$bundle` 开始。
+
+```powershell
+py -3 -B bootstrap/self_host.py --llvm-mingw $archive --output dist/xtsc-windows-x64-v116-1
+py -3 -B bootstrap/self_host.py --from-stage dist/xtsc-windows-x64-v116 --output target/self-host/windows-v116-1-prev
+$bundle = (Resolve-Path .\dist\xtsc-windows-x64-v116-1).Path
+$xtsc = "$bundle\stage2\xtsc.exe"
+$cache = Join-Path $env:TEMP ("xtsc-native-" + [guid]::NewGuid())
+1..2 | ForEach-Object {
+    & $xtsc run examples/native-borrow/main.xts --link examples/native-borrow/reader.c --release --incremental --cache-dir $cache --verbose
+}
+py -3 -B bootstrap/verify_windows_cache.py --bundle $bundle
+py -3 -B bootstrap/verify_windows.py --bundle $bundle
+py -3 -B bootstrap/verify_windows.py --bundle $bundle --compare-cache
+py -3 -B bootstrap/verify_packages.py --bundle $bundle
+py -3 -B bootstrap/benchmark.py --bundle $bundle --workload compiler --samples 1 --output target/self-host/windows-v116-1-compiler.json
+```
+
+在同一份 XMediaBar 快照上交替调用 v116 和 v116.1，固定宿主导入库和资源对象。两版均使用 `--locked --release --incremental` 和独立缓存。每轮等长修改一个函数内的字符串。下表是含进程启动和最终链接的耗时中位数。每对 EXE 逐字节一致。
+
+| 应用快照 | 配对轮数 | 无改动 | 单函数改动 | 改动后命中的 XTS 模块 |
+| --- | ---: | ---: | ---: | ---: |
+| XFrame 0.2.0-dev | 10 | 1.30 → 0.81 秒 | 1.44 → 0.91 秒 | 37/38 |
+| 迁移后，XFrame 0.2.1-dev | 6 | 1.60 → 1.04 秒 | 1.91 → 1.35 秒 | 36/37 |
+
+两份快照的测量时段和源码不同，按行比较。无缓存整程序构建没有观察到稳定提速。原快照的完整脚本另测 6 轮，采用增量编译并复用宿主库、辅助程序和资源后，单函数改动从 5.38 秒降至 1.91 秒。迁移后仅对新脚本计时，无改动为 2.34 秒，单函数改动为 2.77 秒。整程序和分模块构建分别通过 294 步隐藏界面测试，155 张离线渲染图一致。
+
+有同级 XMediaBar 和 XFrame 项目时，可用[应用编译基准](../bench/xmediabar_build.py)复测。先在 XMediaBar 下运行一次 `./build.ps1 build`，准备 `build/xmb_resource.obj` 和 `build/xmbhost.lib`。然后在 xtsc 仓库运行以下命令。脚本只改临时副本中的 `src/ui.xts`，每次修改后直接测量下一轮无改动构建。它逐对核对 EXE 和模块命中数，检查候选版的原生缓存命中，并在首尾对照禁用缓存的分模块构建。计时不含 PowerShell 构建脚本或应用运行时间。
+
+```powershell
+py -3 -B bench/xmediabar_build.py --baseline dist/xtsc-windows-x64-v116 --bundle $bundle --app ../xmediabar --runs 10 --output target/xmediabar-build.json
+```
+
+用这份脚本单独复测迁移后的项目，10 轮无改动中位数从 986 降至 640 毫秒，单函数修改从 1,140 降至 764 毫秒。20 对 EXE 一致。脚本使用自举测试的精简环境，测量时段与前表不同。各组原始时间分别保存在验收记录的 `xmediabar.migrated.compiler` 和 `xmediabar.migrated.repeat`。
+
+另在迁移后的固定快照上，将 XFrame 的 `graphics.c` 与预先编译的同源 `.obj` 交替链接。10 对无改动构建均命中 37 个 XTS 模块，EXE 一致。传入 `.obj` 后，每对总耗时差的中位数为 99 毫秒，链接相关步骤为 86 毫秒。该实验不含预编译对象的准备时间，只用于估算重新预处理与缓存恢复的开销。开发构建仍从 C 源码开始，确保头文件变化生效。
+
 ### Windows v116
 
 [验证记录](results/2027-01-01-windows-x64-v116.json) · [示例](../examples/value-switch.xts) · [整数和字符串分派规则](../docs/spec.md#整数和字符串-switch)
@@ -234,7 +531,7 @@ py -3 -B bench/string_equality.py --bundle $bundle --runs 40
 验收通过后，在新的 PowerShell 会话中从仓库根目录更新当前用户的全局命令。使用本轮验收目录，确保 `$HOME\.local\bin` 已在 PATH 中。安装器在替换链接前用新编译器检查随包提供的本地包示例及锁文件。本地包示例应输出 `42`，字符串示例应依次输出 `true`、`true`、`false`，模块常量示例应依次输出 `Views`、`9`、`42`，记录数组示例应依次输出 `3`、`true`，原生字符串借用示例应输出 `48890`。
 
 ```powershell
-$bundle = (Resolve-Path .\dist\xtsc-windows-x64-v115).Path
+$bundle = (Resolve-Path .\dist\xtsc-windows-x64-v120).Path
 py -3 -B bootstrap/install.py --bundle $bundle
 if ($LASTEXITCODE -ne 0) { throw "xtsc installation failed" }
 $command = (Get-Command xtsc -ErrorAction Stop).Source
@@ -246,7 +543,11 @@ xtsc run examples/string-equality.xts --release --incremental --no-alloc
 xtsc run examples/module-constants.xts --release --incremental --no-alloc
 xtsc run examples/record-arrays.xts --release --incremental --no-alloc
 xtsc run examples/native-borrow/main.xts --release --incremental --link examples/native-borrow/reader.c
+xtsc run examples/mutable-text.xts --release --incremental --no-alloc --metrics
+xtsc run examples/readonly-pointer.xts --release --incremental --no-alloc --metrics
 ```
+
+只读指针示例应依次输出 `128` 和 `255`。可变文本示例应依次输出 `Track 1`、`Track 2`、`Track 3`、`Volume 80%`，标准错误中 `allocatedBytes` 和 `heapUsed` 均为 0。全局更新后用 PATH 命令复验受影响的下游项目。
 
 ### Windows v111.1
 
@@ -328,7 +629,7 @@ node --test editors/vscode/test/*.test.js
 ```powershell
 py -3 -B bootstrap/install.py --bundle $bundle
 & "$HOME\.local\bin\xtsc.exe" run examples/when.xts --feature trace
-code --install-extension .\dist\static-ts-vscode-0.1.93.vsix
+code --install-extension .\dist\static-ts-vscode-0.1.94.vsix
 code --list-extensions --show-versions | Select-String static-ts
 ```
 
@@ -646,6 +947,8 @@ py -3 bootstrap/benchmark.py --bundle $bundle --compare-bundle dist/xtsc-windows
 #### 便携包链接路径
 
 普通 x64 程序的入口只声明参数转换所需的四个 Windows 导入。已经加载 Windows SDK 的模块沿用 SDK 声明。专项将两组声明放在同一个 C 文件中编译，并核对 UTF-8 编码参数。每次构建仍执行 Clang 预处理，读取真实头文件。
+
+以下为该轮历史数据对应的链接策略。当前规则见 [Windows v116.2](#windows-v1162)。
 
 带缓存的分模块 EXE 构建会校验 `toolchain/bin` 中的包装程序、Clang 23、两份配置、两个编译器 DLL 和 `ld.lld.exe`。只有路径与内容符合固定版本且没有额外链接输入或库路径覆盖时，才直接启动实际编译器和 LLD。驱动按模块顺序将已校验的对象和新编译的对象写入一个私有临时归档，LLD 通过 `--whole-archive` 链接全部成员。每次构建都重新链接。DLL、`--link`、禁用缓存和不匹配的工具链仍通过 Clang 处理链接。
 
@@ -1444,7 +1747,7 @@ XTS 后端支持字符串 `+`、模板插值和基本类型的 `.toString()`，�
 `--cache-dir target/xtsc-cache` 或 `XTSC_CACHE_DIR` 为 XTS 驱动启用 C/ABI 和目标文件缓存。`--verbose` 将命中状态写到 stderr，`--no-cache` 优先于缓存目录配置。
 
 - C/ABI 命中后复用生成的 C 和头文件或声明，跳过绑定、类型检查及代码生成。加载器仍读取、解析源码并构建模块图。
-- 目标文件缓存使用 Clang 的预处理结果和工具链身份查找 `.o`，命中后跳过 Clang 代码生成。每次仍预处理，以纳入实际使用的系统头文件、运行库和宏展开。生成可执行文件或动态库时每次重新链接，读取当前的 `--link` 输入。
+- 目标文件缓存使用 Clang 的预处理结果和工具链身份查找 `.o`，命中后跳过 Clang 代码生成。每次仍预处理，以纳入实际使用的系统头文件、运行库和宏展开。整程序构建生成可执行文件或动态库时每次重新链接，读取当前的 `--link` 输入。
 
 已验证 Homebrew Clang 22.1.6 和 Apple CLT Clang 21.0.0 的直接可执行文件。可通过 `--cc` 指定完整路径。自定义脚本和无法确认身份的工具链走普通 Clang 构建路径。缓存目录应由当前用户控制，条目原子写入并校验键与 SHA-256。自举验收显式绕过缓存。
 
@@ -1459,7 +1762,7 @@ target/self-host/next/stage2/xtsc examples/main.xts --incremental \
 
 每次构建加载源码并解析导入。分模块 C/ABI 缓存核对完整源码图、编译器身份和缓存内容，命中时跳过绑定、类型检查和 C 生成。每个入口、产物类别和头文件模式各保留一份快照，写入以原子替换发布。源码改动后重新生成 C，目标文件按实际依赖失效。
 
-目标文件未命中时最多同时启动四个 Clang 编译。每次链接本次取到的对象。改变共享运行库需求或导入顺序可能影响其他模块。带 `--no-cache` 时重新编译全部独立单元，供对照验证。无法确认工具链身份或无法拆分预处理结果时回退到整程序构建。
+目标文件未命中时最多同时启动四个 Clang 编译。Windows v116.2 起，满足[完整输入校验](#windows-v1162)的 EXE 可以跳过最终链接，其余构建链接本次取到的对象。改变共享运行库需求或导入顺序可能影响其他模块。带 `--no-cache` 时重新编译全部独立单元，供对照验证。无法确认工具链身份或无法拆分预处理结果时回退到整程序构建。
 
 在支持文件扩展属性的文件系统上，模块缓存直接保存 Mach-O 对象，SHA-256 随同一文件原子发布。命中时驱动校验缓存键和对象字节，链接器通过继承的文件描述符读取同一文件，可省去复制到暂存目录。文件描述符预算不足或链接器拒绝该输入形式时，驱动使用常规路径链接。文件系统无法写入扩展属性时，使用原有的带校验容器及暂存复制。`--link` 提供的额外文件每次照常读取。
 

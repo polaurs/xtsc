@@ -73,7 +73,9 @@ py -3 bootstrap/verify_windows.py --bundle dist/xtsc-windows-x64
 py -3 bootstrap/verify_check_server.py --bundle dist/xtsc-windows-x64
 ```
 
-To install the verified build for your user, run `py -3 bootstrap/install.py --bundle dist/xtsc-windows-x64`. It creates a versioned copy and a command symlink at `$HOME\.local\bin\xtsc.exe`. The account needs permission to create symbolic links. The installer leaves PATH unchanged. Windows v116 pairs with [VS Code extension 0.1.93](editors/vscode/README.md).
+To install the verified build for your user, run `py -3 bootstrap/install.py --bundle dist/xtsc-windows-x64`. It creates a versioned copy and a command symlink at `$HOME\.local\bin\xtsc.exe`. The account needs permission to create symbolic links. The installer leaves PATH unchanged. Windows v120 pairs with [VS Code extension 0.1.96](editors/vscode/README.md).
+
+On [Windows v116.2-r1](bootstrap/README.md#windows-v1162), use `--incremental --cache-dir .xts-cache` to reuse XTS module objects, C objects from packages and `--link`, and the last matching executable. The compiler still preprocesses C inputs every time. With the bundled toolchain, it can skip linking after verifying the ordered inputs and library contents. It leaves an identical executable in place and repairs a missing or modified one. Use `--verbose` to inspect hits and `--no-cache` for a clean comparison.
 
 With an existing portable build, keep the directory intact. Run these commands from the repository in PowerShell.
 
@@ -96,6 +98,70 @@ On Windows x64 with the v108 compiler, run the [D3D11 triangle](docs/graphics.md
 ```
 
 The Windows compiler defaults to whole-program compilation. Use `--incremental` to compile executables and DLLs by module. Add `--cache-dir` to reuse unchanged modules. The [portable Windows build](bootstrap/README.md#windows-分模块构建) links cached executables directly with LLD when the bundled toolchain matches and there are no extra link inputs. The compiler looks for Clang in the order `--cc`, `XTSC_CC`, bundled LLVM-MinGW, then `PATH`. The portable build needs no system-wide Clang installation. See [Windows bootstrap and runtime coverage](bootstrap/README.md#windows-x64) for details.
+
+### Read-only native pointers
+
+[Windows v120](bootstrap/README.md#windows-v120) preserves read-only access
+in XTS, generated C and C++ headers, and exported XTS declarations.
+A host can return pixels and accept a read-only buffer with these signatures.
+
+```ts
+declare fn picture(): ReadonlyPtr<u8> from "host_picture";
+declare fn capture(pixels: ReadonlyPtr<void>): boolean from "host_capture";
+```
+
+A `Ptr<T>` can be passed to a `ReadonlyPtr<T>` parameter. Offset operations
+preserve access. Raw reads and offsets require `unsafe`. A read-only view
+can observe later updates by the owner and relies on that owner for its
+lifetime. [Run the example](examples/readonly-pointer.xts) with
+`xtsc run examples/readonly-pointer.xts --release --no-alloc`. It prints 128
+and 255. See [nested pointers and opaque addresses](docs/spec.md#只读原生指针).
+
+### Updating a local string
+
+[Windows v119](bootstrap/README.md#windows-v119) can keep short results of
+`s = s + n` and `s += n` inline when all uses of the local are safe. A saved
+alias still observes its original value. Run the [example](examples/mutable-text.xts)
+with `xtsc run examples/mutable-text.xts --release --no-alloc`. To inspect which
+uses require managed storage, run `xtsc examples/mutable-text.xts --explain-alloc`.
+See [storage and bounds](docs/spec.md#可变局部字符串).
+
+### Native import headers
+
+[Windows v118](bootstrap/README.md#windows-v118) generates C and C++ prototypes for
+the native functions an XTS program calls. Select a host by its link-name prefix
+or omit the prefix to include the entire active application and package graph.
+
+```powershell
+xtsc examples/native-borrow/main.xts --emit=import-header --import-prefix read_ -o host.imports.h
+```
+
+Include `host.imports.h` in the host implementation. A `/* borrow */` argument is
+readable only during the call. The string length counts UTF-16 code units.
+Use `--emit=header` for the XTS functions a native caller can invoke.
+See the [working example and ABI rules](docs/spec.md#原生导入头文件).
+
+### Layout expressions
+
+[Windows v117](bootstrap/README.md#windows-v117) adds compound assignment,
+conditional expressions, hexadecimal and binary integers, and multiline
+string constants without interpolation. Try `xtsc run examples/expressions.xts --release --no-alloc`.
+
+```ts
+const Cover: u8 = 0b0001;
+const Title: u8 = 0b0010;
+
+fn remaining(width: i32, flags: u8): i32 {
+  let room = width;
+  room -= (flags & Cover) != 0 ? 48 : 0;
+  room -= (flags & Title) != 0 ? 96 : 0;
+  return room > 0 ? room : 0;
+}
+```
+
+A compound assignment reads the target once before evaluating its right side.
+Both arms of a conditional must type-check. Only the selected arm runs.
+[Example](examples/expressions.xts) · [Rules and limits](docs/spec.md#复合赋值条件表达式和整数进制)
 
 ### Module constants
 
@@ -821,7 +887,7 @@ The zero-dependency extension in `editors/vscode` registers `.xts`, highlights n
 ```sh
 code --extensionDevelopmentPath="$PWD/editors/vscode"
 ./editors/vscode/package-vsix.sh
-code --install-extension dist/static-ts-vscode-0.1.93.vsix
+code --install-extension dist/static-ts-vscode-0.1.94.vsix
 ```
 
 Set `staticTs.compilerPath` to the absolute path of the verified `stage2/xtsc`. When the compiler path is left as `xtsc`, the extension selects `xtsc` from `PATH`, then falls back to the workspace release or debug build. On Windows, point the extension at `stage2/xtsc.exe` in the [Windows bundle](bootstrap/README.md#windows-分模块构建). The XTS output channel shows the selected compiler and transport. Set `staticTs.checkServer` to `false` to force one process per check or lint. A packaged `.vsix` can be installed with `code --install-extension <file>.vsix`. Enable VS Code's standard `editor.formatOnSave` setting to format through the registered provider on each save.
@@ -845,7 +911,7 @@ The XTS parser in `compiler/parser.xts` uses the XTS lexer and emits JSON ASTs w
 
 ## Unsafe and native operations
 
-Pointers cannot be formed or dereferenced in safe code. The current low-level surface is explicit:
+Use `unsafe` to take an address, cast a raw pointer or dereference it. A null check with `ptrIsNull` is safe.
 
 ```ts
 import * as std from "std";
@@ -871,7 +937,7 @@ fn main(): i32 {
 }
 ```
 
-`addressOf`, pointer access, `ptrOffset`, `asm` and every native extern call require an unsafe block. `addressOf` accepts mutable locals or mutable array elements. `Ptr<T>` supports boolean, number, fixed-width integer and fixed-layout `string` slots. Pointer lifetime, null, alignment and provenance are trusted at this unsafe boundary. `ptrOffset` computes element offsets through `uintptr_t` and traps when the byte offset overflows. The current `asm` form accepts only empty, `nop` or `nop;` so unmodeled register clobbers cannot break generated code. C externs get an internal C identifier with the original link symbol, which avoids conflicting with system headers for names such as `malloc` and `free`.
+`addressOf`, pointer access, `ptrOffset`, `asm` and every native extern call require an unsafe block. `addressOf` accepts mutable locals or mutable array elements. `Ptr<T>` and `ReadonlyPtr<T>` support scalars, fixed-layout `string` slots, pointers and supported value records. `Ptr<void>` and `ReadonlyPtr<void>` carry opaque addresses. Pointer lifetime, null, alignment and provenance are trusted at this unsafe boundary. `ptrOffset` computes element offsets through `uintptr_t` and traps when the byte offset overflows. The current `asm` form accepts only empty, `nop` or `nop;` so unmodeled register clobbers cannot break generated code. C externs get an internal C identifier with the original link symbol, which avoids conflicting with system headers for names such as `malloc` and `free`.
 
 Exported functions check every `Slice<T>`, `MutSlice<T>` and `string` argument before entering the function body. A non-empty value must have non-null storage, a length that cannot overflow the element-size multiplication, and suitable alignment. These failures trap with a source location. The C caller supplies valid storage and gives each `MutSlice<T>` argument exclusive access to its storage for the duration of the call.
 

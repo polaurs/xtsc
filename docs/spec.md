@@ -75,9 +75,33 @@ NodeNext 的 ESM → CommonJS 具名与 namespace 导入保留合成命名空间
 - `as` 是显式、受检的数值值转换。`u8`、`u32`、`i32` 到 `number` 无损，因为三种类型的完整取值均能由 binary64 精确表示。`usize` 到 `number` 仅接受不超过 `2^53` 的值，超过时触发带源位置的 `numeric conversion out of range` trap，避免静默舍入。所有整数类型之间可以转换，目标为无符号类型时源值不得为负，所有目标都检查上限。`number` 到整数要求输入有限、为整数并位于目标范围内；`number` 到 `number` 是恒等转换。布尔、字符串与数值之间，以及数值与原始指针之间不允许 `as`。数值字面量可由期望类型确定宽度。唯一的隐式数值扩宽是 `f32` 到 `number`，详见[数值和字符串](#22-数值和字符串)。原始指针之间的 `as` 转换要求显式 `unsafe`，调用方负责目标对齐、布局、寿命和有效性。编译器拒绝超出白名单的执行语义，包括 `eval`、动态属性访问、隐式 `any` 和诊断抑制。当前错误包含源文件位置与原因，稳定诊断编号仍在后续范围。
 - 接口不参与浮点数转换或运行时类型测试。复制接口值等于复制其规范字段布局，额外字段不会泄漏到后续调用。方法契约变化会重新检查具体见证类型，但不改变接口值布局。
 
+#### 复合赋值、条件表达式和整数进制
+
+Windows x64 v117 支持以下写法。[可运行示例](../examples/expressions.xts) · [正反例和内存检查](../bootstrap/verify_expressions.py)
+
+```ts
+const Accent: u32 = 0xFF_80_40_20;
+const Cover: u8 = 0b0001;
+
+fn remaining(width: i32, flags: u8): i32 {
+  let room = width;
+  room -= (flags & Cover) != 0 ? 48 : 0;
+  return room > 0 ? room : 0;
+}
+```
+
+- 整数字面量接受 `0x`、`0X`、`0b` 和 `0B`。同一进制的两个数字之间可插入一个下划线。前缀后必须有数字，不能写小数部分。单个字面量的上限为 `2^53 - 1`，保证传入类型检查器的整数不丢位。无标注时仍推导为 `number`，目标类型另行检查范围。例如 `0x100` 不能写入 `u8`。
+- 复合赋值可以用在语句和 `for` 更新位置。支持 `+=`、`-=`、`*=`、`/=`、`%=`、`&=`、`|=`、`^=`、`<<=` 和 `>>=`。目标必须已初始化且可写，运算结果须匹配目标类型。沿用对应二元运算的类型、溢出、除零和移位检查。字符串 `+=` 采用已有的拼接规则，可能分配内存。
+- `rows[next()].flags |= mask()` 只求值一次接收者和下标，先检查边界并读取旧值，再调用 `mask()`，最后写回原位置。即使右侧改变同一位置，计算仍使用先前读取的值。
+- `条件 ? 真分支 : 假分支` 低于 `||`，向右结合。条件必须为 `boolean`。两支都要通过类型检查，分别应用条件成立和不成立时的收窄。运行时条件只求值一次，只执行选中的分支。与 `when` 的区别见[条件编译](#when-条件编译)。
+- 显式的变量、参数或返回类型为两支提供上下文。没有上下文时，使用相同类型或可按赋值规则统一的类型。一个有类型的值与适配的数值字面量组合时保留前者的类型，值与 `null` 可推导出可空类型。选择结果是一个值，不能作为赋值目标。当前拒绝 `void`、定长数组、切片、含借用存储的值、文件资源及任务句柄。
+- 两支生成临时文本时，能证明只在当前作用域消费的结果可以共用一个分支外的存储槽。直接返回字符串也能转发调用方提供的目标。静态容量分析取两支长度上界中的较大值。局部槽内联上限仍为 64 个 UTF-16 码元，`--no-alloc` 要求两条路径都能证明无分配。
+
 #### 模块常量与定长数组
 
 Windows x64 v113 支持模块顶层的 `const` 和 `export const`。默认仅在当前模块可见。可以按名称导入，也可通过命名空间访问。
+
+Windows x64 v117 起，反引号包围且不含插值的文本也属于字符串字面量，可用于导出常量、静态表和字符串分派标签。保留文本中的缩进和空行，CRLF 规范化为 LF。转义与模板相同。真正含有插值的模板仍只在运行时求值，模块常量使用它会报告 `invalid_constant`。
 
 ```ts
 // views.xts
@@ -958,6 +982,7 @@ xtsc run examples/no-alloc.xts --no-alloc --release --metrics
 xtsc -c core.xts -o core.o
 xtsc api.xts --emit=dylib -o libapi.dylib
 xtsc api.xts --emit=decl -o libapi.d.xts
+xtsc main.xts --emit=import-header --import-prefix app_ -o host.imports.h
 xtsc main.xts --emit=c -o main.c
 xtsc main.xts --release -o app
 xtsc main.xts --check --json
@@ -1111,6 +1136,27 @@ xtsc compiler/driver.xts --no-gc --check --json
 
 `bytes.toUtf8` 的局部不可变解码结果可使用独立目标，分配报告的类型为 `decode-result`。通过 `.ok` 后可直接打印 `.text` 或读取其长度。解码失败保留原有失败分支。此规则不保证任意联合返回值可以跨函数转移。未能证明安全的逃逸在普通模式保留原有托管寿命，在 `--no-gc` 中拒绝。此规则也不新增跨 `await` 的局部文本存储。[示例](../examples/owned-text.xts)
 
+##### 可变局部字符串
+
+Windows x64 v119 会为符合条件的同步局部 `let` 字符串选择独立的存储槽。普通重赋值、`+=`、模板插值和能写入调用方目标的函数都可使用它。每个字符串值仍按内容读取。重新给变量赋值时，赋值前保存的字符串必须保持原值。
+
+```typescript
+let label = "Track ";
+label += 3;
+label = "[" + label + "/" + label + "]";  // [Track 3/Track 3]
+const saved = label;
+label += "!";
+std.println(saved);                        // [Track 3/Track 3]
+```
+
+上例的 `saved` 保留旧值，当前分析会保守地让整个 `label` 使用托管存储。若仅同步读取长度、比较、拼接、输出或传给已证明借用的函数，可在局部持有结果。返回该变量、保存别名、取地址、捕获或交给可能保留实参的原生函数都会阻止复用。参数、字段、数组元素和异步恢复帧沿用各自的存储规则。使用 `--explain-alloc --json` 查看 `string-join` 的 `storage`。当分析找到阻止复用的引用时，`unprovenUse` 会给出位置。
+
+写入先按原有顺序求出所有操作数。右侧可以多次引用旧值，或选择直接保留它。局部槽内联容纳 64 个 UTF-16 码元，超出容量时使用作用域存储。写入新的拼接结果前，若旧块容量合适且没有操作数读取它，可以复用这块存储。其余情况在新结果就绪后再释放旧块。作用域正常结束、跳出循环或提前返回都会清理局部槽。同步 HTTP 请求区中的数据仍按请求区的寿命释放。
+
+在[可运行示例](../examples/mutable-text.xts)中，`--explain-alloc` 报告两次 `string-join -> local (conditional)`。`conditional` 描述这种存储策略在超过容量时的行为。单独运行 `--no-alloc --check` 会进一步检查入口可达的长度上界，本例的两次拼接都能证明放得下。
+
+复用底层块时，`prof.memory().allocatedBytes` 仍累计每次申请的有效载荷，`heapUsed` 只包括当前持有的存储。两者都不等于进程峰值工作集。[生命周期与容量回归](../bootstrap/verify_mutable_text.py)
+
 #### 无动态分配检查
 
 `--no-alloc` 是 `--no-gc` 的严格模式，隐含不启用追踪回收器。它从 `main` 沿直接调用检查：只有当前 C 发射器能证明不需要动态堆分配的操作才通过。通过后整程序和分模块构建同样省去 `XTS_GC_COLLECTOR`、`runtime/gc.c` 与入口的 `xts_gc_begin/end`。
@@ -1121,13 +1167,14 @@ xtsc compiler/driver.xts --no-gc --check --json
 
 ##### 有界内联证明
 
-对已选为局部 `xts_local_string` 的目标，编译器计算静态上界，证明运行时不会走到增长分支。当前证明覆盖以下局部、不可变表达式，并沿不可变别名和已证明有界的直接函数返回值传播：
+对已选为局部 `xts_local_string` 的目标，编译器计算静态上界，证明运行时不会走到增长分支。上界可沿不可变别名和已证明有界的直接函数返回值传播。可变局部字符串只在已知当前值上界的写入点参与推导。
 
 - 字符串字面量、字符串 `+` 和模板插值。字符串按 UTF-16 码元计，数字、整数和布尔文本按格式化缓冲区上限 32 个码元计。总上界不超过 64 个码元时，`xts_join_strings_in` 只写入内联缓冲，不调用堆分配。
 - `bytes.fromUtf8(string)` 的 UTF-8 字节上界不超过 128 字节，`bytes.from(array)` 的固定 `Array<u8, N>` 长度为 `N <= 128`，以及输入已有界时的 `bytes.slice` 和 `bytes.concat`。这些 Buffer 写入调用方 `xts_local_string` 的 128 字节内联区。
 - `strings.substring`、`strings.trim`、`strings.trimStart` 和 `strings.trimEnd` 在输入上界不超过 64 个 UTF-16 码元时可写入局部目标。裁剪不会增加码元数。即使截取范围很小，编译器仍要求输入上界已知。截取可能拆开代理对，后续编码按每码元最多 3 字节保守估算。
 - `bytes.toUtf8` 对不超过 64 **字节**的有界 Buffer，可将解码结果写入局部槽。每个有效 UTF-8 字节最多贡献一个 UTF-16 码元。空输入成功，非法输入返回 `.ok == false`。可检查局部不可变结果的 `.ok`，成功后直接打印 `.text` 或读取 `.text.length`。若把文本保存到外部变量，则拒绝该局部目标。
-- 上述证明只在当前调用点确实传入非空局部目标时成立。参数长度未知、可变绑定、捕获逃逸、超过对应容量或结果需要托管存储时，仍按原规则拒绝。动态集合、JSON、任务、定时器、文件与网络 I/O、未知原生函数和间接调用尚未纳入有界证明。
+- [可变局部字符串](#可变局部字符串)的写入紧跟同一块内的声明或字面量重置时，可以用刚写入的值计算旧文本的上界。普通重赋值按右侧表达式计算，`+=` 还要加上左侧旧值。不会把循环外的初始长度当成每次迭代开始时的长度。多次连续追加通常仍需运行时检查。
+- 上述证明只在当前调用点确实传入非空局部目标时成立。参数长度未知、可变值缺少当前上界、捕获逃逸、超过对应容量或结果需要托管存储时，仍按原规则拒绝。动态集合、JSON、任务、定时器、文件与网络 I/O、未知原生函数和间接调用尚未纳入有界证明。
 
 严格检查的证明是编译期的，不依赖某次输入的运行时长度。`--metrics` 可用于核对通过的程序实际 `allocatedBytes`、`heapUsed`、`objectAllocations` 和 GC 次数均为 0。
 
@@ -1184,15 +1231,23 @@ Rust seed 的整程序内容寻址缓存键覆盖所有模块的路径和源码�
 
 XTS 自举驱动的 `--cache-dir` 或 `XTSC_CACHE_DIR` 启用整程序 C/ABI 和目标文件缓存。C/ABI 键覆盖运行中的编译器身份、规范化模块路径、读取到的源码字节、实际导入边、标准库身份及输出种类。macOS 使用 Mach-O 签名摘要，Windows 使用编译器可执行文件的 SHA-256。命中后复用生成的 C、头文件或声明。独立 `--check --json` 仍完整检查。
 
-目标文件键覆盖预处理后的 C 字节、运行中的 XTS 编译器身份、Clang 编译参数及工具链身份。预处理保留系统头文件行标记，将生成 C 的临时文件名归一。未命中时 Clang 编译参与哈希的同一份快照。原生构建每次预处理，可执行文件和动态库每次链接，`--link` 输入的变化由链接器直接读取。转发脚本、无法确认的 Clang 配置和失败的快照构建回退到普通 Clang 调用。缓存目录必须由当前用户控制，文件内容校验用于发现意外损坏。`--no-cache` 强制绕过两级缓存。
+目标文件键覆盖预处理后的 C 字节、运行中的 XTS 编译器身份、Clang 编译参数及工具链身份。预处理保留系统头文件行标记，将生成 C 的临时文件名归一。未命中时 Clang 编译参与哈希的同一份快照。原生构建每次预处理，整程序构建每次链接可执行文件或动态库。转发脚本、无法确认的 Clang 配置和失败的快照构建回退到普通 Clang 调用。缓存目录必须由当前用户控制，文件内容校验用于发现意外损坏。`--no-cache` 强制绕过全部编译缓存。
+
+Windows v116.1 起，整程序和分模块构建共享外部 C 对象。命令行 `--link` 和包清单选中的小写 `.c` 文件按原顺序分别处理。每次都重新预处理，保留源文件名和头文件行标记，缓存键覆盖该快照、编译器和工具链身份、优化级别及 DLL 模式。修改不相关的 XTS 函数不会使原生对象失效。命中时将校验过的对象恢复到本轮私有暂存目录，未命中时编译同一份快照。其余对象、归档和系统库保留在有序链接输入中。`--verbose` 对每个参与缓存的 C 文件报告 `native C object cache hit`、`miss` 或 `unavailable`。
 
 macOS 的系统 `/usr/bin/clang` 由 `xcrun` 转发。驱动每次通过 `xcrun --find clang` 获取实际编译器，使用同一路径执行探测、预处理和对象编译，并由 `xcrun` 提供 SDK 环境。工具链回执包含实际编译器与其加载的库。无法解析路径或验证回执时，驱动按用户提供的命令构建整程序。
 
-Windows 目标文件缓存适用于便携包的 LLVM-MinGW 23 x64 布局。整程序目标文件的键包含 C/ABI 键、优化级别、预处理快照及工具链路径和内容摘要。驱动校验 `clang.exe`、实际驱动、目标配置、公共配置和两个编译器 DLL。无法确认该布局时保留整程序构建。缓存项通过同目录临时文件发布，读取时核对键、长度和内容摘要，损坏时重新生成。Windows 分模块构建同时启动预处理和工具链校验。模块键包含共享前缀、模块编号与段内容、编译器及工具链、优化级别和 DLL 模式。启用缓存的 Windows 分模块 EXE 构建在无 `--link` 输入时可以直接调用 LLD。驱动核对便携包的工具链目录、编译器、配置、DLL 和链接器内容摘要。符合条件时，按模块顺序将校验后的缓存内容与本轮新编译的目标文件写入一个私有临时归档，使用 `--whole-archive` 链接全部成员。缓存内容最多在内存保留 256 MiB，超出后恢复到暂存目录。禁用缓存、DLL、额外链接输入、库路径覆盖或与固定版本不匹配时保留 Clang 响应文件链接。无法验证工具链或切分预处理快照时回退到整程序构建，`--verbose` 会报告回退。[专项](../bootstrap/verify_windows_cache.py)
+Windows 目标文件缓存适用于便携包的 LLVM-MinGW 23 x64 布局。整程序目标文件的键包含 C/ABI 键、优化级别、预处理快照及工具链路径和内容摘要。驱动校验 `clang.exe`、实际驱动、目标配置、公共配置和两个编译器 DLL。无法确认该布局时保留整程序构建。缓存项通过同目录临时文件发布，读取时核对键、长度和内容摘要，损坏时重新生成。Windows 分模块构建让生成代码和首个外部 C 文件的预处理与工具链校验重叠。两个大型编译器 DLL 分别计算内容摘要。模块键包含共享前缀、模块编号与段内容、编译器及工具链、优化级别和 DLL 模式。启用缓存的 Windows 分模块 EXE 构建允许通过 LLD 直接链接模块归档、已编译的原生 C 对象、`.obj`、`.o`、`.lib`、`.a` 和包清单选中的系统库。驱动核对便携包的工具链目录、编译器、配置、DLL 和链接器内容摘要。符合条件时，按模块顺序将校验后的缓存内容与本轮新编译的目标文件写入一个私有临时归档，使用 `--whole-archive` 链接全部成员。缓存内容最多在内存保留 256 MiB，超出后恢复到暂存目录。禁用缓存、DLL、未识别的输入类型、库路径覆盖或与固定版本不匹配时保留 Clang 响应文件链接。无法验证工具链或切分预处理快照时回退到整程序构建，`--verbose` 会报告回退。[专项](../bootstrap/verify_windows_cache.py)
 
 macOS 和 Windows 的可执行文件和动态库支持显式 `--incremental`。单独使用该选项会分模块构建，跨次复用还需要启用缓存。Clang 一次预处理共享运行库和全部模块段，再将预处理结果拆成独立编译单元。每段包含本模块实现和声明、已绑定跨模块调用的原型，以及所用类型的传递布局。目标文件以共享运行库、本模块段、编译器和工具链身份为键。私有函数体改动及未被引用的公开签名改动通常只重编定义模块。已使用的签名或布局改动也会使依赖它的模块失效。生成 C 前检查整个项目中同一原生符号的声明是否一致。运行库需求、模块编号或重载次序的变化仍可能扩大失效范围。最多同时编译四个模块。
 
-分模块构建每次加载和解析完整源码图。启用缓存时，C/ABI 快照区分入口、产物类别和头文件模式。源码图、编译器和缓存内容校验通过时，直接使用快照进入预处理。校验未通过时执行全量绑定、类型检查和 C 生成。原生输出每次链接。
+分模块构建每次加载和解析完整源码图。启用缓存时，C/ABI 快照区分入口、产物类别和头文件模式。源码图、编译器和缓存内容校验通过时，直接使用快照进入预处理。校验未通过时执行全量绑定、类型检查和 C 生成。
+
+Windows v116.2 起，分模块 EXE 构建在上述直接链接路径增加最后一级缓存。每个编译器和入口只保留最近一次成功缓存的 EXE。键覆盖运行的编译器、实际链接参数及顺序、模块归档、外部对象、启动文件和所有选中库的内容。私有暂存目录和输出名归一，已发布的 EXE 不参与命中判断。直接输入中的外部文件保持只读共享，直到缓存映像校验或链接完成。`-lNAME` 仅在固定静态链接命令的首个搜索目录命中 `libNAME.a` 时复用，`-l:FILE` 要求精确命中。薄归档、位码、隐式库指令和无法解析的输入都需要实际链接。
+
+`--verbose` 的 `executable cache hit` 表示已取得校验通过的映像。`miss` 表示重做链接，成功后才原子替换缓存，`unavailable` 表示本次直接链接跳过 EXE 缓存。失败时保留原有产物与最近一次成功的缓存。每轮仍执行预处理，保证能观察新出现的头文件和动态宏。
+
+v116.2-r1 起，构建命中后将映像保留到输出目录加锁。仅当目标为链接计数为 1 的可读普通文件，且无只读属性、无重解析点、长度和所有字节都一致时，才保留现有 EXE 及其修改时间。其余情况仍先写入私有暂存文件，再原子替换目标。配套 C 头文件继续参与同一发布事务，EXE 发布失败时恢复旧头文件。`xtsc run` 每次使用自己的私有程序文件。
 
 macOS 上，模块目标可直接以 Mach-O 文件存入缓存，文件扩展属性保存覆盖键和对象内容的 SHA-256。写入通过临时文件加原子重命名发布。命中后链接器通过文件描述符读取校验过的同一 inode。缓存缺少校验值或内容不符时按未命中处理。文件系统无法保存扩展属性时继续使用容器格式。文件描述符不足或链接器无法使用描述符时，复制对象到私有暂存目录后链接。显式 `--link` 输入仍由链接器每次读取。
 
@@ -1200,9 +1255,9 @@ macOS 的分模块工具链探测可同时获取 Clang 选出的编译命令和 
 
 ## 4. 原生调用与加载
 
-- 指针转换、解引用、内联汇编和未经安全包装的原生调用要求显式 `unsafe`。首版用内建形式 `unsafe(() => { … })` 表达词法块，编译器直接展开块内容。宿主版内联汇编由 IR 保留目标架构、模板、输入输出约束、寄存器及内存 clobber，并使用 Clang 扩展发射。设备访问的 `volatile`、原子操作和硬件屏障各自保留独立语义。
+- 使用 `as` 的指针转换、解引用、内联汇编和未经安全包装的原生调用要求显式 `unsafe`。首版用内建形式 `unsafe(() => { … })` 表达词法块，编译器直接展开块内容。宿主版内联汇编由 IR 保留目标架构、模板、输入输出约束、寄存器及内存 clobber，并使用 Clang 扩展发射。设备访问的 `volatile`、原子操作和硬件屏障各自保留独立语义。
 
-当前纵切已实现 `addressOf`、`ptrRead`、`ptrWrite`、`ptrReadVolatile`、`ptrWriteVolatile`、`ptrOffset`、`ptrIsNull` 和保守受限的 `asm("nop")`。除 `ptrIsNull` 外的指针操作、`asm` 和所有 extern 调用都要求 unsafe 块。`addressOf` 只接受可变局部变量或可变数组元素，`Ptr<T>` 支持布尔、数值、固定宽度整数和固定布局 `string`。`ptrOffset` 通过 `uintptr_t` 计算元素字节偏移，并在乘法或地址加法溢出时 trap。当前 `asm` 只接受空模板、`nop` 或 `nop;`，其他模板会被拒绝，直到输入输出约束和完整 clobber 模型落地。指针寿命、空值、对齐和 provenance 在 unsafe 边界内由调用方负责。
+当前纵切已实现 `addressOf`、`ptrRead`、`ptrWrite`、`ptrReadVolatile`、`ptrWriteVolatile`、`ptrOffset`、`ptrIsNull` 和保守受限的 `asm("nop")`。取地址、读写、偏移、`asm` 和所有 extern 调用都要求 `unsafe` 块。`ptrIsNull` 可直接判空。`addressOf` 只接受可变局部变量或可变数组元素，`Ptr<T>` 支持布尔、数值、固定宽度整数和固定布局 `string`。`ptrOffset` 通过 `uintptr_t` 计算元素字节偏移，并在乘法或地址加法溢出时 trap。当前 `asm` 只接受空模板、`nop` 或 `nop;`，其他模板会被拒绝，直到输入输出约束和完整 clobber 模型落地。指针寿命、空值、对齐和 provenance 在 unsafe 边界内由调用方负责。
 
 自举编译器在类型检查时验证生效的每条 `declare fn` 原生导入，包括没有调用点的声明。`when` 未选中的分支除外。`--check`、常驻检查和生成 C 使用相同的原生符号与签名规则。链接名须匹配 `[A-Za-z_][A-Za-z_0-9]*`，且不能是 `main`，否则报 `invalid_c_extern_symbol`。`declare fn read(): string;` 报 `unsupported_c_extern`。可以传入 `string`，或用 `declare fn read(out: Ptr<string>): void;` 接收由原生端提供的视图，调用方须保证底层 UTF-16 存储在读取期间有效。普通 C 函数仍可能保留参数，编译器不会自动推断其借用保证。检查不验证外部库是否提供该符号。[原生导入测试](../bootstrap/verify_native_imports.py)
 
@@ -1212,6 +1267,40 @@ macOS 动态库输出已实现 `--emit=dylib`。内部函数采用静态链接�
 - 公开 C 头文件描述 ABI 和释放协议。应用内部记录、托管引用和运行库对象的布局由编译器管理。C++ 库使用 `extern "C"` 包装。
 
 参考 [扩展内联汇编](https://gcc.gnu.org/onlinedocs/gcc/Extended-Asm.html) · [Windows 动态链接](https://learn.microsoft.com/en-us/windows/win32/dlls/about-dynamic-link-libraries)
+
+### 只读原生指针
+
+Windows x64 v120 在原生指针的每一层区分写权限。`ReadonlyPtr<T>` 对应 C 的指向只读元素的指针。`const` 绑定只限制给变量重新赋值。`const p: Ptr<u8>` 仍可通过 `ptrWrite(p, value)` 改写元素。
+
+| XTS | C 参数 | 可执行的操作 |
+| --- | --- | --- |
+| `Ptr<u8>` | `uint8_t *p` | 读写字节，按字节偏移 |
+| `ReadonlyPtr<u8>` | `const uint8_t *p` | 读取字节，按字节偏移后仍只读 |
+| `Ptr<ReadonlyPtr<u8>>` | `const uint8_t **p` | 可替换 `*p`，通过它只能读取字节 |
+| `ReadonlyPtr<Ptr<u8>>` | `uint8_t * const *p` | 可通过 `*p` 写入字节，禁止替换 `*p` |
+| `ReadonlyPtr<ReadonlyPtr<u8>>` | `const uint8_t * const *p` | 只能读取指针槽和字节 |
+| `Ptr<void>`、`ReadonlyPtr<void>` | `void *p`、`const void *p` | 传递地址、判空或取得指针本身的大小 |
+
+```ts
+declare fn picture(): ReadonlyPtr<u8> from "host_picture";
+declare fn capture(pixels: ReadonlyPtr<void>): boolean from "host_capture";
+
+fn send(): boolean {
+  unsafe(() => {
+    const pixels = picture();
+    if (ptrIsNull(pixels)) { return false; }
+    return capture(pixels);
+  });
+}
+```
+
+- **同层转换。** 赋值、实参、返回值和条件表达式允许 `Ptr<T>` 隐式转为 `ReadonlyPtr<T>`。嵌套时 `T` 必须完全相同。对可写指针槽放宽内层类型会使它接受只读地址，其他别名却仍可写入该地址，因此禁止这种转换。
+- **不透明地址。** 元素本身不是指针时，类型化地址可隐式转为同权限的 `void` 地址，也可同时收紧为只读。重载优先选精确匹配，再选同元素只读视图，然后选同权限的 `void` 地址，最后选同时擦除元素类型并收紧权限的地址。对不透明地址直接读写或偏移报 `opaque_pointer_access`。需确认地址实际指向的类型、对齐和范围，再在 `unsafe` 中显式转换，例如 `p as ReadonlyPtr<u8>`。
+- **显式转换。** `as` 不能去掉外层只读限定，违反时报告 `readonly_pointer_cast`。任一侧含只读限定且涉及多层指针时，改变内层类型报 `readonly_pointer_indirection`。普通单层地址可在保留或收紧权限的前提下显式转换元素类型。原有可写裸指针之间的底层转换仍由调用方保证正确。
+- **读写和偏移。** 调用带裸指针参数或返回值的 XTS 函数也需要 `unsafe`。`ptrRead`、`ptrReadVolatile` 和 `ptrOffset` 接受类型化的只读指针。偏移按原元素大小计算，保留全部限定。`ptrWrite` 和 `ptrWriteVolatile` 写入本层只读元素时报 `readonly_pointer_write`。`volatile` 不提供同步保证。`sizeOf(p)` 返回指针大小。
+- **宿主契约。** 签名、泛型实例、导出符号和记录类型摘要区分每一层权限。同一链接名的不同参数或返回限定触发 `conflicting_c_extern`。`--emit=import-header`、`--emit=header` 和 `--emit=decl` 保留声明。已有调用方需要同步更新头文件及原生产物。
+
+只读视图不会复制数据或延长寿命。原持有者仍可更新内容，[像素示例](../examples/readonly-pointer.xts)的同一个视图会依次读到 128 和 255。非空、可用长度、对齐、存储寿命和宿主行为由调用方保证。含托管类的指针元素仍受原有限制。[专项验证](../bootstrap/verify_readonly_pointer.py)
 
 ### 原生字符串参数借用
 
@@ -1233,7 +1322,40 @@ export fn label(text: string): usize {
 
 原生调用仍需 `unsafe`。`--explain-alloc` 的 `string-borrow/borrowed` 描述参数传递，`native-call/unknown` 描述原生实现。标注不保证零分配、无副作用或可重入，`--no-alloc` 与 `--no-gc` 的检查保持不变。原生返回托管 `string` 仍被拒绝，`Ptr<string>` 输出视图的寿命需单独管理。
 
-`--emit=decl` 为导出的 XTS 实现生成原生声明时，给已证明同步借用的字符串参数写入 `borrow`。声明应与对应的原生产物一起更新。标注不参与重载区分，不改变 C 头文件、链接符号或调用约定。参见[可运行示例](../examples/native-borrow/main.xts)和[跨模块、目标文件回链及分配验收](../bootstrap/verify_native_borrow.py)。
+`--emit=decl` 为导出的 XTS 实现生成原生声明时，给已证明同步借用的字符串参数写入 `borrow`。声明应与对应的原生产物一起更新。标注不参与重载区分，不改变 C 导出头、链接符号或调用约定。参见[可运行示例](../examples/native-borrow/main.xts)和[跨模块、目标文件回链及分配验收](../bootstrap/verify_native_borrow.py)。
+
+### 原生导入头文件
+
+Windows x64 v118 的自举驱动支持从已检查的 `declare fn` 生成 C11 和 C++20 宿主声明。入口可以只有声明，也可以是完整应用。生成时无需提供 `main`、链接库或 C 编译器。
+
+| 命令 | 描述的接口 | 默认输出 |
+| --- | --- | --- |
+| `--emit=import-header` | XTS 调用的原生函数，由 C/C++ 宿主实现 | `<输入名>.imports.h` |
+| `--emit=header` | 导出的 XTS 实现，供 C/C++ 调用 | `<输入名>.h` |
+| `--emit=decl` | 导出的 XTS 实现，供其他 XTS 模块链接 | `<输入名>.d.xts` |
+
+从仓库根目录生成[借用示例](../examples/native-borrow/labels.xts)的宿主接口。
+
+```powershell
+xtsc examples/native-borrow/main.xts --emit=import-header --import-prefix read_ -o host.imports.h
+```
+
+将下面的 C 代码放在头文件同目录的 `host.c`，再执行 `xtsc run examples/native-borrow/main.xts --release --link host.c`。应输出 `48890`。
+
+```c
+#include "host.imports.h"
+size_t read_len(xts_string text) {
+    return text.len;
+}
+```
+
+- **收集范围由入口的模块图决定。** 按模块和源码顺序收集所有活动声明，包括未调用的私有声明和包内声明。排除编译器内部和标准库模块。构建与生成头文件应使用相同的 `--locked`、`--release` 和 `--feature` 设置。生成头文件只检查导入端 ABI，XTS 包装函数可以返回内部托管类型。
+- **按链接名选择宿主接口。** 有 `from` 时使用字符串指定的名字，省略时使用函数名。可选的 `--import-prefix` 接受一个区分大小写的 ASCII 标识符前缀。前缀决定写入的原型及其依赖布局，参与缓存键。它不改变原生链接和整图诊断。没有匹配时生成空接口。
+- **同一链接名只输出一次。** 参数的名称取第一处，类型、顺序、数量和返回类型必须一致。任一别名对某个参数标注 `borrow`，宿主原型的对应位置就会显示 `/* borrow */`。调用方仍按各自声明独立分析。冲突时，检查、生成 C 和两种构建方式都报告 `conflicting_c_extern`。诊断指向后一处链接名，JSON 的 `symbol` 与 `previous` 提供符号和前一处位置。
+- **宿主使用平台默认的 C 调用约定。** 类型布局与导出头一致。C++ 定义应显式放在 `extern "C"` 中，避免不匹配的定义成为重载。包含前可定义 `XTSC_IMPORT_API` 为 DLL 可见性修饰符，定义 `XTSC_IMPORT_NOEXCEPT` 为 C++ 声明添加 `noexcept`。异常不得穿过 XTS 边界。参数名带 `p_` 前缀。重复包含导入头、与导出头共同包含都支持。
+- **字符串采用 UTF-16 视图。** `xts_string` 的字段为 `const uint16_t *data` 与 `size_t len`，长度以 UTF-16 码元计，允许内嵌零，不能依赖结尾的零。遵守[借用规则](#原生字符串参数借用)。`Ptr<string>` 写回的视图需由宿主管理寿命，仍拒绝从原生函数直接返回托管 `string`。`Ptr<u8>` 固定生成 `uint8_t *`。需要 `const` 或 `void *` 时，按[指针规则](#只读原生指针)显式声明。系统库保留自己的头文件，混合项目可按宿主前缀生成。与 C/C++ 关键字或常见头文件类型冲突的选中名字会报 `reserved_import_name`。
+
+[跨语言回归](../bootstrap/verify_import_header.py) · [Windows 宿主实测](reviews/xmediabar-language/README.md#v118-开发观察)
 
 ## 5. npm 兼容
 

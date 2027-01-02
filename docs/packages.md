@@ -106,6 +106,10 @@ fn main(): void {
 - 框架内部只使用相对导入的旧脚本仍可自行指定 `--link`。有原生链接项时不接受 `--no-gc` 或 `--no-alloc`，因为编译器无法验证该段外部实现的分配行为。
 - 链接配置或 C 源码变化会在下次链接中生效，未变化的 XTS 模块仍可复用。`--emit=c` 和 `--emit=obj` 的调用方可用 `deps --json` 检查需要自行链接的输入。
 
+在 Windows v116.1 及以上版本，开发构建可以使用 `xtsc src/main.xts --locked --release --incremental --cache-dir .xts-cache --verbose`。包声明和 `--link` 提供的 `.c` 每次都经过预处理。展开后的源文件、头文件和编译配置没有变化时，复用已校验的原生对象。只修改 XTS 函数时可以看到 `native C object cache hit`。外部目标文件、静态库和系统库也会影响最终产物。使用自己控制的缓存目录，将其加入版本控制忽略列表。用 `--no-cache` 可以绕过缓存核对构建结果。
+
+从 [Windows v116.2](../bootstrap/README.md#windows-v1162) 起，分模块 EXE 构建还可以复用同一入口最近一次符合条件的链接产物。使用固定的随包工具链时，`executable cache hit` 表示当前对象、库和参数通过校验。v116.2-r1 还会在发布锁内逐字节核对已有 EXE，内容相同时保留原文件，缺失或内容不同时从缓存恢复。`miss` 会重新链接，成功后更新缓存。无法确认间接输入时报告 `unavailable` 并实际链接。DLL、整程序构建以及指定 `LIB` 或 `LIBRARY_PATH` 的构建保留常规链接。使用 MSVC 生成宿主库时，将其专用的 SDK 搜索路径限定在对应步骤，运行 xtsc 前恢复调用者原有的环境。
+
 ## 以二进制形式提供库
 
 Windows v114 的源码包可以通过 `export const` 共享[只读记录表](spec.md#模块常量与定长数组)。从 `ui/views` 导入 `views` 后，可以用 `views.items.length` 确定本地数组的容量，也可以把表传给接受 `Slice<Item>` 的同步 XTS 函数。表和记录切片不进入生成的原生声明。需要向 C 调用方提供数据时，可显式导出受支持的标量查询函数。
