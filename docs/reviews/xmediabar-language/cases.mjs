@@ -68,6 +68,8 @@ test("defer", "fn close(): void {}", "defer close(); return 0;");
 test("internal-string", 'fn read(): string { return "ab"; }', "const s = read(); return (s.length as i32) - 2;");
 test("ffi-string-return", 'declare fn read(): string from "sample_read";',
   'unsafe(() => { const s = read(); return (s.length as i32) - 2; });', "ffi");
+test("ffi-string-copy", 'declare fn read(): copy string from "sample_read";',
+  'unsafe(() => { const s = read(); return (s.length as i32) - 2; });', "ffi");
 test("ffi-string-out", 'declare fn read(s: Ptr<string>): void from "sample_read";',
   'let s = ""; unsafe(() => { read(addressOf(s)); }); return (s.length as i32) - 2;', "ffi");
 test("ffi-record", point + '\ndeclare fn sink(p: Point): void from "sample_point";',

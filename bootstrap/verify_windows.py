@@ -72,6 +72,9 @@ def verify(bundle, incremental=False, compare_cache=False):
                 report = json.loads(run(stage, "--explain-alloc", "--json", examples / "explain-alloc.xts"))
                 require(report["success"] and any(site["kind"] == "buffer-result" and site["storage"] == "local"
                                                   for site in report["sites"]), "allocation report")
+            if (examples / "native-return/main.xts").is_file():
+                run(stage, "run", examples / "native-return/main.xts", "--release", "--link",
+                    examples / "native-return/host.c", expect=b"Tab 1\nTab 2\n")
             valid = json.loads(run(stage, "--check", "--json", examples / "main.xts"))
             invalid = json.loads(run(stage, "--check", "--json", examples / "bounds.xts", code=1))
             require(valid["success"] and invalid["diagnostics"][0]["code"] == "invalid_index", "check diagnostics")

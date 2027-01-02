@@ -80,12 +80,26 @@ if (required.includes("ffi-header")) {
     const symbol = cases.find(item => item.name === name).source.match(/\bfrom "(\w+)";/)[1];
     if (text.split(" " + symbol + "(").length !== 2) throw Error("missing or duplicated prototype for " + name);
     if (name === "ffi-borrow" && !text.includes("/* borrow */")) throw Error("missing borrow contract");
+    if (name === "ffi-string-copy" && (!text.includes("xts_string sample_read(void)")
+        || !text.includes("Host owns the result"))) throw Error("missing native result contract");
     if (name === "ffi-readonly" && (!text.includes("const uint8_t * sample_picture(void)")
         || !text.includes("sample_capture(const void * p_p)"))) throw Error("lost read-only qualifier");
     for (const [language, standard] of [["c", "c11"], ["c++", "c++20"]]) {
       invoke(cc, ["-x", language, "-std=" + standard, "-pedantic-errors", "-Werror", "-fsyntax-only", header]);
     }
-    headers.push({ name, symbol });
+    const entry = { name, symbol };
+    if (name === "ffi-string-copy" || name === "ffi-string-out") {
+      const method = name === "ffi-string-copy"
+        ? "xts_string sample_read(void) { return (xts_string){units, 2}; }"
+        : "void sample_read(xts_string *result) { *result = (xts_string){units, 2}; }";
+      const host = write(name + "-host.c", `#include "${name}.imports.h"
+static const uint16_t units[] = {'a', 'b'};
+${method}
+`);
+      entry.memory = measure(name, join(out, name + ".xts"), host).memory;
+      if (entry.memory.allocatedBytes !== 0) throw Error("unexpected allocation for " + name);
+    }
+    headers.push(entry);
   }
   console.log("C11/C++20 headers", headers.length);
 }

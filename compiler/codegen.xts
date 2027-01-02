@@ -32,7 +32,7 @@ type Callable = { ordinal: usize; lastUse: usize; constructorUnit: usize; };
 // (2), stack object (3), stack number text (4), local string join (5),
 // separate dynamic property slots (6), local DecodeResult (7),
 // replaceable string with no aliases (8).
-type LocalStorage = { binding: u8; directUse: boolean; escapingReceiver: boolean; aliasOf: u32; };
+type LocalStorage = { binding: u8; directUse: boolean; escapingReceiver: boolean; indirect: boolean; aliasOf: u32; };
 type Emitter = {
   effects: Ptr<EffectPass>;
   trace: Trace;
@@ -282,12 +282,30 @@ fn producedText(state: Emitter, value: usize): boolean {
     if (call.target == 0) { return true; }
     const file = moduleAt(state.types.graph, call.target).file;
     const target = nodeAt(file, call.declaration).syntax;
-    return target.kind == "function" && target.body != 0 && !target.asynchronous;
+    return target.kind == "function" && (target.body != 0 || target.copyResult) && !target.asynchronous;
   });
 }
 
-// Only a binding immediately followed by returning that exact identifier can
-// safely construct directly in the caller's slot without general alias analysis.
+// An intervening guard can return a fallback into the same slot if all
+// reads of the first result are lengths. No view can survive a second write.
+fn lengthGuard(state: Emitter, binding: usize, guard: usize): boolean {
+  unsafe(() => {
+    const test = nodeAt(state.file, guard).syntax;
+    if (test.kind != "if" || test.elseBranch != 0) { return false; }
+    const block = nodeAt(state.file, test.thenBranch).syntax;
+    if (block.kind != "block" || block.statements == 0) { return false; }
+    const only = linkAt(state.file, block.statements);
+    if (only.next != 0 || nodeAt(state.file, only.node).syntax.kind != "return") { return false; }
+    // Postorder puts an ungrouped identifier immediately before .length.
+    for (let i = binding + 1; i < guard; i++) {
+      if (facts(state, i).local != binding + 1 || nodeAt(state.file, i).syntax.kind != "identifier") { continue; }
+      const parent = nodeAt(state.file, i + 1).syntax;
+      if (parent.kind != "member" || parent.base != i || facts(state, i + 1).annotation != 8) { return false; }
+    }
+    return true;
+  });
+}
+
 fn planTextResult(state: Emitter, declaration: usize, body: usize): void {
   unsafe(() => {
     let found = false;
@@ -302,7 +320,10 @@ fn planTextResult(state: Emitter, declaration: usize, body: usize): void {
         if (cursor == 0) { break; }
         const binding = nodeAt(state.file, item.node).syntax;
         if (binding.kind != "binding" || binding.mutable || binding.initializer == 0 || facts(state, item.node).boxed) { continue; }
-        const next = nodeAt(state.file, linkAt(state.file, cursor).node).syntax;
+        let following = linkAt(state.file, cursor);
+        if (following.next != 0 && nodeAt(state.file, following.node).syntax.kind == "if"
+            && lengthGuard(state, item.node, following.node)) { following = linkAt(state.file, following.next); }
+        const next = nodeAt(state.file, following.node).syntax;
         if (next.kind != "return" || next.value == 0 || !producedText(state, binding.initializer - 1)) { continue; }
         const value = next.value - 1;
         if (nodeAt(state.file, ungroup(state.file, value)).syntax.kind != "identifier"
@@ -331,6 +352,11 @@ fn validateModule(state: Emitter, textRuntime: Ptr<RuntimeUses>): boolean {
           && declaration.typeParameters == 0 && declaration.returnType != 0
           && facts(state, declaration.returnType - 1).annotation == 4 && emitsNode(state, link.node)) {
         planTextResult(state, link.node, declaration.body - 1);
+      }
+      if (declaration.kind == "function" && declaration.copyResult) {
+        // The caller, not the host ABI, provides the optional destination.
+        const slot = factsAt(state.types, state.module, link.node);
+        let mark = ptrRead(slot); mark.stringResult = true; ptrWrite(slot, mark);
       }
       if (state.module == state.types.graph.profModule && declaration.kind == "function"
           && declaration.body != 0 && emitsNode(state, link.node)) { text.prof = true; }
@@ -377,6 +403,10 @@ fn validateModule(state: Emitter, textRuntime: Ptr<RuntimeUses>): boolean {
       }
       if (syntax.kind == "call") {
         const call = facts(state, inner);
+        if (!text.allocation && call.target != 0 && call.intrinsic == 0 && emitsNode(state, node)) {
+          const target = nodeAt(moduleAt(state.types.graph, call.target).file, call.declaration).syntax;
+          if (target.kind == "function" && target.copyResult) { text.allocation = true; }
+        }
         if (call.intrinsic == 48 && emitsNode(state, node)) { text.parallel = true; }
         if (call.intrinsic == 50 && emitsNode(state, node)) {
           text.orderedCollections = true;
@@ -2004,6 +2034,31 @@ fn markSameText(state: Emitter, node: usize, local: usize): void {
   });
 }
 
+// Snapshot a replaceable string only into a second, independently proven
+// local owner. Freeze the escape set before marking any transfers, so a
+// cycle or an escaping destination cannot justify its own lifetime.
+fn planTextSnapshots(state: Emitter, count: usize): void {
+  unsafe(() => {
+    for (let i: usize = 0; i < count; i++) {
+      const syntax = nodeAt(state.file, i).syntax;
+      if ((syntax.kind != "identifier" && syntax.kind != "group") ||
+          ptrRead(ptrOffset(state.localStorage, i)).directUse) { continue; }
+      const local = facts(state, i).local;
+      if (bindingStorage(state, local) != 8) { continue; }
+      const slot = ptrOffset(state.localStorage, local - 1);
+      let mark = ptrRead(slot); mark.indirect = true; ptrWrite(slot, mark);
+    }
+    for (let i: usize = 0; i < count; i++) {
+      const write = nodeAt(state.file, i).syntax;
+      if (write.kind != "assignment" || write.operator.end - write.operator.start != 1) { continue; }
+      const dest = writtenText(state, write.target);
+      if (bindingStorage(state, dest) != 8 || ptrRead(ptrOffset(state.localStorage, dest - 1)).indirect) { continue; }
+      const source = writtenText(state, write.value);
+      if (source != dest && bindingStorage(state, source) == 8) { markDirectUse(state, write.value, false); }
+    }
+  });
+}
+
 fn findLocalStorage(input: Emitter): Ptr<LocalStorage> {
   unsafe(() => {
     if (!input.text.objects && !input.text.allocation) { return nullPtr() as Ptr<LocalStorage>; }
@@ -2024,7 +2079,7 @@ fn findLocalStorage(input: Emitter): Ptr<LocalStorage> {
         storage = 8;
       }
       if (storage == 0) { continue; }
-      const mark: LocalStorage = { binding: storage, directUse: false, escapingReceiver: false, aliasOf: 0 };
+      const mark: LocalStorage = { binding: storage, directUse: false, escapingReceiver: false, indirect: false, aliasOf: 0 };
       if (ptrIsNull(state.localStorage)) {
         state.localStorage = calloc(count, sizeOf(mark)) as Ptr<LocalStorage>;
         if (ptrIsNull(state.localStorage)) { exit(70); }
@@ -2033,6 +2088,7 @@ fn findLocalStorage(input: Emitter): Ptr<LocalStorage> {
       if (storage == 4 || storage == 5 || storage == 7 || storage == 8) { strings = true; }
     }
     if (ptrIsNull(state.localStorage)) { return state.localStorage; }
+    let snapshots = false;
     for (let node: usize = 0; node < count; node++) {
       const inner = ungroup(state.file, node);
       const syntax = nodeAt(state.file, inner).syntax;
@@ -2041,16 +2097,26 @@ fn findLocalStorage(input: Emitter): Ptr<LocalStorage> {
         const compound = syntax.operator.end - syntax.operator.start > 1;
         if (bindingStorage(state, local) == 8) {
           markDirectUse(state, syntax.target, false);
-          if (!compound) { markSameText(state, syntax.value, local); }
+          if (!compound) {
+            markSameText(state, syntax.value, local);
+            const source = writtenText(state, syntax.value);
+            if (source != local && bindingStorage(state, source) == 8) { snapshots = true; }
+          }
+        } else if (storageOwner(state, local) != local) {
+          // Rebinding a non-owning alias does not retain its previous value.
+          markDirectUse(state, syntax.target, false);
         }
         // The RHS of += is a join operand, including a bare second use of s.
         if (compound) { markDirectUse(state, syntax.value, false); }
-      } else if (syntax.kind == "binding" && !syntax.mutable && syntax.initializer != 0 && !facts(state, node).boxed) {
+      } else if (syntax.kind == "binding" && syntax.initializer != 0 && !facts(state, node).boxed) {
         const initial = syntax.initializer - 1;
         const known = facts(state, initial);
         if (known.local == 0 || known.conversion != 0 || nodeAt(state.file, ungroup(state.file, initial)).syntax.kind != "identifier") { continue; }
         const root = storageOwner(state, known.local);
         const storage = bindingStorage(state, root);
+        // A let without its own producer can initially borrow an immutable
+        // string. Escapes through the alias still invalidate the original.
+        if (syntax.mutable && (storage != 5 || bindingStorage(state, node + 1) != 0 || localType(state, node + 1) != 4)) { continue; }
         // Never fold an alias into a replaceable slot. Even a read-only alias
         // may still refer to its previous contents after a later assignment.
         if (root > 4294967295 || (storage != 1 && storage != 2 && storage != 4 && storage != 5)) { continue; }
@@ -2116,6 +2182,7 @@ fn findLocalStorage(input: Emitter): Ptr<LocalStorage> {
         }
       }
     }
+    if (snapshots) { planTextSnapshots(state, count); }
     // The parser appends each class after its field initializers and methods.
     let escapingReceiver = false;
     for (let node: usize = 0; node < count; node++) {
@@ -2512,6 +2579,7 @@ fn explainCall(state: Emitter, node: usize, inner: usize, storage: i32): void {
       const info = ptrRead(factsAt(state.types, call.target, call.declaration));
       if (target.kind == "function" && target.body == 0) {
         note(state.trace, inner, "native-call", "unknown", "unknown", "unknown", "Native implementation is outside the XTS allocation plan.");
+        if (target.copyResult) { noteResult(state.trace, inner, "native-string-copy", storage); }
         return;
       }
       if (info.textWriter != 0) {
@@ -2691,6 +2759,16 @@ fn emitCall(state: Emitter, node: usize, inner: usize, callee: usize, first: usi
     }
     if (storage == 1) { emitTextSlot(state.text.httpServerText, node); }
     if (facts(state, node).annotation != 1) { tempStart(state, node); }
+    if (target.kind == "function" && target.copyResult) {
+      // Consume a possibly reused host view before the next expression or
+      // argument cleanup. Only the managed value becomes an XTS temporary.
+      std.print("xts_copy_native_string(");
+      emitNativeName(nativeSymbol(file, target.name, target.linkName));
+      std.print("("); emitArgumentTemps(state, first); std.print("), ");
+      emitDestination(node, storage);
+      sourceLocation(state, span); std.print(");\n");
+      return;
+    }
     if (storage != 0 && storage != 3) { std.print("xts_result_"); }
     if (method) { classCallableName(state, owner, call.declaration, false); }
     else if (target.kind == "function" && target.body == 0
@@ -3974,7 +4052,9 @@ fn emitLocalTextWrite(state: Emitter, node: usize, local: usize): void {
         direct = initial == 0 || nodeAt(state.file, ungroup(state.file, initial - 1)).syntax.kind == "string";
       }
     } else { exit(70); return; }
-    const produced = compound || producedText(state, value);
+    const source = writtenText(state, value);
+    const snapshot = !compound && source != local && bindingStorage(state, source) == 8;
+    const produced = compound || snapshot || producedText(state, value);
     std.print("{\n");
     if (produced) {
       if (!direct) { std.print("xts_local_string xts_next"); emitSlotInitializer(state.text.httpServerText); }
@@ -3985,6 +4065,11 @@ fn emitLocalTextWrite(state: Emitter, node: usize, local: usize): void {
     if (statement.kind == "assignment" && compound) {
       emitCompound(state, statement.target, statement.operator, value, true);
       value = statement.target;
+    } else if (snapshot) {
+      noteResultBounded(state.trace, value, "string-snapshot", 1, textBound(state, value) != 0);
+      tempStart(state, value);
+      std.print("xts_snapshot_string("); localName(source); std.print(", xts_result");
+      sourceLocation(state, nodeAt(state.file, value).span); std.print(");\n");
     } else {
       let replacing: usize = 0;
       if (!direct) { replacing = local; }
@@ -4187,6 +4272,15 @@ fn emitStatementBody(state: Emitter, node: usize): void {
         std.print("return "); valueRef(state, syntax.value - 1); std.print(";\n");
       }
     } else if (syntax.kind == "expression_statement") {
+      if (state.text.allocation && facts(state, syntax.expression).annotation == 4) {
+        // A discarded string cannot outlive this statement, including in a loop.
+        std.print("{\n");
+        let local = state;
+        local.asyncLabels = false;
+        emitBindingValue(local, syntax.expression, 5);
+        std.print("(void)"); temp(syntax.expression); std.print(";\n}\n");
+        return;
+      }
       emitExpression(state, syntax.expression);
       if (state.text.parallel && facts(state, ungroup(state.file, syntax.expression)).intrinsic == 48) {
         std.print("xts_parallel_release(&"); temp(syntax.expression); std.print(");\n");
@@ -4439,7 +4533,7 @@ fn emitFunction(state: Emitter, node: usize, mode: i32): void {
         && signatureStatus(state.types, state.module, node) == 0;
     let result: usize = 1;
     if (syntax.returnType != 0) { result = facts(state, syntax.returnType - 1).annotation; }
-    const hasDestination = state.text.allocation && (facts(state, node).stringResult || facts(state, node).bufferResult || facts(state, node).textWriter != 0 || facts(state, node).recordMask != 0);
+    const hasDestination = syntax.body != 0 && state.text.allocation && (facts(state, node).stringResult || facts(state, node).bufferResult || facts(state, node).textWriter != 0 || facts(state, node).recordMask != 0);
     if (hasDestination) { emitResultImplementation(state, node, result, syntax.parameters, syntax.body - 1, mode, syntax.exported || specialized); }
     if (syntax.body == 0) { std.print("extern "); }
     else if (exported) { std.print("XTS_EXPORT "); }

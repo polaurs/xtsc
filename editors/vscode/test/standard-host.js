@@ -217,6 +217,34 @@ async function valueSwitch(root, result) {
   result.valueSwitch = "case completion and definition, formatting, same-size dependency edits and diagnostics";
 }
 
+async function nativeReturn(root, result) {
+  const api = path.join(root, "host-text.xts");
+  const caller = path.join(root, "host-caller.xts");
+  fs.writeFileSync(api, 'export declare fn title(n: i32): copy string from "app_title";\n');
+  const line = "    const label = api.title(1);";
+  fs.writeFileSync(caller, ['import * as api from "./host-text";', "fn main(): void {",
+    "  unsafe(() => {", line, "    std.println(label);", "  });", "}", ""].join("\n"));
+  const doc = await vscode.workspace.openTextDocument(caller);
+  await vscode.window.showTextDocument(doc);
+  await vscode.commands.executeCommand("staticTs.checkFile");
+  const pos = new vscode.Position(3, line.indexOf("title") + 2);
+  const items = await vscode.commands.executeCommand("vscode.executeCompletionItemProvider", doc.uri, pos);
+  const item = items.items.find(c => c.label === "title" && c.detail);
+  assert.equal(item?.detail, "title(n: i32): copy string");
+  assert.equal(await hintAfterSave(doc, 3), ": string");
+  const report = await vscode.commands.executeCommand("staticTs.explainAllocations");
+  assert.match(report, /native-string-copy -> local/);
+  const source = await vscode.workspace.openTextDocument(api);
+  const editor = await vscode.window.showTextDocument(source);
+  await editor.edit(edit => edit.replace(source.lineAt(0).range, "export declare fn title(n: i32): copy   i32;"));
+  await vscode.commands.executeCommand("editor.action.formatDocument");
+  assert.match(source.getText(), /copy i32;/);
+  assert.ok(await source.save());
+  await vscode.commands.executeCommand("staticTs.checkFile");
+  assert.ok(vscode.languages.getDiagnostics(source.uri).some(d => d.code === "invalid_native_copy"));
+  result.nativeReturn = "copy string signature, inferred string, local result, formatting and diagnostics";
+}
+
 async function nativeBorrow(root, result) {
   const reader = path.join(root, "reader.xts");
   const caller = path.join(root, "native-borrow.xts");
@@ -845,6 +873,9 @@ exports.run = async function () {
     }
     if (sources && fs.existsSync(path.join(sources, "examples/native-borrow/reader.c"))) {
       await nativeBorrow(root, result);
+    }
+    if (sources && fs.existsSync(path.join(sources, "examples/native-return/host.c"))) {
+      await nativeReturn(root, result);
     }
     if (sources && fs.existsSync(path.join(sources, "examples/value-switch.xts"))) {
       await valueSwitch(root, result);

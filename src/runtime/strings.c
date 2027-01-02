@@ -204,6 +204,28 @@ static uint16_t *xts_string_target(xts_local_string *local, size_t units, const 
 #endif
 }
 
+static xts_string xts_snapshot_string(xts_string view, xts_local_string *local,
+                                      const char *file, int line) {
+  if (!view.len) return (xts_string){0};
+  uint16_t *data = xts_string_target(local, view.len, file, line);
+  memcpy(data, view.data, view.len * sizeof(uint16_t));
+  return (xts_string){.data = data, .len = view.len};
+}
+
+// Host storage must remain readable until this copy completes. An empty
+// view needs no backing address. Never retain or free the host pointer.
+static xts_string xts_copy_native_string(xts_string view, xts_local_string *local,
+                                         const char *file, int line) {
+  if (!view.len) return (xts_string){0};
+  uintptr_t start = (uintptr_t)view.data;
+  if (!view.data || start % _Alignof(uint16_t))
+    xts_trap("invalid native string data", file, line);
+  if (view.len > (SIZE_MAX - sizeof(xts_string_block)) / sizeof(uint16_t) ||
+      view.len > (UINTPTR_MAX - start) / sizeof(uint16_t))
+    xts_trap("native string length overflow", file, line);
+  return xts_snapshot_string(view, local, file, line);
+}
+
 static xts_string xts_join_strings_in(const xts_string *parts, size_t count,
                                       xts_local_string *local, const char *file, int line) {
   size_t length = 0;

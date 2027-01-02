@@ -4332,6 +4332,7 @@ fn checkFunction(context: Ptr<Checker>, index: usize, constructorBody: boolean):
     if (syntax.asynchronous && (syntax.body == 0 || (signatureReturn != 1 && !asyncScalar(signatureReturn)))) {
       return rejected(113, index);
     }
+    if (syntax.copyResult && signatureReturn != 4) { return rejected(176, syntax.returnType - 1); }
     const returnLayout = typeAt(ptrRead(state.types), signatureReturn);
     const returnKind = returnLayout.kind;
     if (state.module == ptrRead(state.types).graph.httpModule && isHttpView(state.file, index)) {
@@ -4530,7 +4531,8 @@ fn errorCode(code: i32): string {
   if (code == 157) { return "unsupported_c_nullable_extern"; }
   if (code == 158) { return "unsupported_c_class_extern"; }
   if (code == 159) { return "unsupported_c_interface_extern"; }
-  if (code == 160) { return "unsupported_c_extern"; }
+  if (code == 176) { return "invalid_native_copy"; }
+  if (code == 160 || code == 177) { return "unsupported_c_extern"; }
   if (code == 161) { return "invalid_constant"; }
   if (code == 162) { return "constant_cycle"; }
   if (code == 163) { return "invalid_array_length"; }
@@ -4692,6 +4694,8 @@ fn errorMessage(code: i32): string {
   if (code == 157) { return "nullable types cannot cross the C ABI"; }
   if (code == 158) { return "managed class references cannot cross the C ABI"; }
   if (code == 159) { return "interface types cannot cross the C ABI"; }
+  if (code == 176) { return "copy requires a string result on a synchronous declare fn"; }
+  if (code == 177) { return "native string results require 'copy string' and host storage valid through the immediate copy"; }
   if (code == 160) { return "native function has an unsupported C ABI signature"; }
   if (code == 161) { return "module const requires a scalar literal, static table, constant reference or static length"; }
   if (code == 162) { return "cyclic constant initializer"; }
@@ -5080,6 +5084,11 @@ fn checkNativeImport(types: TypeContext, module: usize, file: ParsedSource, node
     if (isAsyncMarker(types.graph, module, file, node)
         || (module == types.graph.httpModule && isHttpView(file, node))) { return accepted(1); }
     if (!validNativeSymbol(symbol)) { return rejected(152, node); }
+    const syntax = nodeAt(file, node).syntax;
+    if (syntax.kind == "function" && !syntax.copyResult && syntax.returnType != 0
+        && ptrRead(factsAt(types, module, syntax.returnType - 1)).annotation == 4) {
+      return rejected(177, node);
+    }
     const status = signatureStatus(types, module, node);
     if (status == 10) { return rejected(153, node); }
     if (status == 9) { return rejected(154, node); }

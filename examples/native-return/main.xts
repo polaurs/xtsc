@@ -1,0 +1,12 @@
+declare fn caption(index: i32): copy string from "sample_caption";
+
+fn label(index: i32): string {
+  unsafe(() => { return caption(index); });
+}
+
+fn main(): void {
+  const first = label(1);
+  const second = label(2);
+  std.println(first);
+  std.println(second);
+}

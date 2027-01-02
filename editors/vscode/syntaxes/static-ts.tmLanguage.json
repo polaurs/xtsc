@@ -19,6 +19,9 @@
       "include": "#function-declaration"
     },
     {
+      "include": "#copy-result"
+    },
+    {
       "include": "#borrow-parameter"
     },
     {
@@ -180,6 +183,10 @@
       "patterns": [
         { "include": "#type-parameter-names" }
       ]
+    },
+    "copy-result": {
+      "name": "storage.modifier.copy.static-ts",
+      "match": "(?<![\\w$.])copy(?=\\s+string\\b)"
     },
     "borrow-parameter": {
       "name": "storage.modifier.borrow.static-ts",

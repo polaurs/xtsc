@@ -31,7 +31,7 @@ export type Syntax =
   | { kind: "module"; items: usize; }
   | { kind: "import"; namespace: usize; bindings: usize; path: usize; }
   | { kind: "constant"; name: usize; exported: boolean; typeNode: usize; initializer: usize; }
-  | { kind: "function"; name: usize; exported: boolean; parameters: usize; returnType: usize; body: usize; linkName: usize; asynchronous: boolean; noGc: boolean; typeParameters: usize; templateStart: usize; templateLinks: usize; }
+  | { kind: "function"; name: usize; exported: boolean; parameters: usize; returnType: usize; body: usize; linkName: usize; copyResult: boolean; asynchronous: boolean; noGc: boolean; typeParameters: usize; templateStart: usize; templateLinks: usize; }
   | { kind: "parameter"; name: usize; typeNode: usize; optional: boolean; borrowed: boolean; }
   | { kind: "nullable_type"; child: usize; }
   | { kind: "function_type"; parameters: usize; returnType: usize; noGc: boolean; }
@@ -181,7 +181,7 @@ fn specializeSyntax(syntax: Syntax, nodes: usize, links: usize): Syntax {
   }
   if (syntax.kind == "function") {
     return { kind: "function", name: syntax.name, exported: false, parameters: shiftedHandle(syntax.parameters, links),
-      returnType: shiftedHandle(syntax.returnType, nodes), body: shiftedHandle(syntax.body, nodes), linkName: 0,
+      returnType: shiftedHandle(syntax.returnType, nodes), body: shiftedHandle(syntax.body, nodes), linkName: 0, copyResult: false,
       asynchronous: false, noGc: syntax.noGc, typeParameters: 0, templateStart: 0, templateLinks: 0 };
   }
   if (syntax.kind == "parameter") {
@@ -1812,6 +1812,7 @@ fn parseFunction(parser: Parser, start: Span, exported: boolean, external: boole
     if (parameterList.parser.error != 0) { return parameterList; }
     next = parameterList.parser;
     let returnType: usize = 0;
+    let copyResult = false;
     if (asynchronous) {
       const annotation = parseAsyncReturn(next);
       if (annotation.parser.error != 0) { return annotation; }
@@ -1819,6 +1820,17 @@ fn parseFunction(parser: Parser, start: Span, exported: boolean, external: boole
       next = annotation.parser;
     } else if (current(next).kind == 11) {
       next.offset++;
+      // Contextual only: a type named copy can still precede a from clause.
+      const copyWord: Array<u8, 4> = [99, 111, 112, 121];
+      if (wordIs(next.source, current(next), copyWord)) {
+        const after = tokenAt(next.tokens, next.offset + 1);
+        const fromWord: Array<u8, 4> = [102, 114, 111, 109];
+        if (after.kind == 0 && !wordIs(next.source, after, fromWord)) {
+          if (!external) { return fail(next, current(next).span, 68); }
+          copyResult = true;
+          next.offset++;
+        }
+      }
       const annotation = parseTypeName(next, 0);
       if (annotation.parser.error != 0) { return annotation; }
       returnType = annotation.index + 1;
@@ -1836,7 +1848,7 @@ fn parseFunction(parser: Parser, start: Span, exported: boolean, external: boole
       }
       return finishStatement(next, start, {
         kind: "function", name: nameIndex, exported: exported, parameters: parameters.head,
-        returnType: returnType, body: 0, linkName: linkName, asynchronous: false, noGc: false,
+        returnType: returnType, body: 0, linkName: linkName, copyResult: copyResult, asynchronous: false, noGc: false,
         typeParameters: 0, templateStart: 0, templateLinks: 0,
       }, true);
     }
@@ -1845,7 +1857,7 @@ fn parseFunction(parser: Parser, start: Span, exported: boolean, external: boole
       if (opening.kind != 3) { return fail(next, opening.span, 16); }
       return finishStatement(next, start, {
         kind: "function", name: nameIndex, exported: exported, parameters: parameters.head,
-        returnType: returnType, body: 0, linkName: 0, asynchronous: asynchronous, noGc: noGc,
+        returnType: returnType, body: 0, linkName: 0, copyResult: false, asynchronous: asynchronous, noGc: noGc,
         typeParameters: typeParameters.head, templateStart: templateStart, templateLinks: templateLinks,
       }, false);
     }
@@ -1858,7 +1870,7 @@ fn parseFunction(parser: Parser, start: Span, exported: boolean, external: boole
       span: spanThrough(start, body.span),
       syntax: {
         kind: "function", name: nameIndex, exported: exported, parameters: parameters.head,
-        returnType: returnType, body: body.index + 1, linkName: 0, asynchronous: asynchronous, noGc: noGc,
+        returnType: returnType, body: body.index + 1, linkName: 0, copyResult: false, asynchronous: asynchronous, noGc: noGc,
         typeParameters: typeParameters.head, templateStart: templateStart, templateLinks: templateLinks,
       },
     });
@@ -2048,7 +2060,7 @@ fn parseMemberFunction(parser: Parser, start: Span, nameIndex: usize, signature:
     return appendNode(next, {
       span: spanThrough(start, end),
       syntax: { kind: "function", name: nameIndex, exported: false, parameters: parameters.head,
-        returnType: returnType, body: body, linkName: 0, asynchronous: false, noGc: false,
+        returnType: returnType, body: body, linkName: 0, copyResult: false, asynchronous: false, noGc: false,
         typeParameters: 0, templateStart: 0, templateLinks: 0 },
     });
   });
@@ -2453,6 +2465,7 @@ fn printNode(source: Bytes, node: Node, parser: Parser): void {
       std.print(",\"returnType\":"); printOptionalNode(syntax.returnType);
       std.print(",\"body\":"); printOptionalNode(syntax.body);
       std.print(",\"linkName\":"); printOptionalNode(syntax.linkName);
+      if (syntax.copyResult) { std.print(",\"copyResult\":true"); }
       // Members start at their name, top-level functions at a declaration keyword.
       if (node.span.start == name.start) { std.print(",\"receiver\":1"); }
     } else if (syntax.kind == "nullable_type") {
@@ -2631,6 +2644,7 @@ fn parseErrorMessage(code: i32): string {
   if (code == 65) { return "expected ':' between conditional branches"; }
   if (code == 66) { return "expected an expression after ':'"; }
   if (code == 67) { return "compound assignment is only allowed as a statement or a for loop update"; }
+  if (code == 68) { return "copy is only allowed on declare fn string results"; }
   return "unknown parser error";
 }
 

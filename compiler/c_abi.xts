@@ -629,8 +629,10 @@ export fn signatureStatus(types: TypeContext, module: usize, node: usize): i32 {
     if (syntax.asynchronous) { return 7; }
     let status: i32 = 0;
     if (syntax.returnType != 0) {
-      status = mergeTypeStatus(status,
-        typeStatus(types, annotation(types, module, syntax.returnType - 1), false));
+      const result = annotation(types, module, syntax.returnType - 1);
+      if (syntax.copyResult) {
+        if (syntax.body != 0 || result != 4) { return 1; }
+      } else { status = typeStatus(types, result, false); }
     }
     let parameter = syntax.parameters;
     while (parameter != 0) {
@@ -978,6 +980,9 @@ fn printPrototypes(types: TypeContext, declaration: boolean, imports: boolean,
         if (syntax.returnType != 0) { returns = annotation(types, module, syntax.returnType - 1); }
         if (declaration) { std.print("export declare fn "); printIdentifier(tokenName(file, syntax.name), false); }
         else {
+          if (imports && syntax.copyResult) {
+            std.print("// Host owns the result. Keep it readable through the immediate XTS copy. XTS never frees it.\n");
+          }
           if (imports) { std.print("XTSC_IMPORT_API "); }
           printHeaderType(types, returns, state);
           std.print(" ");

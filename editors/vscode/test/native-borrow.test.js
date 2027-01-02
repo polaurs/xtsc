@@ -28,6 +28,12 @@ test("borrow is a parameter modifier and remains a valid identifier", () => {
   assert.deepEqual("borrow text: string".match(new RegExp(config.wordPattern, "g")), ["borrow", "text", "string"]);
 });
 
+test("copy highlights the result contract and leaves identifiers alone", () => {
+  const match = new RegExp(grammar.repository["copy-result"].match, "g");
+  assert.deepEqual("declare fn copy(copy: string): copy string;".match(match), ["copy"]);
+  assert.equal("const copy = api.copy();".match(match), null);
+});
+
 test("both compiler stages can use the native reader snippet", {
   skip: !bundle || !fs.existsSync(path.resolve(bundle, "sources/examples/native-borrow/reader.c")),
 }, () => {

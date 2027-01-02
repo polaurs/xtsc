@@ -4,6 +4,12 @@ This extension provides syntax highlighting, namespace member completion,
 function, type and constant definition navigation, snippets, compiler diagnostics, lint warnings,
 inferred-type inlay hints, document formatting, and build and run commands for XTS.
 
+With Windows v121 and extension 0.1.97, [native-return](../../examples/native-return/main.xts)
+shows a `copy string` result. Member completion preserves the contract and inferred
+values have type `string`. To link the example host, run
+`xtsc run examples/native-return/main.xts --release --link examples/native-return/host.c`
+from the repository root.
+
 With Windows v120 and extension 0.1.96, open [readonly-pointer.xts](../../examples/readonly-pointer.xts).
 A `ReadonlyPtr<u8>` can observe changes made through the original `Ptr<u8>`.
 Use **XTS: Run Current File** to see the alpha value change from 128 to 255. Replacing

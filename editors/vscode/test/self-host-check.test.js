@@ -92,6 +92,11 @@ fn main(): i32 {
       assert.deepEqual(bad.diagnostics[0].start, { line: 1, character: 0 });
       check("native.xts", prefix + 'declare fn f(): i32 from "bad-name";\r\n', 1, "invalid_c_extern_symbol");
       check("native.xts", prefix + "declare fn read(out: Ptr<string>): void;\r\n", 0);
+      if (fs.existsSync(path.resolve(bundle, "sources/examples/native-return/host.c"))) {
+        check("native.xts", prefix + "declare fn read(): copy string;\r\n", 0);
+        check("native.xts", prefix + "declare fn read(): copy i32;\r\n", 1, "invalid_native_copy");
+        assert.match(bad.diagnostics[0].message, /copy string/);
+      }
     }
 
     if (fs.existsSync(path.resolve(bundle, "sources/examples/collection-order.xts"))) {

@@ -207,6 +207,7 @@ fn printSignature(file: ParsedSource, node: usize, lifted: boolean, promise: boo
     printParameters(file, syntax.parameters, lifted);
     std.print("): ");
     if (promise || syntax.asynchronous) { std.print("Promise<"); }
+    if (syntax.copyResult) { std.print("copy "); }
     if (syntax.returnType == 0) { std.print("void"); }
     else { printType(file, syntax.returnType - 1); }
     if (promise || syntax.asynchronous) { std.print(">"); }

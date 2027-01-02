@@ -196,6 +196,11 @@ fn markSyntaxEdges(file: ParsedSource, edges: Ptr<u8>): void {
         ptrWrite(ptrOffset(edges, tokenAtOrAfter(tokens, node.span.start)), 3);
         continue;
       }
+      if (syntax.kind == "function" && syntax.copyResult) {
+        const result = nodeAt(file, syntax.returnType - 1);
+        ptrWrite(ptrOffset(edges, tokenAtOrAfter(tokens, result.span.start) - 1), 3);
+        continue;
+      }
       if (syntax.kind == "parameter" && syntax.borrowed) {
         ptrWrite(ptrOffset(edges, syntax.name - 1), 3);
         continue;
