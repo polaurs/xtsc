@@ -84,6 +84,101 @@ async function graphicsProfile(root, result) {
   }
 }
 
+async function readonlyPointer(root, result) {
+  const file = path.join(root, "pixels.xts");
+  const write = "    ptrWrite(alpha, 255);";
+  fs.writeFileSync(file, [
+    "fn read(p: ReadonlyPtr<u8>): void {",
+    "  unsafe(() => {",
+    "    const alpha = ptrOffset(p, 3);",
+    write,
+    "  });",
+    "}", "",
+  ].join("\n"));
+  const doc = await vscode.workspace.openTextDocument(file);
+  const editor = await vscode.window.showTextDocument(doc);
+  await vscode.commands.executeCommand("staticTs.checkFile");
+  const issues = () => vscode.languages.getDiagnostics(doc.uri)
+    .filter(d => d.severity === vscode.DiagnosticSeverity.Error);
+  assert.equal(issues().length, 1);
+  const [issue] = issues();
+  assert.equal(issue.code, "readonly_pointer_write");
+  assert.equal(issue.range.start.line, 3);
+  assert.equal(doc.getText(issue.range), "alpha");
+  assert.ok(await editor.edit(edit => edit.replace(doc.lineAt(3).range, "    std.println(ptrRead(alpha));")));
+  assert.ok(await doc.save());
+  assert.equal(await hintAfterSave(doc, 2), ": ReadonlyPtr<u8>");
+  assert.equal(issues().length, 0);
+  result.readonlyPointer = "write rejected on alpha, read accepted, offset retains ReadonlyPtr<u8>";
+}
+
+async function nativeConflict(root, result) {
+  const first = path.join(root, "first-native.xts");
+  const other = path.join(root, "other-native.xts");
+  const entry = path.join(root, "native-consumer.xts");
+  fs.writeFileSync(first, '// original\nexport declare fn one(x: i32): i32 from "app_value";\n');
+  const signature = 'export declare fn two(x: u32): i32 from "app_value";';
+  fs.writeFileSync(other, signature + "\n");
+  fs.writeFileSync(entry, 'import { one } from "./first-native";\nimport { two } from "./other-native";\nfn main(): void {}\n');
+  const doc = await vscode.workspace.openTextDocument(entry);
+  await vscode.window.showTextDocument(doc);
+  await vscode.commands.executeCommand("staticTs.checkFile");
+  const issues = () => vscode.languages.getDiagnostics(vscode.Uri.file(other))
+    .filter(d => d.code === "conflicting_c_extern");
+  const [issue] = issues();
+  assert.equal(issues().length, 1);
+  assert.equal(issue.range.start.character, signature.indexOf('"app_value"'));
+  const [related] = issue.relatedInformation;
+  assert.equal(related.location.uri.fsPath, first);
+  assert.equal(related.location.range.start.line, 1);
+  assert.match(related.message, /\bapp_value\b/);
+  fs.writeFileSync(other, signature.replace("u32", "i32") + "\n");
+  await vscode.commands.executeCommand("staticTs.checkFile");
+  assert.equal(issues().length, 0);
+  result.nativeConflict = "second link name, first declaration and repair";
+}
+
+async function layoutExpressions(root, result) {
+  const config = path.join(root, "expression-config.xts");
+  const file = path.join(root, "expression-view.xts");
+  fs.writeFileSync(config, 'export const Title = `hello\nworld`;\nexport const Mask: u8 = 0x40;\n');
+  const source = [
+    'import * as cfg from "./expression-config";',
+    "fn main():void {",
+    " let flags:u8=0b01;",
+    " flags|=cfg.Mask;",
+    ' const label=flags>0?cfg.Title:"";',
+    " std.println(label);",
+    "}",
+  ];
+  fs.writeFileSync(file, source.join("\n") + "\n");
+  const doc = await vscode.workspace.openTextDocument(file);
+  const editor = await vscode.window.showTextDocument(doc);
+  await vscode.commands.executeCommand("staticTs.checkFile");
+  assert.equal(await hintAfterSave(doc, 4), ": string");
+  const pos = new vscode.Position(4, source[4].indexOf("Title") + 1);
+  const [target] = await vscode.commands.executeCommand("vscode.executeDefinitionProvider", doc.uri, pos);
+  assert.equal((target.targetUri || target.uri).fsPath, config);
+  await vscode.commands.executeCommand("editor.action.formatDocument");
+  assert.match(doc.getText(), /flags \|= cfg\.Mask;/);
+  assert.match(doc.getText(), /flags > 0 \? cfg\.Title : "";/);
+  assert.ok(await doc.save());
+  const column = doc.lineAt(2).text.indexOf("0b01") + 3;
+  for (const digit of ["2", "1"]) {
+    assert.ok(await editor.edit(edit => edit.replace(new vscode.Range(2, column, 2, column + 1), digit)));
+    assert.ok(await doc.save());
+    await vscode.commands.executeCommand("staticTs.checkFile");
+    await vscode.commands.executeCommand("staticTs.lintFile");
+    const errors = vscode.languages.getDiagnostics(doc.uri).filter(d => d.severity === vscode.DiagnosticSeverity.Error);
+    assert.equal(errors.length, digit === "2" ? 1 : 0);
+    if (errors.length) {
+      assert.equal(errors[0].code, "lex_error");
+      assert.ok(errors[0].range.start.isEqual(new vscode.Position(2, column)));
+    }
+  }
+  result.expressions = "multiline constant definition, conditional hint, operator spacing and radix error recovery";
+}
+
 async function valueSwitch(root, result) {
   const keys = path.join(root, "switch-keys.xts");
   const file = path.join(root, "switch-cases.xts");
@@ -753,6 +848,15 @@ exports.run = async function () {
     }
     if (sources && fs.existsSync(path.join(sources, "examples/value-switch.xts"))) {
       await valueSwitch(root, result);
+    }
+    if (sources && fs.existsSync(path.join(sources, "examples/expressions.xts"))) {
+      await layoutExpressions(root, result);
+    }
+    if (sources && fs.readFileSync(path.join(sources, "compiler/driver.xts"), "utf8").includes("--emit=import-header")) {
+      await nativeConflict(root, result);
+    }
+    if (sources && fs.existsSync(path.join(sources, "examples/readonly-pointer.xts"))) {
+      await readonlyPointer(root, result);
     }
   } catch (error) {
     result.error = error.stack || String(error);

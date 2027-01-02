@@ -811,6 +811,17 @@ async function provideDefinition(document, position, token) {
   }
 }
 
+// The parser reports the same error through check and lint. Check has a
+// more specific code and may highlight a wider range. Keep that version
+// regardless of which request finishes first, without hiding lint warnings.
+function uniqueLint(lint, checks) {
+  if (!checks?.length) return lint;
+  return lint.filter(issue => issue.code !== "parse" || !checks.some(check =>
+    (check.code === "lex_error" || check.code === "parse_error") &&
+    check.severity === issue.severity && check.message === issue.message &&
+    check.range.start.isEqual(issue.range.start)));
+}
+
 function applyDiagnostics(
   diagnostics,
   workspaceFolder,
@@ -843,14 +854,18 @@ function applyDiagnostics(
     );
     vsDiagnostic.source = "xtsc";
     vsDiagnostic.code = diagnostic.code;
-    if (diagnostic.callChain?.length) {
-      vsDiagnostic.relatedInformation = diagnostic.callChain.map((step, index) => {
+    if (diagnostic.callChain?.length || diagnostic.previous) {
+      const related = (step, message) => {
         const uri = vscode.Uri.file(resolveCheckPath(step.path, workspaceFolder));
         const range = new vscode.Range(step.start.line, step.start.character, step.end.line, step.end.character);
-        return new vscode.DiagnosticRelatedInformation(
-          new vscode.Location(uri, range), `Call ${index + 1} from main`,
-        );
-      });
+        return new vscode.DiagnosticRelatedInformation(new vscode.Location(uri, range), message);
+      };
+      vsDiagnostic.relatedInformation = (diagnostic.callChain || []).map((step, index) =>
+        related(step, `Call ${index + 1} from main`));
+      if (diagnostic.previous) {
+        vsDiagnostic.relatedInformation.push(related(diagnostic.previous,
+          `First declaration of native symbol ${diagnostic.symbol}`));
+      }
     }
 
     const uriKey = uri.toString();
@@ -863,7 +878,17 @@ function applyDiagnostics(
   }
 
   for (const group of diagnosticsByUri.values()) {
-    collection.set(group.uri, group.diagnostics);
+    const { uri, diagnostics } = group;
+    if (collection === lintDiagnosticCollection) {
+      collection.set(uri, uniqueLint(diagnostics, diagnosticCollection.get(uri)));
+    } else {
+      const lint = lintDiagnosticCollection.get(uri);
+      if (lint?.length) {
+        const remaining = uniqueLint(lint, diagnostics);
+        if (remaining.length !== lint.length) lintDiagnosticCollection.set(uri, remaining);
+      }
+      collection.set(uri, diagnostics);
+    }
   }
 
   return new Set(

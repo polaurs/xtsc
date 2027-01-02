@@ -19,6 +19,10 @@ class Position {
     this.line = line;
     this.character = character;
   }
+
+  isEqual(other) {
+    return this.line === other.line && this.character === other.character;
+  }
 }
 
 class Range {
@@ -74,6 +78,10 @@ class DiagnosticCollection {
   constructor(name) {
     this.name = name;
     this.entries = new Map();
+  }
+
+  get(uri) {
+    return this.entries.get(uri.toString())?.diagnostics;
   }
 
   set(uri, diagnostics) {
@@ -227,6 +235,15 @@ if (mode === "definition") {
     process.stdout.write(JSON.stringify(diagnostic(message, "warning", "probe/stale")));
     process.exitCode = 1;
   }, 100);
+} else if (mode === "duplicate-parse") {
+  const lint = args.includes("lint");
+  const out = diagnostic("expected a binary digit", "error", lint ? "parse" : "lex_error");
+  if (lint) {
+    out.diagnostics[0].endColumn = 1;
+    out.diagnostics.push(diagnostic("other warning").diagnostics[0]);
+  }
+  process.stdout.write(JSON.stringify(out));
+  process.exitCode = 1;
 } else if (mode === "lint-invalid") {
   process.stdout.write("not-json\\n");
   process.stderr.write("bad lint output\\n");
@@ -290,6 +307,7 @@ if (mode === "definition") {
       formatSlow: compiler("format-slow"),
       lintSlow: compiler("lint-slow"),
       lintInvalid: compiler("lint-invalid"),
+      duplicateParse: compiler("duplicate-parse"),
       checkSlow: compiler("check-slow"),
       checkSuccess: compiler("check-success"),
       server: compiler("server"),
@@ -549,6 +567,24 @@ if (mode === "definition") {
     assert.ok(diagnostics);
     assert.ok(lintDiagnostics);
 
+    settings.compilerPath = compilers.duplicateParse;
+    for (const first of ["lint", "check"]) {
+      const doc = new Document(path.join(root, first + "-first.xts"), "fn main() {\n 0b02;\n}\n", 1);
+      vscode.workspace.textDocuments = [doc];
+      for (const kind of [first, first === "lint" ? "check" : "lint"]) {
+        settings.checkOnSave = kind === "check";
+        settings.lintOnSave = kind === "lint";
+        saveListener(doc);
+        const target = settings.checkOnSave ? diagnostics : lintDiagnostics;
+        assert.ok(await waitFor(() => target.get(doc.uri)));
+        if (kind === first && first === "lint") {
+          assert.deepEqual(target.get(doc.uri).map(d => d.code), ["parse", "lint/probe"]);
+        }
+      }
+      assert.deepEqual(diagnostics.get(doc.uri).map(d => d.code), ["lex_error"]);
+      assert.deepEqual(lintDiagnostics.get(doc.uri).map(d => d.code), ["lint/probe"]);
+    }
+    settings.checkOnSave = false;
     settings.compilerPath = compilers.lintSlow;
     settings.lintOnSave = true;
     const staleLint = new Document(

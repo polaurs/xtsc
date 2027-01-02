@@ -23,6 +23,17 @@ test("native function declarations and snippets use fn", () => {
   assert.match(snippets["XTS exported extern declaration"].body[0], /^export declare fn /);
 });
 
+test("radix literals and compound writes match whole tokens", () => {
+  const grammar = readJson("syntaxes/static-ts.tmLanguage.json").repository;
+  const numbers = new RegExp(grammar.numbers.match, "g");
+  assert.deepEqual("0xFF_80 0Xfd 0b0_1 0B11 0b2 0x_F 0xF_ 0b1__1 0o7".match(numbers),
+    ["0xFF_80", "0Xfd", "0b0_1", "0B11"]);
+  const operators = new RegExp(grammar.operators.match, "g");
+  const writes = ["+=", "-=", "*=", "/=", "%=", "&=", "|=", "^=", "<<=", ">>="];
+  assert.deepEqual(writes.join(" ").match(operators), writes);
+  assert.deepEqual("fn f(x?: i32) { return x != null ? x : 0; }".match(operators), ["!=", "?"]);
+});
+
 test("the grammar highlights interface declarations and the keyword", () => {
   const grammar = readJson("syntaxes/static-ts.tmLanguage.json");
   const declaration = grammar.repository["record-declaration"];

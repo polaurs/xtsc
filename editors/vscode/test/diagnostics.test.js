@@ -24,6 +24,27 @@ const {
 const workspaceFolder = path.resolve("/tmp/static-ts-workspace");
 const documentPath = path.join(workspaceFolder, "main.xts");
 
+test("native conflicts carry a checked, zero-based location for the first declaration", () => {
+  const issue = {
+    code: "conflicting_c_extern", message: "conflicting prototypes", path: "other.xts",
+    line: 3, column: 20, endLine: 3, endColumn: 25,
+  };
+  const previous = { path: "original.xts", line: 2, column: 4, endLine: 2, endColumn: 30 };
+  const parse = details => parseCheckOutput(JSON.stringify({
+    version: 1, success: false, hints: [], diagnostics: [{ ...issue, ...details }],
+  })).diagnostics[0];
+  assert.equal(parse({}).previous, undefined);
+  const parsed = parse({ previous, symbol: "native_get" });
+  assert.equal(parsed.symbol, "native_get");
+  assert.deepEqual(parsed.previous, {
+    path: "original.xts", start: { line: 1, character: 3 }, end: { line: 1, character: 29 },
+  });
+  for (const invalid of [null, { ...previous, path: "" }, { ...previous, endColumn: 2 }]) {
+    assert.throws(() => parse({ previous: invalid, symbol: "native_get" }), CheckJsonError);
+  }
+  assert.throws(() => parse({ previous }), CheckJsonError);
+});
+
 test("parses check JSON and converts positions to zero-based values", () => {
   const parsed = parseCheckOutput(
     JSON.stringify({

@@ -1687,6 +1687,14 @@ test('CLI convert and failed conversion protect sources and avoid partial output
   assert.equal(fs.readFileSync(path.join(directory, 'main.ts'), 'utf8'), 'console.log(42);');
 });
 
+test('native import headers keep a separate suffix and pass link-name selection through', () => {
+  const flags = ['--emit=import-header', '--import-prefix', 'app_'];
+  const parsed = parseArguments(['build', 'main.ts', ...flags]);
+  assert.equal(parsed.suffix, '.imports.h');
+  assert.deepEqual(parsed.nativeArgs, flags);
+  assert.throws(() => parseArguments(['build', 'main.ts', '--import-prefix']), /requires a value/);
+});
+
 test('project CLI parses directory/file options and selects a single implementation entry', t => {
   assert.deepEqual(parseArguments(['run', '-p', 'project', '--', 'argument']), {
     command: 'run', project: 'project', runtimeArgs: ['argument'], nativeArgs: [], suffix: '', check: false, json: false,

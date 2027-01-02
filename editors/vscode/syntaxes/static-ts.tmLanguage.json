@@ -250,7 +250,7 @@
     },
     "types": {
       "name": "support.type.primitive.static-ts",
-      "match": "\\b(?:boolean|number|f32|string|u8|u32|i32|usize|Ptr|Slice|MutSlice|Array|void|v_object|v_value)\\b"
+      "match": "\\b(?:boolean|number|f32|string|u8|u32|i32|usize|Ptr|ReadonlyPtr|Slice|MutSlice|Array|void|v_object|v_value)\\b"
     },
     "exported-constant": {
       "match": "\\b(export)\\s+(const)\\s+([A-Za-z_$][A-Za-z0-9_$]*)(?=\\s*[:=])",
@@ -330,11 +330,11 @@
     },
     "numbers": {
       "name": "constant.numeric.static-ts",
-      "match": "(?<!\\w)(?:0[xX][0-9A-Fa-f_]+|0[bB][01_]+|0[oO][0-7_]+|(?:\\d[\\d_]*\\.?[\\d_]*|\\.\\d[\\d_]*)(?:[eE][+-]?[\\d_]+)?)(?!\\w)"
+      "match": "(?<!\\w)(?:0[xX][0-9A-Fa-f](?:_?[0-9A-Fa-f])*|0[bB][01](?:_?[01])*|(?:\\d[\\d_]*\\.?[\\d_]*|\\.\\d[\\d_]*)(?:[eE][+-]?[\\d_]+)?)(?!\\w)"
     },
     "operators": {
       "name": "keyword.operator.static-ts",
-      "match": "===|!==|==|!=|<=|>=|<<|>>|&&|\\|\\||\\+\\+|--|[=+\\-*/%!<>|&^~]"
+      "match": "<<=|>>=|[+\\-*/%&|^]=|===|!==|==|!=|<=|>=|<<|>>|&&|\\|\\||\\+\\+|--|\\?(?!\\s*:)|[=+\\-*/%!<>|&^~]"
     },
     "punctuation": {
       "name": "punctuation.separator.static-ts",

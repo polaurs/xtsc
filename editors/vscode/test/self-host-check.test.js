@@ -16,6 +16,13 @@ test("the unparenthesized if snippet uses a braced body", () => {
   assert.deepEqual(snippets["XTS if block"].body, ["if ${1:condition} {", "\t$0", "}"]);
 });
 
+test("pointer qualifiers are highlighted as whole built-in type names", () => {
+  const { types } = require("../syntaxes/static-ts.tmLanguage.json").repository;
+  const type = new RegExp(types.match, "g");
+  assert.deepEqual("ReadonlyPtr<Ptr<u8>> ReadonlyPtr<void> MyPtr ReadonlyPtrView".match(type),
+    ["ReadonlyPtr", "Ptr", "u8", "ReadonlyPtr", "void"]);
+});
+
 test("the editor parser consumes both self-hosted stages' check output", { skip: !bundle }, () => {
   const compilers = ["stage2", "stage3"].map((stage) => path.resolve(bundle, stage, "xtsc"));
   const directory = fs.realpathSync.native(fs.mkdtempSync(path.join(os.tmpdir(), "xts-editor-check-")));
@@ -64,6 +71,17 @@ fn main(): i32 {
     assert.deepEqual(failed.diagnostics[0].start, { line: 2, character: 9 });
     assert.deepEqual(failed.diagnostics[0].end, { line: 5, character: 3 });
     assert.equal(failed.diagnostics[0].path, path.join(directory, "多行.xts"));
+
+    if (fs.existsSync(path.resolve(bundle, "sources/examples/expressions.xts"))) {
+      const program = "const label = `line\nnext`;\nfn main(): void {\n" +
+        "  let flags: u8 = 0x40; flags |= 0b01;\n" +
+        "  const value = flags > 0 ? flags : 0;\n}\n";
+      const result = check("expressions.xts", program, 0);
+      assert.ok(result.hints.some((hint) => hint.label === ": u8" && hint.position.line === 4));
+      const invalid = check("expressions.xts", program.replace("0b01", "0b02"), 1, "lex_error");
+      assert.deepEqual(invalid.diagnostics[0].start, { line: 3, character: program.split("\n")[3].indexOf("0b01") + 3 });
+      check("expressions.xts", program.replace("flags : 0", "flags : label"), 1, "type_mismatch");
+    }
 
     if (fs.existsSync(path.resolve(bundle, "sources/examples/string-equality.xts"))) {
       const equals = check("equal.xts", 'fn main(): void {\n  const equal = "甲😀" === "甲😀";\n}\n', 0);
@@ -132,6 +150,15 @@ fn main(): i32 {
       check("callable-argument.xts", callable +
         'fn main(): i32 { const fns: Callbacks = { invoke: (value) => value }; return fns.invoke("x"); }\n',
         1, "argument_type");
+    }
+    if (fs.existsSync(path.resolve(bundle, "sources/examples/readonly-pointer.xts"))) {
+      const view = "fn view(p: ReadonlyPtr<u8>): void { unsafe(() => { const next = ptrOffset(p, 1); ";
+      const inferred = check("view.xts", view + "}); }", 0);
+      assert.deepEqual(inferred.hints.map(h => h.label), [": ReadonlyPtr<u8>"]);
+      check("write.xts", view + "ptrWrite(next, 0); }); }", 1, "readonly_pointer_write");
+      check("cast.xts", view + "const w = next as Ptr<u8>; }); }", 1, "readonly_pointer_cast");
+      check("opaque.xts", "fn f(p: ReadonlyPtr<void>): void { unsafe(() => { ptrRead(p); }); }",
+        1, "opaque_pointer_access");
     }
     check("invalid-string.xts", 'fn main() { const value = "', 1, "lex_error");
     check("invalid-utf8.xts", Buffer.from([0xff]), 2, "source_read");

@@ -4,6 +4,32 @@ This extension provides syntax highlighting, namespace member completion,
 function, type and constant definition navigation, snippets, compiler diagnostics, lint warnings,
 inferred-type inlay hints, document formatting, and build and run commands for XTS.
 
+With Windows v120 and extension 0.1.96, open [readonly-pointer.xts](../../examples/readonly-pointer.xts).
+A `ReadonlyPtr<u8>` can observe changes made through the original `Ptr<u8>`.
+Use **XTS: Run Current File** to see the alpha value change from 128 to 255. Replacing
+`ptrOffset(pixel, 3)` in the write with `ptrOffset(view, 3)` gives a
+`readonly_pointer_write` diagnostic. Offset inlay hints retain the qualifier.
+
+With Windows v119, open [mutable-text.xts](../../examples/mutable-text.xts)
+and run **XTS: Explain Allocations**. Both joins show `string-join -> local`.
+The `conditional` label describes the slot's overflow behavior. Run
+**XTS: Check No Alloc** to verify that the example fits inline, then
+`xtsc run examples/mutable-text.xts --release --metrics` from the project
+root to check the actual heap counters.
+
+With Windows v118 and extension 0.1.95, conflicting native declarations
+highlight the second link name. Open the related location in Problems to
+inspect the first declaration, including when it is in another module.
+See the [native import header rules](../../docs/spec.md#原生导入头文件).
+
+With Windows v117 and extension 0.1.94, hexadecimal and binary integers such
+as `0xFF_80` and `0b10_01` are highlighted along with compound assignments
+and conditional expressions. Format Document keeps `n?: i32` distinct from
+`n == null ? 0 : n`. Module constants can contain multiline template text
+without interpolation. A syntax error reported by both check and lint
+appears once in Problems, with the compiler's specific error code.
+Try [expressions.xts](../../examples/expressions.xts).
+
 With v115, type `declare-borrow` to declare a native reader such as
 `declare fn readLen(borrow text: string): usize from "read_len";`. Use this
 only when the native code reads the text synchronously and keeps no alias.

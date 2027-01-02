@@ -15,11 +15,11 @@ Conversion uses TypeScript 6.0.3 and the nearest tsconfig.json. Output directori
 Run executes the file's top-level statements. Call main() explicitly in TypeScript if needed.
 `;
 
-const pathOptions = new Set(['--cc', '--std', '--runtime-dir', '--link', '--cache-dir']);
+const pathOptions = new Set(['--cc', '--std', '--runtime-dir', '--link', '--cache-dir', '--import-prefix']);
 const buildFlags = new Set(['-O0', '-O2', '--check', '--json', '--no-cache', '--verbose', '--incremental']);
 const artifactSuffix = new Map([
   ['--emit=exe', ''], ['--emit=c', '.c'], ['--emit=obj', '.o'], ['-c', '.o'],
-  ['--emit=dylib', '.dylib'], ['--emit=header', '.h'], ['--emit=decl', '.d.xts'],
+  ['--emit=dylib', '.dylib'], ['--emit=header', '.h'], ['--emit=import-header', '.imports.h'], ['--emit=decl', '.d.xts'],
 ]);
 
 function parseArguments(args) {
