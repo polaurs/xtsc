@@ -2,9 +2,193 @@
 
 2027-01-01 · Windows x64 · 初测 XMediaBar 0.1.7-dev · 复测 0.1.10-dev · XFrame 0.2.0-dev
 
-**Windows v116 进度**　原生签名检查、字符串比较、模块常量、记录表、原生字符串参数借用以及整数和字符串 `switch` 已交付。68 项用例中，44 项运行通过，7 项生成 C，17 项在检查阶段被拒绝，0 项在构建阶段失败。下一轮的表达式工作见[路线图](../../roadmap.md)。
+**Windows v116 进度**　原生签名检查、字符串比较、模块常量、记录表、原生字符串参数借用以及整数和字符串 `switch` 已交付。68 项用例中，44 项运行通过，7 项生成 C，17 项在检查阶段被拒绝，0 项在构建阶段失败。后续进度见[路线图](../../roadmap.md)。
 
 [v116 验收记录](../../../bootstrap/results/2027-01-01-windows-x64-v116.json)包含 31 个场景输入和 954 组动作输入的分派对照。下文保留早期观察和原始验收条件，最新语言边界以[规范](../../spec.md)为准。
+
+### v120 开发观察
+
+2027-01-02，Windows x64。[指针规范](../../spec.md#只读原生指针) · [回归脚本](../../../bootstrap/verify_readonly_pointer.py) · [验收数据](../../../bootstrap/results/2027-01-02-windows-x64-v120.json)
+
+**语言缺口。** XMediaBar 的图片与背景由宿主持有。v119 只能把返回值声明为 `Ptr<u8>`，导致生成的头文件与 C++ 实现的 `const uint8_t *` 冲突。截图还要求 `const void *`。v120 可以用原始类型接入这三处接口，C++ 实现无需去掉 `const`。
+
+```ts
+declare fn nativePicture(w: Ptr<u32>, h: Ptr<u32>, serial: Ptr<usize>): ReadonlyPtr<u8> from "xmb_picture";
+declare fn nativeBackground(w: Ptr<u32>, h: Ptr<u32>, serial: Ptr<usize>): ReadonlyPtr<u8> from "xmb_background";
+declare fn nativeCapture(view: i32, pixels: ReadonlyPtr<void>, w: u32, h: u32): boolean from "xmb_capture";
+```
+
+**实际声明错误。** XFrame 的 `same_frame` 已按 `const uint8_t *` 读取像素，测试中的 `sameFrame` 仍把第二个参数写成 `Ptr<u8>`。给 `frameBgra` 补上正确的只读返回类型后，编译器在 `tests/layers.xts` 的调用处报告 `argument_type`，指出期望 `Ptr<u8>`、实际 `ReadonlyPtr<u8>`。将测试声明与 C 对齐即可通过。矩阵上传、绘制、批量绘制也只读输入。着色器错误缓冲区由宿主填写，继续用可写指针。
+
+**最小用例。** [可运行示例](../../../examples/readonly-pointer.xts)通过原指针更新 alpha，再通过只读视图读回。把写操作中的 `pixel` 换成 `view` 应触发 `readonly_pointer_write`。显式改成 `view as Ptr<u8>` 应触发 `readonly_pointer_cast`。两者在 `unsafe` 内也会拒绝。只读视图仍依赖原持有者保证寿命和长度。
+
+```powershell
+node docs/reviews/xmediabar-language/check.mjs dist/xtsc-windows-x64-v119/stage2/xtsc.exe ffi-header ffi-check ffi-borrow pointer-control
+node docs/reviews/xmediabar-language/check.mjs dist/xtsc-windows-x64-v120/stage2/xtsc.exe ffi-header ffi-check ffi-borrow pointer-control readonly-pointer ffi-readonly
+```
+
+| 80 项独立用例 | 检查拒绝 | 检查通过后仅生成 C | 构建失败 | 实际运行通过 |
+| --- | ---: | ---: | ---: | ---: |
+| v119 | 16 | 7 | 0 | 57 |
+| v120 | 14 | 8 | 0 | 58 |
+
+两版都能运行 `pointer-control`。v120 新增 `readonly-pointer` 运行通过和 `ffi-readonly` 生成 C 通过。8 份原生头通过 C11、C++20 语法检查。独立专项另做了真实编译、双向调用和签名漂移反例。14 项拒绝包含两项只读保护、原生直接返回托管字符串及其他历史用例。检查结果不能直接当成功能缺陷数量。
+
+**性能与行为。** [专项](../../../bootstrap/verify_readonly_pointer.py)在 16,777,216 次像素读取中逐轮更新一个值，普通和只读参数得到相同校验和 `2089785552`。同一构建模式下的两份 EXE 逐字节相同，两种模式均为 0 B XTS 堆分配。这个结论限于该循环。
+
+**下游验证。** 使用 XMediaBar 0.1.15-beta 与 XFrame 0.2.1-dev 隔离副本。应用构建先生成 `xmb_` 前缀的 20 个函数声明并把头文件纳入桥接对象的缓存键。v119 原始源码、v120 原始源码和 v120 迁移源码均验证整程序与分模块构建。每种构建通过 342 步交互，29 个场景和 8 个歌词效果的 190 张 PNG 与基线逐文件一致。交互及渲染的 XTS 累计分配都是 0 B。验证使用隐藏窗口、模拟显示器和 WARP，未测硬件帧率或进程总内存收益。
+
+**实际生成的代码。** 更新下游构建脚本快照后，用全局 v120 在两份干净副本分别构建原始版本和应用补丁的版本。两份 `XMediaBar.exe` 都是 746,496 字节，`.text` 段的 359,846 字节完全一致。带分配指标的 EXE 也有相同的机器指令段。`frameBgra` 和 `uploadBgra` 的导出签名随只读限定改变，PE 的导出名、构建标识、校验和及符号表存在差异。该比较不包含 C++ 宿主 DLL。
+
+**待评审。** `xmb_text` 仍通过 `Ptr<string>` 写出 UTF-16 视图。只读指针无法证明缓冲区在下一次宿主调用或异步挂起后仍有效。直接返回托管 `string` 仍报 `unsupported_c_extern`。应先明确失效时刻、复制与释放责任，保留现有出参作为对照。
+
+### v119 开发观察
+
+2027-01-02 在 Windows x64 复测了 [v117 发现的可变字符串分配](#v117-开发观察)。应用可以直接写 `label += track`。当读取不会保留旧值时，编译器可为这个局部变量复用一个槽。[可运行示例](../../../examples/mutable-text.xts) · [规则和边界](../../spec.md#可变局部字符串) · [验收数据](../../../bootstrap/results/2027-01-02-windows-x64-v119.json)
+
+从 xtsc 根目录分别运行两版。旧版只要求内容正确，候选版还要求四组短文本更新均报告局部拼接、累计分配和退出存活量为 0 B。
+
+```powershell
+node docs/reviews/xmediabar-language/check.mjs dist/xtsc-windows-x64-v118/stage2/xtsc.exe ffi-header ffi-check ffi-borrow mutable-alias
+node docs/reviews/xmediabar-language/check.mjs (Get-Command xtsc).Source ffi-header ffi-check ffi-borrow mutable-text mutable-alias
+```
+
+两版均检查了 75 项。[新增两项](cases.mjs)分别验证同一个右侧两次读取旧值，以及赋值前保存的别名仍保留旧内容。56 项构建并运行成功，7 项原生声明生成 C 并通过 C11 和 C++20 头文件验证，12 项在检查阶段拒绝，构建阶段失败 0 项。直接从原生函数返回托管 `string` 仍在检查阶段拒绝。
+
+下表是独立循环在 `--metrics` 下的 XTS 累计堆分配。各组都检查生成 C、构建及运行结果。1 万次的长度总和为 48,890，100 万次为 6,888,890。
+
+| 写法 | 次数 | v118 | v119 |
+| --- | ---: | ---: | ---: |
+| 不可变局部，传给只读长度的 XTS 函数 | 10,000 | 0 B | 0 B |
+| `let s = "a"; s = s + i;` | 10,000 | 97,780 B | 0 B |
+| `let s = "a"; s += i;` | 10,000 | 97,780 B | 0 B |
+| 上述两种可变写法各自运行 | 1,000,000 | 13,777,780 B | 0 B |
+| 同步原生 `borrow` 读取格式化文本 | 10,000 | 0 B | 0 B |
+| 未标注借用的原生函数读取格式化文本 | 1,000,000 | 13,777,780 B | 13,777,780 B |
+
+**寿命与边界。** [专项测试](../../../bootstrap/verify_mutable_text.py)核对了 64 和 65 个 UTF-16 码元、嵌入的零、重复读取、分支、循环与提前返回。连续替换 1,000 次 65 码元文本时，每次只保留当前的 130 B。重置为短文本后，旧块容量归零。再用固定种子生成 128 次混合写入，逐步核对 Python 独立算出的内容。未标注借用的原生函数可保存传入的旧值，在下一次写入后仍须读到原内容。
+
+**保留的限制。** 把下列每一行单独放进 `fn main(): i32 { … return 0; }`。五组都通过普通检查、生成 C、整程序和分模块构建及运行。严格检查要求证明所有可达分配都可避免。
+
+| 函数体片段 | v119 实测累计分配 | `--no-alloc` |
+| --- | ---: | --- |
+| `let s = "a"; s += 1;` | 0 B | 通过 |
+| `let s = "a"; s += 1; s += 2;` | 0 B | 拒绝 |
+| `let s = "a"; s += 1; const old = s; if (old != "a1") { return 1; } s += 2;` | 10 B | 拒绝 |
+| `let s = "a"; s += 1; const old = s; s += 2; if (old != "a1") { return 1; }` | 10 B | 拒绝 |
+| `let s = "a"; for (let i: i32 = 0; i < 65; i++) { s += "x"; }` | 262 B | 拒绝 |
+
+第二行可以继续推导追加后的长度。第三行里 `old` 已读完，但当前分析仍会让整个绑定使用托管存储。后续若放宽，第四行的 `old` 必须继续读到 `"a1"`。第五行跨过内联容量，长度 65 和 66 分别申请 130 和 132 B，退出时存活量为 0 B。循环外的初始长度无法保证每轮都足够短。另一个跨 `await` 保留文本的用例仍在检查阶段报 `unsupported_async_local`。
+
+**实际项目。** 同一份 XMediaBar 0.1.14-beta 和 XFrame 0.2.1-dev 在隔离副本中运行。两版生成的 C 有 5 个局部字符串改用了新存储方式，分模块 Release 程序从 667,136 增至 669,696 字节。两种构建各通过 299 步隐藏交互，163 张 PNG 跨版本、跨构建模式逐字节相同。两版的交互和渲染都已是 0 B XTS 堆分配。此处使用 WARP 软件适配器，计数不含 C++ 宿主和驱动。[独立计时及复现](../../../bootstrap/README.md#windows-v119)
+
+### v118 开发观察
+
+[原生导入头](../../spec.md#原生导入头文件)已经覆盖下文第 5 节的需求。仓库外的 XMediaBar 0.1.13-beta 和 0.1.14-beta 分别在隔离副本中接入，XFrame 均为 0.2.1-dev。可在应用根目录运行以下命令。
+
+```powershell
+xtsc src/host.xts --locked --release --emit=import-header --import-prefix xmb_ -o build/host.imports.h
+```
+
+不筛选时，生成的 45 个声明包括 20 个应用符号和 25 个 XFrame 符号。应用单独生成时有 10 个借用参数。两个版本的头文件完全一致。将生成头的内容摘要加入 `bridge.cpp` 的构建输入，避免只改 XTS 声明时错误复用原生对象。实测宿主更新只需要重编这一份 C++ 源文件。
+
+从 xtsc 根目录执行以下命令，可用[原始用例](cases.mjs)同时检查原生返回限制和已接受声明的 C11、C++20 头文件。使用便携包自带的 Clang，或设置 `XTSC_CC`。旧版基准可以省略 `ffi-header`。
+
+```powershell
+node docs/reviews/xmediabar-language/check.mjs (Get-Command xtsc).Source ffi-header ffi-check ffi-borrow
+```
+
+**Windows 字符串适配。** 宿主的旧 `Slice` 有转成 `std::wstring_view` 的辅助方法。C++ 中它和自动生成的 `xts_string` 是不同的类型。在 MSVC x64 上可用一个满足布局的宿主定义替换原来的类型，在使用前检查宽度、字段位置和对齐。以下写法仅适用于已验证的 Windows ABI。
+
+```cpp
+#include <cstddef>
+#include <cstdint>
+#include <string_view>
+#include <type_traits>
+
+#define XTSC_STRING_TYPE_DEFINED
+struct xts_string {
+    const wchar_t *data;
+    size_t len;
+    operator std::wstring_view() const {
+        return data ? std::wstring_view(data, len) : std::wstring_view{};
+    }
+};
+static_assert(sizeof(wchar_t) == 2 && alignof(wchar_t) == alignof(uint16_t));
+static_assert(sizeof(xts_string) == 16 && alignof(xts_string) == 8);
+static_assert(offsetof(xts_string, data) == 0 && offsetof(xts_string, len) == 8);
+static_assert(std::is_trivially_copyable_v<xts_string> && std::is_standard_layout_v<xts_string>);
+#define XTSC_IMPORT_NOEXCEPT
+#define XTSC_IMPORT_API __declspec(dllexport)
+#include "host.imports.h"
+#undef XTSC_IMPORT_API
+#undef XTSC_IMPORT_NOEXCEPT
+```
+
+宿主定义显式使用 `extern "C"` 和 `noexcept`。C++ 中省略 C 链接限定后，错误的参数列表有可能成为另一个重载。[跨语言回归](../../../bootstrap/verify_import_header.py)包含故意写错参数的反例、嵌套记录对齐、UTF-16 代理对和宿主回写视图。单一链接名对应多个别名时，任一调用方需要的借用限制都必须由宿主遵守。
+
+**v118 时的指针限制，已在 [v120](#v120-开发观察) 复验。** `xmb_picture` 和 `xmb_background` 供上传像素使用。C++ 宿主返回 `const uint8_t *`，XTS 的 `Ptr<u8>` 只能生成 `uint8_t *`。隔离副本在核对两个调用点只把像素送入 `uploadBgra` 后用显式限定转换做兼容试验，禁止写回，未改动应用仓库。`xmb_capture` 的首个指针参数也需从 `const void *` 对齐到 `uint8_t *`。同一问题会出现在直接声明系统的 `malloc`、`free` 时。当前做法是仅选择宿主前缀，系统函数沿用系统头。后续应区分只读指针与不透明指针，分别验收传参和返回、禁止写入与隐式去除只读限定，并且保留 ABI 和寿命检查。
+
+**验收结果。** 两个快照均通过了 MSVC 宿主构建和离线测试。每次 UI 演练包含 299 步、9 个窗口、2 个模拟显示器和两档 DPI。各自与原宿主对照，整程序和分模块截图分别为 162 张和 163 张，逐文件一致。XTS 堆累计分配均为 0 B，未计入 C++、Windows 或驱动的内存。[详细记录](../../../bootstrap/results/2027-01-01-windows-x64-v118.json)
+
+### v117 开发观察
+
+用同一份 [73 项测试](cases.mjs)复测。下列数字按到达的最后一个阶段统计。[验收记录](../../../bootstrap/results/2027-01-01-windows-x64-v117.json) · [语言规则](../../spec.md#复合赋值条件表达式和整数进制)
+
+| Windows x64 | 运行通过 | 仅生成 C | 检查拒绝 | 构建失败 |
+| --- | ---: | ---: | ---: | ---: |
+| v116.2-r1 | 46 | 7 | 20 | 0 |
+| v117 | 54 | 7 | 12 | 0 |
+
+新增的 8 项运行通过用例可单独指定为必过项。脚本仍会运行整套探针，并确认不明确所有权的 C 返回值被拒绝。
+
+```powershell
+node docs/reviews/xmediabar-language/check.mjs (Get-Command xtsc).Source add-assign or-assign compound-index assignment-index ternary ternary-lazy hex binary local-multiline const-multiline ffi-check ffi-borrow
+```
+
+- XMediaBar 0.1.13-beta 隔离副本的 12 个文件中，逐处把 12 个加法、11 个减法和 8 个按位或改成复合赋值。另将预留宽度、按钮宽度的选择改为三元表达式并使用两种进制的掩码。布局文件从 1,831 减到 1,756 字节。整程序和分模块各验证 1,048,576 组布局输入，8 个字段都相等。两次构建均通过 299 步隐藏窗口交互，两套编译模式和迁移前基线的 162 张图片均逐文件一致。
+- XFrame 0.2.1-dev 隔离副本把着色器从返回多行文本的函数改成导出常量，调用处直接读取 `backend.TexturedSource`。核对原文后使用 WARP 跑过资源与批次测试。两个下游项目的实际源码均保留。
+- 格式化器和解析器要区分 `Box<Box<i32>>=...` 与 `flags >>= 1`，也要区分 `x?: i32` 与 `x == null ? 0 : x`。非插值反引号文本现在与引号字符串一样使用静态存储。测试临时文本在 64 和 65 个 UTF-16 码元之间的分配边界时，必须构造动态值。此前记录返回测试把无插值模板当成动态值，现已加入一个运行时数字。
+
+**后续关注可变字符串写入。** 下列实验每轮重新创建局部变量，将 0 到 9,999 的十进制文本逐个拼接后读取长度，合计都为 48,890。可在脚本输出目录查看对应的源文件、生成的 C 与 `results.json`。
+
+| 实验 | 写法 | v117 累计分配 |
+| --- | --- | ---: |
+| `format-choice` | 两个分支分别拼接一个后缀，再交给已证明只读的函数 | 0 B |
+| `format-reassign` | `let s = "a"; s = s + i;` | 97,780 B |
+| `format-append` | `let s = "a"; s += i;` | 97,780 B |
+
+普通重赋值在 v116.2-r1 的累计分配也是 97,780 B。当时可变字符串的拼接结果仍进入入口分配区。[v119 复测](#v119-开发观察)已覆盖旧值别名、循环、提前退出、闭包捕获及跨模块调用。未标注借用的 FFI 字符串参数和原生返回值继续按现有寿命规则处理。
+
+### v116.1 语言增强候选
+
+在原来的 68 项之后补了 5 项，v116.1 共 46 项运行通过、7 项生成 C、20 项在检查阶段被拒绝。原生接口的用例只检查签名和 C 生成，不能证明运行时的字符串寿命。
+
+| 工作项 | 复现用例 | 验收边界 |
+| --- | --- | --- |
+| 复合赋值 | `add-assign`、`or-assign`、`compound-index` | 保留目标类型、边界和溢出规则。`assignment-index` 证明当前下标写入可运行，改成 `+=` 后同一个下标函数也只能执行一次。 |
+| 条件表达式和整数字面量 | `ternary`、`ternary-lazy`、`hex`、`binary` | 验证优先级、分支类型、无效数字和整数越界。`ternary-lazy` 未选分支中的除零不能执行。 |
+| 模块级多行字符串 | `const-multiline`、`local-multiline` | 同一段反引号文本在局部变量中能运行，导出模块常量报 `invalid_constant`。先支持无插值的静态文本，验证换行、跨模块读取和着色器原文一致。 |
+| 原生函数返回字符串 | `ffi-string-return`、`ffi-string-out`、`internal-string` | 当前直接返回报 `unsupported_c_extern`。先设计原生缓冲区的所有者、复制时机、有效期和释放方式。验收需要真实 C 调用、连续取值后保留旧结果、空串和长循环分配计数。 |
+
+在仓库根目录运行 `node docs/reviews/xmediabar-language/check.mjs (Get-Command xtsc).Source assignment-index local-multiline ffi-check`。其中 `ffi-check` 要求现有 ABI 拒绝没有寿命约定的托管字符串返回。通过该项只说明诊断正确。
+
+### v116.2 开发观察
+
+XMediaBar 0.1.12-dev 的 30 份 XTS 源码中，形如 `x = x + n` 的写法有 31 处，按运算符分为 12 处加法、11 处减法、8 处按位或。例如 `bar.xts` 根据显示选项逐项设置标志位。编译器源码有 46 处，Windows 自举覆盖目录另有 7 处。后两项包含不同宿主的实现，按源码文本计数。用 `node docs/reviews/xmediabar-language/project.mjs (Get-Command xtsc).Source ../xmediabar` 复测。生成的 `project.json` 用 `repeatedByOperator` 和 `compilerAssignments` 统计运算符，`repeatedLocations` 记录相对应用 `src` 的路径、行号、变量和运算符，`castsFromGetToF32` 统计读取后直接转换的次数。文本匹配用于定位，逐处改写前仍要核对类型与副作用。
+
+这轮 [Windows 构建驱动](../../../bootstrap/windows/driver_build.xts) 判断 C 源文件时，使用已有的 `matches` 比较 `"-"` 和 `".c"`，去掉了 45、46、99 三个 ASCII 数值。多个模块重复构造借用的字节范围时，优先检查能否共用范围比较函数。
+
+0.1.13-beta 复测得到相同的 31 处重复左值。两个快照各有 136 处 `as f32`，其中 18 处紧跟 `b.get(...)`。例如 `(b.get("opacity") as f32) / 100` 同时承担数值转换和百分比换算。先评估应用层能否把单位收进读取接口。其余转换需要逐处核对精度，暂不据此放宽整数到浮点数的隐式转换。
+
+[73 项用例的验收记录](../../../bootstrap/results/2027-01-01-windows-x64-v116-2.json)覆盖 v116.1、v116.2 和 v116.2-r1。三版逐项结果与诊断位置一致，46 项运行通过、7 项生成 C、20 项在检查阶段被拒绝。以下两类诊断容易误导开发者。
+
+- `0xff`、`0b11` 和 `condition ? a : b` 都报 `expected semicolon`。支持这些语法时补齐缺数字、非法数字、少一个分支与越界的反例，检查报错位置指向实际出错的片段。
+- `+=`、`|=` 和带下标的复合赋值报 `expected an expression`。支持后，用只读目标、类型不匹配和越界下标验证诊断，并对照 `assignment-index` 验证下标只求值一次。
+
+原生函数直接返回托管字符串仍受 [ADR 0009](../../adr/0009-static-ownership-and-string-returns.md) 的寿命与 ABI 约束。同步读取参数的 `borrow` 已有独立验收，不能推导出返回值也可以借用。
+
+这次优化还遇到一处资源管理需求。Windows 链接缓存命中后，驱动需要把原生分配的程序映像保留到发布锁内，再由构建入口统一释放。现在用 `Stage.image` 传递指针，成功、失败都经过同一个清理点。`defer` 用例目前报 `expected semicolon`。后续评审[资源寿命](../../adr/0008-resource-lifetime-and-error.md)时，可用这个场景验证正常退出、提前返回、发布回滚都恰好释放一次。跨函数转移所有权仍需单独约定。
 
 ### v116 下游迁移
 

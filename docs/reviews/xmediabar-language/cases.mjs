@@ -52,6 +52,8 @@ test("nullable-field", win + "\ntype Slot = { w: Win | null; };", "const s: Slot
 
 local("increment", "let x: i32 = 1; x++; return x - 2;");
 local("add-assign", "let x: i32 = 1; x += 2; return x - 3;");
+local("mutable-text", 'let s = "曲目"; s += 1; s = "[" + s + "/" + s + "]"; return s == "[曲目1/曲目1]" ? 0 : 1;');
+local("mutable-alias", 'let s = "曲目"; s += 1; const old = s; s += 2; return old == "曲目1" && s == "曲目12" ? 0 : 1;');
 local("or-assign", "let x: u32 = 1; x |= 2; return (x as i32) - 3;");
 local("hex", "const x: u32 = 0xff; return (x as i32) - 255;");
 local("binary", "const x: u32 = 0b11; return (x as i32) - 3;");
@@ -104,3 +106,31 @@ local("sized-nullable-scalar", "let a: Array<i32 | null, 2>; a[0] = 2; const x =
 test("switch-expression", "fn add(n: i32): i32 { return n + 1; }\nfn pick(i: i32): i32 { switch (add(i)) { case 2: { return 0; } default: { return 1; } } }", "return pick(1);");
 test("ffi-slice", 'declare fn sink(s: Slice<u8>): void from "sample_bytes";',
   'const a: Array<u8, 2> = [1, 2]; unsafe(() => { sink(a); }); return 0;', "ffi");
+
+// Keep the original 68 probes above stable. Include working controls so a
+// bad fixture cannot look like a missing operator or a module restriction.
+const shader = "`line one\nline two`";
+const shaderCheck = 'if (text == "line one\\nline two") { return 0; } return 1;';
+test("local-multiline", "", "const text: string = " + shader + "; " + shaderCheck);
+test("const-multiline", "export const text: string = " + shader + ";", shaderCheck);
+test("ternary-lazy", "fn divide(n: i32): i32 { return 12 / n; }",
+  "let n: i32 = 0; const value: i32 = n == 0 ? 6 : divide(n); return value - 6;");
+const index = "fn next(p: Ptr<i32>): usize { unsafe(() => { ptrWrite(p, ptrRead(p) + 1); }); return 0; }";
+for (const [name, op] of [["assignment-index", "= 3"], ["compound-index", "+= 2"]]) {
+  test(name, index, "let calls: i32 = 0; let data: Array<i32, 1> = [1]; "
+    + "unsafe(() => { data[next(addressOf(calls))] " + op + "; }); "
+    + "if (calls != 1) { return 1; } return data[0] - 3;");
+}
+
+// The backing byte belongs to the caller. A second view may observe it after a write.
+for (const [name, ptr] of [["pointer-control", "Ptr"], ["readonly-pointer", "ReadonlyPtr"]]) {
+  test(name, "fn alpha(p: " + ptr + "<u8>): u8 { unsafe(() => { return ptrRead(ptrOffset(p, 3)); }); }",
+    "let data: Array<u8, 4> = [3, 4, 5, 6]; unsafe(() => { const p = addressOf(data[0]); "
+    + "if (alpha(p) != 6) { return 1; } ptrWrite(ptrOffset(p, 3), 42); return (alpha(p) as i32) - 42; });");
+}
+test("ffi-readonly", 'declare fn picture(): ReadonlyPtr<u8> from "sample_picture";\n'
+  + 'declare fn capture(p: ReadonlyPtr<void>): boolean from "sample_capture";',
+  'unsafe(() => { if (capture(picture())) { return 0; } return 1; });', "ffi");
+const view = "let x: u8 = 1; unsafe(() => { const p: ReadonlyPtr<u8> = addressOf(x); ";
+local("readonly-write", view + "ptrWrite(ptrOffset(p, 0), 2); }); return 0;");
+local("readonly-cast", view + "const w = p as Ptr<u8>; ptrWrite(w, 2); }); return 0;");

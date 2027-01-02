@@ -1,0 +1,595 @@
+{
+  "phase": "Windows x64 v116.1",
+  "date": "2027-01-01",
+  "osVersion": "Windows-10-10.0.26300-SP0",
+  "cpu": "AMD Ryzen 9 9955HX 16-Core Processor",
+  "python": "3.11.9",
+  "scope": "Windows native C object caching, self-hosted toolchain, local portable build and current-user installation. XMediaBar and XFrame are separate local repositories.",
+  "baseRevision": "d5b059f26f1664ea3db5ee2729b86e2408a330a4",
+  "build": {
+    "seed": {
+      "name": "seed-windows-x64-v1-r2",
+      "sha256": "9d6643b267bebf283c3bccf791bd61bb63353707db3b53bba2dd4ea84dbe4eaf",
+      "sourceSha256": "b8be25a38c0881cbb6d84fb2fc7c28d899125d740816a03ca37fa846627f0dfc"
+    },
+    "seedInput": {
+      "kind": "seed",
+      "sha256": "9d6643b267bebf283c3bccf791bd61bb63353707db3b53bba2dd4ea84dbe4eaf"
+    },
+    "previousBundle": "xtsc-windows-x64-v116",
+    "previousInput": {
+      "kind": "stage2",
+      "reportSha256": "bd6daa78961c8fe0b727fc6645b79ee84faa70396f1bf4934db92f9c6dd7f783",
+      "sha256": "05b8c4e812c30674855650a4e01a87c8dd435b115929cd0d667d5f32fc41ab01"
+    },
+    "llvmMingwSha256": "89853ceeae5863c9e69b13576d0da910b586aff5b250a3a4c2951cd71b497158",
+    "sourceFiles": 228,
+    "sourceTreeSha256": "bec1e05b8951f1308d9aed9d31d047f887a7ce21a2b6c5349c25adeed3a86124",
+    "runtimeSha256": "5a5f02031563905efcdce1ac64e31d06a608a7578d7a631dbc27dab65b69ac3e",
+    "identicalArtifactsAcrossBothStagesAndInputs": {
+      "check.json": "d869bf5ca12f48325daadf0e390a6e37fb73b4dd94ac708b46837cc45b0fa939",
+      "driver.c": "dfb186c28a5e9d472410f050ebbfc91c7a5b2d21127bc8a0c26a99f2eb056fd1",
+      "driver.h": "40807b632df23a57bb15a1da686fbc80638f791665234fb07bde4e3e9ba8c4a1",
+      "invalid.check.json": "767029174b6fd1e1151e29f7772ec22d180e6cdb4cd83d055eee50266260a34c",
+      "xtsc.exe": "6c547965d1d118d652b681523d74a89ba5777f025009f12865339f03f2f9afd1",
+      "xtsc.h": "40807b632df23a57bb15a1da686fbc80638f791665234fb07bde4e3e9ba8c4a1"
+    }
+  },
+  "portable": {
+    "file": "xtsc-windows-x64-v116-1.zip",
+    "bytes": 197395998,
+    "sha256": "010f93dde62830bb37c5508158f947788975cf4da5c07c1a7211e1d682538060",
+    "entries": 9313,
+    "verifiedContents": true,
+    "relocationTest": "Unicode path with spaces, System32-only PATH, both stages, locked incremental no-alloc package and native string reader with cross-stage cache reuse"
+  },
+  "verification": {
+    "verify_windows.py": "94 examples, 50 output checks. Normal and --compare-cache runs passed, including clean, cold and warm split PE parity.",
+    "verify_windows_cache.py": "Whole and split builds, mixed CLI and package C sources, replaced .obj on a native hit, transitive headers, same-time same-length edits, CPATH, profiles, corruption recovery, concurrent publication, failure cleanup and exported DLL call. Also verified the pre-native-cache cases using the v116 bundle.",
+    "verify_packages.py": "Both stages passed.",
+    "verify_check_server.py": "41 byte-identical checks and lints per stage, path errors, bad frames, recovery and EOF. Seven timed pairs per workload after warmup.",
+    "unittest discover -s bootstrap": {
+      "run": 42,
+      "passed": 40,
+      "skipped": 2,
+      "reason": "macOS seed replay and codesigning"
+    },
+    "globalInstall": {
+      "stage2Sha256": "6c547965d1d118d652b681523d74a89ba5777f025009f12865339f03f2f9afd1",
+      "previousVersionRetained": true,
+      "lockedPackageOutput": 42,
+      "applicationCheckDiagnostics": 0,
+      "nativeBorrowOutput": 48890,
+      "secondRunNativeCacheHit": true
+    },
+    "relocatedBundle": {
+      "lockedPackageOutput": 42,
+      "nativeBorrowOutput": 48890,
+      "nativeCacheReusedAcrossStages": true
+    }
+  },
+  "compilerBenchmark": {
+    "command": "bootstrap/benchmark.py --workload compiler --samples 1",
+    "scope": "Peak working set of xtsc.exe only, excluding Clang and linker children",
+    "results": {
+      "check": {
+        "samplesMs": [364.043],
+        "count": 1,
+        "p50Ms": 364.043,
+        "p95Ms": 364.043,
+        "maxMs": 364.043,
+        "compilerPeakWorkingSetBytes": 92635136
+      },
+      "buildNoCache": {
+        "samplesMs": [16996.7862],
+        "count": 1,
+        "p50Ms": 16996.7862,
+        "p95Ms": 16996.7862,
+        "maxMs": 16996.7862,
+        "compilerPeakWorkingSetBytes": 93581312
+      },
+      "artifactBytes": 1977856,
+      "artifactSha256": "6c547965d1d118d652b681523d74a89ba5777f025009f12865339f03f2f9afd1",
+      "buildColdCache": {
+        "samplesMs": [23855.6105],
+        "count": 1,
+        "p50Ms": 23855.6105,
+        "p95Ms": 23855.6105,
+        "maxMs": 23855.6105,
+        "compilerPeakWorkingSetBytes": 93736960
+      },
+      "buildWarmCache": {
+        "samplesMs": [1441.5793],
+        "count": 1,
+        "p50Ms": 1441.5793,
+        "p95Ms": 1441.5793,
+        "maxMs": 1441.5793,
+        "compilerPeakWorkingSetBytes": 65822720
+      },
+      "verifiedCacheHits": {
+        "emission": 1,
+        "object": 1,
+        "nativeC": 1
+      },
+      "sourceLines": 30222,
+      "sourceSha256": "bec1e05b8951f1308d9aed9d31d047f887a7ce21a2b6c5349c25adeed3a86124"
+    }
+  },
+  "xmediabar": {
+    "host": {
+      "msvc": "14.44.35207",
+      "windowsSdk": "10.0.26100.0",
+      "hostObjects": 40
+    },
+    "method": [
+      "Wall time in milliseconds including process startup. Before is Windows v116 and after is v116.1. Pairs alternate order. Faster counts v116.1 wins. Median change is the median of paired relative changes in percent. Samples correspond by index. P95 is nearest-rank.",
+      "Direct compiler runs use the same application, resource object and host import library per pair. Use src/main.xts --release --locked --link build/xmb_resource.obj --link build/xmbhost.lib --verbose with XTSC_BUILD_TIMINGS=1 and separate output files.",
+      "Cold is the first --incremental build in an empty per-version cache. Unchanged returns to the original prewarmed input. Each edit uses a new equal-length literal in one function. Check uses --check --json. NoCache uses whole-program --no-cache.",
+      "Compare PE SHA-256 within each direct pair. The link phase includes waiting for native preprocessing, native object handling and the final Clang link. Toolchain time is separated from overlapping preprocessing. Phase medians exclude startup, front-end and publication.",
+      "The two application snapshots and measurement periods differ. Compare within each group. Machine load varies and cold builds have only one pair. No consistent uncached speedup was established."
+    ],
+    "original": {
+      "inputs": {
+        "xmediabar": {
+          "baseRevision": "f97519636c8757ea773588ca3c62f23e2b02ac01",
+          "version": "0.1.11-dev"
+        },
+        "xframe": {
+          "baseRevision": "09e71db6543fd655569283412326be2d7c675929",
+          "version": "0.2.0-dev"
+        }
+      },
+      "edit": "src/scenes.xts, one character in a scene name",
+      "compiler": {
+        "cold": {
+          "before": {
+            "medianMs": 3146.001,
+            "p95Ms": 3146.001,
+            "samplesMs": [3146.001]
+          },
+          "after": {
+            "medianMs": 3013.043,
+            "p95Ms": 3013.043,
+            "samplesMs": [3013.043]
+          },
+          "faster": 1,
+          "medianChangePercent": -4.23,
+          "equalExecutablePairs": 1,
+          "moduleHits": 0,
+          "compiledModules": 38,
+          "nativeCache": "miss",
+          "phaseMediansMs": {
+            "v116": {
+              "preprocess": 119.432,
+              "snapshot": 5.778,
+              "toolchain": 96.737,
+              "objects": 2066.155,
+              "link": 676.604
+            },
+            "v116.1": {
+              "preprocess": 141.717,
+              "snapshot": 6.282,
+              "toolchain": 88.206,
+              "objects": 2029.016,
+              "link": 591.743
+            }
+          }
+        },
+        "check": {
+          "before": {
+            "medianMs": 145.632,
+            "p95Ms": 199.083,
+            "samplesMs": [138.117, 107.892, 199.083, 142.016, 131.49, 149.248, 172.065, 127.888, 153.399, 163.599]
+          },
+          "after": {
+            "medianMs": 143.21,
+            "p95Ms": 159.721,
+            "samplesMs": [133.056, 109.519, 144.459, 159.721, 128.191, 142.735, 156.294, 137.258, 143.685, 159.326]
+          },
+          "faster": 7,
+          "medianChangePercent": -3.14
+        },
+        "unchanged": {
+          "before": {
+            "medianMs": 1302.2,
+            "p95Ms": 1589.672,
+            "samplesMs": [1158.373, 999.265, 1589.672, 1539.261, 1103.251, 1318.874, 1421.938, 1285.525, 1245.23, 1457.309]
+          },
+          "after": {
+            "medianMs": 805.538,
+            "p95Ms": 990.084,
+            "samplesMs": [662.914, 670.962, 990.084, 808.965, 794.944, 807.385, 796.378, 803.691, 870.466, 854.884]
+          },
+          "faster": 10,
+          "medianChangePercent": -38.25,
+          "equalExecutablePairs": 10,
+          "moduleHits": 38,
+          "compiledModules": 0,
+          "nativeCache": "hit",
+          "phaseMediansMs": {
+            "v116": {
+              "preprocess": 159.078,
+              "snapshot": 6.442,
+              "toolchain": 97.593,
+              "objects": 35.452,
+              "link": 857.202
+            },
+            "v116.1": {
+              "preprocess": 180.496,
+              "snapshot": 6.397,
+              "toolchain": 99.949,
+              "objects": 37.7,
+              "link": 355.341
+            }
+          }
+        },
+        "noCache": {
+          "before": {
+            "medianMs": 2834.236,
+            "p95Ms": 3605.695,
+            "samplesMs": [2776.799, 2891.674, 3605.695, 2702.165]
+          },
+          "after": {
+            "medianMs": 3069.973,
+            "p95Ms": 3763.709,
+            "samplesMs": [3024.179, 3763.709, 3115.767, 2588.485]
+          },
+          "faster": 2,
+          "medianChangePercent": 2.35,
+          "equalExecutablePairs": 4
+        },
+        "edit": {
+          "before": {
+            "medianMs": 1435.886,
+            "p95Ms": 2086.665,
+            "samplesMs": [1024.638, 2086.665, 1574.336, 1197.391, 1508.334, 1585.617, 1342.944, 1363.438, 1553.857, 1281.795]
+          },
+          "after": {
+            "medianMs": 908.655,
+            "p95Ms": 1255.516,
+            "samplesMs": [682.872, 1255.516, 975.252, 852.822, 953.096, 936.798, 878.246, 880.512, 939.249, 720.308]
+          },
+          "faster": 10,
+          "medianChangePercent": -37.43,
+          "equalExecutablePairs": 10,
+          "moduleHits": 37,
+          "compiledModules": 1,
+          "nativeCache": "hit",
+          "phaseMediansMs": {
+            "v116": {
+              "preprocess": 162.294,
+              "snapshot": 6.3,
+              "toolchain": 101.903,
+              "objects": 127.557,
+              "link": 800.898
+            },
+            "v116.1": {
+              "preprocess": 180.5,
+              "snapshot": 6.614,
+              "toolchain": 102.684,
+              "objects": 126.703,
+              "link": 270.018
+            }
+          }
+        }
+      },
+      "scriptMethod": "Separate warmed copies, same initial sources. Compare original whole-program build.ps1 on v116 with incremental build.ps1 on v116.1. Both reuse 40 existing host objects. Includes PowerShell startup. Different build modes can produce different binaries.",
+      "script": {
+        "unchanged": {
+          "before": {
+            "medianMs": 5153.47,
+            "p95Ms": 7240.255,
+            "samplesMs": [5313.526, 5196.086, 5110.853, 5050.444, 4944.124, 7240.255]
+          },
+          "after": {
+            "medianMs": 1733.937,
+            "p95Ms": 2141.021,
+            "samplesMs": [1401.58, 1908.498, 1641.561, 1762.878, 1704.996, 2141.021]
+          },
+          "faster": 6,
+          "medianChangePercent": -66.7
+        },
+        "edit": {
+          "before": {
+            "medianMs": 5384.261,
+            "p95Ms": 7507.892,
+            "samplesMs": [5280.131, 5090.216, 5479.877, 5288.644, 7507.892, 7256.315]
+          },
+          "after": {
+            "medianMs": 1905.529,
+            "p95Ms": 2251.939,
+            "samplesMs": [1894.896, 1890.128, 1842.655, 1916.162, 2128.273, 2251.939]
+          },
+          "faster": 6,
+          "medianChangePercent": -65.24
+        }
+      },
+      "cacheIntegrationCases": [
+        "unchanged",
+        "single-xts",
+        "restore-xts",
+        "helper-source",
+        "restore-helper",
+        "helper-resource",
+        "restore-helper-resource",
+        "application-resource",
+        "restore-app-resource",
+        "native-source",
+        "restore-native",
+        "native-error",
+        "after-error",
+        "repair-helper",
+        "repair-resource",
+        "repair-gui"
+      ]
+    },
+    "migrated": {
+      "inputs": {
+        "xmediabar": {
+          "baseRevision": "f97519636c8757ea773588ca3c62f23e2b02ac01",
+          "version": "0.1.11-dev",
+          "snapshotSha256": "2a39652e1188afa9117561c6e7cb28bff1471704a82a38017cf32e4221e81095",
+          "files": 140
+        },
+        "xframe": {
+          "baseRevision": "09e71db6543fd655569283412326be2d7c675929",
+          "version": "0.2.1-dev",
+          "snapshotSha256": "c52c8222ac044ad67d5e9eae66408ba6df3226e7f69f82e21e90960e6219ac85",
+          "files": 52
+        }
+      },
+      "edit": "src/ui.xts, last letter of a returned application name",
+      "compiler": {
+        "cold": {
+          "before": {
+            "medianMs": 4926.802,
+            "p95Ms": 4926.802,
+            "samplesMs": [4926.802]
+          },
+          "after": {
+            "medianMs": 5092.457,
+            "p95Ms": 5092.457,
+            "samplesMs": [5092.457]
+          },
+          "faster": 0,
+          "medianChangePercent": 3.36,
+          "equalExecutablePairs": 1,
+          "moduleHits": 0,
+          "compiledModules": 37,
+          "nativeCache": "miss",
+          "phaseMediansMs": {
+            "v116": {
+              "preprocess": 244.079,
+              "snapshot": 6.475,
+              "toolchain": 147.981,
+              "objects": 2879.549,
+              "link": 1252.219
+            },
+            "v116.1": {
+              "preprocess": 277.546,
+              "snapshot": 7.643,
+              "toolchain": 147.792,
+              "objects": 3214.072,
+              "link": 959.115
+            }
+          }
+        },
+        "check": {
+          "before": {
+            "medianMs": 202.769,
+            "p95Ms": 255.548,
+            "samplesMs": [196.809, 255.548, 223.684, 138.299, 176.835, 208.729]
+          },
+          "after": {
+            "medianMs": 197.665,
+            "p95Ms": 232.748,
+            "samplesMs": [214.761, 232.748, 194.661, 140.876, 179.57, 200.669]
+          },
+          "faster": 3,
+          "medianChangePercent": -1.16
+        },
+        "unchanged": {
+          "before": {
+            "medianMs": 1600.319,
+            "p95Ms": 1942.422,
+            "samplesMs": [1942.422, 1618.905, 1652.14, 1433.39, 1437.401, 1581.733]
+          },
+          "after": {
+            "medianMs": 1044.334,
+            "p95Ms": 1155.37,
+            "samplesMs": [1155.37, 1055.893, 1032.776, 886.389, 953.428, 1115.692]
+          },
+          "faster": 6,
+          "medianChangePercent": -36.13,
+          "equalExecutablePairs": 6,
+          "moduleHits": 37,
+          "compiledModules": 0,
+          "nativeCache": "hit",
+          "phaseMediansMs": {
+            "v116": {
+              "preprocess": 209.839,
+              "snapshot": 6.579,
+              "toolchain": 122.697,
+              "objects": 41.044,
+              "link": 1017.143
+            },
+            "v116.1": {
+              "preprocess": 220.382,
+              "snapshot": 6.745,
+              "toolchain": 115.504,
+              "objects": 48.675,
+              "link": 462.427
+            }
+          }
+        },
+        "noCache": {
+          "before": {
+            "medianMs": 3482.101,
+            "p95Ms": 4454.203,
+            "samplesMs": [4454.203, 4313.121, 3713.063, 3411.727, 3340.088, 3404.114, 3552.474, 3292.719]
+          },
+          "after": {
+            "medianMs": 3583.475,
+            "p95Ms": 6240.328,
+            "samplesMs": [6240.328, 3489.989, 3676.961, 4538.365, 3901.05, 3175.275, 3201.783, 2928.989]
+          },
+          "faster": 5,
+          "medianChangePercent": -3.85,
+          "equalExecutablePairs": 8
+        },
+        "edit": {
+          "before": {
+            "medianMs": 1905.535,
+            "p95Ms": 2407.991,
+            "samplesMs": [2407.991, 1994.265, 1724.458, 1766.227, 1816.804, 2008.93]
+          },
+          "after": {
+            "medianMs": 1354.495,
+            "p95Ms": 1537.569,
+            "samplesMs": [1358.201, 1537.569, 1254.997, 1350.789, 1335.931, 1389.156]
+          },
+          "faster": 6,
+          "medianChangePercent": -26.85,
+          "equalExecutablePairs": 6,
+          "moduleHits": 36,
+          "compiledModules": 1,
+          "nativeCache": "hit",
+          "phaseMediansMs": {
+            "v116": {
+              "preprocess": 199.962,
+              "snapshot": 7.348,
+              "toolchain": 113.045,
+              "objects": 280.925,
+              "link": 1056.737
+            },
+            "v116.1": {
+              "preprocess": 267.607,
+              "snapshot": 7.832,
+              "toolchain": 132.12,
+              "objects": 273.018,
+              "link": 386.327
+            }
+          }
+        }
+      },
+      "noCacheSampling": "One original pair plus seven additional pairs on the same inputs.",
+      "scriptMethod": "Current PATH v116.1 only. Six unchanged and six edited builds after warmup with build.ps1 -Action build -Verbose. Verified 37/37 or 36/37 XTS hits, a native C hit, and unchanged object, host DLL, import library, helper, icon and resource timestamps and digests. Original source and executable restored at end.",
+      "script": {
+        "unchanged": {
+          "medianMs": 2342.784,
+          "p95Ms": 2813.636,
+          "samplesMs": [2813.636, 2526.939, 2463.428, 2222.14, 1974.48, 2022.792]
+        },
+        "edit": {
+          "medianMs": 2770.248,
+          "p95Ms": 3134.28,
+          "samplesMs": [3134.28, 2760.011, 2780.485, 2790.348, 2566.896, 2356.796]
+        }
+      },
+      "wholeVsSplit": {
+        "command": "tests/compilers.ps1",
+        "whole": "global stage2",
+        "split": "portable stage3",
+        "hiddenUiStepsPerBuild": 294,
+        "identicalPngFiles": 155,
+        "scenes": 29,
+        "xtsAllocatedBytesForExerciseAndRenderPerBuild": 0,
+        "scope": "Instrumented XTS allocation counters exclude native GUI and driver allocations."
+      },
+      "nativeInputComparison": {
+        "method": "Separate v116.1 run. Alternate the graphics.c package input with an object compiled once from that source. Same Clang release flags, identical resource, host library, link order and output path. All 37 XTS modules hit. Object generation is excluded. The difference includes preprocessing and native object handling with overlap.",
+        "nativeSourceSha256": "5c148957c66821a7554186643aeccd87178f9423a2aa580e12053b6f22d16281",
+        "objectSha256": "852226438c3c8c99d4df6a6196073780e1e51da8d84096f413d0c38d3c6c7dda",
+        "equalExecutablePairs": 10,
+        "executableSha256": "7a084acdaee1763f09db20281e6421ac7a725335ee84c5cf5bd1e90fec835cc7",
+        "cachedC": {
+          "wall": {
+            "medianMs": 617.452,
+            "p95Ms": 685.99,
+            "samplesMs": [582.376, 645.22, 635.641, 571.512, 570.5, 685.99, 611.586, 626.477, 623.318, 572.74]
+          },
+          "link": {
+            "medianMs": 266.954,
+            "p95Ms": 294.635,
+            "samplesMs": [245.513, 279.328, 270.814, 255.462, 252.416, 280.426, 280.347, 294.635, 263.094, 255.786]
+          }
+        },
+        "prebuiltObject": {
+          "wall": {
+            "medianMs": 521.398,
+            "p95Ms": 547.76,
+            "samplesMs": [510.94, 530.918, 547.76, 529.38, 546.446, 531.598, 485.237, 483.046, 513.416, 492.424]
+          },
+          "link": {
+            "medianMs": 184.013,
+            "p95Ms": 198.689,
+            "samplesMs": [193.559, 189.732, 188.75, 185.526, 198.689, 182.5, 177.22, 175.847, 180.362, 156.826]
+          }
+        },
+        "cachedCMinusPrebuiltMs": {
+          "wall": {
+            "medianMs": 98.892,
+            "p95Ms": 154.392,
+            "samplesMs": [71.436, 114.302, 87.881, 42.132, 24.054, 154.392, 126.349, 143.431, 109.902, 80.316]
+          },
+          "link": {
+            "medianMs": 86.164,
+            "p95Ms": 118.788,
+            "samplesMs": [51.954, 89.596, 82.064, 69.936, 53.727, 97.926, 103.127, 118.788, 82.732, 98.96]
+          }
+        }
+      },
+      "repeat": {
+        "method": "Independent 10-round rerun with a fresh, isolated copy, sanitized bootstrap environment and the same migrated sources. Alternate order and use the last edited file as the next unchanged input. Check the first and last builds against a clean split executable. No application launch. Absolute times vary with system load and should only be compared within a run.",
+        "command": "bench/xmediabar_build.py --baseline dist/xtsc-windows-x64-v116 --bundle dist/xtsc-windows-x64-v116-1 --app ../xmediabar --runs 10",
+        "scriptSha256": "b7677b44c442b83708dd2b739d151d37511e6b0844f872d086539b80e0d0d7b6",
+        "equalExecutablePairs": 20,
+        "moduleHits": {
+          "unchanged": 37,
+          "edit": 36
+        },
+        "nativeCacheHits": 20,
+        "times": {
+          "unchanged": {
+            "baseline": {
+              "samplesMs": [956.234, 1118.112, 1037.714, 927.564, 935.415, 1013.956, 983.091, 931.705, 1094.253, 988.331],
+              "count": 10,
+              "p50Ms": 985.711,
+              "p95Ms": 1118.112,
+              "maxMs": 1118.112
+            },
+            "candidate": {
+              "samplesMs": [595.878, 700.293, 614.714, 595.882, 809.157, 684.754, 642.86, 617.253, 645.819, 637.161],
+              "count": 10,
+              "p50Ms": 640.0105,
+              "p95Ms": 809.157,
+              "maxMs": 809.157
+            },
+            "faster": 10,
+            "medianChangePercent": -35.65
+          },
+          "edit": {
+            "baseline": {
+              "samplesMs": [1210.043, 1256.856, 1140.507, 1145.539, 1139.551, 1067.942, 1128.792, 1124.917, 1113.309, 1153.729],
+              "count": 10,
+              "p50Ms": 1140.029,
+              "p95Ms": 1256.856,
+              "maxMs": 1256.856
+            },
+            "candidate": {
+              "samplesMs": [787.327, 1027.874, 700.497, 695.701, 858.83, 838.839, 715.306, 829.591, 709.241, 740.673],
+              "count": 10,
+              "p50Ms": 764.0,
+              "p95Ms": 1027.874,
+              "maxMs": 1027.874
+            },
+            "faster": 10,
+            "medianChangePercent": -35.37
+          }
+        }
+      }
+    },
+    "applicationTests": "build.ps1 -Action test passed on both isolated snapshots. Includes XFrame pixel and batch checks with WARP software rendering, hidden UI exercises and fresh offline renders.",
+    "remaining": "The 500 ms single-edit and 100 ms unchanged goals remain open. Native C is still preprocessed and the final program is relinked every time. In-place replacement of SDK headers or libraries under the same SDK version requires build.ps1 -Rebuild."
+  }
+}

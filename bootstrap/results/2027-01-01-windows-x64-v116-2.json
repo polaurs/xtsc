@@ -1,0 +1,1494 @@
+{
+  "phase": "Windows x64 v116.2-r1",
+  "date": "2027-01-01",
+  "osVersion": "Windows-10-10.0.26300-SP0",
+  "cpu": "AMD Ryzen 9 9955HX 16-Core Processor",
+  "python": "3.11.9",
+  "scope": "Static incremental Windows link and publication reuse. Local acceptance including XMediaBar and XFrame. No macOS runtime or hardware GPU results.",
+  "baseRevision": "b13c89f85aa439a3898311251d23c2c3cfc4eafc",
+  "build": {
+    "seed": {
+      "name": "seed-windows-x64-v1-r2",
+      "sha256": "9d6643b267bebf283c3bccf791bd61bb63353707db3b53bba2dd4ea84dbe4eaf",
+      "sourceSha256": "b8be25a38c0881cbb6d84fb2fc7c28d899125d740816a03ca37fa846627f0dfc"
+    },
+    "seedInput": {
+      "kind": "seed",
+      "sha256": "9d6643b267bebf283c3bccf791bd61bb63353707db3b53bba2dd4ea84dbe4eaf"
+    },
+    "previousBundle": "xtsc-windows-x64-v116-2",
+    "previousInput": {
+      "kind": "stage2",
+      "reportSha256": "1d4350280ba8fd8497fb85a0a063b3672766ab8ab5f6c7e757402a7198afc82a",
+      "sha256": "c621f88851314df51f263321b303ee8a9e00f1a1abc119e377cc1513ad57e706"
+    },
+    "llvmMingwSha256": "89853ceeae5863c9e69b13576d0da910b586aff5b250a3a4c2951cd71b497158",
+    "sourceFiles": 229,
+    "sourceTreeSha256": "d8efeafe0778a67ca070aa264f30dbafe6abf274cf411427adfc300117ef019a",
+    "runtimeSha256": "6a6c9a5ea0f0923ee8589d111a5fd17f5b0316a04f7638ca70f9612a3551ac97",
+    "identicalArtifactsAcrossBothStagesAndInputs": {
+      "check.json": "f39debd906aa895f2de9d96dba287be006e8def44615e153d6b41a05ac83cdfa",
+      "driver.c": "6a4a99e55b46cab57f3199bf1a0a19ca67a619ea52d8796505901e5fb2c76060",
+      "driver.h": "40807b632df23a57bb15a1da686fbc80638f791665234fb07bde4e3e9ba8c4a1",
+      "invalid.check.json": "767029174b6fd1e1151e29f7772ec22d180e6cdb4cd83d055eee50266260a34c",
+      "xtsc.exe": "1dae66ba9d2e85714194a6d3f1a10438ddda8b509fa246ac29809a650d801e8f",
+      "xtsc.h": "40807b632df23a57bb15a1da686fbc80638f791665234fb07bde4e3e9ba8c4a1"
+    }
+  },
+  "portable": {
+    "file": "xtsc-windows-x64-v116-2-r1.zip",
+    "bytes": 197470747,
+    "sha256": "5e57218af3fcd690b8e9f5a3a56eef03aa6c046278bfce2324d41198850d3fa3",
+    "entries": 9314,
+    "verifiedContents": true,
+    "relocationTest": "Windows x64, Unicode path with spaces, System32-only PATH. Both stages run locked no-alloc demo (42) and native borrowed string example (48890), sharing the module, native and executable caches."
+  },
+  "verification": {
+    "verify_windows.py": "94 whole-program examples and 94 clean/cold/warm module PE comparisons. Checked 50 runtime outputs in each suite.",
+    "verify_windows_cache.py": "Both stages. Native headers and __has_include, token-pasted time macros, object and archive replacement, library order and suffix selection, config and path overrides, thin archives and COFF directives, corruption repair, DLL calls, unchanged PE timestamps, same-size same-time PE edits, header repair, failure rollback, concurrent publishers and staging cleanup.",
+    "verify_packages.py": "Both stages passed local, native and binary package inputs, invalidation, diagnostics, check-server, edits and locks.",
+    "verify_check_server.py": "41 byte-identical checks and lints per stage, invalid frames, paths, recovery and EOF.",
+    "unittest discover -s bootstrap": {
+      "run": 42,
+      "passed": 40,
+      "skipped": 2,
+      "reason": "macOS seed replay and codesigning"
+    },
+    "globalInstall": {
+      "stage2Sha256": "1dae66ba9d2e85714194a6d3f1a10438ddda8b509fa246ac29809a650d801e8f",
+      "previousVersionsRetained": [
+        "v116.1",
+        "v116.2"
+      ],
+      "lockedPackageOutput": 42,
+      "checkedXMediaBar": {
+        "projectVersion": "0.1.13-beta",
+        "compilerSha256": "1dae66ba9d2e85714194a6d3f1a10438ddda8b509fa246ac29809a650d801e8f",
+        "xframe": "0.2.1-dev",
+        "modules": 30,
+        "importsGraphics": 24,
+        "diagnostics": 0
+      }
+    },
+    "specialOutputFiles": {
+      "hardLinkDetached": true,
+      "symlinkReplaced": true,
+      "referenceRetained": true,
+      "bothReturned42": true
+    },
+    "compilerSources": "Windows host also typechecked the source tree with the Darwin driver bindings. No macOS execution claimed."
+  },
+  "compilerBenchmark": {
+    "scope": "One sample for artifact verification, not a speed comparison. Whole program includes the native Windows host.",
+    "generatorSha256": "c36368ff0fe241ab061d7839fa0f7fb432069a667ecce466798f472d57db145d",
+    "workload": {
+      "check": {
+        "samplesMs": [
+          618.6015
+        ],
+        "count": 1,
+        "p50Ms": 618.6015,
+        "p95Ms": 618.6015,
+        "maxMs": 618.6015,
+        "compilerPeakWorkingSetBytes": 93863936
+      },
+      "buildNoCache": {
+        "samplesMs": [
+          23698.1354
+        ],
+        "count": 1,
+        "p50Ms": 23698.1354,
+        "p95Ms": 23698.1354,
+        "maxMs": 23698.1354,
+        "compilerPeakWorkingSetBytes": 94052352
+      },
+      "artifactBytes": 1985024,
+      "artifactSha256": "1dae66ba9d2e85714194a6d3f1a10438ddda8b509fa246ac29809a650d801e8f",
+      "buildColdCache": {
+        "samplesMs": [
+          15892.7918
+        ],
+        "count": 1,
+        "p50Ms": 15892.7918,
+        "p95Ms": 15892.7918,
+        "maxMs": 15892.7918,
+        "compilerPeakWorkingSetBytes": 93933568
+      },
+      "buildWarmCache": {
+        "samplesMs": [
+          784.0918
+        ],
+        "count": 1,
+        "p50Ms": 784.0918,
+        "p95Ms": 784.0918,
+        "maxMs": 784.0918,
+        "compilerPeakWorkingSetBytes": 65556480
+      },
+      "verifiedCacheHits": {
+        "emission": 1,
+        "object": 1,
+        "nativeC": 1
+      },
+      "sourceLines": 30248,
+      "sourceSha256": "d8efeafe0778a67ca070aa264f30dbafe6abf274cf411427adfc300117ef019a"
+    }
+  },
+  "incrementalBenchmark": {
+    "scope": "v116.1 baseline vs v116.2-r1. Alternating Release builds of 52 units, 15 samples per mode. Each compiler verified the outputs and matched its own clean build for the private and public edits. Matching PE bytes between compilers.",
+    "sourceLines": 10105,
+    "publicLayoutSourceLines": 10106,
+    "workloads": {
+      "unchanged": {
+        "baseline": {
+          "samplesMs": [
+            373.6632,
+            366.2682,
+            384.5733,
+            428.499,
+            399.0708,
+            397.2868,
+            387.1883,
+            350.2615,
+            378.7874,
+            405.4132,
+            376.2013,
+            382.2211,
+            448.9963,
+            412.5773,
+            392.2881
+          ],
+          "p50Ms": 387.1883,
+          "p95Ms": 448.9963,
+          "phaseMediansMs": {
+            "preprocess": 49.45,
+            "snapshot": 3.292,
+            "toolchain": 97.717,
+            "objects": 13.388,
+            "link": 111.508
+          }
+        },
+        "candidate": {
+          "samplesMs": [
+            303.9753,
+            308.7987,
+            266.596,
+            292.9765,
+            251.2264,
+            277.2314,
+            313.1506,
+            258.7312,
+            250.6823,
+            304.0797,
+            279.3923,
+            273.1751,
+            293.007,
+            321.2043,
+            242.6684
+          ],
+          "p50Ms": 279.3923,
+          "p95Ms": 321.2043,
+          "phaseMediansMs": {
+            "preprocess": 85.792,
+            "snapshot": 3.538,
+            "toolchain": 63.891,
+            "objects": 14.439,
+            "link": 6.533
+          }
+        },
+        "candidateFaster": 15,
+        "medianPairedChangePercent": -28.53,
+        "moduleHits": 52,
+        "compiled": 0
+      },
+      "privateBodyEdit": {
+        "baseline": {
+          "samplesMs": [
+            548.9655,
+            608.504,
+            591.0806,
+            482.6095,
+            554.6658,
+            568.3254,
+            544.0056,
+            542.5226,
+            552.1697,
+            517.8958,
+            558.3343,
+            558.6288,
+            612.2696,
+            554.6986,
+            499.8851
+          ],
+          "p50Ms": 554.6658,
+          "p95Ms": 612.2696,
+          "phaseMediansMs": {
+            "preprocess": 52.842,
+            "snapshot": 3.229,
+            "toolchain": 100.492,
+            "objects": 106.443,
+            "link": 115.129
+          }
+        },
+        "candidate": {
+          "samplesMs": [
+            532.6919,
+            544.7016,
+            583.8654,
+            509.7443,
+            584.5315,
+            585.1197,
+            606.9795,
+            535.8507,
+            546.0753,
+            548.0009,
+            540.9696,
+            545.871,
+            610.7504,
+            600.8072,
+            534.4342
+          ],
+          "p50Ms": 546.0753,
+          "p95Ms": 610.7504,
+          "phaseMediansMs": {
+            "preprocess": 86.856,
+            "snapshot": 3.402,
+            "toolchain": 66.618,
+            "objects": 101.308,
+            "link": 125.828
+          }
+        },
+        "candidateFaster": 8,
+        "medianPairedChangePercent": -0.25,
+        "moduleHits": 51,
+        "compiled": 1
+      },
+      "publicLayoutEdit": {
+        "baseline": {
+          "samplesMs": [
+            567.3075,
+            528.1379,
+            552.4115,
+            570.2388,
+            539.3052,
+            537.243,
+            508.6346,
+            550.9246,
+            510.192,
+            545.9366,
+            624.9059,
+            615.02,
+            616.165,
+            626.3119,
+            575.0531
+          ],
+          "p50Ms": 552.4115,
+          "p95Ms": 626.3119,
+          "phaseMediansMs": {
+            "preprocess": 48.291,
+            "snapshot": 3.37,
+            "toolchain": 108.258,
+            "objects": 114.358,
+            "link": 120.074
+          }
+        },
+        "candidate": {
+          "samplesMs": [
+            611.8527,
+            551.7079,
+            559.4312,
+            611.9568,
+            574.6113,
+            511.4293,
+            520.2608,
+            541.0095,
+            532.2008,
+            626.8299,
+            619.2392,
+            605.1245,
+            638.0805,
+            585.5229,
+            612.4113
+          ],
+          "p50Ms": 585.5229,
+          "p95Ms": 638.0805,
+          "phaseMediansMs": {
+            "preprocess": 85.082,
+            "snapshot": 3.348,
+            "toolchain": 66.004,
+            "objects": 122.882,
+            "link": 123.983
+          }
+        },
+        "candidateFaster": 5,
+        "medianPairedChangePercent": 3.56,
+        "moduleHits": 50,
+        "compiled": 2
+      }
+    }
+  },
+  "xmediabar": {
+    "appVersion": "0.1.12-dev",
+    "xframeVersion": "0.2.1-dev",
+    "appSourceRevision": "64508d818d630ac07a634b9254f7211f606877eb",
+    "xframeSourceRevision": "987642395f009b2698fb015b192de5b2de309147",
+    "sourceFingerprintScope": "SHA-256 over compact sorted JSON mapping relative paths in src plus VERSION and xts.json and xts.lock when present to file digests.",
+    "appSourcesSha256": "5165947876f983d98d5fbe7a427bf9e64464a5d50f31c00d02af8885bcec521c",
+    "xframeSourcesSha256": "dafd41533d3169437f7189542ae0d2005df5d1663a9fbb23c26a0c0935bf9873",
+    "buildScriptSha256": "aca83ba95a63c36a7a2d731bc119a8b471e3e046a6eb2177ff8d075cb37816a8",
+    "baselineScriptSha256": "dd69c0593ca6dd679f8ff2675a7e6a71fff00444a5ca63308dddc925fab1111f",
+    "inputs": {
+      "xmb_resource.obj": "11e87a3bd54ecbb8c9572b7c00b277b8bdcaf27a1e482330cc7f5e89c4c0b259",
+      "xmbhost.lib": "16836ae84f19d9ce6748ee99015dba0bb4ad7f2f9a31b2d4dda14255906cb8ad"
+    },
+    "compiler": {
+      "script": "bench/xmediabar_build.py",
+      "generatorSha256": "69036f1d31b295b1ab9e6487bd0a68b5ed6f4e5af953d5d40826f0ca75b2a400",
+      "compilerSha256": {
+        "baseline": "6c547965d1d118d652b681523d74a89ba5777f025009f12865339f03f2f9afd1",
+        "candidate": "1dae66ba9d2e85714194a6d3f1a10438ddda8b509fa246ac29809a650d801e8f"
+      },
+      "scope": "Identical isolated project, --locked --release --incremental. Includes startup and publication. Alternating order with separate cache directories. After one untimed cold build, each round measures unchanged and edits one function to return a new same-length string. Native C cache hit. First and final clean-build PE parity. Every pair was byte-identical.",
+      "modules": 37,
+      "unchangedHits": 37,
+      "privateEditHits": 36,
+      "verifiedPEPairs": 24,
+      "unchanged": {
+        "baseline": {
+          "samplesMs": [
+            1003.755,
+            851.99,
+            840.737,
+            912.589,
+            971.427,
+            1033.727,
+            1095.381,
+            930.626,
+            862.721,
+            991.7,
+            1116.041,
+            915.987
+          ],
+          "count": 12,
+          "p50Ms": 951.026,
+          "p95Ms": 1116.041,
+          "maxMs": 1116.041,
+          "phaseMediansMs": {
+            "preprocess": 219.434,
+            "snapshot": 6.865,
+            "toolchain": 101.273,
+            "objects": 57.495,
+            "link": 373.411,
+            "preprocessAndToolchain": 318.957,
+            "outsideSplit": 177.559
+          }
+        },
+        "candidate": {
+          "samplesMs": [
+            522.191,
+            569.5,
+            450.116,
+            454.367,
+            603.278,
+            526.304,
+            507.616,
+            541.539,
+            468.3,
+            505.659,
+            606.879,
+            580.246
+          ],
+          "count": 12,
+          "p50Ms": 524.247,
+          "p95Ms": 606.879,
+          "maxMs": 606.879,
+          "phaseMediansMs": {
+            "preprocess": 262.577,
+            "snapshot": 6.954,
+            "toolchain": 68.0,
+            "objects": 13.824,
+            "link": 29.032,
+            "preprocessAndToolchain": 334.091,
+            "outsideSplit": 140.053
+          }
+        },
+        "faster": 12,
+        "medianChangePercent": -46.09,
+        "exePairsSha256": "4cd0c52451f25c3f23d28fd9f929a85066b03d1d2a1e73013fa9fe95ad01a0d0"
+      },
+      "edit": {
+        "baseline": {
+          "samplesMs": [
+            1178.577,
+            1070.077,
+            981.934,
+            1157.702,
+            1214.452,
+            1110.431,
+            1295.137,
+            1323.476,
+            1100.007,
+            1102.22,
+            1118.956,
+            1109.537
+          ],
+          "count": 12,
+          "p50Ms": 1114.693,
+          "p95Ms": 1323.476,
+          "maxMs": 1323.476,
+          "phaseMediansMs": {
+            "preprocess": 220.531,
+            "snapshot": 6.655,
+            "toolchain": 101.483,
+            "objects": 218.832,
+            "link": 340.413,
+            "preprocessAndToolchain": 324.93,
+            "outsideSplit": 239.226
+          }
+        },
+        "candidate": {
+          "samplesMs": [
+            936.428,
+            861.438,
+            865.476,
+            875.745,
+            911.228,
+            850.282,
+            1139.578,
+            807.715,
+            877.356,
+            905.549,
+            908.279,
+            923.699
+          ],
+          "count": 12,
+          "p50Ms": 891.452,
+          "p95Ms": 1139.578,
+          "maxMs": 1139.578,
+          "phaseMediansMs": {
+            "preprocess": 253.391,
+            "snapshot": 7.006,
+            "toolchain": 66.368,
+            "objects": 183.762,
+            "link": 149.078,
+            "preprocessAndToolchain": 318.571,
+            "outsideSplit": 217.579
+          }
+        },
+        "faster": 12,
+        "medianChangePercent": -19.87,
+        "exePairsSha256": "250f03c7bbf308314c20d65ef8e0b2cea8d76cc94726e8969ffdc62036a602b5"
+      }
+    },
+    "script": {
+      "scope": "Separate eight pairs per scenario. Same isolated project. PowerShell startup, host checks, compiler and GUI publication. Baseline v116.1 uses the original script, r1 passes the original caller environment to xtsc for LIB and INCLUDE. Alternating run order after warmup. No hardware measurement.",
+      "summary": {
+        "unchanged": {
+          "before": {
+            "medianMs": 2947.212,
+            "p95Ms": 7735.71,
+            "samplesMs": [
+              2598.334,
+              2528.733,
+              7735.71,
+              3077.025,
+              2528.617,
+              2817.399,
+              3714.036,
+              3264.343
+            ]
+          },
+          "after": {
+            "medianMs": 2326.233,
+            "p95Ms": 3165.268,
+            "samplesMs": [
+              2157.362,
+              2352.713,
+              2525.608,
+              2211.597,
+              2299.752,
+              2069.695,
+              3165.268,
+              3112.574
+            ]
+          },
+          "faster": 8,
+          "medianChangePercent": -15.87
+        },
+        "edit": {
+          "before": {
+            "medianMs": 3082.596,
+            "p95Ms": 4296.044,
+            "samplesMs": [
+              2828.301,
+              3219.214,
+              2779.655,
+              2945.978,
+              2518.468,
+              3679.036,
+              4296.044,
+              3310.679
+            ]
+          },
+          "after": {
+            "medianMs": 2937.449,
+            "p95Ms": 5677.007,
+            "samplesMs": [
+              2774.874,
+              2653.696,
+              2969.248,
+              3046.146,
+              2905.65,
+              3119.323,
+              5677.007,
+              2695.148
+            ]
+          },
+          "faster": 4,
+          "medianChangePercent": 0.76
+        }
+      },
+      "unchangedHostArtifacts": 48,
+      "verifiedCliAndGuiPairs": 16,
+      "unchangedCliTimestampsVerified": true
+    },
+    "r1Only": {
+      "scope": "Separate paired invocation of v116.2 and r1 using bench/xmediabar_build.py. Same workload and byte checks.",
+      "compilerMediansMs": {
+        "unchanged": {
+          "baselineP50": 570.443,
+          "candidateP50": 572.3,
+          "baselineP95": 714.763,
+          "candidateP95": 910.596,
+          "pairs": 8,
+          "candidateFaster": 3,
+          "medianPairedChangePercent": 7.73
+        },
+        "edit": {
+          "baselineP50": 839.61,
+          "candidateP50": 886.899,
+          "baselineP95": 1554.895,
+          "candidateP95": 1080.887,
+          "pairs": 8,
+          "candidateFaster": 4,
+          "medianPairedChangePercent": 0.67
+        }
+      },
+      "traceScope": "Separate six-pair stderr timing observation in milliseconds, old is v116.2 and new is r1. spawn is included in toEmissionMessage. afterSplit includes publication, cleanup and exit.",
+      "traceMediansMs": {
+        "unchanged": {
+          "old": {
+            "wall": 798.74,
+            "spawn": 13.98,
+            "toEmissionMessage": 149.97,
+            "throughSplit": 428.94,
+            "afterSplit": 212.4
+          },
+          "new": {
+            "wall": 618.18,
+            "spawn": 14.54,
+            "toEmissionMessage": 158.97,
+            "throughSplit": 436.19,
+            "afterSplit": 19.98
+          }
+        },
+        "edit": {
+          "old": {
+            "wall": 966.16,
+            "spawn": 12.78,
+            "toEmissionMessage": 117.44,
+            "throughSplit": 818.27,
+            "afterSplit": 24.05
+          },
+          "new": {
+            "wall": 960.32,
+            "spawn": 13.14,
+            "toEmissionMessage": 126.13,
+            "throughSplit": 811.92,
+            "afterSplit": 22.51
+          }
+        }
+      },
+      "locationTest": {
+        "scope": "Additional eight paired rounds per scenario and directory. Alternate order of directory and compiler, compare PE bytes and check r1 retained unchanged EXE timestamps. Same project snapshot, old is v116.2 and new is r1. Times in ms based on stderr arrival. Timing variability prevents attributing a fixed saving to the directory or to the revision.",
+        "results": {
+          "workspace": {
+            "unchanged": {
+              "wallSamplesMs": {
+                "old": [
+                  1013.429,
+                  1025.789,
+                  1072.944,
+                  752.42,
+                  1149.681,
+                  667.387,
+                  1023.171,
+                  716.479
+                ],
+                "new": [
+                  980.492,
+                  1254.214,
+                  783.058,
+                  823.796,
+                  756.562,
+                  632.922,
+                  808.516,
+                  742.275
+                ]
+              },
+              "afterSplitSamplesMs": {
+                "old": [
+                  35.578,
+                  36.195,
+                  276.941,
+                  23.065,
+                  372.572,
+                  22.592,
+                  319.501,
+                  24.485
+                ],
+                "new": [
+                  27.046,
+                  26.722,
+                  22.431,
+                  23.875,
+                  17.691,
+                  21.998,
+                  29.285,
+                  21.273
+                ]
+              },
+              "medians": {
+                "old": {
+                  "wall": 1018.3,
+                  "spawn": 15.16,
+                  "toEmissionMessage": 191.32,
+                  "throughSplit": 564.14,
+                  "afterSplit": 35.89
+                },
+                "new": {
+                  "wall": 795.79,
+                  "spawn": 16.23,
+                  "toEmissionMessage": 218.13,
+                  "throughSplit": 552.19,
+                  "afterSplit": 23.15
+                }
+              },
+              "candidateFaster": 5
+            },
+            "edit": {
+              "wallSamplesMs": {
+                "old": [
+                  1636.298,
+                  1418.477,
+                  1670.51,
+                  1306.952,
+                  1188.642,
+                  1136.687,
+                  1226.295,
+                  1225.094
+                ],
+                "new": [
+                  1468.408,
+                  1294.346,
+                  2220.319,
+                  1281.523,
+                  1245.871,
+                  1022.823,
+                  1247.3,
+                  1244.937
+                ]
+              },
+              "afterSplitSamplesMs": {
+                "old": [
+                  35.551,
+                  28.431,
+                  71.971,
+                  27.234,
+                  32.58,
+                  25.758,
+                  26.426,
+                  21.969
+                ],
+                "new": [
+                  26.609,
+                  24.085,
+                  28.628,
+                  27.719,
+                  26.055,
+                  24.601,
+                  24.807,
+                  25.956
+                ]
+              },
+              "medians": {
+                "old": {
+                  "wall": 1266.62,
+                  "spawn": 14.78,
+                  "toEmissionMessage": 180.46,
+                  "throughSplit": 1079.48,
+                  "afterSplit": 27.83
+                },
+                "new": {
+                  "wall": 1264.41,
+                  "spawn": 15.21,
+                  "toEmissionMessage": 189.81,
+                  "throughSplit": 1050.54,
+                  "afterSplit": 26.01
+                }
+              },
+              "candidateFaster": 4
+            }
+          },
+          "temp": {
+            "unchanged": {
+              "wallSamplesMs": {
+                "old": [
+                  922.913,
+                  1308.292,
+                  745.346,
+                  1419.375,
+                  797.61,
+                  1054.053,
+                  701.724,
+                  996.691
+                ],
+                "new": [
+                  773.595,
+                  1362.094,
+                  794.216,
+                  877.991,
+                  782.29,
+                  685.492,
+                  700.135,
+                  763.882
+                ]
+              },
+              "afterSplitSamplesMs": {
+                "old": [
+                  40.673,
+                  326.002,
+                  22.583,
+                  427.764,
+                  24.771,
+                  300.693,
+                  21.357,
+                  288.82
+                ],
+                "new": [
+                  27.233,
+                  33.665,
+                  29.67,
+                  24.675,
+                  27.014,
+                  26.671,
+                  36.687,
+                  27.605
+                ]
+              },
+              "medians": {
+                "old": {
+                  "wall": 959.8,
+                  "spawn": 15.41,
+                  "toEmissionMessage": 220.89,
+                  "throughSplit": 547.04,
+                  "afterSplit": 164.75
+                },
+                "new": {
+                  "wall": 777.94,
+                  "spawn": 14.84,
+                  "toEmissionMessage": 200.58,
+                  "throughSplit": 546.29,
+                  "afterSplit": 27.42
+                }
+              },
+              "candidateFaster": 6
+            },
+            "edit": {
+              "wallSamplesMs": {
+                "old": [
+                  1745.678,
+                  1485.576,
+                  1614.118,
+                  1292.291,
+                  1256.303,
+                  1131.454,
+                  1018.205,
+                  1458.027
+                ],
+                "new": [
+                  1727.013,
+                  1559.598,
+                  1538.611,
+                  1200.213,
+                  1365.876,
+                  1162.5,
+                  1302.786,
+                  1343.736
+                ]
+              },
+              "afterSplitSamplesMs": {
+                "old": [
+                  35.089,
+                  29.822,
+                  36.207,
+                  26.025,
+                  31.552,
+                  25.604,
+                  28.159,
+                  31.457
+                ],
+                "new": [
+                  41.258,
+                  33.067,
+                  31.014,
+                  30.319,
+                  34.319,
+                  30.17,
+                  29.223,
+                  32.562
+                ]
+              },
+              "medians": {
+                "old": {
+                  "wall": 1375.16,
+                  "spawn": 15.43,
+                  "toEmissionMessage": 211.85,
+                  "throughSplit": 1130.88,
+                  "afterSplit": 30.64
+                },
+                "new": {
+                  "wall": 1354.81,
+                  "spawn": 15.35,
+                  "toEmissionMessage": 199.31,
+                  "throughSplit": 1116.67,
+                  "afterSplit": 31.79
+                }
+              },
+              "candidateFaster": 4
+            }
+          }
+        }
+      }
+    },
+    "verification": {
+      "hiddenUiStepsPerBuild": 299,
+      "windows": 9,
+      "simulatedDisplays": 2,
+      "scalesPercent": [
+        100,
+        150
+      ],
+      "identicalPngFiles": 158,
+      "imageMapSha256": "ec5c6e3a10f78b2c33e8deff9e76a50801c4e77cfd8bdd0a2e5bb2ae16f0d3bc",
+      "scenes": 29,
+      "xtsAllocatedBytesDuringExerciseAndRender": 0,
+      "memoryScope": "XTS runtime metrics only. Excludes native GUI and driver memory.",
+      "gpu": "WARP software adapter",
+      "offlineTestsPassed": true,
+      "libraryOverrideFallbackVerified": true,
+      "recordingHost": {
+        "beforeBytes": null,
+        "afterBytes": [
+          2234,
+          6298
+        ],
+        "sceneInputs": 31,
+        "actionKeys": 51,
+        "actionInputs": 954,
+        "traceSha256": {
+          "true": "3d15dad75c48311be56b1cdf3df2d3af7b50f02bec8866d1fb786798f6b64c92",
+          "false": "8aae3f3ad6d3e9daacbfdededb13a220e33e29ed7f453c0246370f302aebaee8"
+        },
+        "allocatedBytes": 0
+      }
+    }
+  },
+  "additionalAppVerification": {
+    "repeatedByOperator": {
+      "|=": 8,
+      "+=": 12,
+      "-=": 11
+    },
+    "castsToF32": 136,
+    "castsFromGetToF32": 18,
+    "routesMatch": true,
+    "version": "0.1.13-beta",
+    "revision": "e4a0bd0548538ddae876de6552018901525a5fb2",
+    "sourceMapSha256": "ccf821e569424d2cc43f924c1eff65caa9168c917404fccc2d8e7fc27820a09d",
+    "scriptSha256": "e594cf2936dc1fe9d57d2d207a63393b4e8b15066d42a428e553098f0be5496f",
+    "scope": "A newer application version arrived during validation. Verified separately. All compiler and script timing comparisons keep 0.1.12-dev inputs.",
+    "offlineTestsPassed": true,
+    "coldMissWarmHit": true,
+    "stepsPerMode": 299,
+    "imagesIdentical": 162,
+    "xtsHeapAllocatedBytes": 0
+  },
+  "languageFeedback": {
+    "scope": "The same probes and diagnostic locations were checked with v116.1, v116.2 and r1. Rejected probes include intentionally unsupported cases. No language feature changes in this revision.",
+    "probes": 73,
+    "counts": {
+      "ran": 46,
+      "check-rejected": 20,
+      "emitted-c": 7,
+      "build-rejected": 0
+    },
+    "reviewScripts": {
+      "cases.mjs": "fbd3766bcd7c484f86434527c92613415d3d3b3909599c396a401f0194a626b2",
+      "project.mjs": "9d3667503f952b89c52e6fbced5b849f5442badb37e33c6b82c243cafb9c090a",
+      "check.mjs": "bb32558b76e5bf2ac4a80c08bbb368849d164992773934943905ad40c97be621"
+    },
+    "candidates": {
+      "add-assign": {
+        "code": "parse_error",
+        "message": "expected an expression",
+        "line": 3,
+        "column": 22
+      },
+      "or-assign": {
+        "code": "parse_error",
+        "message": "expected an expression",
+        "line": 3,
+        "column": 22
+      },
+      "hex": {
+        "code": "parse_error",
+        "message": "expected semicolon",
+        "line": 3,
+        "column": 19
+      },
+      "binary": {
+        "code": "parse_error",
+        "message": "expected semicolon",
+        "line": 3,
+        "column": 19
+      },
+      "ternary": {
+        "code": "parse_error",
+        "message": "expected semicolon",
+        "line": 3,
+        "column": 40
+      },
+      "defer": {
+        "code": "parse_error",
+        "message": "expected semicolon",
+        "line": 3,
+        "column": 9
+      },
+      "ffi-string-return": {
+        "code": "unsupported_c_extern",
+        "message": "native function has an unsupported C ABI signature",
+        "line": 1,
+        "column": 1
+      },
+      "local-multiline": {
+        "stage": "ran"
+      },
+      "const-multiline": {
+        "code": "invalid_constant",
+        "message": "module const requires a scalar literal, static table, constant reference or static length",
+        "line": 1,
+        "column": 29
+      },
+      "ternary-lazy": {
+        "code": "parse_error",
+        "message": "expected semicolon",
+        "line": 3,
+        "column": 45
+      },
+      "assignment-index": {
+        "stage": "ran"
+      },
+      "compound-index": {
+        "code": "parse_error",
+        "message": "expected an expression",
+        "line": 3,
+        "column": 99
+      }
+    },
+    "observations": {
+      "files": 30,
+      "castsToF32": 136,
+      "castsFromGetToF32": 18,
+      "repeatedLeft": 31,
+      "repeatedByOperator": {
+        "|=": 8,
+        "+=": 12,
+        "-=": 11
+      },
+      "repeatedLocations": [
+        {
+          "file": "bar.xts",
+          "line": 123,
+          "name": "value",
+          "operator": "|="
+        },
+        {
+          "file": "bar.xts",
+          "line": 124,
+          "name": "value",
+          "operator": "|="
+        },
+        {
+          "file": "bar.xts",
+          "line": 125,
+          "name": "value",
+          "operator": "|="
+        },
+        {
+          "file": "bar.xts",
+          "line": 126,
+          "name": "value",
+          "operator": "|="
+        },
+        {
+          "file": "bar.xts",
+          "line": 127,
+          "name": "value",
+          "operator": "|="
+        },
+        {
+          "file": "bar.xts",
+          "line": 128,
+          "name": "value",
+          "operator": "|="
+        },
+        {
+          "file": "bar.xts",
+          "line": 129,
+          "name": "value",
+          "operator": "|="
+        },
+        {
+          "file": "bar.xts",
+          "line": 192,
+          "name": "x",
+          "operator": "+="
+        },
+        {
+          "file": "bar_layout.xts",
+          "line": 41,
+          "name": "room",
+          "operator": "-="
+        },
+        {
+          "file": "bar_layout.xts",
+          "line": 48,
+          "name": "room",
+          "operator": "-="
+        },
+        {
+          "file": "bar_layout.xts",
+          "line": 50,
+          "name": "room",
+          "operator": "-="
+        },
+        {
+          "file": "bar_layout.xts",
+          "line": 51,
+          "name": "room",
+          "operator": "-="
+        },
+        {
+          "file": "bar_layout.xts",
+          "line": 52,
+          "name": "room",
+          "operator": "-="
+        },
+        {
+          "file": "bar_layout.xts",
+          "line": 53,
+          "name": "room",
+          "operator": "-="
+        },
+        {
+          "file": "bar_layout.xts",
+          "line": 55,
+          "name": "inset",
+          "operator": "+="
+        },
+        {
+          "file": "controls.xts",
+          "line": 43,
+          "name": "cx",
+          "operator": "+="
+        },
+        {
+          "file": "focus.xts",
+          "line": 167,
+          "name": "titleLeft",
+          "operator": "+="
+        },
+        {
+          "file": "island.xts",
+          "line": 110,
+          "name": "right",
+          "operator": "-="
+        },
+        {
+          "file": "island.xts",
+          "line": 131,
+          "name": "last",
+          "operator": "-="
+        },
+        {
+          "file": "island.xts",
+          "line": 134,
+          "name": "last",
+          "operator": "-="
+        },
+        {
+          "file": "island.xts",
+          "line": 141,
+          "name": "last",
+          "operator": "-="
+        },
+        {
+          "file": "lyric_view.xts",
+          "line": 94,
+          "name": "top",
+          "operator": "-="
+        },
+        {
+          "file": "prefs/media.xts",
+          "line": 63,
+          "name": "a",
+          "operator": "+="
+        },
+        {
+          "file": "prefs/media.xts",
+          "line": 160,
+          "name": "a",
+          "operator": "+="
+        },
+        {
+          "file": "prefs/parts.xts",
+          "line": 39,
+          "name": "a",
+          "operator": "+="
+        },
+        {
+          "file": "prefs/search.xts",
+          "line": 111,
+          "name": "a",
+          "operator": "+="
+        },
+        {
+          "file": "prefs/text.xts",
+          "line": 98,
+          "name": "fill",
+          "operator": "+="
+        },
+        {
+          "file": "prefs/text.xts",
+          "line": 301,
+          "name": "a",
+          "operator": "+="
+        },
+        {
+          "file": "settings.xts",
+          "line": 35,
+          "name": "y",
+          "operator": "+="
+        },
+        {
+          "file": "ui.xts",
+          "line": 85,
+          "name": "face",
+          "operator": "|="
+        },
+        {
+          "file": "ui.xts",
+          "line": 127,
+          "name": "a",
+          "operator": "+="
+        }
+      ],
+      "compilerAssignments": {
+        "compiler": {
+          "total": 46,
+          "operators": {
+            "+=": 31,
+            "-=": 4,
+            "*=": 7,
+            "/=": 1,
+            "|=": 3
+          }
+        },
+        "bootstrap/windows": {
+          "total": 7,
+          "operators": {
+            "-=": 2,
+            "+=": 5
+          }
+        }
+      },
+      "importsIn_header": 0,
+      "importsIn_c": 20,
+      "mixedReadChannels": [
+        "notice",
+        "spin",
+        "spotifyClient",
+        "spotifyCandidate"
+      ],
+      "borrowedInputs": 10,
+      "actionCases": 51,
+      "label": [
+        [
+          "string-join",
+          "local"
+        ],
+        [
+          "number-text",
+          "stack"
+        ],
+        [
+          "string-borrow",
+          "borrowed"
+        ]
+      ]
+    },
+    "allocationProbes": {
+      "static-ffi": {
+        "iterations": 10000,
+        "allocatedBytes": 0
+      },
+      "format-local": {
+        "iterations": 10000,
+        "allocatedBytes": 0
+      },
+      "format-ffi": {
+        "iterations": 10000,
+        "allocatedBytes": 97780
+      },
+      "format-ffi-long": {
+        "iterations": 1000000,
+        "allocatedBytes": 13777780
+      },
+      "format-borrow": {
+        "iterations": 10000,
+        "allocatedBytes": 0
+      }
+    }
+  },
+  "preprocessingExperiment": {
+    "shipped": false,
+    "scope": "Isolated prototype, two parallel translation units on an earlier XMediaBar 0.1.11-dev snapshot. Eight paired preprocessor-only samples in ms. No end-to-end speed claim.",
+    "samplesMs": {
+      "clang": [
+        356.73,
+        379.95,
+        361.36,
+        349.28,
+        384.66,
+        411.23,
+        454.65,
+        362.88
+      ],
+      "restore": [
+        173.36,
+        164.8,
+        148.92,
+        148.49,
+        161.44,
+        155.85,
+        173.58,
+        180.62
+      ]
+    },
+    "medianMs": {
+      "clang": 371.415,
+      "restore": 163.12
+    },
+    "reason": "An old dependency list misses newly available headers. Header names and content hashes still miss a dynamic time token constructed by a header macro. The release always preprocesses and verifies the actual bytes. Both cases have regression tests."
+  },
+  "initialCheckpoint": {
+    "version": "v116.2",
+    "purpose": "First accepted implementation. Superseded by r1 after observing repeated publication of identical executables.",
+    "previousInput": {
+      "kind": "stage2",
+      "reportSha256": "dc276f346bcd7e02a6e59139dbb0a2e803209fca0c7bd01c32b8674f7fbad92a",
+      "sha256": "6c547965d1d118d652b681523d74a89ba5777f025009f12865339f03f2f9afd1"
+    },
+    "compilerSha256": "c621f88851314df51f263321b303ee8a9e00f1a1abc119e377cc1513ad57e706",
+    "sourceTreeSha256": "c9dd0afe86aee8687e832963525b2994991f05247e236139417b8530a2ffc01d",
+    "bothInputsAndStagesMatch": true,
+    "portable": {
+      "file": "xtsc-windows-x64-v116-2.zip",
+      "bytes": 197411804,
+      "sha256": "af73296fa54070166533e484e3c5bb6b0a1425316c5849eafaa579a4ada1c8f4",
+      "entries": 9314,
+      "verifiedContents": true,
+      "relocationTest": "Windows x64, Unicode path with spaces, System32-only PATH. Both stages run locked no-alloc demo (42) and native borrowed string example (48890), sharing the module, native and executable caches."
+    },
+    "tests": "94 whole and split examples, 50 checked outputs in each mode. Verified release cache, packages, 41 check-server cases per stage and 73 language probes. Also reran the cache suite against v116.1.",
+    "xmediabarPairedMs": {
+      "unchanged": {
+        "baselineP50": 680.411,
+        "candidateP50": 556.995,
+        "baselineP95": 1030.269,
+        "candidateP95": 757.919,
+        "pairs": 12,
+        "candidateFaster": 12,
+        "medianPairedChangePercent": -21.99
+      },
+      "edit": {
+        "baselineP50": 840.191,
+        "candidateP50": 663.125,
+        "baselineP95": 1095.625,
+        "candidateP95": 875.8,
+        "pairs": 12,
+        "candidateFaster": 12,
+        "medianPairedChangePercent": -19.11
+      }
+    },
+    "xmediabarScriptMs": {
+      "unchanged": {
+        "before": {
+          "medianMs": 1964.164,
+          "p95Ms": 2157.626,
+          "samplesMs": [
+            1592.1,
+            1689.606,
+            1697.939,
+            2157.626,
+            2110.106,
+            1846.566,
+            2081.762,
+            2124.526
+          ]
+        },
+        "after": {
+          "medianMs": 1473.073,
+          "p95Ms": 7278.98,
+          "samplesMs": [
+            1327.886,
+            1362.678,
+            1457.806,
+            1488.341,
+            7278.98,
+            1410.992,
+            1822.207,
+            1578.02
+          ]
+        },
+        "faster": 7,
+        "medianChangePercent": -17.97
+      },
+      "edit": {
+        "before": {
+          "medianMs": 1996.349,
+          "p95Ms": 2421.279,
+          "samplesMs": [
+            1633.705,
+            1844.808,
+            1956.829,
+            2421.279,
+            2033.822,
+            2389.425,
+            1958.877,
+            2298.786
+          ]
+        },
+        "after": {
+          "medianMs": 1968.213,
+          "p95Ms": 2226.548,
+          "samplesMs": [
+            1731.091,
+            1610.702,
+            1844.23,
+            1986.624,
+            2226.548,
+            1949.802,
+            2043.622,
+            2015.998
+          ]
+        },
+        "faster": 5,
+        "medianChangePercent": -9.03
+      }
+    },
+    "moduleMediansMs": {
+      "firstFive": {
+        "unchanged": [
+          411.772,
+          262.81
+        ],
+        "privateBodyEdit": [
+          506.178,
+          516.406
+        ],
+        "publicLayoutEdit": [
+          439.293,
+          448.97
+        ]
+      },
+      "followupFifteen": {
+        "unchanged": [
+          330.394,
+          232.612
+        ],
+        "privateBodyEdit": [
+          473.192,
+          465.02
+        ],
+        "publicLayoutEdit": [
+          456.182,
+          488.795
+        ]
+      }
+    },
+    "timingObservation": "Separate six-pair trace observation. old is v116.1 and new is v116.2. Times are medians in ms based on stderr arrival, spawn is included in toEmissionMessage. afterSplit includes publication, cleanup and exit.",
+    "traces": {
+      "unchanged": {
+        "old": {
+          "wall": 881.27,
+          "spawn": 12.05,
+          "toEmissionMessage": 102.61,
+          "throughSplit": 738.55,
+          "afterSplit": 37.61
+        },
+        "new": {
+          "wall": 651.23,
+          "spawn": 12.34,
+          "toEmissionMessage": 118.56,
+          "throughSplit": 372.55,
+          "afterSplit": 181.53
+        }
+      },
+      "edit": {
+        "old": {
+          "wall": 1037.99,
+          "spawn": 12.24,
+          "toEmissionMessage": 113.27,
+          "throughSplit": 869.83,
+          "afterSplit": 37.36
+        },
+        "new": {
+          "wall": 799.97,
+          "spawn": 12.14,
+          "toEmissionMessage": 118.57,
+          "throughSplit": 664.62,
+          "afterSplit": 21.23
+        }
+      }
+    },
+    "isolatedPublicationPrototype": {
+      "scope": "Separate instrumented builds, alternating an edited title and a hit. Values cover the interval from the split timing trace to exit, including publication and cleanup. Not included in release performance samples.",
+      "original": {
+        "samplesPerMode": 8,
+        "unchangedAfterSplitMs": 178.881,
+        "editAfterSplitMs": 20.63
+      },
+      "compareTwoFiles": {
+        "samplesPerMode": 8,
+        "unchangedAfterSplitMs": 172.829,
+        "editAfterSplitMs": 20.011
+      },
+      "compareMemory": {
+        "samplesPerMode": 8,
+        "unchangedAfterSplitMs": 14.567,
+        "editAfterSplitMs": 19.101
+      }
+    }
+  }
+}

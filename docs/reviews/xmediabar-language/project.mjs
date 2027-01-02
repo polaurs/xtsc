@@ -15,7 +15,8 @@ const out = mkdtempSync(join(base, "project-"));
 const read = p => readFileSync(p, "utf8").replaceAll("\r", "");
 const srcDir = join(app, "src");
 const files = readdirSync(srcDir, { recursive: true }).filter(p => p.endsWith(".xts")).sort();
-const source = files.map(f => read(join(srcDir, f))).join("\n");
+const sources = files.map(f => read(join(srcDir, f)));
+const source = sources.join("\n");
 const calls = [...source.matchAll(/\bb\.(get|flag|at|real|text|str|set|command)\(\s*(?:"([^"]+)")?/g)];
 const keys = calls.map(m => m[2]).filter(Boolean);
 const channels = new Map();
@@ -26,14 +27,40 @@ for (const [, method, key] of calls) {
   channels.get(key).add(channel);
 }
 const count = pattern => [...source.matchAll(pattern)].length;
+// Textual candidates, not an AST count. Keep the operator breakdown so a
+// single heavily repeated idiom cannot hide other missing assignments.
+function assignmentCandidates(texts, paths) {
+  const operators = {};
+  const locations = [];
+  texts.forEach((text, file) => {
+    text.split("\n").forEach((line, index) => {
+      if (line.trimStart().startsWith("//")) return;
+      for (const [, name, op] of line.matchAll(/\b([A-Za-z_]\w*)[ \t]*=[ \t]*\1[ \t]*([-+*]|\|(?!\|)|\/(?![/*]))/g)) {
+        const key = op + "=";
+        operators[key] = (operators[key] ?? 0) + 1;
+        if (paths) locations.push({ file: paths[file].replaceAll("\\", "/"), line: index + 1, name, operator: key });
+      }
+    });
+  });
+  return { total: Object.values(operators).reduce((a, b) => a + b, 0), operators, locations };
+}
+const appAssignments = assignmentCandidates(sources, files);
+const compilerAssignments = {};
+for (const dir of ["compiler", "bootstrap/windows"]) {
+  const path = join(root, dir);
+  const modules = readdirSync(path, { recursive: true }).filter(p => p.endsWith(".xts")).sort();
+  const { total, operators } = assignmentCandidates(modules.map(f => read(join(path, f))));
+  compilerAssignments[dir] = { total, operators };
+}
 const stats = {
   files: files.length, hostDeclarations: count(/^declare fn .* from "xmb_/gm),
   calls: calls.length, literalCalls: keys.length, uniqueKeys: new Set(keys).size,
   mixedReadChannels: [...channels].filter(([, s]) => s.size > 1).map(([key]) => key),
   comparisons: count(/same\(key,\s*"/g), castsToF32: count(/\bas f32\b/g),
+  castsFromGetToF32: count(/\bb\.get\([^()\n]*\)\s*as\s+f32\b/g),
   actionCases: count(/^\s*case "[^"]+":/gm),
   borrowedInputs: count(/\bborrow \w+: string\b/g),
-  repeatedLeft: count(/\b([a-zA-Z0-9_]+)\s*=\s*\1\s*[-+|*/]\s*/g),
+  repeatedLeft: appAssignments.total, repeatedByOperator: appAssignments.operators, compilerAssignments,
 };
 function run(binary, args, cwd) {
   const p = spawnSync(binary, args, { cwd, encoding: "utf8", timeout: 90000, windowsHide: true, maxBuffer: 8 * 1024 * 1024 });
@@ -109,4 +136,4 @@ stats.sceneMemory = JSON.parse(run(sceneExe, [], out)).memory;
 stats.sceneCases = n + 2;
 console.log("Results", out);
 console.log(stats);
-writeFileSync(join(out, "project.json"), JSON.stringify(stats, null, 2) + "\n");
+writeFileSync(join(out, "project.json"), JSON.stringify({ ...stats, repeatedLocations: appAssignments.locations }, null, 2) + "\n");

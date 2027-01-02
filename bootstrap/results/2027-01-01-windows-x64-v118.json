@@ -1,0 +1,913 @@
+{
+  "phase": "Windows x64 v118",
+  "date": "2027-01-01",
+  "osVersion": "Windows-10-10.0.26300-SP0",
+  "cpu": "AMD Ryzen 9 9955HX 16-Core Processor",
+  "python": "3.11.9",
+  "scope": "Windows x64 self-hosted compiler, editor and separate XMediaBar snapshots. No changes to the pinned Rust seed, downstream source checkouts, native return ABI or daily editor profile.",
+  "baseRevision": "b13c89f85aa439a3898311251d23c2c3cfc4eafc",
+  "build": {
+    "seed": {
+      "name": "seed-windows-x64-v1-r2",
+      "sha256": "9d6643b267bebf283c3bccf791bd61bb63353707db3b53bba2dd4ea84dbe4eaf",
+      "sourceSha256": "b8be25a38c0881cbb6d84fb2fc7c28d899125d740816a03ca37fa846627f0dfc"
+    },
+    "seedInput": {
+      "kind": "seed",
+      "sha256": "9d6643b267bebf283c3bccf791bd61bb63353707db3b53bba2dd4ea84dbe4eaf"
+    },
+    "previousBundle": "xtsc-windows-x64-v117",
+    "previousInput": {
+      "kind": "stage2",
+      "reportSha256": "c6b6d72c7f606eb76e46715282a67b7b5ff33f2184be239e4f38dfd8dcf6795e",
+      "sha256": "7e425c2dd3a6128d02dd2c997f7ad21fd6851ffdc67577210f415dd0a298f740"
+    },
+    "llvmMingwSha256": "89853ceeae5863c9e69b13576d0da910b586aff5b250a3a4c2951cd71b497158",
+    "sourceFiles": 230,
+    "sourceTreeSha256": "e86aade7f530c5a06a4c2a85706d4cefa75cdb814e04e0090b6434f52f0c567a",
+    "runtimeSha256": "6a6c9a5ea0f0923ee8589d111a5fd17f5b0316a04f7638ca70f9612a3551ac97",
+    "identicalArtifactsAcrossBothStagesAndInputs": {
+      "check.json": "d35dac95cb0748f34b3454b9c115ed0f56cdf4454b7c39d9d2836fdf1c5fd00a",
+      "driver.c": "9f17d36181c811926bb2ee9d2a2eb9055b3c4c02f7760e03fe2fd0598e8251b2",
+      "driver.h": "862284bdc29cbce511356dc9f22f85dcdc2ae23a0181063206186a0dcf8349f1",
+      "invalid.check.json": "767029174b6fd1e1151e29f7772ec22d180e6cdb4cd83d055eee50266260a34c",
+      "xtsc.exe": "d88d9dc831214b46e2c33fb260b2a3f6aa252fe24b5966e4833103d24bed5057",
+      "xtsc.h": "862284bdc29cbce511356dc9f22f85dcdc2ae23a0181063206186a0dcf8349f1"
+    }
+  },
+  "portable": {
+    "file": "xtsc-windows-x64-v118.zip",
+    "bytes": 197485435,
+    "sha256": "c41f68919b4c8a31d480a90a46b873abfc112b708c7ebc022fe2e8b75cf02cef",
+    "entries": 9315,
+    "verifiedContents": true,
+    "relocationTest": "Windows x64, Unicode path with spaces, System32-only PATH. Both stages run locked no-alloc demo (42), expressions example, the documented generated-header C host (48890), and native borrowed string example (48890), sharing the module, native and executable caches."
+  },
+  "verification": {
+    "stages": [
+      "stage2",
+      "stage3"
+    ],
+    "nativeSuites": [
+      "verify_lexer.py",
+      "verify_parser.py",
+      "verify_expressions.py",
+      "verify_format.py",
+      "verify_arrays.py",
+      "verify_constants.py",
+      "verify_nullable.py",
+      "verify_value_switch.py",
+      "verify_packages.py",
+      "verify_string_equality.py",
+      "verify_native_borrow.py",
+      "verify_string_borrow.py",
+      "verify_string_return.py",
+      "verify_callback_return.py",
+      "verify_record_return.py",
+      "verify_when.py",
+      "verify_no_alloc.py",
+      "verify_no_gc.py",
+      "verify_async_lifetime.py",
+      "verify_graphics_math.py",
+      "verify_check_server.py",
+      "verify_import_header.py"
+    ],
+    "sanitize": [
+      "lexer",
+      "parser",
+      "expressions",
+      "arrays",
+      "constants",
+      "value_switch",
+      "string_equality",
+      "native_borrow",
+      "string_borrow",
+      "string_return",
+      "callback_return",
+      "record_return",
+      "no_alloc",
+      "no_gc",
+      "async_lifetime",
+      "graphics_math",
+      "import_header"
+    ],
+    "lexerCasesPerStage": 469,
+    "parserCasesPerStage": 173,
+    "parserCompilerModules": 49,
+    "serverMatchingRequestsPerStage": 41,
+    "windows": {
+      "wholeExamples": 95,
+      "splitExamples": 95,
+      "outputsPerMode": 51,
+      "cleanColdWarmPEParity": 95,
+      "cacheAndRelink": true
+    },
+    "rust": {
+      "passed": 117
+    },
+    "python": {
+      "passed": 40,
+      "macOSOnlySkipped": 2
+    },
+    "editorNode": {
+      "passed": 119,
+      "skipped": 0
+    },
+    "typescript": {
+      "version": "6.0.3",
+      "targetedArgumentTest": true,
+      "cliGeneratedHeaderFromTsInput": true
+    },
+    "editor": {
+      "vscode": "1.151.1",
+      "extension": "0.1.95",
+      "vsix": "static-ts-vscode-0.1.95.vsix",
+      "sha256": "8ca16179da74ee2dcda01253946d3a79800a024b50e9d2547442e703390be284",
+      "isolatedProfile": true,
+      "compiler": "user PATH",
+      "conflict": "second link name, first declaration and repair",
+      "olderCoverage": "multiline constant definition, conditional hint, operator spacing and radix error recovery"
+    },
+    "installed": {
+      "version": "xtsc-windows-x64-v118-e86aade7f530",
+      "sha256": "d88d9dc831214b46e2c33fb260b2a3f6aa252fe24b5966e4833103d24bed5057",
+      "previousVersionRetained": true,
+      "lockedPackageOutput": "42",
+      "generatedCReaderOutput": "48890",
+      "lockedXMediaBarChecks": 30,
+      "filesImportingXFrameGraphics": 24
+    }
+  },
+  "importHeader": {
+    "emit": "--emit=import-header",
+    "suffix": ".imports.h",
+    "selection": "--import-prefix",
+    "standards": [
+      "C11",
+      "C++20"
+    ],
+    "test": "bootstrap/verify_import_header.py",
+    "diagnostics": [
+      "conflicting_c_extern",
+      "reserved_import_name"
+    ],
+    "checks": [
+      "identical aliases, merged borrow contracts and first parameter names",
+      "C and C++ definitions and cross-language callers, repeated includes, XTS whole and split callers",
+      "UTF-16 surrogate pairs, nested record offsets, alignment, output pointer and pointer writes",
+      "active when branches, prefix and borrow cache invalidation",
+      "conflict, previous location and repair in one-shot checks and check-server",
+      "unchanged output after errors and C/C++ mismatch rejection"
+    ],
+    "identicalToV117": {
+      "xmediabar-src/main.xts:c": "b83faf27351766e64a19f0eb1549ce90d441cf91816c74de354b4ce9a0b4672c",
+      "xmediabar-src/main.xts:header": "3b373c4c851d3a4f2b6cdc8e360531b5e1cfce5c2893d14e2f1d84ebb6bccfcc",
+      "xtsc-examples/api.xts:c": "35ab1e78670516f5920efc2dbc2ec359231232e9cfe77b444a431a5cf4d19d03",
+      "xtsc-examples/api.xts:header": "bca07406d378414268bd54ff7367f998f5b84acd61101932b86467218e780142",
+      "xtsc-examples/api.xts:decl": "18ec48ab981a1e4f4182e2ee4646d19e2dbd28734f0a899585d4820304065fbe",
+      "xtsc-examples/native-borrow/labels.xts:c": "9994ae640913e25eb1c595e0666dc754f573170a536424524965087067687ab9",
+      "xtsc-examples/native-borrow/labels.xts:header": "9468dcfe4778cab80046a05b2fa2da1e7774e30d778e1669db95f8a8576037be",
+      "xtsc-examples/native-borrow/labels.xts:decl": "b443c326af6f4cf52b5ea995513064f3091de2fb04d9cdb2d23681bae7ce05eb",
+      "fixture-main.xts:c": "6ff95e8dccdc47573f6e99d5effd78163e5dc611af6f587fc1e65c098d4e71b6",
+      "fixture-main.xts:header": "0d18022d55c3e6f8aeea8d22ef55a22cf56fde5133c65759c761be57ac5c2093",
+      "fixture-main.xts:decl": "07ec9119b5de0714b6f19b3081813a7b987ae2520a0c94c599d772c8f72771e9"
+    }
+  },
+  "languageFeedback": {
+    "counts": {
+      "ran": 54,
+      "check-rejected": 12,
+      "emitted-c": 7
+    },
+    "remainingCheckRejections": [
+      "literal-union",
+      "enum",
+      "array-i32-index",
+      "array-field",
+      "mixed-f32-i32",
+      "default-arg",
+      "defer",
+      "ffi-string-return",
+      "null-coalesce",
+      "i64",
+      "u64",
+      "for-of"
+    ],
+    "text": {
+      "static-ffi": {
+        "iterations": 10000,
+        "allocatedBytes": 0,
+        "heapUsed": 0
+      },
+      "format-local": {
+        "iterations": 10000,
+        "allocatedBytes": 0,
+        "heapUsed": 0
+      },
+      "format-ffi": {
+        "iterations": 10000,
+        "allocatedBytes": 97780,
+        "heapUsed": 97780
+      },
+      "format-ffi-long": {
+        "iterations": 1000000,
+        "allocatedBytes": 13777780,
+        "heapUsed": 13777780
+      },
+      "format-borrow": {
+        "iterations": 10000,
+        "allocatedBytes": 0,
+        "heapUsed": 0
+      },
+      "format-choice": {
+        "iterations": 10000,
+        "allocatedBytes": 0,
+        "heapUsed": 0
+      },
+      "format-reassign": {
+        "iterations": 10000,
+        "allocatedBytes": 97780,
+        "heapUsed": 97780
+      },
+      "format-append": {
+        "iterations": 10000,
+        "allocatedBytes": 97780,
+        "heapUsed": 97780
+      }
+    },
+    "headerProbes": [
+      {
+        "name": "ffi-string-out",
+        "symbol": "sample_read"
+      },
+      {
+        "name": "ffi-record",
+        "symbol": "sample_point"
+      },
+      {
+        "name": "ffi-record-ptr",
+        "symbol": "sample_point"
+      },
+      {
+        "name": "ffi-string-in",
+        "symbol": "sample_sink"
+      },
+      {
+        "name": "ffi-borrow",
+        "symbol": "paint"
+      },
+      {
+        "name": "ffi-return-record",
+        "symbol": "sample_get"
+      },
+      {
+        "name": "ffi-slice",
+        "symbol": "sample_bytes"
+      }
+    ]
+  },
+  "xmediabar": {
+    "appBase": "e4a0bd0548538ddae876de6552018901525a5fb2",
+    "frameBase": "987642395f009b2698fb015b192de5b2de309147",
+    "inputs": "Two independent snapshots captured during development. Each includes its own tests and local changes. Source digests distinguish them even if the base commit matches.",
+    "hostChanges": "Only in copies. Generate host.imports.h before compiling the bridge, include the header in its object key, check Windows UTF-16 layout, keep C linkage and noexcept, align three pointer types.",
+    "limits": [
+      "Ptr<u8> lacks a pointer-to-const spelling. The two read-only image returns used an explicit qualifier conversion only in the test copies. No pixel writes.",
+      "Opaque C pointers such as void * are not inferred. Select only host-defined symbols when system headers provide libc.",
+      "Managed string return from native functions remains rejected. Ptr<string> output views require host-managed lifetimes.",
+      "XTS allocation counters exclude the GUI, host C++ and driver. No hardware GPU timing."
+    ],
+    "snapshots": [
+      {
+        "app": "0.1.13-beta",
+        "frame": "0.2.1-dev",
+        "msvc": "14.44.35207",
+        "sdk": "10.0.26100.0",
+        "caseInput": "413e78bade9831b2f20ed964ade5356ad027eeb5e6362f25f8b32a5d7f2e2c8f",
+        "isolatedChanges": [
+          "build.ps1",
+          "src/native/bridge.cpp"
+        ],
+        "headerSha256": "8529abe62571cf5f5a9f75bfdfe73e78455c778e66a25635b5d438adeb1c46b8",
+        "symbols": [
+          "xmb_boot",
+          "xmb_attach",
+          "xmb_start",
+          "xmb_step",
+          "xmb_finish",
+          "xmb_get",
+          "xmb_matches",
+          "xmb_scalar",
+          "xmb_text",
+          "xmb_set",
+          "xmb_next",
+          "xmb_command",
+          "xmb_begin",
+          "xmb_hit",
+          "xmb_hover",
+          "xmb_picture",
+          "xmb_background",
+          "xmb_present",
+          "xmb_dock",
+          "xmb_capture"
+        ],
+        "borrowPositions": 10,
+        "dllExports": 20,
+        "pngFiles": 162,
+        "pngHashManifestSha256": "c66a6d8ff0767b728da21247c34da76724747891843b527782156e71a42975e1",
+        "identicalAcross": [
+          "0.1.13 original whole",
+          "0.1.13 original split",
+          "v118 migrated whole",
+          "v118 migrated split"
+        ]
+      },
+      {
+        "app": "0.1.14-beta",
+        "frame": "0.2.1-dev",
+        "sourceManifestSha256": "b5a105f778dc49fe13f03291421c24ae0ee7f3914f89587b99d91e8235c56fa4",
+        "headerSha256": "8529abe62571cf5f5a9f75bfdfe73e78455c778e66a25635b5d438adeb1c46b8",
+        "pngFiles": 163,
+        "pngHashManifestSha256": "50d5a626d68782e0086ced5567cd00a3ccd909bc7a10bde0bbece9d19de9239c",
+        "identicalAcross": [
+          "v117 unchanged whole",
+          "v117 unchanged split",
+          "v118 adapted whole",
+          "v118 adapted split"
+        ]
+      }
+    ],
+    "headerImports": {
+      "all": 45,
+      "xmb": 20,
+      "xf": 25,
+      "borrowXmb": 10,
+      "borrowXf": 4,
+      "actualDllExportTablesMatched": true
+    },
+    "warningsAsErrorsBridge": true,
+    "offlineTest": true,
+    "backend": "D3D11 WARP",
+    "hiddenStepsPerBuild": 299,
+    "windows": 9,
+    "simulatedDisplays": 2,
+    "dpiPercent": [
+      100,
+      150
+    ],
+    "allocatedBytesExerciseAndRenderPerBuild": 0,
+    "benchmark": {
+      "app": "0.1.14-beta",
+      "modules": 37,
+      "baseline": "v117",
+      "candidate": "v118",
+      "scope": "Identical native inputs. Header timings measured separately. Alternating process order after warmup, complete check JSON compared using a common standard library.",
+      "runs": [
+        {
+          "pairs": 24,
+          "matches": true,
+          "imports": {
+            "symbols": 20,
+            "headerSha256": "8529abe62571cf5f5a9f75bfdfe73e78455c778e66a25635b5d438adeb1c46b8",
+            "scope": "Independent processes, one warmup each, alternating order. Check main.xts and emit host.xts.",
+            "checkBaseline": {
+              "samplesMs": [
+                147.043,
+                140.19,
+                131.704,
+                138.619,
+                123.874,
+                133.378,
+                144.288,
+                136.091,
+                140.688,
+                132.606,
+                133.377,
+                156.511
+              ],
+              "count": 12,
+              "p50Ms": 137.35500000000002,
+              "p95Ms": 156.511,
+              "maxMs": 156.511
+            },
+            "checkCandidate": {
+              "samplesMs": [
+                152.488,
+                140.968,
+                130.056,
+                122.773,
+                148.043,
+                159.688,
+                155.616,
+                132.884,
+                136.627,
+                144.727,
+                128.298,
+                162.136
+              ],
+              "count": 12,
+              "p50Ms": 142.8475,
+              "p95Ms": 162.136,
+              "maxMs": 162.136
+            },
+            "headerUncached": {
+              "samplesMs": [
+                43.617,
+                43.004,
+                41.295,
+                40.531,
+                41.597,
+                46.126,
+                56.998,
+                44.225,
+                44.708,
+                43.357,
+                41.105,
+                47.107
+              ],
+              "count": 12,
+              "p50Ms": 43.486999999999995,
+              "p95Ms": 56.998,
+              "maxMs": 56.998
+            },
+            "headerCached": {
+              "samplesMs": [
+                43.85,
+                42.326,
+                42.09,
+                43.973,
+                50.65,
+                53.145,
+                55.262,
+                41.925,
+                41.488,
+                43.029,
+                39.73,
+                42.758
+              ],
+              "count": 12,
+              "p50Ms": 42.8935,
+              "p95Ms": 55.262,
+              "maxMs": 55.262
+            }
+          },
+          "summary": {
+            "unchanged": {
+              "baseline": {
+                "samplesMs": [
+                  484.193,
+                  312.372,
+                  362.558,
+                  365.613,
+                  414.663,
+                  351.98,
+                  334.591,
+                  357.82,
+                  439.949,
+                  386.976,
+                  385.039,
+                  396.975
+                ],
+                "count": 12,
+                "p50Ms": 375.326,
+                "p95Ms": 484.193,
+                "maxMs": 484.193
+              },
+              "candidate": {
+                "samplesMs": [
+                  463.487,
+                  389.213,
+                  364.167,
+                  395.641,
+                  450.696,
+                  368.297,
+                  347.905,
+                  393.968,
+                  433.826,
+                  406.046,
+                  396.793,
+                  433.234
+                ],
+                "count": 12,
+                "p50Ms": 396.217,
+                "p95Ms": 463.487,
+                "maxMs": 463.487
+              },
+              "faster": 2,
+              "medianChangePercent": 4.78
+            },
+            "edit": {
+              "baseline": {
+                "samplesMs": [
+                  646.681,
+                  625.247,
+                  680.24,
+                  650.727,
+                  618.759,
+                  700.898,
+                  613.145,
+                  687.936,
+                  640.662,
+                  690.06,
+                  709.289,
+                  668.143
+                ],
+                "count": 12,
+                "p50Ms": 659.435,
+                "p95Ms": 709.289,
+                "maxMs": 709.289
+              },
+              "candidate": {
+                "samplesMs": [
+                  679.697,
+                  611.122,
+                  610.093,
+                  721.197,
+                  648.606,
+                  634.479,
+                  601.17,
+                  698.523,
+                  689.75,
+                  757.88,
+                  668.788,
+                  693.975
+                ],
+                "count": 12,
+                "p50Ms": 674.2425000000001,
+                "p95Ms": 757.88,
+                "maxMs": 757.88
+              },
+              "faster": 5,
+              "medianChangePercent": 2.7
+            }
+          },
+          "medianPhaseMs": {
+            "unchanged": {
+              "baseline": {
+                "preprocess": 173.245,
+                "snapshot": 6.26,
+                "toolchain": 57.612,
+                "objects": 10.492,
+                "link": 20.085
+              },
+              "candidate": {
+                "preprocess": 184.666,
+                "snapshot": 6.12,
+                "toolchain": 62.222,
+                "objects": 10.287,
+                "link": 25.231
+              }
+            },
+            "edit": {
+              "baseline": {
+                "preprocess": 174.19,
+                "snapshot": 5.915,
+                "toolchain": 58.93,
+                "objects": 142.172,
+                "link": 122.002
+              },
+              "candidate": {
+                "preprocess": 169.123,
+                "snapshot": 5.838,
+                "toolchain": 64.309,
+                "objects": 140.916,
+                "link": 116.172
+              }
+            }
+          }
+        },
+        {
+          "pairs": 48,
+          "matches": true,
+          "imports": {
+            "symbols": 20,
+            "headerSha256": "8529abe62571cf5f5a9f75bfdfe73e78455c778e66a25635b5d438adeb1c46b8",
+            "scope": "Independent processes, one warmup each, alternating order. Check main.xts and emit host.xts.",
+            "checkBaseline": {
+              "samplesMs": [
+                190.216,
+                197.649,
+                208.168,
+                220.466,
+                275.865,
+                230.557,
+                171.125,
+                187.176,
+                200.624,
+                188.857,
+                205.087,
+                213.228,
+                167.882,
+                164.103,
+                164.895,
+                144.966,
+                168.026,
+                174.513,
+                201.025,
+                199.874,
+                154.166,
+                162.695,
+                171.658,
+                178.507
+              ],
+              "count": 24,
+              "p50Ms": 188.0165,
+              "p95Ms": 230.557,
+              "maxMs": 275.865
+            },
+            "checkCandidate": {
+              "samplesMs": [
+                200.114,
+                220.062,
+                249.229,
+                203.03,
+                231.285,
+                203.531,
+                165.16,
+                207.149,
+                208.943,
+                182.697,
+                163.772,
+                194.537,
+                180.133,
+                161.936,
+                171.724,
+                153.385,
+                170.84,
+                191.823,
+                201.567,
+                155.438,
+                155.854,
+                170.62,
+                159.982,
+                174.818
+              ],
+              "count": 24,
+              "p50Ms": 181.41500000000002,
+              "p95Ms": 231.285,
+              "maxMs": 249.229
+            },
+            "headerUncached": {
+              "samplesMs": [
+                58.806,
+                70.719,
+                67.643,
+                62.56,
+                60.403,
+                53.905,
+                50.751,
+                58.347,
+                64.156,
+                51.42,
+                46.923,
+                61.758,
+                65.434,
+                45.125,
+                52.519,
+                53.444,
+                49.966,
+                58.559,
+                59.461,
+                48.447,
+                47.391,
+                55.119,
+                53.124,
+                53.48
+              ],
+              "count": 24,
+              "p50Ms": 54.512,
+              "p95Ms": 67.643,
+              "maxMs": 70.719
+            },
+            "headerCached": {
+              "samplesMs": [
+                66.953,
+                57.965,
+                105.916,
+                60.461,
+                69.576,
+                57.654,
+                55.951,
+                66.395,
+                65.831,
+                50.956,
+                48.827,
+                69.341,
+                67.476,
+                48.662,
+                48.097,
+                50.952,
+                53.032,
+                61.919,
+                56.054,
+                60.504,
+                63.889,
+                60.331,
+                60.484,
+                60.895
+              ],
+              "count": 24,
+              "p50Ms": 60.4725,
+              "p95Ms": 69.576,
+              "maxMs": 105.916
+            }
+          },
+          "summary": {
+            "unchanged": {
+              "baseline": {
+                "samplesMs": [
+                  512.293,
+                  603.58,
+                  564.32,
+                  544.806,
+                  383.216,
+                  425.063,
+                  365.923,
+                  431.883,
+                  433.984,
+                  412.724,
+                  418.2,
+                  316.917,
+                  345.619,
+                  416.421,
+                  375.731,
+                  381.245,
+                  479.146,
+                  420.033,
+                  322.617,
+                  546.819,
+                  541.708,
+                  381.604,
+                  418.105,
+                  362.91
+                ],
+                "count": 24,
+                "p50Ms": 418.15250000000003,
+                "p95Ms": 564.32,
+                "maxMs": 603.58
+              },
+              "candidate": {
+                "samplesMs": [
+                  609.341,
+                  634.488,
+                  502.459,
+                  442.351,
+                  417.13,
+                  391.08,
+                  380.982,
+                  408.245,
+                  381.12,
+                  398.155,
+                  376.306,
+                  331.259,
+                  341.162,
+                  373.194,
+                  371.319,
+                  345.162,
+                  424.948,
+                  383.654,
+                  350.94,
+                  434.906,
+                  475.612,
+                  528.005,
+                  445.278,
+                  379.452
+                ],
+                "count": 24,
+                "p50Ms": 394.61749999999995,
+                "p95Ms": 609.341,
+                "maxMs": 634.488
+              },
+              "faster": 15,
+              "medianChangePercent": -4.5
+            },
+            "edit": {
+              "baseline": {
+                "samplesMs": [
+                  857.108,
+                  1006.239,
+                  946.53,
+                  763.838,
+                  604.326,
+                  613.826,
+                  719.21,
+                  729.407,
+                  626.08,
+                  1042.445,
+                  597.896,
+                  574.008,
+                  660.499,
+                  660.435,
+                  693.801,
+                  656.962,
+                  664.635,
+                  663.564,
+                  760.15,
+                  989.69,
+                  900.906,
+                  712.806,
+                  631.615,
+                  679.284
+                ],
+                "count": 24,
+                "p50Ms": 686.5425,
+                "p95Ms": 1006.239,
+                "maxMs": 1042.445
+              },
+              "candidate": {
+                "samplesMs": [
+                  945.833,
+                  857.015,
+                  828.766,
+                  742.752,
+                  653.609,
+                  604.746,
+                  618.45,
+                  775.486,
+                  650.64,
+                  629.978,
+                  717.149,
+                  591.827,
+                  651.541,
+                  651.812,
+                  759.138,
+                  672.137,
+                  752.763,
+                  578.662,
+                  699.649,
+                  1019.764,
+                  801.154,
+                  690.488,
+                  685.15,
+                  689.51
+                ],
+                "count": 24,
+                "p50Ms": 689.999,
+                "p95Ms": 945.833,
+                "maxMs": 1019.764
+              },
+              "faster": 12,
+              "medianChangePercent": 0.1
+            }
+          },
+          "medianPhaseMs": {
+            "unchanged": {
+              "baseline": {
+                "preprocess": 192.79,
+                "snapshot": 6.003,
+                "toolchain": 61.043,
+                "objects": 11.192,
+                "link": 25.302
+              },
+              "candidate": {
+                "preprocess": 180.195,
+                "snapshot": 6.149,
+                "toolchain": 63.563,
+                "objects": 10.441,
+                "link": 26.361
+              }
+            },
+            "edit": {
+              "baseline": {
+                "preprocess": 184.368,
+                "snapshot": 5.978,
+                "toolchain": 61.244,
+                "objects": 149.417,
+                "link": 117.186
+              },
+              "candidate": {
+                "preprocess": 191.242,
+                "snapshot": 5.984,
+                "toolchain": 61.532,
+                "objects": 149.148,
+                "link": 125.624
+              }
+            }
+          }
+        }
+      ]
+    },
+    "optionalPatch": {
+      "file": "dist/xmediabar-v118-import-header.patch",
+      "sha256": "0f28f61328faa65e4f71ba12260ef2f49e718fede70df25a07a98c7189d54c19",
+      "bytes": 8072,
+      "snapshots": [
+        "0.1.13-beta",
+        "0.1.14-beta"
+      ],
+      "files": [
+        {
+          "path": "build.ps1",
+          "beforeSha256": "e594cf2936dc1fe9d57d2d207a63393b4e8b15066d42a428e553098f0be5496f",
+          "adaptedSha256": "247702428dcca7bf5cb8126cb979d672bf71b11c24fca8aa9a920bee47bc27a4"
+        },
+        {
+          "path": "src/native/bridge.cpp",
+          "beforeSha256": "63b5ebd41352869a7a164af3ae68e07be522be8e2bc3ea111bf83dbf2d071ad3",
+          "adaptedSha256": "235ab70f4fcc004923374030dc2cc0e8bf430829a93a31dfb97da89337b201b3"
+        }
+      ],
+      "verification": "git apply --check only in the live working tree. Applied and reversed in an isolated copy with the application .gitattributes. The two input files and adapted files match both snapshots. The original bytes were restored in the copy."
+    }
+  }
+}

@@ -222,7 +222,8 @@ def startup_workload(executable, directory, keyword, samples, cwd, env):
     return {"version": native_summary(versions), "emptyCheck": native_summary(checks)}
 
 
-def native_workload(command, check, program, expected_output, directory, samples, cwd, env, *, measure_cache=True):
+def native_workload(command, check, program, expected_output, directory, samples, cwd, env, *,
+                    measure_cache=True, native_object=False):
     artifact = Path(program[0])
     reference = None
 
@@ -230,6 +231,8 @@ def native_workload(command, check, program, expected_output, directory, samples
         flags = ["--no-cache"] if cache is None else ["--cache-dir", str(cache)]
         timing, result = native_sample([*command, *flags, "--verbose"], cwd, env)
         expected_trace = [] if cache is None else [f"xtsc: C/ABI cache {mode}", f"xtsc: object cache {mode}"]
+        if native_object and cache is not None:
+            expected_trace.append(f"xtsc: native C object cache {mode}")
         if result.stderr.splitlines() != expected_trace:
             raise ValueError(f"expected {mode} for {artifact}: {result.stderr.strip()}")
         if reference is not None and artifact.read_bytes() != reference:
@@ -261,9 +264,11 @@ def native_workload(command, check, program, expected_output, directory, samples
     if measure_cache:
         stats["buildColdCache"] = native_summary(cold)
         stats["buildWarmCache"] = native_summary(warm)
-        # build() has checked both trace lines and byte-for-byte parity for
+        # build() has checked the trace lines and byte-for-byte parity for
         # every sample. Do not count the untimed warm-up.
         stats["verifiedCacheHits"] = {"emission": len(warm), "object": len(warm)}
+        if native_object:
+            stats["verifiedCacheHits"]["nativeC"] = len(warm)
     return stats
 
 
@@ -340,6 +345,9 @@ def benchmark_module_cache(bundles, cc, directory, env, samples, profiles, keywo
                 phases = phase_samples[name].setdefault(scenario, {})
                 for phase, ms in timings.items():
                     phases.setdefault(phase, []).append(ms)
+            if (use_cache and WINDOWS and (workdirs[name] / "src/runtime/windows_link_cache.h").is_file()
+                    and (linkers.get(name) == "lld-archive" or "xtsc: executable cache" in result.stderr)):
+                expected.append("xtsc: executable cache " + ("miss" if compiled else "hit"))
             if result.stdout or trace != expected:
                 raise ValueError(f"{name} expected {expected!r}, got {result.stderr.strip()!r}")
             return elapsed
@@ -515,7 +523,8 @@ def benchmark_bundle(bundle, samples, report_path, incremental=False, module_cc=
                 command.extend(["--link", str(cwd / "src/runtime/windows_host.c")])
             check = [str(executable), str(source), "--check", "--json"]
             stats = native_workload(command, check, program, expected, workspace, samples, cwd, env,
-                                    measure_cache=measure_cache)
+                                    measure_cache=measure_cache, native_object=WINDOWS and not lines and measure_cache
+                                    and b"xtsc_cache_native(" in (cwd / "src/runtime/windows_cache.h").read_bytes())
             stats["sourceLines"] = sum(len(path.read_text(encoding="utf-8").splitlines()) for path in paths)
             stats["sourceSha256"] = source_sha
             if not lines and stats["artifactSha256"] != report["compilerSha256"]:

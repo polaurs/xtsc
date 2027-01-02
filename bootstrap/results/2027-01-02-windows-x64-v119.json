@@ -1,0 +1,1762 @@
+{
+  "phase": "Windows x64 v119",
+  "date": "2027-01-02",
+  "osVersion": "Windows-10-10.0.26300-SP0",
+  "cpu": "AMD Ryzen 9 9955HX 16-Core Processor",
+  "python": "3.11.9",
+  "scope": "Windows x64 self-hosted compiler, runtime and paired local application checks. Inputs include uncommitted changes. The source manifest identifies the build. The Rust seed and downstream working trees were left intact.",
+  "baseRevision": "b13c89f85aa439a3898311251d23c2c3cfc4eafc",
+  "build": {
+    "seed": {
+      "name": "seed-windows-x64-v1-r2",
+      "sha256": "9d6643b267bebf283c3bccf791bd61bb63353707db3b53bba2dd4ea84dbe4eaf",
+      "sourceSha256": "b8be25a38c0881cbb6d84fb2fc7c28d899125d740816a03ca37fa846627f0dfc"
+    },
+    "seedInput": {
+      "kind": "seed",
+      "sha256": "9d6643b267bebf283c3bccf791bd61bb63353707db3b53bba2dd4ea84dbe4eaf"
+    },
+    "previousBundle": "xtsc-windows-x64-v118",
+    "previousInput": {
+      "kind": "stage2",
+      "reportSha256": "8c9daa547578c45e1c3da2bc63e270fd927f668161032a45ab39bb9ef3a3a896",
+      "sha256": "d88d9dc831214b46e2c33fb260b2a3f6aa252fe24b5966e4833103d24bed5057"
+    },
+    "llvmMingwSha256": "89853ceeae5863c9e69b13576d0da910b586aff5b250a3a4c2951cd71b497158",
+    "sourceFiles": 231,
+    "sourceTreeSha256": "5c478bb688f7f8a79cde490a3de5993c406db8c0d1e2ead37b5a6c92a93a85e2",
+    "runtimeSha256": "c603e59810dfbc64bba7e6ba6cb4b20a7d6c039b6c4300bc821e1df8335a85d5",
+    "changedBuildInputsSinceV118": {
+      "compiler/bounded_storage.xts": "2d8c7947266c834108e4f4ae55c8adfdb3ce82a06828f33f369875b2fdcdab3a",
+      "compiler/codegen.xts": "dfd9b85a14920f36265e3ca769ea220b31e5b89e8f69e950780aec6102b7c683",
+      "examples/mutable-text.xts": "fdac6708f7ce1215da441f5b77f3466fc5c11ba085aa8880d406a24168a5f538",
+      "src/runtime/strings.c": "5f3f70c8fe62a70019441e518eec18eef54f041258a24a7cb435c2ea6c8471b9"
+    },
+    "identicalArtifactsAcrossBothStagesAndInputs": {
+      "check.json": "9f959fd226e0c28b2f26467ead71977920875545f680fb11c85c8ebc97d5dd5e",
+      "driver.c": "e88df04ba0acd610d94901fc9d8ce53a3e08574fd5a72af8735ba090a82c1f46",
+      "driver.h": "7fc9e26f9cefb681fec59fbb1b80d7b0d29b9cfa50061e78ea48cbb5eb9e378c",
+      "invalid.check.json": "767029174b6fd1e1151e29f7772ec22d180e6cdb4cd83d055eee50266260a34c",
+      "xtsc.exe": "6805400eb36b25e1d7a427b86307ef129a4c7e44f238dfa965d413c03abe6b6a",
+      "xtsc.h": "7fc9e26f9cefb681fec59fbb1b80d7b0d29b9cfa50061e78ea48cbb5eb9e378c"
+    }
+  },
+  "portable": {
+    "file": "xtsc-windows-x64-v119.zip",
+    "bytes": 197520004,
+    "sha256": "88c6db23f33626b059707779c014a15a7b1dde581ac32d771d15c8c7a34ece92",
+    "entries": 9316,
+    "verifiedContents": true,
+    "llvmMingwTreeSha256": "a7580fdbceddc568bf131b70d6de01f0e27fcb386e91abe996284150b55a5206",
+    "relocationTest": "Extracted into a Unicode path with spaces. System32-only PATH, no XTSC overrides. Both stages gave the same output.",
+    "checkedOutputPerStage": {
+      "lockedDemo": "42",
+      "mutableText": "Track 1\nTrack 2\nTrack 3\nVolume 80%",
+      "expressions": "128\n176\n0\nNow playing\nXTS",
+      "generatedCReader": "48890",
+      "nativeBorrow": "48890"
+    }
+  },
+  "verification": {
+    "stages": [
+      "stage2",
+      "stage3"
+    ],
+    "nativeSuites": [
+      "verify_mutable_text.py",
+      "verify_gc.py",
+      "verify_prof.py",
+      "verify_no_alloc.py",
+      "verify_expressions.py",
+      "verify_native_borrow.py",
+      "verify_scoped_storage.py",
+      "verify_no_gc.py",
+      "verify_string_borrow.py",
+      "verify_string_return.py",
+      "verify_strings.py",
+      "verify_string_equality.py",
+      "verify_explain_alloc.py",
+      "verify_nogc_contract.py",
+      "verify_nogc_inference.py",
+      "verify_buffer_return.py",
+      "verify_callback_borrow.py",
+      "verify_callback_return.py",
+      "verify_record_return.py",
+      "verify_async_lifetime.py",
+      "verify_http_fields.py",
+      "verify_task_io.py",
+      "verify_lexer.py",
+      "verify_parser.py",
+      "verify_arrays.py",
+      "verify_constants.py",
+      "verify_value_switch.py",
+      "verify_nullable.py",
+      "verify_check_server.py",
+      "verify_packages.py",
+      "verify_graphics_math.py",
+      "verify_when.py",
+      "verify_import_header.py",
+      "verify_format.py"
+    ],
+    "sanitizeFlag": [
+      "mutable_text",
+      "prof",
+      "no_alloc",
+      "expressions",
+      "native_borrow",
+      "scoped_storage",
+      "no_gc",
+      "string_borrow",
+      "string_return",
+      "string_equality",
+      "nogc_contract",
+      "nogc_inference",
+      "buffer_return",
+      "callback_borrow",
+      "callback_return",
+      "record_return",
+      "async_lifetime",
+      "http_fields",
+      "task_io",
+      "lexer",
+      "parser",
+      "arrays",
+      "constants",
+      "value_switch",
+      "graphics_math",
+      "import_header"
+    ],
+    "gcPeakWorkingSetMiB": {
+      "stage2": {
+        "cross-module-whole": 11.2,
+        "cross-module-incremental": 11.2,
+        "discarded-maps": 13.2,
+        "set-buckets": 8.87,
+        "sync-maps": 8.11,
+        "cross-module-sanitized": 20.48
+      },
+      "stage3": {
+        "cross-module-whole": 11.2,
+        "cross-module-incremental": 11.2,
+        "discarded-maps": 13.38,
+        "set-buckets": 8.86,
+        "sync-maps": 8.11
+      }
+    },
+    "lexerCasesPerStage": 470,
+    "lexerReferenceSha256": "714419a7213de2e2fbad8b1860f547c4844ff04a8c52f71669706cf8c0d27195",
+    "parserCasesPerStage": 173,
+    "parserCompilerModules": 49,
+    "serverMatchingRequestsPerStage": 41,
+    "windows": {
+      "wholeExamples": 96,
+      "splitExamples": 96,
+      "outputsPerMode": 52,
+      "cleanColdWarmPEParity": 96,
+      "cacheAndRelink": true
+    },
+    "rust": {
+      "passed": 117
+    },
+    "python": {
+      "passed": 40,
+      "macOSOnlySkipped": 2
+    },
+    "editorNode": {
+      "extension": "0.1.95",
+      "passed": 119,
+      "skipped": 0
+    },
+    "rerunNotes": [
+      "Lexer comparison supplied the Rust --lex reference. The historical lexer.json fixture was kept intact.",
+      "The formatter hard-link check and editor link tests ran in an ordinary Windows environment after sandbox access errors.",
+      "The initial isolated XFrame copy lacked bench inputs. Full offline and graphics tests passed after copying the original inputs."
+    ],
+    "installed": {
+      "version": "xtsc-windows-x64-v119-5c478bb688f7",
+      "sha256": "6805400eb36b25e1d7a427b86307ef129a4c7e44f238dfa965d413c03abe6b6a",
+      "previousVersionRetained": "xtsc-windows-x64-v118-e86aade7f530",
+      "pathOverrides": false,
+      "lockedPackageOutput": "42",
+      "mutableTextOutput": [
+        "Track 1",
+        "Track 2",
+        "Track 3",
+        "Volume 80%"
+      ],
+      "mutableTextNoAlloc": true,
+      "mutableTextAllocatedBytes": 0,
+      "generatedCReaderOutput": "48890",
+      "nativeBorrowOutput": "48890",
+      "checks": {
+        "xmediabar": {
+          "files": 30,
+          "graphicsImports": 24,
+          "flags": [
+            "--locked",
+            "--check",
+            "--json",
+            "--no-cache"
+          ],
+          "diagnostics": 0
+        },
+        "tests": {
+          "files": 1,
+          "graphicsImports": 0,
+          "flags": [
+            "--locked",
+            "--check",
+            "--json",
+            "--no-cache"
+          ],
+          "diagnostics": 0
+        },
+        "xframe": {
+          "files": 8,
+          "graphicsImports": 0,
+          "flags": [
+            "--check",
+            "--json",
+            "--no-cache"
+          ],
+          "diagnostics": 0
+        }
+      },
+      "hostHeaderSha256": "8529abe62571cf5f5a9f75bfdfe73e78455c778e66a25635b5d438adeb1c46b8",
+      "hostSymbols": 20,
+      "hostBorrowParameters": 10
+    }
+  },
+  "languageFeedback": {
+    "script": "docs/reviews/xmediabar-language/check.mjs",
+    "compilerSha256": {
+      "baseline": "d88d9dc831214b46e2c33fb260b2a3f6aa252fe24b5966e4833103d24bed5057",
+      "candidate": "6805400eb36b25e1d7a427b86307ef129a4c7e44f238dfa965d413c03abe6b6a"
+    },
+    "bothVersions": {
+      "cases": 75,
+      "ran": 56,
+      "emittedC": 7,
+      "headersC11AndCxx20": 7,
+      "checkRejected": 12,
+      "buildRejected": 0
+    },
+    "candidateRejections": {
+      "literal-union": "parse_error",
+      "enum": "parse_error",
+      "array-i32-index": "type_mismatch",
+      "array-field": "invalid_record_declaration",
+      "mixed-f32-i32": "invalid_operator",
+      "default-arg": "parse_error",
+      "defer": "parse_error",
+      "ffi-string-return": "unsupported_c_extern",
+      "null-coalesce": "parse_error",
+      "i64": "unknown_type",
+      "u64": "unknown_type",
+      "for-of": "parse_error"
+    },
+    "textProbes": {
+      "baseline": {
+        "static-ffi": {
+          "iterations": 10000,
+          "allocatedBytes": 0,
+          "heapUsed": 0,
+          "joinStorage": []
+        },
+        "format-local": {
+          "iterations": 10000,
+          "allocatedBytes": 0,
+          "heapUsed": 0,
+          "joinStorage": [
+            "local"
+          ]
+        },
+        "format-ffi": {
+          "iterations": 10000,
+          "allocatedBytes": 97780,
+          "heapUsed": 97780,
+          "joinStorage": [
+            "managed"
+          ]
+        },
+        "format-ffi-long": {
+          "iterations": 1000000,
+          "allocatedBytes": 13777780,
+          "heapUsed": 13777780,
+          "joinStorage": [
+            "managed"
+          ]
+        },
+        "format-borrow": {
+          "iterations": 10000,
+          "allocatedBytes": 0,
+          "heapUsed": 0,
+          "joinStorage": [
+            "local"
+          ]
+        },
+        "format-choice": {
+          "iterations": 10000,
+          "allocatedBytes": 0,
+          "heapUsed": 0,
+          "joinStorage": [
+            "local",
+            "local"
+          ]
+        },
+        "format-reassign": {
+          "iterations": 10000,
+          "allocatedBytes": 97780,
+          "heapUsed": 97780,
+          "joinStorage": [
+            "managed"
+          ]
+        },
+        "format-append": {
+          "iterations": 10000,
+          "allocatedBytes": 97780,
+          "heapUsed": 97780,
+          "joinStorage": [
+            "managed"
+          ]
+        },
+        "format-reassign-million": {
+          "iterations": 1000000,
+          "allocatedBytes": 13777780,
+          "heapUsed": 13777780,
+          "joinStorage": [
+            "managed"
+          ]
+        },
+        "format-append-million": {
+          "iterations": 1000000,
+          "allocatedBytes": 13777780,
+          "heapUsed": 13777780,
+          "joinStorage": [
+            "managed"
+          ]
+        }
+      },
+      "candidate": {
+        "static-ffi": {
+          "iterations": 10000,
+          "allocatedBytes": 0,
+          "heapUsed": 0,
+          "joinStorage": []
+        },
+        "format-local": {
+          "iterations": 10000,
+          "allocatedBytes": 0,
+          "heapUsed": 0,
+          "joinStorage": [
+            "local"
+          ]
+        },
+        "format-ffi": {
+          "iterations": 10000,
+          "allocatedBytes": 97780,
+          "heapUsed": 97780,
+          "joinStorage": [
+            "managed"
+          ]
+        },
+        "format-ffi-long": {
+          "iterations": 1000000,
+          "allocatedBytes": 13777780,
+          "heapUsed": 13777780,
+          "joinStorage": [
+            "managed"
+          ]
+        },
+        "format-borrow": {
+          "iterations": 10000,
+          "allocatedBytes": 0,
+          "heapUsed": 0,
+          "joinStorage": [
+            "local"
+          ]
+        },
+        "format-choice": {
+          "iterations": 10000,
+          "allocatedBytes": 0,
+          "heapUsed": 0,
+          "joinStorage": [
+            "local",
+            "local"
+          ]
+        },
+        "format-reassign": {
+          "iterations": 10000,
+          "allocatedBytes": 0,
+          "heapUsed": 0,
+          "joinStorage": [
+            "local"
+          ]
+        },
+        "format-append": {
+          "iterations": 10000,
+          "allocatedBytes": 0,
+          "heapUsed": 0,
+          "joinStorage": [
+            "local"
+          ]
+        },
+        "format-reassign-million": {
+          "iterations": 1000000,
+          "allocatedBytes": 0,
+          "heapUsed": 0,
+          "joinStorage": [
+            "local"
+          ]
+        },
+        "format-append-million": {
+          "iterations": 1000000,
+          "allocatedBytes": 0,
+          "heapUsed": 0,
+          "joinStorage": [
+            "local"
+          ]
+        }
+      }
+    },
+    "totalLengths": {
+      "tenThousand": 48890,
+      "oneMillion": 6888890
+    },
+    "minimalCases": {
+      "one": {
+        "source": "fn main(): i32 {\n  let s = \"a\";\n  s += 1;\n  return 0;\n}\n",
+        "check": true,
+        "noAlloc": true,
+        "joinStorage": [
+          "local"
+        ],
+        "emittedC": true,
+        "wholeAndSplitExit": 0,
+        "heapUsed": 0,
+        "allocatedBytes": 0
+      },
+      "twice": {
+        "source": "fn main(): i32 {\n  let s = \"a\";\n  s += 1;\n  s += 2;\n  return 0;\n}\n",
+        "check": true,
+        "noAlloc": "no_alloc_violation",
+        "joinStorage": [
+          "local",
+          "local"
+        ],
+        "emittedC": true,
+        "wholeAndSplitExit": 0,
+        "heapUsed": 0,
+        "allocatedBytes": 0
+      },
+      "lastread": {
+        "source": "fn main(): i32 {\n  let s = \"a\";\n  s += 1;\n  const old = s;\n  if (old != \"a1\") { return 1;\n  } s += 2;\n  return 0;\n}\n",
+        "check": true,
+        "noAlloc": "no_alloc_violation",
+        "joinStorage": [
+          "managed",
+          "managed"
+        ],
+        "emittedC": true,
+        "wholeAndSplitExit": 0,
+        "heapUsed": 10,
+        "allocatedBytes": 10
+      },
+      "stilllive": {
+        "source": "fn main(): i32 {\n  let s = \"a\";\n  s += 1;\n  const old = s;\n  s += 2;\n  if (old != \"a1\") { return 1;\n  }\n  return 0;\n}\n",
+        "check": true,
+        "noAlloc": "no_alloc_violation",
+        "joinStorage": [
+          "managed",
+          "managed"
+        ],
+        "emittedC": true,
+        "wholeAndSplitExit": 0,
+        "heapUsed": 10,
+        "allocatedBytes": 10
+      },
+      "growing": {
+        "source": "fn main(): i32 {\n  let s = \"a\";\n  for (let i: i32 = 0;\n  i < 65;\n  i++) { s += \"x\";\n  }\n  return 0;\n}\n",
+        "check": true,
+        "noAlloc": "no_alloc_violation",
+        "joinStorage": [
+          "local"
+        ],
+        "emittedC": true,
+        "wholeAndSplitExit": 0,
+        "heapUsed": 0,
+        "allocatedBytes": 262
+      }
+    },
+    "asyncSuspension": {
+      "source": "import { os } from \"std\";\nasync fn main(): Promise<i32> {\n  let text = \"wait\";\n  text += 1;\n  await os.sleep(1);\n  return text == \"wait1\" ? 0 : 1;\n}\n",
+      "check": false,
+      "rejected": "unsupported_async_local"
+    },
+    "limits": [
+      "A saved alias blocks reuse even if its last read precedes the next write.",
+      "A second consecutive append can run without allocating yet fail strict proof.",
+      "An unannotated native string return remains unsupported. Native borrow requires a synchronous consumer that retains no argument."
+    ]
+  },
+  "mutableText": {
+    "test": "bootstrap/verify_mutable_text.py",
+    "inlineUtf16Units": 64,
+    "correctness": [
+      "whole and split builds, emitted C under ASan and UBSan, checked content including embedded NUL and UTF-16 pairs",
+      "self references, branches, loops, break, continue, early return, native retention, pointer reads, captures and record fields",
+      "borrow analysis updated and undone with the caller unchanged and the module cache warm",
+      "strict checks at 64/65 units, growth across a loop back edge, division by zero source location and async suspension diagnostic"
+    ],
+    "repeatedOverflow": {
+      "iterations": 1000,
+      "utf16Units": 65,
+      "livePayloadBytesPerReplacement": 130,
+      "capacityBytesAfterShortReset": 0,
+      "allocatedBytesForEntireLongFixture": 131042,
+      "exitHeapUsed": 0
+    },
+    "capacityFixture": {
+      "largestUtf16Units": 8193,
+      "allocatedBytes": 31834,
+      "exitHeapUsed": 0
+    },
+    "mixedUpdates": {
+      "seed": 119,
+      "updates": 128,
+      "sourceSha256": "39942ae5c4107c9c9f549a0550a10bfe35aad3e4285933c63681841f9b8dd3ff",
+      "contentMatchedEveryStepBothModes": true,
+      "v118": {
+        "allocatedBytes": 15522,
+        "heapUsed": 15522
+      },
+      "v119": {
+        "allocatedBytes": 14370,
+        "heapUsed": 0
+      }
+    },
+    "http": {
+      "requestsPerConnection": 8,
+      "requestAreaUtf16Units": 2048,
+      "successiveReplacements": 6,
+      "replacementUnits": 512,
+      "spillHeapUsedIncreaseBytes": 1024,
+      "afterResetHeapUsedAndCapacityMatchBefore": true,
+      "modes": [
+        "whole",
+        "split",
+        "ASan and UBSan"
+      ],
+      "transport": "HTTP/1.1 loopback, persistent connection"
+    }
+  },
+  "timing": {
+    "script": "bench/mutable_text.py",
+    "compilerSha256": {
+      "baseline": "d88d9dc831214b46e2c33fb260b2a3f6aa252fe24b5966e4833103d24bed5057",
+      "candidate": "6805400eb36b25e1d7a427b86307ef129a4c7e44f238dfa965d413c03abe6b6a"
+    },
+    "method": "Independent Release processes, alternating order after 4 warmups. The program times the loop, including a synchronous C consumer checking every UTF-16 code unit. The Windows peak working set covers the uninstrumented process. A separate --metrics run counts logical XTS payload bytes including recycled blocks. Negative paired median changes are faster.",
+    "runs": 21,
+    "warmups": 4,
+    "results": {
+      "whole": {
+        "immutable": {
+          "iterations": 1000000,
+          "checkedUtf16Units": 6888890,
+          "sourceSha256": "6d58cd3f8dec05ee19a678b21375dc2a82fd0963802b4e3278fd22927f8a1e2a",
+          "baseline": {
+            "timing": {
+              "samplesMs": [
+                10.2346,
+                12.6968,
+                10.5323,
+                10.9105,
+                13.4863,
+                13.6758,
+                9.4791,
+                12.6529,
+                12.9387,
+                13.4657,
+                12.615,
+                13.9319,
+                11.8293,
+                11.4941,
+                13.5693,
+                10.9911,
+                14.2591,
+                12.222,
+                13.694,
+                10.2055,
+                12.4957
+              ],
+              "count": 21,
+              "p50Ms": 12.615,
+              "p95Ms": 13.9319,
+              "maxMs": 14.2591
+            },
+            "medianPeakWorkingSetBytes": 7094272,
+            "allocatedBytes": 0,
+            "heapUsed": 0,
+            "heapCapacity": 0
+          },
+          "candidate": {
+            "timing": {
+              "samplesMs": [
+                10.4826,
+                9.5056,
+                12.711,
+                10.4441,
+                13.6608,
+                13.5661,
+                13.7662,
+                13.5828,
+                11.1842,
+                13.1876,
+                11.1655,
+                9.6836,
+                10.8135,
+                12.3777,
+                13.1238,
+                11.088,
+                9.819,
+                11.9002,
+                9.9142,
+                13.4453,
+                10.3645
+              ],
+              "count": 21,
+              "p50Ms": 11.1842,
+              "p95Ms": 13.6608,
+              "maxMs": 13.7662
+            },
+            "medianPeakWorkingSetBytes": 7094272,
+            "allocatedBytes": 0,
+            "heapUsed": 0,
+            "heapCapacity": 0
+          },
+          "faster": 13,
+          "medianChangePercent": -2.63
+        },
+        "reassign": {
+          "iterations": 1000000,
+          "checkedUtf16Units": 6888890,
+          "sourceSha256": "b4c8139f7f0b311ce5ae62b176f37b39779dae99044946f31adf6556f8fe1ba7",
+          "baseline": {
+            "timing": {
+              "samplesMs": [
+                14.9317,
+                14.2122,
+                17.8386,
+                14.7329,
+                15.3457,
+                16.0414,
+                17.5815,
+                17.106,
+                17.8058,
+                15.8122,
+                17.0858,
+                13.486,
+                12.4884,
+                15.8959,
+                17.4003,
+                15.848,
+                15.6161,
+                15.4789,
+                16.3088,
+                16.3227,
+                16.8982
+              ],
+              "count": 21,
+              "p50Ms": 15.8959,
+              "p95Ms": 17.8058,
+              "maxMs": 17.8386
+            },
+            "medianPeakWorkingSetBytes": 21204992,
+            "allocatedBytes": 13777780,
+            "heapUsed": 13777780,
+            "heapCapacity": 13807616
+          },
+          "candidate": {
+            "timing": {
+              "samplesMs": [
+                11.4154,
+                12.9762,
+                11.3189,
+                12.2694,
+                14.1212,
+                14.0965,
+                11.4083,
+                11.3304,
+                13.8042,
+                12.3953,
+                10.802,
+                12.6406,
+                13.7301,
+                15.0049,
+                11.6431,
+                10.8832,
+                9.461,
+                11.5992,
+                11.7997,
+                11.283,
+                13.5702
+              ],
+              "count": 21,
+              "p50Ms": 11.7997,
+              "p95Ms": 14.1212,
+              "maxMs": 15.0049
+            },
+            "medianPeakWorkingSetBytes": 7094272,
+            "allocatedBytes": 0,
+            "heapUsed": 0,
+            "heapCapacity": 0
+          },
+          "faster": 20,
+          "medianChangePercent": -23.55
+        },
+        "append": {
+          "iterations": 1000000,
+          "checkedUtf16Units": 6888890,
+          "sourceSha256": "bf3c236d95cf3479c0321fb3d259c0a55b8774047733b6698ef7c4d905563602",
+          "baseline": {
+            "timing": {
+              "samplesMs": [
+                17.9262,
+                16.8959,
+                14.5784,
+                15.5798,
+                16.0839,
+                16.041,
+                13.2725,
+                16.5525,
+                16.2501,
+                14.9375,
+                12.5948,
+                17.4457,
+                16.3985,
+                14.9035,
+                16.1169,
+                16.2238,
+                16.8819,
+                15.8839,
+                13.6231,
+                17.1296,
+                13.3184
+              ],
+              "count": 21,
+              "p50Ms": 16.0839,
+              "p95Ms": 17.4457,
+              "maxMs": 17.9262
+            },
+            "medianPeakWorkingSetBytes": 21204992,
+            "allocatedBytes": 13777780,
+            "heapUsed": 13777780,
+            "heapCapacity": 13807616
+          },
+          "candidate": {
+            "timing": {
+              "samplesMs": [
+                13.9338,
+                13.7483,
+                9.9194,
+                10.187,
+                10.9797,
+                12.8058,
+                13.4463,
+                13.7466,
+                11.0964,
+                13.6078,
+                12.0642,
+                13.8643,
+                11.0468,
+                14.1449,
+                13.1149,
+                9.7728,
+                13.83,
+                9.7163,
+                10.5842,
+                13.6443,
+                11.6793
+              ],
+              "count": 21,
+              "p50Ms": 12.8058,
+              "p95Ms": 13.9338,
+              "maxMs": 14.1449
+            },
+            "medianPeakWorkingSetBytes": 7094272,
+            "allocatedBytes": 0,
+            "heapUsed": 0,
+            "heapCapacity": 0
+          },
+          "faster": 20,
+          "medianChangePercent": -20.35
+        },
+        "loop": {
+          "iterations": 1000000,
+          "checkedUtf16Units": 6888890,
+          "sourceSha256": "c62d343cb75a4257294fc3e07d3d6573356caa957b0613d528db3da23f05705d",
+          "baseline": {
+            "timing": {
+              "samplesMs": [
+                12.9125,
+                16.5621,
+                16.9364,
+                14.6623,
+                14.8775,
+                17.5475,
+                13.2927,
+                16.4331,
+                19.1454,
+                12.3385,
+                12.9708,
+                14.9575,
+                15.1694,
+                14.3872,
+                14.8823,
+                16.4067,
+                14.3793,
+                13.9989,
+                17.4024,
+                16.2781,
+                15.7674
+              ],
+              "count": 21,
+              "p50Ms": 14.9575,
+              "p95Ms": 17.5475,
+              "maxMs": 19.1454
+            },
+            "medianPeakWorkingSetBytes": 21204992,
+            "allocatedBytes": 13777780,
+            "heapUsed": 13777780,
+            "heapCapacity": 13807616
+          },
+          "candidate": {
+            "timing": {
+              "samplesMs": [
+                9.314,
+                12.344,
+                11.3743,
+                13.4392,
+                12.7084,
+                13.455,
+                12.1169,
+                12.734,
+                11.1491,
+                10.6666,
+                10.5887,
+                10.4345,
+                10.331,
+                12.3393,
+                13.5023,
+                12.9234,
+                13.5402,
+                12.0891,
+                11.5071,
+                11.9896,
+                11.2593
+              ],
+              "count": 21,
+              "p50Ms": 12.0891,
+              "p95Ms": 13.5023,
+              "maxMs": 13.5402
+            },
+            "medianPeakWorkingSetBytes": 7098368,
+            "allocatedBytes": 0,
+            "heapUsed": 0,
+            "heapCapacity": 0
+          },
+          "faster": 21,
+          "medianChangePercent": -22.51
+        },
+        "overflow": {
+          "iterations": 100000,
+          "checkedUtf16Units": 6888890,
+          "sourceSha256": "c478af81d17da1585daa5784d345fc5d03e74ef1cafe4450e29cbcb7f6abe1a5",
+          "baseline": {
+            "timing": {
+              "samplesMs": [
+                7.3329,
+                6.8404,
+                7.7352,
+                7.4659,
+                8.2794,
+                8.4482,
+                7.1307,
+                6.9037,
+                7.7234,
+                6.968,
+                7.2696,
+                7.1603,
+                7.5322,
+                6.9209,
+                6.7665,
+                7.0253,
+                6.9024,
+                7.1313,
+                6.9553,
+                6.8686,
+                7.0409
+              ],
+              "count": 21,
+              "p50Ms": 7.1307,
+              "p95Ms": 8.2794,
+              "maxMs": 8.4482
+            },
+            "medianPeakWorkingSetBytes": 22007808,
+            "allocatedBytes": 13777780,
+            "heapUsed": 13777780,
+            "heapCapacity": 14532608
+          },
+          "candidate": {
+            "timing": {
+              "samplesMs": [
+                4.0033,
+                3.8783,
+                2.4435,
+                3.9295,
+                2.9067,
+                4.07,
+                2.6278,
+                3.7955,
+                3.6298,
+                3.3299,
+                3.3472,
+                2.4272,
+                3.9225,
+                3.7502,
+                2.6284,
+                2.2323,
+                3.7559,
+                2.5925,
+                3.1316,
+                3.6909,
+                2.4254
+              ],
+              "count": 21,
+              "p50Ms": 3.3472,
+              "p95Ms": 4.0033,
+              "maxMs": 4.07
+            },
+            "medianPeakWorkingSetBytes": 7098368,
+            "allocatedBytes": 13777780,
+            "heapUsed": 0,
+            "heapCapacity": 0
+          },
+          "faster": 21,
+          "medianChangePercent": -53.0
+        }
+      },
+      "split": {
+        "immutable": {
+          "iterations": 1000000,
+          "checkedUtf16Units": 6888890,
+          "sourceSha256": "6d58cd3f8dec05ee19a678b21375dc2a82fd0963802b4e3278fd22927f8a1e2a",
+          "baseline": {
+            "timing": {
+              "samplesMs": [
+                13.2892,
+                11.594,
+                13.0271,
+                11.87,
+                13.5399,
+                11.4335,
+                11.3157,
+                12.1389,
+                12.1313,
+                13.6826,
+                15.1585,
+                13.1577,
+                12.8022,
+                11.8006,
+                12.6909,
+                13.2312,
+                13.2646,
+                10.8056,
+                12.4967,
+                12.4449,
+                14.1085
+              ],
+              "count": 21,
+              "p50Ms": 12.6909,
+              "p95Ms": 14.1085,
+              "maxMs": 15.1585
+            },
+            "medianPeakWorkingSetBytes": 7094272,
+            "allocatedBytes": 0,
+            "heapUsed": 0,
+            "heapCapacity": 0
+          },
+          "candidate": {
+            "timing": {
+              "samplesMs": [
+                13.4406,
+                11.4231,
+                13.4454,
+                10.5569,
+                12.1053,
+                13.119,
+                10.4025,
+                13.4598,
+                13.7111,
+                12.4199,
+                12.2557,
+                12.4146,
+                12.3656,
+                11.3656,
+                12.9001,
+                11.1271,
+                13.4743,
+                13.6926,
+                13.3308,
+                9.4119,
+                13.7445
+              ],
+              "count": 21,
+              "p50Ms": 12.4199,
+              "p95Ms": 13.7111,
+              "maxMs": 13.7445
+            },
+            "medianPeakWorkingSetBytes": 7094272,
+            "allocatedBytes": 0,
+            "heapUsed": 0,
+            "heapCapacity": 0
+          },
+          "faster": 12,
+          "medianChangePercent": -2.58
+        },
+        "reassign": {
+          "iterations": 1000000,
+          "checkedUtf16Units": 6888890,
+          "sourceSha256": "b4c8139f7f0b311ce5ae62b176f37b39779dae99044946f31adf6556f8fe1ba7",
+          "baseline": {
+            "timing": {
+              "samplesMs": [
+                14.5518,
+                16.1849,
+                18.2026,
+                17.3265,
+                15.2007,
+                16.332,
+                15.3604,
+                16.3156,
+                16.5207,
+                17.4333,
+                17.0615,
+                16.8621,
+                16.5242,
+                15.5182,
+                13.5335,
+                17.5686,
+                16.2949,
+                14.8465,
+                15.8552,
+                15.2741,
+                14.7353
+              ],
+              "count": 21,
+              "p50Ms": 16.2949,
+              "p95Ms": 17.5686,
+              "maxMs": 18.2026
+            },
+            "medianPeakWorkingSetBytes": 21204992,
+            "allocatedBytes": 13777780,
+            "heapUsed": 13777780,
+            "heapCapacity": 13807616
+          },
+          "candidate": {
+            "timing": {
+              "samplesMs": [
+                12.8226,
+                12.0036,
+                11.8958,
+                13.9361,
+                12.2587,
+                11.0394,
+                9.7073,
+                13.2017,
+                13.491,
+                14.2853,
+                14.0634,
+                13.7324,
+                13.2757,
+                11.4505,
+                12.2283,
+                15.6955,
+                13.2288,
+                12.9325,
+                11.0645,
+                11.1071,
+                13.5387
+              ],
+              "count": 21,
+              "p50Ms": 12.9325,
+              "p95Ms": 14.2853,
+              "maxMs": 15.6955
+            },
+            "medianPeakWorkingSetBytes": 7094272,
+            "allocatedBytes": 0,
+            "heapUsed": 0,
+            "heapCapacity": 0
+          },
+          "faster": 21,
+          "medianChangePercent": -19.09
+        },
+        "append": {
+          "iterations": 1000000,
+          "checkedUtf16Units": 6888890,
+          "sourceSha256": "bf3c236d95cf3479c0321fb3d259c0a55b8774047733b6698ef7c4d905563602",
+          "baseline": {
+            "timing": {
+              "samplesMs": [
+                15.3223,
+                16.701,
+                17.0368,
+                14.6014,
+                15.703,
+                16.1468,
+                17.3733,
+                17.8659,
+                16.5211,
+                16.2504,
+                13.3376,
+                16.7598,
+                14.5741,
+                16.6356,
+                16.8126,
+                13.4711,
+                16.9955,
+                15.1203,
+                15.9072,
+                15.7259,
+                17.0162
+              ],
+              "count": 21,
+              "p50Ms": 16.2504,
+              "p95Ms": 17.3733,
+              "maxMs": 17.8659
+            },
+            "medianPeakWorkingSetBytes": 21204992,
+            "allocatedBytes": 13777780,
+            "heapUsed": 13777780,
+            "heapCapacity": 13807616
+          },
+          "candidate": {
+            "timing": {
+              "samplesMs": [
+                14.2459,
+                13.0406,
+                11.6543,
+                11.171,
+                12.5455,
+                12.7966,
+                11.6421,
+                13.9998,
+                13.4789,
+                10.8363,
+                13.0327,
+                12.1817,
+                13.6241,
+                12.9577,
+                13.1309,
+                13.7419,
+                11.788,
+                10.8138,
+                14.1247,
+                11.8809,
+                12.3464
+              ],
+              "count": 21,
+              "p50Ms": 12.7966,
+              "p95Ms": 14.1247,
+              "maxMs": 14.2459
+            },
+            "medianPeakWorkingSetBytes": 7094272,
+            "allocatedBytes": 0,
+            "heapUsed": 0,
+            "heapCapacity": 0
+          },
+          "faster": 20,
+          "medianChangePercent": -21.92
+        },
+        "loop": {
+          "iterations": 1000000,
+          "checkedUtf16Units": 6888890,
+          "sourceSha256": "c62d343cb75a4257294fc3e07d3d6573356caa957b0613d528db3da23f05705d",
+          "baseline": {
+            "timing": {
+              "samplesMs": [
+                16.9842,
+                17.877,
+                17.9534,
+                15.8611,
+                17.0883,
+                17.0687,
+                16.5623,
+                15.927,
+                15.1331,
+                17.4636,
+                15.8857,
+                16.3577,
+                15.9701,
+                15.5136,
+                14.2017,
+                16.1922,
+                13.0372,
+                15.8523,
+                16.6904,
+                16.8476,
+                16.0281
+              ],
+              "count": 21,
+              "p50Ms": 16.1922,
+              "p95Ms": 17.877,
+              "maxMs": 17.9534
+            },
+            "medianPeakWorkingSetBytes": 21204992,
+            "allocatedBytes": 13777780,
+            "heapUsed": 13777780,
+            "heapCapacity": 13807616
+          },
+          "candidate": {
+            "timing": {
+              "samplesMs": [
+                12.6686,
+                13.6041,
+                13.6375,
+                11.1118,
+                13.9154,
+                10.9915,
+                10.5287,
+                10.3203,
+                11.6437,
+                12.7762,
+                11.2412,
+                13.1646,
+                12.7055,
+                11.6639,
+                12.6346,
+                11.059,
+                13.1781,
+                12.9985,
+                11.3139,
+                11.2518,
+                13.5954
+              ],
+              "count": 21,
+              "p50Ms": 12.6346,
+              "p95Ms": 13.6375,
+              "maxMs": 13.9154
+            },
+            "medianPeakWorkingSetBytes": 7094272,
+            "allocatedBytes": 0,
+            "heapUsed": 0,
+            "heapCapacity": 0
+          },
+          "faster": 20,
+          "medianChangePercent": -24.82
+        },
+        "overflow": {
+          "iterations": 100000,
+          "checkedUtf16Units": 6888890,
+          "sourceSha256": "c478af81d17da1585daa5784d345fc5d03e74ef1cafe4450e29cbcb7f6abe1a5",
+          "baseline": {
+            "timing": {
+              "samplesMs": [
+                7.0299,
+                6.3323,
+                6.6121,
+                6.5266,
+                6.8332,
+                7.1662,
+                6.7883,
+                6.8724,
+                6.7799,
+                6.479,
+                6.7251,
+                6.8225,
+                6.5121,
+                6.3124,
+                6.8941,
+                7.0227,
+                7.5204,
+                6.8813,
+                7.6264,
+                6.9951,
+                6.8184
+              ],
+              "count": 21,
+              "p50Ms": 6.8225,
+              "p95Ms": 7.5204,
+              "maxMs": 7.6264
+            },
+            "medianPeakWorkingSetBytes": 22007808,
+            "allocatedBytes": 13777780,
+            "heapUsed": 13777780,
+            "heapCapacity": 14532608
+          },
+          "candidate": {
+            "timing": {
+              "samplesMs": [
+                3.3323,
+                2.4732,
+                2.7295,
+                2.7347,
+                3.5179,
+                4.0682,
+                2.6393,
+                2.2322,
+                3.4478,
+                2.8545,
+                2.4985,
+                3.0436,
+                3.0793,
+                3.0265,
+                3.2116,
+                2.4578,
+                3.4198,
+                3.0166,
+                3.7947,
+                3.5241,
+                2.7243
+              ],
+              "count": 21,
+              "p50Ms": 3.0265,
+              "p95Ms": 3.7947,
+              "maxMs": 4.0682
+            },
+            "medianPeakWorkingSetBytes": 7098368,
+            "allocatedBytes": 13777780,
+            "heapUsed": 0,
+            "heapCapacity": 0
+          },
+          "faster": 21,
+          "medianChangePercent": -55.39
+        }
+      }
+    }
+  },
+  "xmediabar": {
+    "inputs": {
+      "xmediabar": {
+        "version": "0.1.14-beta",
+        "baseRevision": "e4a0bd0548538ddae876de6552018901525a5fb2",
+        "fileCount": 151,
+        "inputsSha256": "cacc762cd40be54f8bd4dc928ef99bb25c54ad2dcefc7d5da5fbccdd4cc029c8"
+      },
+      "xframe": {
+        "version": "0.2.1-dev",
+        "baseRevision": "987642395f009b2698fb015b192de5b2de309147",
+        "fileCount": 51,
+        "inputsSha256": "7fdabac018c6375ca68caed1be8b8d349d07c048e2110b61c0878aefe4258a61"
+      }
+    },
+    "scope": "Isolated copies of both working trees. Compiler comparison across v118 and v119. Application offline tests on v119. Global PATH retested in both build modes.",
+    "backend": "WARP, Microsoft Basic Render Driver",
+    "offlineTestsPassed": true,
+    "frameBatchLifetime": true,
+    "hiddenStepsPerBuild": 299,
+    "windows": 9,
+    "simulatedDisplays": 2,
+    "dpiPercent": [
+      100,
+      150
+    ],
+    "builds": [
+      "v118 whole",
+      "v118 split",
+      "v119 stage2 whole",
+      "v119 stage3 split",
+      "v119 PATH whole",
+      "v119 PATH split"
+    ],
+    "matchedPngFilesPerBuild": 163,
+    "scenes": 29,
+    "lyricEffects": 8,
+    "pngManifestSha256": "2c5fde0007b77d1745626aedda37c2f4d72425d40eef30959e84c6b01d48fd2a",
+    "allocatedBytesPerExerciseAndRender": 0,
+    "limits": "XTS allocation counters exclude native host and driver memory. No physical GPU measurements or UI speedup claim.",
+    "splitReleaseBinaries": {
+      "baseline": {
+        "bytes": 667136,
+        "cleanColdHotSha256": "7453c872d8dc211f0c07515d32721c76ff6ad62005f70c295f22f082a618a240",
+        "generatedCSha256": "b83faf27351766e64a19f0eb1549ce90d441cf91816c74de354b4ce9a0b4672c"
+      },
+      "candidate": {
+        "bytes": 669696,
+        "cleanColdHotSha256": "13fa3dd8a6a399b07418a632cb38156266d3f09cb0b148f2c5d8d2971384e747",
+        "generatedCSha256": "8af8377dbc2d5c9b887014e033c0f819adf151c2191affd2ce55a11f78ec1ac7"
+      }
+    },
+    "codegen": "The emitted C diff introduced five local replacement slots. The v119 split executable grew by 2560 bytes.",
+    "benchmark": {
+      "script": "bench/xmediabar_build.py",
+      "flags": [
+        "--runs",
+        "12",
+        "--imports",
+        "--per-compiler"
+      ],
+      "modules": 37,
+      "method": "Two batches of 12 paired Windows incremental builds. Check JSON must match across versions. Same native inputs, one cold build, alternating order and equal-length edits. Wall time includes xtsc startup, build and publication. C++ host compilation and offline rendering are separate.",
+      "validation": "Cross-compiler PE equality correctly failed for the code generation change. Per-compiler mode checks clean versus cold, all warm hits and a separate clean rebuild of each distinct edit after timing. The default strict mode also passed two rounds using v119 as both compilers.",
+      "batches": [
+        {
+          "summary": {
+            "unchanged": {
+              "baseline": {
+                "samplesMs": [
+                  438.083,
+                  423.008,
+                  457.75,
+                  478.142,
+                  422.513,
+                  411.07,
+                  445.981,
+                  454.08,
+                  487.865,
+                  468.081,
+                  463.289,
+                  437.271
+                ],
+                "count": 12,
+                "p50Ms": 450.0305,
+                "p95Ms": 487.865,
+                "maxMs": 487.865
+              },
+              "candidate": {
+                "samplesMs": [
+                  411.421,
+                  435.349,
+                  493.161,
+                  509.393,
+                  452.924,
+                  440.591,
+                  459.432,
+                  424.943,
+                  513.969,
+                  466.819,
+                  448.886,
+                  463.359
+                ],
+                "count": 12,
+                "p50Ms": 456.178,
+                "p95Ms": 513.969,
+                "maxMs": 513.969
+              },
+              "faster": 4,
+              "medianChangePercent": 4.18
+            },
+            "edit": {
+              "baseline": {
+                "samplesMs": [
+                  788.591,
+                  762.825,
+                  896.861,
+                  787.182,
+                  792.604,
+                  800.099,
+                  765.906,
+                  815.21,
+                  922.613,
+                  840.467,
+                  817.779,
+                  795.299
+                ],
+                "count": 12,
+                "p50Ms": 797.699,
+                "p95Ms": 922.613,
+                "maxMs": 922.613
+              },
+              "candidate": {
+                "samplesMs": [
+                  797.178,
+                  845.627,
+                  836.756,
+                  773.082,
+                  797.404,
+                  839.017,
+                  802.197,
+                  824.121,
+                  918.51,
+                  833.173,
+                  822.363,
+                  971.907
+                ],
+                "count": 12,
+                "p50Ms": 828.647,
+                "p95Ms": 971.907,
+                "maxMs": 971.907
+              },
+              "faster": 4,
+              "medianChangePercent": 0.85
+            }
+          },
+          "imports": {
+            "symbols": 20,
+            "headerSha256": "8529abe62571cf5f5a9f75bfdfe73e78455c778e66a25635b5d438adeb1c46b8",
+            "scope": "Independent processes, one warmup each, alternating order. Check main.xts and emit host.xts.",
+            "checkBaseline": {
+              "samplesMs": [
+                184.215,
+                163.823,
+                172.018,
+                164.22,
+                154.733,
+                157.739,
+                158.55,
+                157.507,
+                171.919,
+                170.602,
+                184.465,
+                169.818
+              ],
+              "count": 12,
+              "p50Ms": 167.019,
+              "p95Ms": 184.465,
+              "maxMs": 184.465
+            },
+            "checkCandidate": {
+              "samplesMs": [
+                158.069,
+                165.98,
+                185.896,
+                169.193,
+                163.639,
+                154.689,
+                175.273,
+                185.132,
+                167.137,
+                162.286,
+                163.334,
+                166.599
+              ],
+              "count": 12,
+              "p50Ms": 166.2895,
+              "p95Ms": 185.896,
+              "maxMs": 185.896
+            },
+            "headerUncached": {
+              "samplesMs": [
+                45.837,
+                61.981,
+                47.837,
+                44.84,
+                44.359,
+                46.009,
+                39.661,
+                48.025,
+                51.797,
+                41.546,
+                39.164,
+                47.431
+              ],
+              "count": 12,
+              "p50Ms": 45.923,
+              "p95Ms": 61.981,
+              "maxMs": 61.981
+            },
+            "headerCached": {
+              "samplesMs": [
+                42.517,
+                50.313,
+                50.403,
+                41.422,
+                42.687,
+                43.088,
+                44.443,
+                47.292,
+                47.695,
+                41.424,
+                44.602,
+                40.431
+              ],
+              "count": 12,
+              "p50Ms": 43.7655,
+              "p95Ms": 50.403,
+              "maxMs": 50.403
+            }
+          }
+        },
+        {
+          "summary": {
+            "unchanged": {
+              "baseline": {
+                "samplesMs": [
+                  323.775,
+                  405.632,
+                  390.683,
+                  406.527,
+                  359.359,
+                  362.612,
+                  368.178,
+                  407.743,
+                  413.637,
+                  467.322,
+                  366.848,
+                  357.769
+                ],
+                "count": 12,
+                "p50Ms": 379.4305,
+                "p95Ms": 467.322,
+                "maxMs": 467.322
+              },
+              "candidate": {
+                "samplesMs": [
+                  347.805,
+                  350.736,
+                  411.838,
+                  397.221,
+                  367.116,
+                  351.78,
+                  384.528,
+                  390.075,
+                  377.835,
+                  432.038,
+                  343.017,
+                  342.574
+                ],
+                "count": 12,
+                "p50Ms": 372.4755,
+                "p95Ms": 432.038,
+                "maxMs": 432.038
+              },
+              "faster": 8,
+              "medianChangePercent": -3.62
+            },
+            "edit": {
+              "baseline": {
+                "samplesMs": [
+                  681.633,
+                  662.244,
+                  656.168,
+                  749.137,
+                  715.06,
+                  662.606,
+                  695.22,
+                  689.706,
+                  715.015,
+                  826.828,
+                  637.78,
+                  673.855
+                ],
+                "count": 12,
+                "p50Ms": 685.6695,
+                "p95Ms": 826.828,
+                "maxMs": 826.828
+              },
+              "candidate": {
+                "samplesMs": [
+                  705.386,
+                  657.877,
+                  632.171,
+                  652.557,
+                  697.396,
+                  685.173,
+                  680.611,
+                  719.648,
+                  737.695,
+                  728.27,
+                  656.692,
+                  619.114
+                ],
+                "count": 12,
+                "p50Ms": 682.892,
+                "p95Ms": 737.695,
+                "maxMs": 737.695
+              },
+              "faster": 7,
+              "medianChangePercent": -1.38
+            }
+          },
+          "imports": {
+            "symbols": 20,
+            "headerSha256": "8529abe62571cf5f5a9f75bfdfe73e78455c778e66a25635b5d438adeb1c46b8",
+            "scope": "Independent processes, one warmup each, alternating order. Check main.xts and emit host.xts.",
+            "checkBaseline": {
+              "samplesMs": [
+                193.155,
+                166.773,
+                143.131,
+                142.721,
+                156.461,
+                144.828,
+                142.13,
+                138.044,
+                129.451,
+                135.639,
+                148.377,
+                139.782
+              ],
+              "count": 12,
+              "p50Ms": 142.926,
+              "p95Ms": 193.155,
+              "maxMs": 193.155
+            },
+            "checkCandidate": {
+              "samplesMs": [
+                174.649,
+                150.269,
+                139.925,
+                135.12,
+                143.074,
+                149.748,
+                142.942,
+                135.616,
+                138.64,
+                127.88,
+                150.479,
+                164.914
+              ],
+              "count": 12,
+              "p50Ms": 143.008,
+              "p95Ms": 174.649,
+              "maxMs": 174.649
+            },
+            "headerUncached": {
+              "samplesMs": [
+                43.063,
+                57.782,
+                41.304,
+                37.921,
+                39.372,
+                41.581,
+                38.882,
+                39.86,
+                38.574,
+                41.773,
+                40.992,
+                46.122
+              ],
+              "count": 12,
+              "p50Ms": 41.148,
+              "p95Ms": 57.782,
+              "maxMs": 57.782
+            },
+            "headerCached": {
+              "samplesMs": [
+                42.546,
+                39.417,
+                44.675,
+                39.465,
+                41.849,
+                40.267,
+                41.659,
+                41.496,
+                54.547,
+                38.525,
+                41.924,
+                40.543
+              ],
+              "count": 12,
+              "p50Ms": 41.5775,
+              "p95Ms": 54.547,
+              "maxMs": 54.547
+            }
+          }
+        }
+      ],
+      "conclusion": "v119 was faster for 12/24 unchanged builds and 11/24 single-function edits. No consistent build speed change."
+    }
+  }
+}

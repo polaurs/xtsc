@@ -1,8 +1,8 @@
 // Run from the xtsc root. All generated source and binaries stay under target/.
 import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
-import { join, resolve } from "node:path";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
+import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { cases } from "./cases.mjs";
 
@@ -22,7 +22,7 @@ const write = (name, source) => {
 const names = new Set(cases.map(c => c.name));
 if (names.size !== cases.length) throw Error("duplicate probe name");
 for (const name of required) {
-  if (!names.has(name) && name !== "ffi-check") throw Error("unknown probe " + name);
+  if (!names.has(name) && name !== "ffi-check" && name !== "ffi-header") throw Error("unknown probe " + name);
 }
 
 function invoke(path, args, allowDiagnostic = false) {
@@ -68,6 +68,28 @@ for (const stage of ["ran", "emitted-c", "check-rejected", "build-rejected"]) {
   console.log(stage, list.length, list.join(" "));
 }
 
+// Older baselines can still run the original probes without a C++ frontend.
+const headers = [];
+if (required.includes("ffi-header")) {
+  const bundled = resolve(dirname(realpathSync(exe)), "../toolchain/bin/clang.exe");
+  const cc = process.env.XTSC_CC || (existsSync(bundled) ? bundled : "clang");
+  for (const name of select("emitted-c")) {
+    const header = join(out, name + ".imports.h");
+    invoke(exe, [join(out, name + ".xts"), ...flags, "--emit=import-header", "-o", header]);
+    const text = readFileSync(header, "utf8");
+    const symbol = cases.find(item => item.name === name).source.match(/\bfrom "(\w+)";/)[1];
+    if (text.split(" " + symbol + "(").length !== 2) throw Error("missing or duplicated prototype for " + name);
+    if (name === "ffi-borrow" && !text.includes("/* borrow */")) throw Error("missing borrow contract");
+    if (name === "ffi-readonly" && (!text.includes("const uint8_t * sample_picture(void)")
+        || !text.includes("sample_capture(const void * p_p)"))) throw Error("lost read-only qualifier");
+    for (const [language, standard] of [["c", "c11"], ["c++", "c++20"]]) {
+      invoke(cc, ["-x", language, "-std=" + standard, "-pedantic-errors", "-Werror", "-fsyntax-only", header]);
+    }
+    headers.push({ name, symbol });
+  }
+  console.log("C11/C++20 headers", headers.length);
+}
+
 function measure(name, src, link) {
   const product = join(out, name + ".exe");
   invoke(exe, [src, ...flags, "--metrics", ...(link ? ["--link", link] : []), "-o", product]);
@@ -96,14 +118,26 @@ const formats = [
 // Once the proposed syntax builds, run the same experiment with an annotated consumer.
 if (select("emitted-c").includes("ffi-borrow"))
   formats.push(["format-borrow", ffi.replace("readLen(s:", "readLen(borrow s:"), 'i.toString() + "%"', "label(s)", 48890]);
+if (select("ran").includes("ternary"))
+  formats.push(["format-choice", local, 'i % 2 == 0 ? i.toString() + "%" : i.toString() + "x"', "label(s)", 48890]);
+// Compare the same mutating write with and without compound syntax. Keep
+// both distinct from an immutable binding with a known last use.
+formats.push(["format-reassign", local, '"a"', "label(s)", 48890, 10000, "s = s + i;"]);
+if (select("ran").includes("add-assign"))
+  formats.push(["format-append", local, '"a"', "label(s)", 48890, 10000, "s += i;"]);
+if (select("ran").includes("mutable-text")) {
+  formats.push(["format-reassign-million", local, '"a"', "label(s)", 6888890, 1000000, "s = s + i;"]);
+  formats.push(["format-append-million", local, '"a"', "label(s)", 6888890, 1000000, "s += i;"]);
+}
 const rows = [];
-for (const [name, prefix, value, use, expected, count = 10000] of formats) {
+for (const [name, prefix, value, use, expected, count = 10000, update] of formats) {
   const src = join(out, name + ".xts");
+  const binding = update ? `let s = ${value}; ${update}` : `const s = ${value};`;
   writeFileSync(src, `${prefix}
 fn main(): i32 {
   let total: usize = 0;
   for (let i: i32 = 0; i < ${count}; i++) {
-    const s = ${value};
+    ${binding}
     total = total + ${use};
   }
   if (total == ${expected}) { return 0; }
@@ -117,14 +151,22 @@ fn main(): i32 {
   rows.push({ name, count, metrics, sites: report.sites.map(({ line, kind, storage, allocation, release, reason }) =>
     ({ line, kind, storage, allocation, release, reason })) });
 }
-write("results.json", JSON.stringify({ sha256, results, event, text: rows }, null, 2) + "\n");
+write("results.json", JSON.stringify({ sha256, results, event, text: rows, headers }, null, 2) + "\n");
 
 // A new supported feature is welcome. Keep known working controls green.
 const controls = ["string-helper", "switch-union", "local-array", "array-string", "slice-i32",
   "nullable-record", "nested-record", "nullable-field", "increment", "cast-f32", "optional",
   "overload", "internal-string", "ffi-string-out", "ffi-record", "ffi-record-ptr", "ffi-string-in",
-  "ffi-return-record", "ffi-slice", "strict-i32", "null-check", "inferred-array", "array-usize-index", "ignored-result"];
+  "ffi-return-record", "ffi-slice", "strict-i32", "null-check", "inferred-array", "array-usize-index", "ignored-result", "pointer-control"];
 const passed = new Set([...select("ran"), ...select("emitted-c")]);
+if (headers.some(h => h.name === "ffi-borrow")) passed.add("ffi-header");
+if (passed.has("readonly-pointer")) {
+  for (const [name, code] of [["readonly-write", "readonly_pointer_write"], ["readonly-cast", "readonly_pointer_cast"]]) {
+    const item = results.find(r => r.name === name);
+    if (item.stage !== "check-rejected" || item.diagnostics[0].code !== code)
+      throw Error("expected " + code + " for " + name);
+  }
+}
 const directString = results.find(r => r.name === "ffi-string-return");
 if (directString.stage === "emitted-c") throw Error("unexpected managed string return across the C ABI");
 if (directString.stage === "check-rejected" && directString.diagnostics[0].code.startsWith("unsupported_c_"))
@@ -142,3 +184,14 @@ if (missing.length) {
 if (required.includes("ffi-borrow") && passed.has("ffi-borrow") &&
     rows.find(r => r.name === "format-borrow")?.metrics.memory.allocatedBytes !== 0)
   throw Error("borrowed short text should not allocate");
+if (required.includes("ternary") && passed.has("ternary") &&
+    rows.find(r => r.name === "format-choice")?.metrics.memory.allocatedBytes !== 0)
+  throw Error("a short selected temporary should not allocate");
+if (required.includes("mutable-text") && passed.has("mutable-text")) {
+  for (const name of ["format-reassign", "format-append", "format-reassign-million", "format-append-million"]) {
+    const row = rows.find(r => r.name === name);
+    if (row?.metrics.memory.allocatedBytes !== 0 || row.metrics.memory.heapUsed !== 0 ||
+        !row.sites.some(s => s.kind === "string-join" && s.storage === "local"))
+      throw Error("expected a local zero-allocation string update for " + name);
+  }
+}
